@@ -52,6 +52,10 @@ public sealed class TrackerLocalAnswersTests : IDisposable
         var prompt = PromptLibrary.TriagePrompt(item, earlierAnswers: [question]);
         Assert.Contains("## Questions already answered on this task", prompt, StringComparison.Ordinal);
         Assert.Contains("Keep it as Footer.", prompt, StringComparison.Ordinal);
+
+        // A different question stored after that answer, with other options, is not the answered one.
+        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Which colour?", [], RiskLevel.Low, Options: ["Red", "Blue"]), CancellationToken.None);
+        Assert.Empty(ProjectServices.TrackerEarlierQuestionsOf(tasks, store, "4321"));
     }
 
     [Fact]

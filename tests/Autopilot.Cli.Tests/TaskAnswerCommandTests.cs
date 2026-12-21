@@ -21,6 +21,25 @@ public sealed class TaskAnswerCommandTests : IDisposable
         _temp.Dispose();
     }
 
+    // The tracker's side of item 4321: its comments are empty and its one work item is "Sign out".
+    private sealed class TrackerItem : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var json = request.RequestUri!.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal)
+                ? "{\"count\":0,\"comments\":[]}"
+                : System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    count = 1,
+                    value = new[] { new { id = 4321, rev = 1, fields = new Dictionary<string, object> { ["System.Title"] = "Sign out", ["System.Description"] = "<p>Add a button</p>", ["System.State"] = "Active", ["System.WorkItemType"] = "Task" } } },
+                });
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private FakeAgentRunner? _runner;
+    private string? _worktreeRoot;
+
     private string WorkspacePath => _temp.Combine("ws");
 
     private string DataFolder => Path.Combine(WorkspacePath, "projects", "demo");
@@ -32,8 +51,10 @@ public sealed class TaskAnswerCommandTests : IDisposable
         var context = new CliContext(TextReader.Null, output, error)
         {
             DoctorChecksTools = false,
-            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new AzureDevOpsWorkItemCommandTests.FixedToken() },
+            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new AzureDevOpsWorkItemCommandTests.FixedToken(), Handler = new TrackerItem() },
             AzureDevOpsClient = _client,
+            RunnerFactory = _runner is null ? null : () => _runner,
+            WorktreeRoot = _worktreeRoot,
         };
         var exit = await CliApp.RunAsync([.. args, "--project", "demo", "--workspace", WorkspacePath], context);
         return (exit, output.ToString(), error.ToString());
@@ -123,6 +144,42 @@ public sealed class TaskAnswerCommandTests : IDisposable
         Assert.Equal(["Answer to the triage question:\n\nOption B: Footer\n\nFooter is fine."], ProjectServices.LocalAnswersOf(Tasks(), "4321"));
         Assert.Empty(_client.Comments);
         Assert.Contains("nothing was written to the tracker", result.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task On_a_tracker_copy_the_re_triage_reads_the_answer_reports_it_and_reruns_a_question_asked_again()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        _worktreeRoot = repo.WorktreeRoot;
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+        await StoreQuestionAsync(repo.Root, "4321");
+        var prompts = new List<string>();
+        _runner = new FakeAgentRunner((request, _) =>
+        {
+            prompts.Add(request.Prompt);
+            return FakeAgentRunner.Answer(new { label = "needs-human", reason = $"Where does it go? (ask {prompts.Count})", options = new[] { "Header menu", "Footer" }, recommended = 1, risk = "low" });
+        });
+
+        var answered = await RunAsync("task", "answer", "4321", "--option", "2", "--note", "Footer is fine.", "--no-pool");
+
+        Assert.True(answered.Exit == 0, answered.Out + answered.Err);
+        Assert.True(answered.Out.Contains("Local answers in the triage prompt: 1.", StringComparison.Ordinal), answered.Out);
+        Assert.Contains("The question was asked again although it was answered", answered.Out, StringComparison.Ordinal);
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("Questions already answered", prompts[0], StringComparison.Ordinal);
+        Assert.Contains("Footer is fine.", prompts[0], StringComparison.Ordinal);
+        Assert.Contains("This question was already answered", prompts[1], StringComparison.Ordinal);
+        var stored = await new TriageStore(repo.Root, DataFolder).LoadRecordAsync("4321", CancellationToken.None);
+        Assert.Equal("Where does it go? (ask 2)", stored!.Result.Reason);
+
+        prompts.Clear();
+        var again = await RunAsync("triage", "4321", "--record", "local");
+
+        Assert.Equal(0, again.Exit);
+        Assert.Contains("Local answers in the triage prompt: 1.", again.Out, StringComparison.Ordinal);
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("Footer is fine.", prompts[0], StringComparison.Ordinal);
+        Assert.NotEmpty(Tasks().Show(copy.Number)!.Comments);
     }
 
     [Fact]

@@ -566,7 +566,9 @@ public static class PipelineCommands
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
                 c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
-                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
+                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch,
+                // A tracker project has no local tasks of its own, but its copies carry the answers a person gave in Autopilot.
+                trackerCopies: target.LocalTasks is null && target.Project is { } copiesOf && target.Workspace is { } copiesIn ? new Autopilot.Core.Tasks.LocalTaskService(copiesIn, copiesOf.Key) : null).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
