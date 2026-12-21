@@ -139,8 +139,8 @@ public sealed class DoctorRawApiCommandsTests
             File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "logs-server" }, "broken": { "command": "broken-server" } } }""");
             var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
             AutopilotConfig Listing(params string[] names) => new() { Mcp = [.. names.Select(n => new McpServerAccess { Server = n, Tools = tools })] };
-            Task<string?> Probe(Autopilot.Core.McpServerSpec spec, CancellationToken _) =>
-                Task.FromResult<string?>(spec.Command == "broken-server" ? "it ended at once with exit code 1" : null);
+            Task<DoctorCommand.McpProbeResult?> Probe(Autopilot.Core.McpServerSpec spec, string cwd, CancellationToken _) =>
+                Task.FromResult<DoctorCommand.McpProbeResult?>(spec.Command == "broken-server" ? new("it ended at once with exit code 1", false) : null);
 
             Assert.Null(await DoctorCommand.McpServersCheckAsync(root, new AutopilotConfig(), CancellationToken.None, Probe));
             var ok = await DoctorCommand.McpServersCheckAsync(root, Listing("logs"), CancellationToken.None, Probe);
@@ -151,6 +151,40 @@ public sealed class DoctorRawApiCommandsTests
             Assert.Contains("\"gone\" is not in .mcp.json", warn.Detail, StringComparison.Ordinal);
             Assert.Contains("\"broken\" does not start: it ended at once with exit code 1", warn.Detail, StringComparison.Ordinal);
             Assert.DoesNotContain("\"logs\"", warn.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_mcp_probe_runs_in_the_repository_and_skips_a_command_it_cannot_find()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "nope": { "command": "autopilot-no-such-command-xyz" } } }""");
+            var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
+            var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "nope", Tools = tools }] };
+
+            var skipped = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None);
+            Assert.Equal(CheckStatus.Skip, skipped!.Status);
+            Assert.Contains("not found on PATH", skipped.Detail, StringComparison.Ordinal);
+
+            // The probe gets the repository folder; a server that really ends at once stays a WARN with its exit code.
+            string? cwd = null;
+            Task<DoctorCommand.McpProbeResult?> Probe(Autopilot.Core.McpServerSpec s, string dir, CancellationToken _)
+            {
+                cwd = dir;
+                return Task.FromResult<DoctorCommand.McpProbeResult?>(new("it ended at once with exit code 64", false));
+            }
+
+            var warn = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None, Probe);
+            Assert.Equal(root, cwd);
+            Assert.Equal(CheckStatus.Warn, warn!.Status);
+            Assert.Contains("exit code 64", warn.Detail, StringComparison.Ordinal);
         }
         finally
         {
@@ -173,7 +207,7 @@ public sealed class DoctorRawApiCommandsTests
             };
 
             var warn = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None,
-                (_, _) => Task.FromResult<string?>(null), n => n == "DB_SET" ? "secret-value" : null);
+                (_, _, _) => Task.FromResult<DoctorCommand.McpProbeResult?>(null), n => n == "DB_SET" ? "secret-value" : null);
 
             Assert.Equal(CheckStatus.Warn, warn!.Status);
             Assert.Contains("\"db\"", warn.Detail, StringComparison.Ordinal);
@@ -185,6 +219,53 @@ public sealed class DoctorRawApiCommandsTests
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_real_mcp_probe_starts_a_server_whose_args_are_relative_to_the_repository()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(Path.Combine(root, "tools"));
+        try
+        {
+            var windows = OperatingSystem.IsWindows();
+            File.WriteAllText(Path.Combine(root, "tools", windows ? "wait.cmd" : "wait.sh"),
+                windows ? "@echo off\r\nping -n 20 127.0.0.1 >nul\r\n" : "sleep 20\n");
+            var server = windows
+                ? """{ "command": "cmd", "args": ["/c", "tools\\wait.cmd"] }"""
+                : """{ "command": "sh", "args": ["tools/wait.sh"] }""";
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), "{ \"mcpServers\": { \"wait\": " + server + " } }");
+            var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
+            var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "wait", Tools = tools }] };
+
+            Assert.NotEqual(Path.GetFullPath(root), Path.GetFullPath(Directory.GetCurrentDirectory()));
+            var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None);
+            Assert.Equal(CheckStatus.Ok, check!.Status);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void An_mcp_command_without_an_extension_is_found_through_PATHEXT_on_windows()
+    {
+        var bin = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(bin);
+        try
+        {
+            // The listed extension is upper case, as Windows writes PATHEXT; the file has the same case so the lookup also works on a
+            // file system that tells case apart.
+            File.WriteAllText(Path.Combine(bin, "npx.CMD"), "@echo off");
+            var found = DoctorCommand.ResolveMcpCommand("npx", Path.GetTempPath(), bin, ".COM;.EXE;.BAT;.CMD", windows: true);
+            Assert.Equal(Path.Combine(bin, "npx.CMD"), found, ignoreCase: true);
+            Assert.Null(DoctorCommand.ResolveMcpCommand("npy", Path.GetTempPath(), bin, ".CMD", windows: true));
+        }
+        finally
+        {
+            Directory.Delete(bin, recursive: true);
         }
     }
 
