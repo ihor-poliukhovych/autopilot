@@ -17,8 +17,8 @@ closed the path dodge. This record closes the first half: a person's choice was 
 
 ## Decision
 
-- A person's retry note and recorded answer in the work item ("Answer from a person", "Decided (pool master)", "Notes for the
-  next attempt") are binding. The reviewer prompt (`reviewer.md`) says so.
+- A person's answer or retry note in the work item ("Answer from a person", "Note for the retry") is binding, and a pool
+  master's note or decision gives way to it. The reviewer prompt (`reviewer.md`) says so.
 - The reviewer output has an optional field `contradictsPerson`: `{ "flag": true, "reason": "<short>" }`. The reviewer sets it when
   the change does the opposite of that choice, or when an ADR lists the person's choice as rejected.
 - `OutputParser.TryParseReview` reads it into `ReviewResult.ContradictsPerson` (the reason; null when the flag is false or the
