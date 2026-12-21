@@ -41,3 +41,9 @@ therefore a failed attempt: the agent ran again, the retries were used up and th
 - The pull request is opened as the publisher is configured (a draft by default, ADR 0157); auto-merge is the only thing that
   could skip the person, and it refuses.
 - Supersedes nothing; it completes ADR 0252 ("the change goes to a person").
+
+## Alternatives considered
+
+- Change the gate so `paths.needs-person` is not a blocking finding: rejected by the owner; `src/Autopilot.Core/Gate/**` stays
+  untouched and the finding stays visible in the report.
+- Keep the rejection and tell the master it is expected: the task still parks and uses retries, which is the defect.
