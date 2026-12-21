@@ -1,7 +1,7 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
 /**
@@ -1091,6 +1091,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' },
     // ADR 0235: the auto-merge decision of the task's pull request, with its reason.
     opts.autoMerge ? h('p', { class: 'muted', 'data-part': 'auto-merge' }, `${opts.autoMerge.on ? 'Auto-merge on' : 'Auto-merge off'}: ${opts.autoMerge.reason}`) : null,
+    ratingsLine(opts.ratings),
     // ADR 0247: a required second opinion that did not run, with the reason.
     opts.secondOpinionNotRun ? h('p', { 'data-part': 'second-opinion-not-run' }, `Second opinion: not run: ${opts.secondOpinionNotRun.reason}`) : null,
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));

@@ -13,7 +13,8 @@ namespace Autopilot.Web;
 /// <summary>One task of the list and its Pipeline card.</summary>
 /// <param name="AutoMerge">The auto-merge decision of the task's pull request with its reason (ADR 0235); null when the setting never applied.</param>
 /// <param name="SecondOpinionNotRun">Set when the task's required second opinion did not run, with the reason (ADR 0247); null otherwise.</param>
-public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card, Autopilot.Core.PullRequests.AutoMergeDecision? AutoMerge = null, Autopilot.Core.SecondOpinionNotRun? SecondOpinionNotRun = null);
+/// <param name="Ratings">The reviewer's win and shipping-risk ratings with their reasons (ADR 0246); null when the task has none.</param>
+public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card, Autopilot.Core.PullRequests.AutoMergeDecision? AutoMerge = null, Autopilot.Core.SecondOpinionNotRun? SecondOpinionNotRun = null, Autopilot.Core.ChangeRatings? Ratings = null);
 
 public sealed record TaskListView(
     IReadOnlyList<WorkItemListEntry> Items,
@@ -297,6 +298,9 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     /// The card then says "Answer in its tracker" instead of offering endings that only local tasks have. Null for local tasks.
     /// </summary>
     public string? TrackerUrl { get; init; }
+
+    /// <summary>The win and shipping risk of the task's published change, each with its reason (ADR 0246); null when it has none.</summary>
+    public Autopilot.Core.ChangeRatings? Ratings { get; init; }
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>

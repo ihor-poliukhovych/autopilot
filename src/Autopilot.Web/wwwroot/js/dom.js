@@ -1,4 +1,19 @@
 // Tiny helpers. Text is always set as text, never as HTML.
+
+/** ADR 0250: one rating of a change as text: "high: reason", or "not rated". */
+export function ratingText(rating) {
+  if (!rating || !rating.level) return 'not rated';
+  return rating.reason ? `${rating.level}: ${rating.reason}` : rating.level;
+}
+
+/** The win and shipping-risk lines for a task page or an Inbox card; null when the change has no rating at all. */
+export function ratingsLine(ratings, part = 'ratings') {
+  if (!ratings || (!ratings.win && !ratings.shippingRisk)) return null;
+  return h('div', { class: 'muted small', 'data-part': part },
+    h('div', { 'data-part': `${part}-win` }, `Win ${ratingText(ratings.win)}`),
+    h('div', { 'data-part': `${part}-risk` }, `Shipping risk ${ratingText(ratings.shippingRisk)}`));
+}
+
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {

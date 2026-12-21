@@ -124,6 +124,8 @@ public sealed partial class PoolOperations
             Publisher = PoolPublisherView.For(view.Config, scope.Runs.LastRuns().Values,
                 integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).ToHashSet(StringComparer.Ordinal), titles),
             AutoMerge = PoolAutoMergeView.For(new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)), titles),
+            Ratings = PoolRatingView.For(new Autopilot.Core.PullRequests.ChangeRatingStore(scope.Workspace.ProjectFolder(scope.Project.Key)),
+                integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).Concat(events.MergedTaskIds()).ToHashSet(StringComparer.Ordinal), titles),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,

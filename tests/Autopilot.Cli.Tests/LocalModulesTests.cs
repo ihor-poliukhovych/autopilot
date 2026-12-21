@@ -121,16 +121,26 @@ public sealed class LocalPublisherTests
         var (_, publisher) = Autopilot.Cli.ProjectServices.CreateModules(temp.Path, config, temp.Combine("data"), tasks, Gh);
         var decision = new GateDecision(GateOutcome.Passed, []);
         var evidence = new Evidence("1", new TriageResult(TriageLabel.AgentReady, "Clear.", ["ok"], RiskLevel.Low),
-            new SelfReview("Done.", ["T.A"], []), new ReviewResult(ReviewVerdict.Approve, []));
+            new SelfReview("Done.", ["T.A"], []), new ReviewResult(ReviewVerdict.Approve, [], Win: new ChangeRating("high", "Hot path."), ShippingRisk: new ChangeRating("low", "Small.")));
+        var mediumEvidence = evidence with { Review = evidence.Review! with { ShippingRisk = new ChangeRating("medium", "Needs a migration.") } };
+        var medium = tasks.Add("Medium change");
         const string Safe = "diff --git a/src/Api/A.cs b/src/Api/A.cs\n+++ b/src/Api/A.cs\n+x";
         const string Risk = "diff --git a/src/Security/T.cs b/src/Security/T.cs\n+++ b/src/Security/T.cs\n+x";
 
         var first = await publisher.PublishAsync(new PublishRequest(new WorkItem(clean.Id, "Clean change", "b", []), "autopilot/" + clean.Id, Safe, decision, evidence), CancellationToken.None);
         var second = await publisher.PublishAsync(new PublishRequest(new WorkItem(risky.Id, "Risky change", "b", []), "autopilot/" + risky.Id, Risk, decision, evidence), CancellationToken.None);
 
+        var third = await publisher.PublishAsync(new PublishRequest(new WorkItem(medium.Id, "Medium change", "b", []), "autopilot/" + medium.Id, Safe, decision, mediumEvidence), CancellationToken.None);
+
         Assert.True(first.Succeeded, first.Error);
         Assert.True(second.Succeeded, second.Error);
+        Assert.True(third.Succeeded, third.Error);
+        var ratings = new Autopilot.Core.PullRequests.ChangeRatingStore(workspace.ProjectFolder("demo")).Get(clean.Id);
+        Assert.Equal("high", ratings!.Win!.Level);
+        Assert.Equal("Small.", ratings.ShippingRisk!.Reason);
         var store = new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder("demo"));
+        Assert.False(store.Get(medium.Id)!.On);
+        Assert.Contains("shipping risk medium", store.Get(medium.Id)!.Reason, StringComparison.Ordinal);
         Assert.True(store.Get(clean.Id)!.On, store.Get(clean.Id)!.Reason);
         Assert.False(store.Get(risky.Id)!.On);
         Assert.Contains("src/Security/T.cs", store.Get(risky.Id)!.Reason, StringComparison.Ordinal);
@@ -146,7 +156,7 @@ public sealed class LocalPublisherTests
             "001",
             triage,
             new SelfReview("Return NotFound when the book is missing.", ["BooksTests.Missing_book_returns_404"], ["None really"]),
-            new ReviewResult(ReviewVerdict.Approve, []));
+            new ReviewResult(ReviewVerdict.Approve, [], Win: new ChangeRating("medium", "Rare path."), ShippingRisk: new ChangeRating("low", "Tiny diff.")));
         var decision = new GateDecision(GateOutcome.Passed, []);
 
         var result = await new LocalPublisher(temp.Path).PublishAsync(
@@ -167,6 +177,8 @@ public sealed class LocalPublisherTests
         Assert.Contains("BooksTests.Missing_book_returns_404", pr);
         Assert.Contains("## Reviewer verdict", pr);
         Assert.Contains("approve", pr);
+        Assert.Contains("- Win: medium. Rare path.", pr);
+        Assert.Contains("- Shipping risk: low. Tiny diff.", pr);
         Assert.Contains("Passed.", pr);
         Assert.Contains("waiting for a person", pr);
     }

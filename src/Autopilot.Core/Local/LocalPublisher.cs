@@ -159,6 +159,13 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, review.Findings);
         }
 
+        // ADR 0246: the two ratings, each with its reason.
+        text.AppendLine("## Win and shipping risk");
+        text.AppendLine();
+        text.AppendLine($"- Win: {RatingLine(evidence.Review?.Win)}");
+        text.AppendLine($"- Shipping risk: {RatingLine(evidence.Review?.ShippingRisk)}");
+        text.AppendLine();
+
         if (evidence.Review is { Notes.Count: > 0 } noted)
         {
             text.AppendLine("### Reviewer notes (not blocking)");
@@ -258,6 +265,10 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine($"To take the change: `git merge {request.BranchName}` on your base branch after reviewing it, or open a pull request from the branch.");
         return text.ToString();
     }
+
+    /// <summary>One rating as text: the level and its reason, or "not rated".</summary>
+    public static string RatingLine(ChangeRating? rating) =>
+        rating is null ? "not rated" : string.IsNullOrWhiteSpace(rating.Reason) ? rating.Level : $"{rating.Level}. {rating.Reason}";
 
     /// <summary>Heading of the review history of a delta attempt (ADR 0056).</summary>
     public const string ReviewRoundsHeading = "Review rounds";
