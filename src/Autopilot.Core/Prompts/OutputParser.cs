@@ -427,9 +427,32 @@ public static class OutputParser
             preExisting = ReadList(json, "preExisting");
         }
 
-        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
-            preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null);
+        // A change that contradicts a person's note is never approved, whatever verdict the model gave.
+        var contradicts = ReadContradictsPerson(json);
+        var verdictValue = parsed.Value;
+        if (contradicts is not null)
+        {
+            verdictValue = ReviewVerdict.RequestChanges;
+            findings = [$"Contradicts a person's note or recorded answer: {contradicts}", .. findings];
+        }
+
+        result = new ReviewResult(verdictValue, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
+            preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null)
+        { ContradictsPerson = contradicts };
         return true;
+    }
+
+    /// <summary>Reads <c>contradictsPerson</c> ({flag, reason}). Returns the reason (never empty) when the flag is true, else null.</summary>
+    private static string? ReadContradictsPerson(JsonElement json)
+    {
+        if (!TryGetProperty(json, "contradictsPerson", out var value) || value.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(value, "flag", out var flag) || flag.ValueKind != JsonValueKind.True)
+        {
+            return null;
+        }
+
+        var reason = ReadString(value, "reason")?.Trim();
+        return string.IsNullOrEmpty(reason) ? "the reviewer gave no reason" : reason;
     }
 
     /// <summary>

@@ -19,6 +19,8 @@ Code drops a finding that lacks its evidence:
 
 The same mistake is often repeated, and each repeat fixed in a later round costs a round. For every finding, search the whole diff and the code it touches for other instances of the same mistake. List them in that one finding: `file` and `line` are the first instance, and `text` names every other as `file:line` with a few words on what is wrong there. Read each instance before you list it, and leave out a place you only suspect.
 
+A person's answer or retry note in the work item ("Answer from a person", "Note for the retry") is binding, and a pool master's note or decision gives way to it. When the change does the opposite of it, or an ADR lists the person's choice as rejected, set `contradictsPerson` (`flag` true and a short `reason`).
+
 A change needed outside the writable paths and the task's paths in the prompt (for example in docs) is a `note` for a person, not a finding, because the fix round cannot write there and a finding would only reject a run that cannot be fixed. A security finding stays a finding wherever it is.
 
 When you are shown findings of earlier rounds, judge them again on the code as it is now. A finding that was wrong is `withdrawn`: asking for a change to correct code, or one only to be safe, costs a round for nothing. If you cannot finish the review (a timeout or a tool that is not available), say what you could not check in a finding instead of approving.
