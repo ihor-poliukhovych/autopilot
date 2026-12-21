@@ -27,7 +27,7 @@ public static class ProjectServices
     /// <c>.autopilot/tasks/</c> for this run whatever <c>modules.workItems</c> says, and then drafts stay
     /// local bundles too, so a local task id is never linked to an unrelated remote work item.
     /// </summary>
-    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false)
+    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false, LocalTaskService? trackerCopies = null)
     {
         AutopilotConfig config;
         try
@@ -66,7 +66,7 @@ public static class ProjectServices
                 $"--source local: work items come from .autopilot/tasks/ for this run (modules.workItems is \"{config.Modules.WorkItems.Type}\"); drafts are local bundles only.").ConfigureAwait(false);
         }
 
-        var (workItems, publisher) = SelectModules(projectRoot, config, dataFolder, tasks, localSource, noPublish);
+        var (workItems, publisher) = SelectModules(projectRoot, config, dataFolder, tasks, localSource, noPublish, context.AzureDevOps);
         if (announceDraft)
         {
             await context.Out.WriteLineAsync(DraftDestination(config, localSource, noPublish)).ConfigureAwait(false);
@@ -113,8 +113,10 @@ public static class ProjectServices
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
-            EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
-            LocalAnswers = tasks is not null && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(tasks, id) : null,
+            EarlierQuestions = (tasks ?? trackerCopies) is not { } answerTasks ? null
+                : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(answerTasks, id)
+                : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
+            LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
         });
     }
 
@@ -146,7 +148,7 @@ public static class ProjectServices
     /// the local tasks (and keeps drafts local, so a local id is never linked to a remote item); <paramref name="noPublish"/>
     /// only keeps the draft local and leaves the source of the items as the settings say.
     /// </summary>
-    public static (IWorkItemSource WorkItems, IPublisher Publisher) SelectModules(string projectRoot, AutopilotConfig config, string? dataFolder, LocalTaskService? tasks, bool localSource, bool noPublish)
+    public static (IWorkItemSource WorkItems, IPublisher Publisher) SelectModules(string projectRoot, AutopilotConfig config, string? dataFolder, LocalTaskService? tasks, bool localSource, bool noPublish, AzureDevOpsModuleOptions? adoOptions = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         if (localSource)
@@ -156,12 +158,12 @@ public static class ProjectServices
 
         if (!noPublish)
         {
-            return CreateModules(projectRoot, config, dataFolder, tasks);
+            return CreateModules(projectRoot, config, dataFolder, tasks, adoOptions: adoOptions);
         }
 
         // The tracker publisher is not even built, so a missing publisher token cannot stop a run that publishes nothing.
         var keepLocal = config with { Modules = config.Modules with { Publisher = new ModuleConfig { Type = LocalSource } } };
-        return CreateModules(projectRoot, keepLocal, dataFolder, tasks);
+        return CreateModules(projectRoot, keepLocal, dataFolder, tasks, adoOptions: adoOptions);
     }
 
     /// <summary>The one line printed before an implement run: where the draft goes.</summary>
@@ -209,6 +211,42 @@ public static class ProjectServices
             : [];
 
     /// <summary>
+    /// The answered question of a tracker copy: its stored needs-human triage (the reason) and the newest "Answer to the triage
+    /// question" comment on the copy. The copy keeps no triage history, so the stored triage is the question; once the question
+    /// came back after the answer, the same stored question still pairs with that answer.
+    /// </summary>
+    public static IReadOnlyList<TaskQuestion> TrackerEarlierQuestionsOf(LocalTaskService tasks, TriageStore store, string id)
+    {
+        if (tasks.FindByExternalId(id) is not { } copy || tasks.Show(copy.Number) is not { } detail)
+        {
+            return [];
+        }
+
+        var record = store.LoadRecordAsync(id, CancellationToken.None).GetAwaiter().GetResult();
+        if (record?.Result is not { Label: TriageLabel.NeedsHuman } stored || string.IsNullOrWhiteSpace(stored.Reason))
+        {
+            return [];
+        }
+
+        var answer = detail.Comments.Where(c => c.Body.StartsWith(EarlierAnswers.AnswerPrefix, StringComparison.Ordinal))
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).FirstOrDefault();
+        if (answer is null)
+        {
+            return [];
+        }
+
+        var text = answer.Body[EarlierAnswers.AnswerPrefix.Length..].Trim();
+
+        // The stored question must be the one answered: the answer is newer than it, or its chosen option is one the question offers
+        // (the question was asked again). Otherwise the stored question is a newer one that nobody has answered.
+        var chosen = System.Text.RegularExpressions.Regex.Match(text, @"^Option [A-Z]:[ \t]*(?<text>[^\r\n]*)").Groups["text"].Value.Trim();
+        var offered = chosen.Length > 0 && (stored.Options ?? []).Any(o => string.Equals(o.Trim(), chosen, StringComparison.OrdinalIgnoreCase));
+        return answer.CreatedAt >= record.TriagedAt || offered
+            ? [new TaskQuestion(stored.Reason.Trim(), record.TriagedAt, text, answer.CreatedAt)]
+            : [];
+    }
+
+    /// <summary>
     /// The comments a person wrote in Autopilot on the copy of a tracker item, oldest first: not the ones Autopilot wrote itself
     /// and not the ones already sent to the tracker (triage reads those there).
     /// </summary>
@@ -247,7 +285,7 @@ public static class ProjectServices
     /// written; with Azure DevOps the draft pull request is opened after it.
     /// The module lives as long as the process (one command), so it is not disposed here.
     /// </summary>
-    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null, Autopilot.Core.Intake.GhProcessRun? gitHubRun = null)
+    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null, Autopilot.Core.Intake.GhProcessRun? gitHubRun = null, AzureDevOpsModuleOptions? adoOptions = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         var (workItems, publisher) = CreateLocalModules(projectRoot, dataFolder, tasks);
@@ -279,7 +317,7 @@ public static class ProjectServices
             // Both modules read the same settings block; the publisher's wins when both are set.
             var module = adoForPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
             // A project with a sync.writeBack setting keeps no fixed triage comment: the triaged write-back rule writes it, or nothing does (ADR 0137).
-            var options = new AzureDevOpsModuleOptions { LegacyTriageComment = !config.Sync.WriteBack.IsConfigured };
+            var options = (adoOptions ?? new AzureDevOpsModuleOptions()) with { LegacyTriageComment = !config.Sync.WriteBack.IsConfigured };
             var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: adoForPublisher, options, config.Remote, config.Publisher.Draft);
             if (adoForItems)
             {

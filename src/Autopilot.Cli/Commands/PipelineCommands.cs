@@ -52,7 +52,7 @@ public static class PipelineCommands
         return await WithPipelineAsync(target, source, ctx, ct, async pipeline =>
         {
             var results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
-            await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
+            await PrintTriageAsync(ctx.Out, results, local).ConfigureAwait(false);
             return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
         }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
     }
@@ -161,7 +161,7 @@ public static class PipelineCommands
                 await UsageLimitParking.RunAsync(async () =>
                 {
                     results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
-                    await PrintTriageAsync(log, results).ConfigureAwait(false);
+                    await PrintTriageAsync(log, results, local).ConfigureAwait(false);
                     return results.Where(r => !r.Succeeded).Select(r => r.Error ?? string.Empty).ToList();
                 }, text =>
                 {
@@ -566,7 +566,9 @@ public static class PipelineCommands
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
                 c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
-                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
+                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch,
+                // A tracker project has no local tasks of its own, but its copies carry the answers a person gave in Autopilot.
+                trackerCopies: target.LocalTasks is null && target.Project is { } copiesOf && target.Workspace is { } copiesIn ? new Autopilot.Core.Tasks.LocalTaskService(copiesIn, copiesOf.Key) : null).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
@@ -583,7 +585,7 @@ public static class PipelineCommands
         return await body(pipeline).ConfigureAwait(false);
     }
 
-    internal static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results)
+    internal static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results, bool local = false)
     {
         if (results.Count == 0)
         {
@@ -606,6 +608,17 @@ public static class PipelineCommands
             var risk = result.Triage.Risk.ToString().ToLowerInvariant();
             await output.WriteLineAsync($"  {result.WorkItemId}  {label,-11}  {result.Title} (risk {risk})").ConfigureAwait(false);
             await output.WriteLineAsync($"        {result.Triage.Reason}").ConfigureAwait(false);
+            if (local)
+            {
+                await output.WriteLineAsync(result.LocalAnswerCount is > 0 and var count
+                    ? $"        Local answers in the triage prompt: {count}."
+                    : "        Local answers in the triage prompt: none found.").ConfigureAwait(false);
+            }
+
+            if (result.AskedAgain)
+            {
+                await output.WriteLineAsync("        The question was asked again although it was answered: triage ignored the answer even when it was run again with it.").ConfigureAwait(false);
+            }
         }
 
         var ready = results.Count(r => r.Triage?.Label == TriageLabel.AgentReady);
