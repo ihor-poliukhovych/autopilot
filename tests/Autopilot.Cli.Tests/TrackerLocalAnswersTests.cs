@@ -1,6 +1,7 @@
 using Autopilot.Cli;
 using Autopilot.Cli.Commands;
 using Autopilot.Core;
+using Autopilot.Core.Local;
 using Autopilot.Core.Prompts;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -28,6 +29,29 @@ public sealed class TrackerLocalAnswersTests : IDisposable
 
         Assert.Equal(["Use the existing header menu."], answers);
         Assert.Empty(ProjectServices.LocalAnswersOf(tasks, "9999"));
+    }
+
+    [Fact]
+    public async Task A_tracker_copy_with_a_needs_human_triage_and_an_answer_comment_gives_an_answered_question_with_its_note()
+    {
+        var tasks = Tasks();
+        var copy = tasks.Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+        var store = new TriageStore(_root);
+        var item = new WorkItem("4321", "Sign out", "Add a button", []);
+        Assert.Empty(ProjectServices.TrackerEarlierQuestionsOf(tasks, store, "4321"));
+
+        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Left out, or kept with a name?", [], RiskLevel.Low, Options: ["Left out", "Kept"]), CancellationToken.None);
+        Assert.Empty(ProjectServices.TrackerEarlierQuestionsOf(tasks, store, "4321"));
+        TriageAnswer.Record(tasks, copy.Number, TriageAnswer.Compose(["Left out", "Kept"], 2, "Keep it as Footer."), "ihor", trackerCopy: true);
+
+        var question = Assert.Single(ProjectServices.TrackerEarlierQuestionsOf(tasks, store, "4321"));
+        Assert.Equal("Left out, or kept with a name?", question.Question);
+        Assert.Contains("Keep it as Footer.", question.Answer, StringComparison.Ordinal);
+        Assert.NotNull(EarlierAnswers.Match("Another wording?", ["Kept"], [question]));
+
+        var prompt = PromptLibrary.TriagePrompt(item, earlierAnswers: [question]);
+        Assert.Contains("## Questions already answered on this task", prompt, StringComparison.Ordinal);
+        Assert.Contains("Keep it as Footer.", prompt, StringComparison.Ordinal);
     }
 
     [Fact]

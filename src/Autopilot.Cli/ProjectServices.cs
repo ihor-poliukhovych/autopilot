@@ -113,7 +113,9 @@ public static class ProjectServices
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
-            EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
+            EarlierQuestions = tasks is null ? null
+                : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id)
+                : id => TrackerEarlierQuestionsOf(tasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = tasks is not null && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(tasks, id) : null,
         });
     }
@@ -207,6 +209,31 @@ public static class ProjectServices
         LocalTaskService.TryParseNumber(id, out var number) && tasks.Show(number) is { } detail
             ? EarlierAnswers.Questions(detail.History, detail.Comments)
             : [];
+
+    /// <summary>
+    /// The answered question of a tracker copy: its stored needs-human triage (the reason) and the newest "Answer to the triage
+    /// question" comment on the copy. The copy keeps no triage history, so the stored triage is the question; once the question
+    /// came back after the answer, the same stored question still pairs with that answer.
+    /// </summary>
+    public static IReadOnlyList<TaskQuestion> TrackerEarlierQuestionsOf(LocalTaskService tasks, TriageStore store, string id)
+    {
+        if (tasks.FindByExternalId(id) is not { } copy || tasks.Show(copy.Number) is not { } detail)
+        {
+            return [];
+        }
+
+        var record = store.LoadRecordAsync(id, CancellationToken.None).GetAwaiter().GetResult();
+        if (record?.Result is not { Label: TriageLabel.NeedsHuman } stored || string.IsNullOrWhiteSpace(stored.Reason))
+        {
+            return [];
+        }
+
+        var answer = detail.Comments.Where(c => c.Body.StartsWith(EarlierAnswers.AnswerPrefix, StringComparison.Ordinal))
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).FirstOrDefault();
+        return answer is null
+            ? []
+            : [new TaskQuestion(stored.Reason.Trim(), record.TriagedAt, answer.Body[EarlierAnswers.AnswerPrefix.Length..].Trim(), answer.CreatedAt)];
+    }
 
     /// <summary>
     /// The comments a person wrote in Autopilot on the copy of a tracker item, oldest first: not the ones Autopilot wrote itself

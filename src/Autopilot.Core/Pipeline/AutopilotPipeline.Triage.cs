@@ -281,6 +281,8 @@ public sealed partial class AutopilotPipeline
 
         item = await WithTrackerImagesAsync(item, item.Id, ct).ConfigureAwait(false);
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
+        var localAnswers = ReadLocalAnswers(item.Id);
+        int? localAnswerCount = options.LocalAnswers is null ? null : Math.Max(localAnswers.Count, answered.Count);
         // ADR 0056: a change for an earlier text of this item passed the gate. Triage is shown that text and says whether
         // this one asks for the same scope; only then the next attempt is a delta attempt on the gated head.
         var gated = await GatedRecord.LoadAsync(ProjectPaths.RunFolder(_projectRoot, item.Id, options.DataFolder), ct).ConfigureAwait(false);
@@ -290,7 +292,7 @@ public sealed partial class AutopilotPipeline
         }
 
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths().Except(_config.RiskPaths, StringComparer.Ordinal).ToList(), context, dependencies, answered, _config.Gate, branchWork,
-            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths,
+            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), localAnswers, _config.WritablePaths,
             options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null,
             ImplementerCommands());
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
@@ -316,6 +318,7 @@ public sealed partial class AutopilotPipeline
             parsed = OutputParser.TryParseTriage(run, out triage, out error, tests, maxSlices);
         }
 
+        var askedAgain = false;
         // A question a person already answered is not asked again: triage gets the answer and judges the item once more.
         // When it asks the same thing again, the question stays and the UI shows it as asked again.
         if (parsed && triage is { Label: TriageLabel.NeedsHuman } asked
@@ -328,6 +331,9 @@ public sealed partial class AutopilotPipeline
                 triage = applied;
                 run = again;
             }
+
+            askedAgain = triage is { Label: TriageLabel.NeedsHuman } stillAsked
+                && EarlierAnswers.Match(stillAsked.Reason, stillAsked.Options, answered) is not null;
         }
 
         if (!parsed || triage is null)
@@ -381,7 +387,7 @@ public sealed partial class AutopilotPipeline
         await _triageStore.SaveAsync(item, triage, ct).ConfigureAwait(false);
         await options.WorkItems.RecordTriageAsync(item.Id, triage, ct).ConfigureAwait(false);
         await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
-        return new TriageItemResult(item.Id, item.Title, triage, null);
+        return new TriageItemResult(item.Id, item.Title, triage, null) { LocalAnswerCount = localAnswerCount, AskedAgain = askedAgain };
     }
 
     // A comment of the tracker item that was cut is named in the log (ADR 0215).

@@ -4,6 +4,12 @@ namespace Autopilot.Core.Pipeline;
 
 public sealed record TriageItemResult(string WorkItemId, string Title, TriageResult? Triage, string? Error)
 {
+    /// <summary>How many local answers (comments written in Autopilot, answered questions) the triage prompt carried; null when the source keeps none (local tasks).</summary>
+    public int? LocalAnswerCount { get; init; }
+
+    /// <summary>The result is still a question that a person answered already, although triage was run again with the answer.</summary>
+    public bool AskedAgain { get; init; }
+
     public bool Succeeded => Triage is not null;
 }
 

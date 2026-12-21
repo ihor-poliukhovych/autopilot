@@ -31,7 +31,10 @@ public sealed class AnsweredQuestionTests
     private static TaskQuestion Answered(string question, string answer) =>
         new(question, DateTimeOffset.UtcNow.AddHours(-2), answer, DateTimeOffset.UtcNow.AddHours(-1));
 
-    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, params object[] answers)
+    private static Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, params object[] answers) =>
+        TriageAsync(earlier, null, answers);
+
+    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, IReadOnlyList<string>? localAnswers, params object[] answers)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n", ["README.md"] = "hello\n" });
         repo.Write(".autopilot/tasks/001-first.md", "# First task\nClose it.\n");
@@ -59,6 +62,7 @@ public sealed class AnsweredQuestionTests
             Facts = new NoFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EarlierQuestions = _ => earlier,
+            LocalAnswers = localAnswers is null ? null : _ => localAnswers,
         });
         var result = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
         return (result, prompts);
@@ -105,6 +109,22 @@ public sealed class AnsweredQuestionTests
 
         Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
         Assert.Equal(2, prompts.Count);
+    }
+
+    [Fact]
+    public async Task A_tracker_copy_with_a_local_answer_counts_it_and_flags_a_question_asked_again()
+    {
+        var earlier = new[] { Answered("Close 448 as implemented and let a person take the screenshots?", "Option A: Close as implemented\n\nKeep the name.") };
+        IReadOnlyList<string> local = ["Answer to the triage question:\n\nOption A: Close as implemented\n\nKeep the name."];
+
+        var (asked, prompts) = await TriageAsync(earlier, local, Ask, Ask);
+        Assert.Equal(1, asked.LocalAnswerCount);
+        Assert.True(asked.AskedAgain);
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("Keep the name.", prompts[0], StringComparison.Ordinal);
+
+        var (ready, _) = await TriageAsync(earlier, local, Ask, Ready);
+        Assert.False(ready.AskedAgain);
     }
 
     [Fact]
