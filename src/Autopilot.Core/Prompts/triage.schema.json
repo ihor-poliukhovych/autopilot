@@ -26,6 +26,7 @@
       }
     },
     "reviewEachSlice": { "type": "boolean" },
+    "removeAcceptanceTests": { "type": "array", "items": { "type": "integer" } },
     "alreadyDone": { "type": "boolean" },
     "sameScope": { "type": "boolean" },
     "understanding": { "type": "string" },

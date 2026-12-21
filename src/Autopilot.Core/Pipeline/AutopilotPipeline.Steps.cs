@@ -1114,7 +1114,7 @@ public sealed partial class AutopilotPipeline
                 // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
                 // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
                 var untested = input.Tests.NotRun is not null;
-                var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
+                var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(Autopilot.Core.Tasks.AcceptanceRemoval.WithoutProposed(atResults, run.Triage))) : null;
                 if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
                     break;

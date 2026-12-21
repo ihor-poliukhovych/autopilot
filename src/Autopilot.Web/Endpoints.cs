@@ -26,6 +26,9 @@ public sealed record SignalDismissBody(string? Kind, string? Head = null);
 /// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
 public sealed record MasterReviewBody(string? Id);
 
+/// <summary>Who confirms an acceptance test removal (ADR 0257): the pool master states its reason; empty means a person.</summary>
+public sealed record ConfirmRemovalBody(bool ByMaster = false, string? Reason = null);
+
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
 public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null);
 
@@ -426,6 +429,8 @@ internal static class Endpoints
             return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct, withoutWaiting: true).ConfigureAwait(false) };
         });
         // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
+        project.MapPost("/inbox/at-removal/{id}/confirm", async (string key, string id, ConfirmRemovalBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
+            new { confirmed = await o.ConfirmAcceptanceRemovalAsync(p.Get(key), id, b?.ByMaster ?? false, b?.Reason, ct).ConfigureAwait(false) });
         project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
         project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
         project.MapGet("/inbox/master-weekly", (string key, ProjectScopes p, TaskOperations t) => t.MasterWeekly(p.Get(key)));

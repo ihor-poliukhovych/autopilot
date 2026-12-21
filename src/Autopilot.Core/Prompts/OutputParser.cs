@@ -94,6 +94,7 @@ public static class OutputParser
             Understanding = Blank(ReadString(json, "understanding")),
             Plan = BlankList(ReadList(json, "plan")),
             Testing = BlankList(ReadList(json, "testing")),
+            RemoveAcceptanceTests = ReadRemovals(json, hasTests ? acceptanceTests!.Count : 0),
             DescriptionQuality = IsPoorText(json) ? DescriptionQuality.Poor : DescriptionQuality.Ok,
             DescriptionQualityReason = Blank(ReadString(json, "descriptionQualityReason")),
             DetailedDescription = IsPoorText(json) ? ReadDetail(json) : null,
@@ -104,6 +105,24 @@ public static class OutputParser
         }
 
         return true;
+    }
+
+    /// <summary>Reads <c>removeAcceptanceTests</c>: the numbers of existing acceptance tests, distinct and ascending. Null when none is valid.</summary>
+    private static List<int>? ReadRemovals(JsonElement json, int count)
+    {
+        if (count == 0 || !TryGetProperty(json, "removeAcceptanceTests", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var numbers = value.EnumerateArray()
+            .Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out _))
+            .Select(e => e.GetInt32())
+            .Where(n => n >= 1 && n <= count)
+            .Distinct()
+            .Order()
+            .ToList();
+        return numbers.Count == 0 ? null : numbers;
     }
 
     /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>

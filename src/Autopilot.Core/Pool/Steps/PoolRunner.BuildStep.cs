@@ -214,7 +214,7 @@ public sealed partial class PoolRunner
                             await tasks.PrepareRetryAsync(c.Id, c.Ct).ConfigureAwait(false);
                             if (!string.IsNullOrWhiteSpace(verdict.Notes))
                             {
-                                await tasks.AnswerAsync(c.Id, $"Notes for the next attempt (pool master): {verdict.Notes.Trim()}", c.Ct).ConfigureAwait(false);
+                                await tasks.AnswerAsync(c.Id, $"{PipelinePoolTasks.NextAttemptNotePrefix} {verdict.Notes.Trim()}", c.Ct).ConfigureAwait(false);
                             }
 
                             return StepResult.Go(RunState.Building);
