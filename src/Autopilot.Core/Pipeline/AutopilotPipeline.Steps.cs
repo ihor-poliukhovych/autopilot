@@ -929,6 +929,9 @@ public sealed partial class AutopilotPipeline
         /// <summary>The run folder file the gate appends its start, commands and ends to as it goes (task 919).</summary>
         public const string GateProgressFile = "gate-progress.txt";
 
+        /// <summary>The gate finding for a change to a built-in needs-person path (ADR 0252); the pipeline holds it for a person instead of rejecting.</summary>
+        public const string NeedsPersonRule = "paths.needs-person";
+
         public bool NeedsWorktree => true;
 
         public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
@@ -964,9 +967,11 @@ public sealed partial class AutopilotPipeline
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
+            GateFinding? needsPerson = null;
             while (true)
             {
                 held = null;
+                needsPerson = null;
                 var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
                 await p.RetrySecondOpinionAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
@@ -1060,6 +1065,21 @@ public sealed partial class AutopilotPipeline
                             var warningLines = string.Concat(decision.Warnings.Select(w => $"{Environment.NewLine}gate warning [{w.RuleId}] {w.Message}"));
                             await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), warningLines + Environment.NewLine, ct).ConfigureAwait(false);
                         }
+                    }
+
+                    // ADR 0252 and the needs-person hold: a change to a needs-person path is never a failure to fix. The finding
+                    // is taken out of the decision, so a fix round, the retry note and REJECTED.md name only the other findings.
+                    // When it was the only one (build and tests passed, the reviewer approved: a missing approval is its own finding),
+                    // the gate passes and the change is published as a draft that a person reviews; auto-merge refuses it.
+                    needsPerson = decision.Findings.FirstOrDefault(f => f.RuleId == NeedsPersonRule);
+                    if (needsPerson is not null)
+                    {
+                        var rest = decision.Findings.Where(f => f.RuleId != NeedsPersonRule).ToList();
+                        decision = new GateDecision(rest.Count == 0 ? GateOutcome.Passed : decision.Outcome, rest)
+                        {
+                            Warnings = decision.Warnings,
+                            Limits = decision.Limits,
+                        };
                     }
 
                     foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
@@ -1158,6 +1178,18 @@ public sealed partial class AutopilotPipeline
                 // Appended once, after the last round: each round writes the gate log anew.
                 p.Write($"{id}: merge gate warning: {targetWarning}");
                 await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), $"{Environment.NewLine}gate warning: {targetWarning}{Environment.NewLine}", ct).ConfigureAwait(false);
+            }
+
+            if (needsPerson is not null && decision.Outcome == GateOutcome.Passed)
+            {
+                // Shown in the gate report of the pull request; not an error and not a retry.
+                p.Write($"{id}: merge gate: held as a draft for a person ({needsPerson.Message})");
+                await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), $"{Environment.NewLine}gate hold: {needsPerson.Message} A person reviews this change; it is not auto-merged.{Environment.NewLine}", ct).ConfigureAwait(false);
+                decision = new GateDecision(GateOutcome.Passed, decision.Findings)
+                {
+                    Warnings = [.. decision.Warnings, needsPerson with { Message = needsPerson.Message + " A person reviews this change; it is not auto-merged." }],
+                    Limits = decision.Limits,
+                };
             }
 
             gateStep?.End(decision.Outcome == GateOutcome.Passed,

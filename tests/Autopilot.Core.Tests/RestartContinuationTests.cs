@@ -775,6 +775,58 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal("work", await GitAsync("show", $"{Branch}:src/fix.txt"));
     }
 
+    private static readonly GateFinding NeedsPersonFinding = new("paths.needs-person", "Changed files that always need a person to review: src/Autopilot.Core/Prompts/reviewer.md.", HighRisk: true);
+
+    [Fact]
+    public async Task A_change_whose_only_finding_is_needs_person_is_published_as_a_draft_without_a_retry()
+    {
+        await InitAsync();
+        var gates = 0;
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); },
+            gate: (_, _) => { gates++; return new GateDecision(GateOutcome.Rejected, [NeedsPersonFinding]); });
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(1, gates);
+        Assert.Single(_requests, r => r.Role == AgentRole.Implementer);
+        Assert.Empty(result.Decision?.Findings ?? []);
+        Assert.Contains(result.Decision!.Warnings, w => w.RuleId == "paths.needs-person" && w.Message.Contains("not auto-merged", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_needs_person_change_with_a_failing_test_gets_a_fix_round_about_the_test_only_and_then_waits_for_a_person()
+    {
+        await InitAsync();
+        var gates = 0;
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory, $"{Guid.NewGuid():N}.txt"); return Implemented(); },
+            gate: (_, _) => ++gates == 1
+                ? new GateDecision(GateOutcome.Rejected, [NeedsPersonFinding, new GateFinding("tests.pass", "The tests failed: MyTest.")])
+                : new GateDecision(GateOutcome.Rejected, [NeedsPersonFinding]));
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var implementer = _requests.Where(r => r.Role == AgentRole.Implementer).ToList();
+        Assert.Equal(2, implementer.Count);
+        Assert.DoesNotContain("needs-person", implementer[1].Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("always need a person", implementer[1].Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_needs_person_change_with_another_finding_that_cannot_be_fixed_is_still_rejected_without_the_needs_person_finding()
+    {
+        await InitAsync();
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); },
+            gate: (_, _) => new GateDecision(GateOutcome.Rejected, [NeedsPersonFinding, new GateFinding("scope.files", "Too many files.")]));
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["scope.files"], result.Decision!.Findings.Select(f => f.RuleId));
+        Assert.DoesNotContain("needs-person", result.Message, StringComparison.Ordinal);
+    }
+
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.
     private async Task<int> StopDuringSliceReviewAsync(bool duringFix)
     {

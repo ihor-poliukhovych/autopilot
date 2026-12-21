@@ -63,6 +63,13 @@ public static class AutoMergeRules
             return $"not auto-merged: the change contradicts a person's note or recorded answer ({contradictsPerson}); a person decides";
         }
 
+        // ADR 0252: a change to a built-in needs-person path is held for a person, whatever the project's risk paths say.
+        var needsPerson = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, MergeGate.NeedsPersonPaths)).ToList();
+        if (needsPerson.Count > 0)
+        {
+            return $"not auto-merged: the change touches a path that always needs a person ({string.Join(", ", needsPerson.Take(5))}{(needsPerson.Count > 5 ? ", ..." : string.Empty)}), a person reviews it";
+        }
+
         var risk = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
         if (risk.Count > 0)
         {
