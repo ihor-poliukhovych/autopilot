@@ -64,6 +64,17 @@ public sealed record RunCheckpoint(string TextHash)
     /// </summary>
     public string? MergeWaiting { get; init; }
 
+    /// <summary>
+    /// The head the gate held for a person's approval of changed assertions (ADR 0203). The checkpoint is kept for it, so
+    /// a run after the approval goes back to the gate on this head without the implementer and the reviewer; without the
+    /// approval of this head the checkpoint is not used.
+    /// </summary>
+    public string? AssertionHold { get; init; }
+
+    /// <summary>Whether a person approved the changes the task was held for: no hold is left and an approval is recorded.</summary>
+    public static bool HoldApproved(Gate.AssertionApprovalStore? store, string taskId) =>
+        store is not null && store.Pending(taskId) is null && store.ApprovedChanges(taskId).Count > 0;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     /// <summary>The stored checkpoint, or null when there is none or it cannot be read (the run then starts the step over).</summary>

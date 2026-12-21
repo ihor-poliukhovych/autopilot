@@ -167,6 +167,14 @@ public interface IPoolTasks
     Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
     /// <summary>
+    /// Asked for a task parked with <see cref="ParkCode.AssertionChanges"/> whose held changes a person approved: true when the
+    /// task text is unchanged and the task branch still points at the approved head. The pool then keeps the branch (no
+    /// <see cref="ReleaseLeftoversAsync"/>), reserves no run and the pipeline goes back to the gate on that head without the
+    /// implementer and the reviewer. False means the task is implemented again as before.
+    /// </summary>
+    Task<bool> ApprovedAssertionHoldAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>
     /// ADR 0202: whether the run folder holds a checkpoint made for the task's current text. A run that was stopped (pause
     /// now, Ctrl+C) is continued by the next pick only when this is true; otherwise a new run starts.
     /// </summary>

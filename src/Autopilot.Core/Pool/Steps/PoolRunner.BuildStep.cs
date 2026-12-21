@@ -16,17 +16,24 @@ public sealed partial class PoolRunner
         var config = c.Config;
         var master = c.Master;
         ImplementResult result;
-        if (!c.FirstAttempt && await BudgetEndAsync(c).ConfigureAwait(false) is { } budgetEnded)
+        // An approved assertion hold goes back to the gate on the kept head: no implementer, no reviewer, so no run is reserved.
+        var gateOnly = c.ApprovedHold;
+        c.ApprovedHold = false;
+        if (!gateOnly)
         {
-            return StepResult.Finish(budgetEnded);
+            if (!c.FirstAttempt && await BudgetEndAsync(c).ConfigureAwait(false) is { } budgetEnded)
+            {
+                return StepResult.Finish(budgetEnded);
+            }
+
+            if (c.Reserve(c.Id, c.FirstAttempt ? "implement" : "retry") is { } budget)
+            {
+                return StepResult.Finish(new Processed(BucketStopped, null, budget, true));
+            }
+
+            c.ReservedKind = c.FirstAttempt ? "implement" : "retry";
         }
 
-        if (c.Reserve(c.Id, c.FirstAttempt ? "implement" : "retry") is { } budget)
-        {
-            return StepResult.Finish(new Processed(BucketStopped, null, budget, true));
-        }
-
-        c.ReservedKind = c.FirstAttempt ? "implement" : "retry";
         c.FirstAttempt = false;
         Stage(c, PoolStages.Build, c.Attempts + 1);
         try

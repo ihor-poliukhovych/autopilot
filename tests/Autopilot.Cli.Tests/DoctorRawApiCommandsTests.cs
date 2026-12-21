@@ -245,7 +245,30 @@ public sealed class DoctorRawApiCommandsTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            // A separate test-cleanup stabilization: the probe's server (cmd and its ping child) may still hold the folder as its
+            // working directory for the rest of its 20 s, so the delete is retried until the process tree has exited.
+            DeleteWhenServerHasExited(root);
+        }
+    }
+
+    private static void DeleteWhenServerHasExited(string folder)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 40)
+                {
+                    throw;
+                }
+
+                Thread.Sleep(TimeSpan.FromMilliseconds(750)); // pause-allowed: retry while the probe's server still holds the folder
+            }
         }
     }
 

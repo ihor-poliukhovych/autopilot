@@ -600,6 +600,22 @@ public sealed class PipelinePoolTasks(
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"The gate passed earlier; only the merge into {target} was left.", branch, runFolder);
     }
 
+    public async Task<bool> ApprovedAssertionHoldAsync(string workItemId, CancellationToken ct)
+    {
+        // Only the head the gate held is taken back to the gate: the text is the same, the person approved, and the branch still points at it.
+        if (!RunCheckpoint.HoldApproved(pipeline?.ApprovalStore,workItemId)
+            || await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is not { AssertionHold: { } held, Review.Verdict: ReviewVerdict.Approve } checkpoint
+            || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || checkpoint.TextHash != TriageStore.TextHash(item))
+        {
+            return false;
+        }
+
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
+        return await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } head
+            && string.Equals(head.Commit, held, StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<bool> CheckpointMatchesTaskAsync(string workItemId, CancellationToken ct) =>
         await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is { } checkpoint
         && await items.GetAsync(workItemId, ct).ConfigureAwait(false) is { } item
