@@ -127,12 +127,17 @@ public sealed partial class AutopilotPipeline
             return new ImplementResult(id, ImplementOutcome.Failed, $"A rework needs the existing branch {branch}, and it does not exist.", branch);
         }
 
-        if (!rework && branchExists && await KeepRejectedBranchAsync(id, branch, options.WorktreeRoot, options.DataFolder, ct).ConfigureAwait(false))
+        // A head the gate held for changed assertions and a person approved goes back to the gate as it is: its branch is not renamed.
+        RunCheckpoint? approvedHold = !rework && branchExists && _config.Pool.Retry.Continue
+            ? await ApprovedHoldOnBranchAsync(id, item, branch, ct).ConfigureAwait(false)
+            : null;
+
+        if (!rework && approvedHold is null && branchExists && await KeepRejectedBranchAsync(id, branch, options.WorktreeRoot, options.DataFolder, ct).ConfigureAwait(false))
         {
             branchExists = false;
         }
 
-        if (!rework && branchExists)
+        if (!rework && branchExists && approvedHold is null)
         {
             return new ImplementResult(id, ImplementOutcome.Failed,
                 $"Branch {branch} already exists from an earlier run. Review it, then delete it with 'git branch -D {branch}' to try again.", branch);
@@ -219,6 +224,12 @@ public sealed partial class AutopilotPipeline
                 CiRework.Clear(runFolder);
             }
         }
+        else if (approvedHold is not null)
+        {
+            Write($"{id}: the held assertion changes were approved: back to the gate on the same head {Short(approvedHold.AssertionHold!)}, on the existing branch {branch}");
+            await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
+            created = new CreatedWorktree(null, approvedHold);
+        }
         else
         {
             // A delta attempt (ADR 0056) keeps its kept branch: the gated head is on it.
@@ -265,6 +276,19 @@ public sealed partial class AutopilotPipeline
                 ReviewRound = saved.ReviewRound,
                 // A resolved conflict changed the code, so the reviewer reads it again.
                 Review = created.Resolved ? null : saved.Review,
+            };
+            run.Resumed = checkpoint;
+        }
+
+        if (approvedHold is not null)
+        {
+            // The finished change and its approved review are the ones the gate gets; no implementer, no reviewer.
+            checkpoint = checkpoint with
+            {
+                ImplementedHead = approvedHold.AssertionHold,
+                SelfReview = approvedHold.SelfReview,
+                ReviewRound = approvedHold.ReviewRound,
+                Review = approvedHold.Review,
             };
             run.Resumed = checkpoint;
         }
@@ -344,6 +368,20 @@ public sealed partial class AutopilotPipeline
     /// A branch left by this task's own rejected run (its run folder holds REJECTED.md) is kept as <c>-attempt-N</c>, like the
     /// pool does before a retry, so the retry can start. Any other branch is not ours to move. Returns whether it was kept.
     /// </summary>
+    private async Task<RunCheckpoint?> ApprovedHoldOnBranchAsync(string id, WorkItem item, string branch, CancellationToken ct)
+    {
+        if (!RunCheckpoint.HoldApproved(options.AssertionApprovals, id)
+            || await RunCheckpoint.LoadAsync(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder), ct).ConfigureAwait(false)
+                is not { AssertionHold: { } held, Review.Verdict: ReviewVerdict.Approve } stored
+            || stored.TextHash != TriageStore.TextHash(item))
+        {
+            return null;
+        }
+
+        return await _git.GetCommitAsync(branch, ct).ConfigureAwait(false) is { } head
+            && string.Equals(head, held, StringComparison.OrdinalIgnoreCase) ? stored : null;
+    }
+
     private async Task<bool> KeepRejectedBranchAsync(string id, string branch, string worktreeRoot, string? dataFolder, CancellationToken ct)
     {
         if (!File.Exists(Path.Combine(ProjectPaths.RunFolder(_projectRoot, id, dataFolder), "REJECTED.md")))

@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null, bool[]? keptBranch = null)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -245,7 +245,13 @@ public sealed class ExistingTestGuardTests
 
         // The run again after a person decided about the hold (task 1175).
         betweenRuns();
-        return await pipeline.ImplementAsync("001", CancellationToken.None);
+        var second = await pipeline.ImplementAsync("001", CancellationToken.None);
+        if (keptBranch is not null)
+        {
+            keptBranch[0] = await repo.Git.BranchExistsAsync("autopilot/001-attempt-1", CancellationToken.None);
+        }
+
+        return second;
     }
 
     private static void AddCalc(string worktree) =>
@@ -334,8 +340,9 @@ public sealed class ExistingTestGuardTests
     {
         var store = NewStore();
         var runs = new int[1];
+        var kept = new bool[1];
 
-        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, implementerRuns: runs, betweenRuns: () =>
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, implementerRuns: runs, keptBranch: kept, betweenRuns: () =>
         {
             Assert.NotNull(store.Pending("001"));
             if (approve)
@@ -349,6 +356,7 @@ public sealed class ExistingTestGuardTests
             // The approved head is gated as it is: published, and the implementer ran only once.
             Assert.Equal(ImplementOutcome.Published, result.Outcome);
             Assert.Equal(1, runs[0]);
+            Assert.False(kept[0], "the approved branch must not be renamed to -attempt-N");
         }
         else
         {
