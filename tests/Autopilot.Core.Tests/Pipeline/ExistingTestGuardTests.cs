@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -193,6 +193,11 @@ public sealed class ExistingTestGuardTests
         });
         AgentRunResult Fix(string worktree)
         {
+            if (implementerRuns is not null)
+            {
+                implementerRuns[0]++;
+            }
+
             fix(worktree);
             return GreenTestStepTests.ScriptedAgent.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
         }
@@ -232,6 +237,14 @@ public sealed class ExistingTestGuardTests
             await repo.Git.CommitAllAsync(repo.Root, "unrelated change on main");
         }
 
+        var first = await pipeline.ImplementAsync("001", CancellationToken.None);
+        if (betweenRuns is null)
+        {
+            return first;
+        }
+
+        // The run again after a person decided about the hold (task 1175).
+        betweenRuns();
         return await pipeline.ImplementAsync("001", CancellationToken.None);
     }
 
@@ -312,6 +325,37 @@ public sealed class ExistingTestGuardTests
         var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task After_the_approval_the_next_run_goes_back_to_the_gate_on_the_same_head_without_the_implementer(bool approve)
+    {
+        var store = NewStore();
+        var runs = new int[1];
+
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, implementerRuns: runs, betweenRuns: () =>
+        {
+            Assert.NotNull(store.Pending("001"));
+            if (approve)
+            {
+                Assert.True(store.Approve("001", DateTimeOffset.UtcNow));
+            }
+        });
+
+        if (approve)
+        {
+            // The approved head is gated as it is: published, and the implementer ran only once.
+            Assert.Equal(ImplementOutcome.Published, result.Outcome);
+            Assert.Equal(1, runs[0]);
+        }
+        else
+        {
+            // Without the approval nothing is reused: the task is implemented again and held again.
+            Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+            Assert.Equal(2, runs[0]);
+        }
     }
 
     [Fact]

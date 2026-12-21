@@ -332,6 +332,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<bool> CheckpointMatchesTaskAsync(string id, CancellationToken ct) => Task.FromResult(CheckpointMatches.Contains(id));
 
+    /// <summary>The tasks whose held assertion changes a person approved and whose branch still holds the approved head.</summary>
+    public HashSet<string> ApprovedHolds { get; } = [];
+
+    public Task<bool> ApprovedAssertionHoldAsync(string id, CancellationToken ct) => Task.FromResult(ApprovedHolds.Contains(id));
+
     public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) {
         GatedAsked.Add(id);
         return Task.FromResult(Gated.GetValueOrDefault(id));

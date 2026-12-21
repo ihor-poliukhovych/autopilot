@@ -27,6 +27,7 @@ public sealed class MergeBusyBranchTests : IDisposable
     private readonly FakeTasks _tasks = new();
     private readonly PoolConfig _config = new() { Unattended = true, Budget = new PoolBudgetConfig { TaskRuns = 1 } };
     private int _implemented;
+    private bool _held;
 
     public MergeBusyBranchTests()
     {
@@ -49,7 +50,9 @@ public sealed class MergeBusyBranchTests : IDisposable
             (id, _) =>
             {
                 _implemented++;
-                return Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id));
+                return Task.FromResult(_held
+                    ? new ImplementResult(id, ImplementOutcome.Rejected, "held", "autopilot/" + id) { AssertionChangeReason = "A person approves the changed assertions." }
+                    : new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id));
             },
             new PoolRunOptions
             {
@@ -115,6 +118,44 @@ public sealed class MergeBusyBranchTests : IDisposable
         Assert.Empty(_state.Parked());
         Assert.Equal(1, TaskBudget.Of(_state, _config.Budget, Id, _clock.GetUtcNow()).Runs);
         Assert.Equal(0, _state.Failures(Id));
+    }
+
+    // Task 1175: a hold for changed assertions that a person approved goes back to the gate on the kept branch.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_approved_assertion_hold_goes_back_to_the_gate_on_the_kept_branch_and_otherwise_is_implemented_again(bool approvedHeadStillThere)
+    {
+        _pool.Add(Id);
+        _held = true;
+        await RunAsync();
+        Assert.Equal(ParkCodes.Name(ParkCode.AssertionChanges), Assert.Single(_state.Parked()).Code);
+        _tasks.LeftoversAsked.Clear();
+
+        // The person approved (or the branch moved or the text changed, so nothing counts as approved) and the task is back.
+        _state.Unpark(Id);
+        _pool.Add(Id);
+        if (approvedHeadStillThere)
+        {
+            _tasks.ApprovedHolds.Add(Id);
+        }
+
+        _held = false;
+        var runsBefore = TaskBudget.Of(_state, _config.Budget, Id, _clock.GetUtcNow()).Runs;
+        var second = await RunAsync();
+
+        if (approvedHeadStillThere)
+        {
+            Assert.Equal(2, _implemented);
+            Assert.Empty(_tasks.LeftoversAsked);
+            Assert.Equal(runsBefore, TaskBudget.Of(_state, _config.Budget, Id, _clock.GetUtcNow()).Runs);
+            Assert.Equal(Id, Assert.Single(second.Done).WorkItemId);
+            Assert.Empty(_state.Parked());
+        }
+        else
+        {
+            Assert.Contains(Id, _tasks.LeftoversAsked);
+        }
     }
 
     [Fact]

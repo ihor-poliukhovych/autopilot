@@ -372,6 +372,16 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
+## An approved assertion hold goes back to the gate on the same head (task 1175)
+
+A task the gate held for changed assertions of existing tests (`ParkCode.AssertionChanges`, ADR 0203) keeps its
+finished change and its approving review in the run's checkpoint. When a person approves the held changes
+(`autopilot pool approve-assertions`, the Inbox, ADR 0243) and the task text is unchanged and the task branch still
+points at the approved head, the next pool run does not clean up leftovers, does not run the implementer or the
+reviewer and reserves no run of the task's budget: it merges the base branch and runs the gate on that head, which
+passes the approved changes. If the branch moved, the text changed, or the park had another code, the task is
+implemented again as before.
+
 ## A published task whose pull request conflicts with main (ADR 0227)
 
 The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204

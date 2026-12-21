@@ -130,8 +130,17 @@ public sealed partial class PoolRunner
             c.State = RunState.WaitingToMerge;
         }
 
+        // ADR 0203, ADR 0243: the run parked for changed assertions and a person approved them. When the branch still holds the
+        // approved head and the text is the same, the branch is kept as it is: the run goes to the catch-up merge and the gate
+        // without the implementer and the reviewer, and uses no run of the budget. Anything else is implemented again.
+        if (gatedEarlier is null && IsAssertionHoldPark(c.Prior) && _options.Tasks is { } holding
+            && await holding.ApprovedAssertionHoldAsync(c.Id, c.Ct).ConfigureAwait(false))
+        {
+            c.ApprovedHold = true;
+        }
+
         // We hold the task's lock, so no live run owns it: what a dead run left (its branch, its worktree) goes.
-        if (gatedEarlier is null && _options.Tasks is { } cleaning)
+        if (gatedEarlier is null && !c.ApprovedHold && _options.Tasks is { } cleaning)
         {
             try
             {
@@ -154,7 +163,7 @@ public sealed partial class PoolRunner
         c.Attempts = _options.State?.Failures(c.Id) ?? 0;
 
         // Task 748: a task whose budget is used up does not run again; the master chooses its final outcome once.
-        if (gatedEarlier is null && await BudgetEndAsync(c).ConfigureAwait(false) is { } ended)
+        if (gatedEarlier is null && !c.ApprovedHold && await BudgetEndAsync(c).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -176,6 +185,10 @@ public sealed partial class PoolRunner
     private static bool MayHaveMerged(RunState? prior) =>
         prior is null or RunState.Approving or RunState.WaitingToMerge or RunState.Merging
             or RunState.Parked or RunState.Stopped or RunState.Done;
+
+    // A task with no run row (from before the model) is asked too: the kept checkpoint and the approval are the evidence.
+    private static bool IsAssertionHoldPark(PipelineRun? prior) =>
+        prior is null || prior is { State: RunState.Parked, EndedReason: { } reason } && reason == nameof(ParkCode.AssertionChanges);
 
     // The merge-only pass: a run waiting to merge, a run parked with the merge-waiting code (ADR 0051), or a run that was
     // stopped. A park that has another code, or a run in an earlier step, has no gated change that waits.

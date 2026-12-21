@@ -161,6 +161,12 @@ public sealed partial class AutopilotPipeline
             saved = null;
         }
 
+        // A checkpoint kept for a gate hold counts only once a person approved the held changes; else the task starts over as before.
+        if (saved?.AssertionHold is not null && !RunCheckpoint.HoldApproved(options.AssertionApprovals, id))
+        {
+            saved = null;
+        }
+
         // ADR 0086: the pool master rewrote the task as a simpler one with a fresh budget, and the text differs from the one
         // the last attempt worked on (or no checkpoint is left): the new attempt starts from the base branch.
         var freshStart = FreshStart.IsMarked(runFolder) && stored?.TextHash != textHash;
@@ -293,7 +299,13 @@ public sealed partial class AutopilotPipeline
                 {
                     // A rejected change was judged: the next attempt works on the findings. Without a review nothing
                     // judged it, so the finished steps stay finished.
-                    if (result.Outcome == ImplementOutcome.Rejected && !run.ReviewerFailed)
+                    if (result is { Outcome: ImplementOutcome.Rejected, AssertionChangeReason: not null, HeadCommit: { } held } && run.Review is { Verdict: ReviewVerdict.Approve })
+                    {
+                        // Held for a person's approval of changed assertions (ADR 0203): the finished change and its review are
+                        // kept, so the run after the approval goes back to the gate on this head. Without the approval they are not used.
+                        await RunCheckpoint.UpdateAsync(runFolder, c => c with { AssertionHold = held, ImplementedHead = held, Review = run.Review, SelfReview = run.SelfReview ?? c.SelfReview }, ct).ConfigureAwait(false);
+                    }
+                    else if (result.Outcome == ImplementOutcome.Rejected && !run.ReviewerFailed)
                     {
                         RunCheckpoint.Delete(runFolder);
                     }

@@ -63,6 +63,9 @@ public sealed partial class PoolRunner
         /// <summary>Failures already counted for this task, also by an earlier pool run (D-037).</summary>
         public int Attempts { get; set; }
 
+        /// <summary>True while the run only takes a head whose held assertion changes a person approved back to the gate: it reserves no run.</summary>
+        public bool ApprovedHold { get; set; }
+
         public int Retriages { get; set; }
 
         public int ConflictRequeues { get; set; }
