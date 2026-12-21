@@ -98,6 +98,11 @@ public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskServi
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
         var result = await inner.PublishAsync(request, ct).ConfigureAwait(false);
+        if (result.Succeeded && request.Evidence.Review is { } review)
+        {
+            new PullRequests.ChangeRatingStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, new ChangeRatings(review.Win, review.ShippingRisk));
+        }
+
         if (result.Succeeded && result.AutoMerge is { } autoMerge)
         {
             new PullRequests.AutoMergeStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, autoMerge);
