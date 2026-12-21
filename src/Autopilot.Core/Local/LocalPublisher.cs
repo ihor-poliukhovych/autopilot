@@ -49,7 +49,8 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
 
     /// <summary>The results that stop a task from being published as done: failed and not-covered.</summary>
     public static IReadOnlyList<AtResult> BlockingResults(Evidence evidence) =>
-        (evidence.AcceptanceTestResults ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
+        // A test a recorded answer proposes to remove waits in the Inbox for a confirmation (ADR 0257): it does not hold the change back.
+        Tasks.AcceptanceRemoval.WithoutProposed(evidence.AcceptanceTestResults, evidence.Triage).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
 
     /// <summary>Who merges. <c>merge.by</c> accepts only "human" (config check), so the draft always says so.</summary>
     public const string MergedByLine = "- Merged by: a person";
@@ -211,6 +212,14 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.AppendLine($"- Meaningful win? {(string.IsNullOrWhiteSpace(second.MeaningfulWin) ? NotAnswered : second.MeaningfulWin)}");
             text.AppendLine($"- Risk of merging now? {(string.IsNullOrWhiteSpace(second.MergeRisk) ? NotAnswered : second.MergeRisk)}");
             text.AppendLine($"- More complexity than it is worth? {(string.IsNullOrWhiteSpace(second.Complexity) ? NotAnswered : second.Complexity)}");
+            text.AppendLine();
+        }
+
+        if (evidence.SecondOpinionNotRun is { } notRun)
+        {
+            text.AppendLine("## Second opinion (advice only)");
+            text.AppendLine();
+            text.AppendLine($"**{notRun.Line}** (model `{notRun.Model}`). It was required for this task and did not run, so a person reads the change without it; auto-merge is held.");
             text.AppendLine();
         }
 

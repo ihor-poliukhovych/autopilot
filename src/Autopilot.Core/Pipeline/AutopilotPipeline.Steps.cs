@@ -65,6 +65,9 @@ internal sealed class StepRun(WorkItem item)
 
     /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
     public SecondOpinion? SecondOpinion { get; set; }
+    /// <summary>Set when a required second opinion did not run or could not be read (ADR 0247); cleared when a retry runs.</summary>
+    public SecondOpinionNotRun? SecondOpinionNotRun { get; set; }
+    public bool SecondOpinionRetried { get; set; }
     public int ReviewRound { get; set; } = 1;
 
     /// <summary>Fix rounds started so far in this run, by the review step and the gate together (see <see cref="FixRoundCap"/>).</summary>
@@ -509,11 +512,10 @@ public sealed partial class AutopilotPipeline
         public static async Task<RedTestSnapshot> ExistingTestsAsync(AutopilotPipeline p, StepRun run, CancellationToken ct)
         {
             var testPaths = RedTestPlan.TestPaths(p._config);
-            var red = run.RedTests?.Paths ?? [];
             var files = new List<KeyValuePair<string, string>>();
             foreach (var path in await p._git.ListAllFilesAtAsync(run.BaseCommit, ct).ConfigureAwait(false))
             {
-                if (!GlobMatcher.IsMatch(path, testPaths) || red.Contains(path, StringComparer.OrdinalIgnoreCase))
+                if (!GlobMatcher.IsMatch(path, testPaths))
                 {
                     continue;
                 }
@@ -564,10 +566,10 @@ public sealed partial class AutopilotPipeline
 
                     // A weakened or deleted red test ends the step at once: a second attempt would only be another chance to weaken it.
                     var doubts = run.SelfReview?.Doubts ?? [];
-                    var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts).Findings);
                     var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
+                    var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts, existing).Findings);
                     // A changed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203).
-                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
+                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts, run.RedTests).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
                     findings.AddRange(guard);
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
@@ -583,6 +585,18 @@ public sealed partial class AutopilotPipeline
 
                     if (!fixResult.Changed)
                     {
+                        // The implementer changed nothing and names a red test file: a retry cannot change that, a person decides (ADR 0246).
+                        var fixDoubts = run.SelfReview?.Doubts ?? [];
+                        if (run.RedTests.Paths.Any(path => RedTestGuard.IsReported(path, fixDoubts)))
+                        {
+                            var reason = $"The {failed.Name} command failed after the fix (output in {failed.File}) and the implementer changed nothing. The implementer's reason: {string.Join("; ", fixDoubts)}";
+                            step?.End(false, $"Attempt {attempt} of {MaxAttempts}: {reason}");
+                            p.Write($"{id}: {reason}");
+                            await p.SaveRedCommitAsync(run.RunFolder, await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                            await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, reason, [new GateFinding("greentest.failed", reason)], null).ConfigureAwait(false);
+                            return new ImplementResult(id, ImplementOutcome.Rejected, reason, run.Branch, run.RunFolder) { QuestionReason = reason };
+                        }
+
                         // Nothing was fixed, so another run would fail the same way.
                         break;
                     }
@@ -950,10 +964,13 @@ public sealed partial class AutopilotPipeline
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
+            GateFinding? needsPerson = null;
             while (true)
             {
                 held = null;
+                needsPerson = null;
                 var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
+                await p.RetrySecondOpinionAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
                 // The base branch may have been merged in just now: the finished change is on this head.
                 var head = headCommit;
@@ -970,7 +987,7 @@ public sealed partial class AutopilotPipeline
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
-                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested, RegenerateFailures = regenerateFailures };
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { SecondOpinionNotRun = run.SecondOpinionNotRun, Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested, RegenerateFailures = regenerateFailures };
                 Facts.GateCheckLog.Reset(run.RunFolder);
                 try
                 {
@@ -1047,6 +1064,9 @@ public sealed partial class AutopilotPipeline
                         }
                     }
 
+                    // ADR 0258: never a failure to fix; see NeedsPersonHold.
+                    decision = NeedsPersonHold.Strip(decision, out needsPerson);
+
                     foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
                     {
                         p.Write($"{id}: {ignored.Message}");
@@ -1056,7 +1076,7 @@ public sealed partial class AutopilotPipeline
                     // full one. An edit the implementer did not name in its doubts only warns: ADR 0092 tells agents to extend existing
                     // test files. Inside the try, so a read error ends the gate step.
                     var existingTests = await GreenTestStep.ExistingTestsAsync(p, run, ct).ConfigureAwait(false);
-                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? []);
+                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? [], run.RedTests);
                     var guard = existingCheck.Findings;
                     var weakened = guard.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
                     var unreported = guard.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
@@ -1099,7 +1119,7 @@ public sealed partial class AutopilotPipeline
                 // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
                 // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
                 var untested = input.Tests.NotRun is not null;
-                var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
+                var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(Autopilot.Core.Tasks.AcceptanceRemoval.WithoutProposed(atResults, run.Triage))) : null;
                 if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
                     break;
@@ -1138,12 +1158,7 @@ public sealed partial class AutopilotPipeline
                 p.Write($"{id}: merge gate again after the fix round (build and tests on clean checkouts)");
             }
 
-            if (targetWarning is not null)
-            {
-                // Appended once, after the last round: each round writes the gate log anew.
-                p.Write($"{id}: merge gate warning: {targetWarning}");
-                await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), $"{Environment.NewLine}gate warning: {targetWarning}{Environment.NewLine}", ct).ConfigureAwait(false);
-            }
+            decision = await NeedsPersonHold.WriteGateNotesAsync(p.Write, id, run.RunFolder, targetWarning, decision, needsPerson, ct).ConfigureAwait(false);
 
             gateStep?.End(decision.Outcome == GateOutcome.Passed,
                 decision.Outcome == GateOutcome.Passed ? null : string.Join("; ", decision.Findings.Select(f => f.Message)));
@@ -1482,5 +1497,4 @@ public sealed partial class AutopilotPipeline
             }
         }
     }
-
 }

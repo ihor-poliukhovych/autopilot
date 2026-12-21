@@ -14,8 +14,12 @@ namespace Autopilot.Core.Tasks;
 /// <param name="MergedAt">When it was merged, when the host reports it.</param>
 /// <param name="FromFork">The head branch is in another repository, so its name says nothing about this project's tasks.</param>
 public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null, string? Head = null,
-    DateTimeOffset? MergedAt = null, bool FromFork = false, string? Mergeable = null)
+    DateTimeOffset? MergedAt = null, bool FromFork = false, string? Mergeable = null, string? HeadSha = null,
+    IReadOnlyList<TaskPullRequestCheck>? Checks = null)
 {
+    /// <summary>The checks of the head commit that finished red. Pending, skipped, cancelled and green checks are not in it.</summary>
+    public IReadOnlyList<TaskPullRequestCheck> FailedChecks => (Checks ?? []).Where(c => c.IsFailed).ToList();
+
     /// <summary>GitHub reports the pull request as <c>CONFLICTING</c> with its base. <c>MERGEABLE</c>, <c>UNKNOWN</c> and a missing value are not.</summary>
     public bool IsConflicting => string.Equals(Mergeable, "CONFLICTING", StringComparison.OrdinalIgnoreCase);
 
@@ -26,6 +30,12 @@ public sealed record TaskPullRequest(string Title, string Url, string State, str
     /// <summary>True when the title starts with <c>#&lt;number&gt;</c> and a space: <c>#12 </c> is task 12, never task 1 or 123.</summary>
     public bool IsFor(int taskNumber) =>
         Title.StartsWith($"#{taskNumber.ToString(CultureInfo.InvariantCulture)} ", StringComparison.Ordinal);
+}
+
+/// <summary>One check of a pull request head. <paramref name="Conclusion"/> is GitHub's conclusion or state, upper case; empty while it runs.</summary>
+public sealed record TaskPullRequestCheck(string Name, string Conclusion, string? Url = null)
+{
+    public bool IsFailed => Conclusion is "FAILURE" or "TIMED_OUT" or "STARTUP_FAILURE" or "ERROR";
 }
 
 /// <summary>The pull requests into the base branch, or why they could not be listed.</summary>
@@ -39,6 +49,9 @@ public interface ITaskPullRequestSource
 {
     /// <summary>The recent pull requests into <paramref name="baseBranch"/> in every state. Never throws for a missing tool or a network failure.</summary>
     Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct);
+
+    /// <summary>The log lines of a failed check (failing test names and messages), or null when they cannot be read. Never throws.</summary>
+    Task<string?> FailureLogAsync(TaskPullRequestCheck check, CancellationToken ct) => Task.FromResult<string?>(null);
 }
 
 /// <summary>
@@ -59,7 +72,7 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
         try
         {
             result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
-                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable"], ct).ConfigureAwait(false);
+                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable,headRefOid,statusCheckRollup"], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -84,7 +97,8 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
                 DateTimeOffset? mergedAt = DateTimeOffset.TryParse(Text(item, "mergedAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
                 var fork = item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True;
                 list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge,
-                    head.Length == 0 ? null : head, mergedAt, fork, Text(item, "mergeable") is { Length: > 0 } mergeable ? mergeable : null));
+                    head.Length == 0 ? null : head, mergedAt, fork, Text(item, "mergeable") is { Length: > 0 } mergeable ? mergeable : null,
+                    Text(item, "headRefOid") is { Length: > 0 } sha ? sha : null, Checks(item)));
             }
 
             return new TaskPullRequestListing(list, null);
@@ -93,6 +107,48 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
         {
             return TaskPullRequestListing.Failed($"gh pr list gave an unreadable answer ({ex.Message.Trim()})");
         }
+    }
+
+    /// <summary>The log of the failed steps of the workflow run a check belongs to (<c>gh run view --log-failed</c>), cut to its tail.</summary>
+    public async Task<string?> FailureLogAsync(TaskPullRequestCheck check, CancellationToken ct)
+    {
+        var match = check.Url is null ? null : System.Text.RegularExpressions.Regex.Match(check.Url, @"/actions/runs/(\d+)");
+        if (match is not { Success: true })
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = await _run(["run", "view", match.Groups[1].Value, "--log-failed"], ct).ConfigureAwait(false);
+            return result.Succeeded && result.StandardOutput.Length > 0
+                ? (result.StandardOutput.Length > 200_000 ? result.StandardOutput[^200_000..] : result.StandardOutput)
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static List<TaskPullRequestCheck> Checks(JsonElement item)
+    {
+        var list = new List<TaskPullRequestCheck>();
+        if (!item.TryGetProperty("statusCheckRollup", out var rollup) || rollup.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        foreach (var check in rollup.EnumerateArray())
+        {
+            // A check run has name and conclusion; a status context has context and state.
+            var name = Text(check, "name") is { Length: > 0 } n ? n : Text(check, "context");
+            var conclusion = Text(check, "conclusion") is { Length: > 0 } c ? c : Text(check, "state");
+            var url = Text(check, "detailsUrl") is { Length: > 0 } d ? d : Text(check, "targetUrl");
+            list.Add(new TaskPullRequestCheck(name, conclusion.ToUpperInvariant(), url.Length == 0 ? null : url));
+        }
+
+        return list;
     }
 
     /// <summary>The source for a repository whose <paramref name="remote"/> points at GitHub, or null (no GitHub remote: the check stays on git).</summary>

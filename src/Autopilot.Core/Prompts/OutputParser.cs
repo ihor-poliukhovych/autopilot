@@ -94,6 +94,7 @@ public static class OutputParser
             Understanding = Blank(ReadString(json, "understanding")),
             Plan = BlankList(ReadList(json, "plan")),
             Testing = BlankList(ReadList(json, "testing")),
+            RemoveAcceptanceTests = ReadRemovals(json, hasTests ? acceptanceTests!.Count : 0),
             DescriptionQuality = IsPoorText(json) ? DescriptionQuality.Poor : DescriptionQuality.Ok,
             DescriptionQualityReason = Blank(ReadString(json, "descriptionQualityReason")),
             DetailedDescription = IsPoorText(json) ? ReadDetail(json) : null,
@@ -104,6 +105,24 @@ public static class OutputParser
         }
 
         return true;
+    }
+
+    /// <summary>Reads <c>removeAcceptanceTests</c>: the numbers of existing acceptance tests, distinct and ascending. Null when none is valid.</summary>
+    private static List<int>? ReadRemovals(JsonElement json, int count)
+    {
+        if (count == 0 || !TryGetProperty(json, "removeAcceptanceTests", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var numbers = value.EnumerateArray()
+            .Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out _))
+            .Select(e => e.GetInt32())
+            .Where(n => n >= 1 && n <= count)
+            .Distinct()
+            .Order()
+            .ToList();
+        return numbers.Count == 0 ? null : numbers;
     }
 
     /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>
@@ -427,9 +446,32 @@ public static class OutputParser
             preExisting = ReadList(json, "preExisting");
         }
 
-        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
-            preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null);
+        // A change that contradicts a person's note is never approved, whatever verdict the model gave.
+        var contradicts = ReadContradictsPerson(json);
+        var verdictValue = parsed.Value;
+        if (contradicts is not null)
+        {
+            verdictValue = ReviewVerdict.RequestChanges;
+            findings = [$"Contradicts a person's note or recorded answer: {contradicts}", .. findings];
+        }
+
+        result = new ReviewResult(verdictValue, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
+            preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null)
+        { ContradictsPerson = contradicts };
         return true;
+    }
+
+    /// <summary>Reads <c>contradictsPerson</c> ({flag, reason}). Returns the reason (never empty) when the flag is true, else null.</summary>
+    private static string? ReadContradictsPerson(JsonElement json)
+    {
+        if (!TryGetProperty(json, "contradictsPerson", out var value) || value.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(value, "flag", out var flag) || flag.ValueKind != JsonValueKind.True)
+        {
+            return null;
+        }
+
+        var reason = ReadString(value, "reason")?.Trim();
+        return string.IsNullOrEmpty(reason) ? "the reviewer gave no reason" : reason;
     }
 
     /// <summary>

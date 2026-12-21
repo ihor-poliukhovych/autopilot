@@ -167,6 +167,13 @@ public enum ParkCode
     /// The re-check never puts it back.
     /// </summary>
     CannotFix,
+
+    /// <summary>
+    /// The gate passed and the change is published, but it touches a path that always needs a person (ADR 0252, ADR 0258). Its
+    /// pull request waits for a person's review; it is not merged into the integration branch and no retry is used. The
+    /// reason carries the link. The re-check never puts it back.
+    /// </summary>
+    NeedsPersonReview,
 }
 
 /// <summary>
@@ -232,6 +239,8 @@ public static class ParkCodes
         [ParkCode.AssertionChanges] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // Task 1133: a rejected task is left for a person; its REJECTED.md is the reason.
         [ParkCode.Rejected] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
+        // ADR 0258: published as a draft; a person reviews and merges it.
+        [ParkCode.NeedsPersonReview] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.HostFailure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 

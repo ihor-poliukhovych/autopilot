@@ -137,6 +137,22 @@ public sealed class GitHubPublisherTests
     }
 
     [Fact]
+    public async Task A_second_opinion_that_did_not_run_is_in_the_body_and_holds_auto_merge_with_its_reason()
+    {
+        var run = new FakeRun();
+        var request = RequestWithDiff(CleanDiff);
+        request = request with { Evidence = request.Evidence with { SecondOpinionNotRun = new SecondOpinionNotRun("other-model", "model unavailable") } };
+
+        var result = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("Second opinion: not run: model unavailable", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+        Assert.Contains("Second opinion: not run: model unavailable", Publisher(run).Body(request, "acme/widgets"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_risk_path_or_a_held_assertion_change_blocks_auto_merge_with_the_reason()
     {
         var risk = new FakeRun();

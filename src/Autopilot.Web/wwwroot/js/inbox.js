@@ -533,6 +533,26 @@ export async function render({ view, key }) {
 
     if (DISMISSABLE.includes(item.kind)) return tellingRow(item, li, ring, idLink, title, age);
 
+    if (item.kind === 'at-removal') {
+      // A recorded answer proposes to remove acceptance tests (ADR 0257): the tests stay until one click confirms it.
+      const confirm = async () => {
+        try {
+          await post(`${base(key)}/inbox/at-removal/${encodeURIComponent(item.id)}/confirm`, undefined);
+          toast(`The proposed acceptance tests of #${item.id} are removed.`);
+          await load();
+        } catch (e) { toast(e.message, true); }
+      };
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Acceptance tests'), idLink, title,
+          h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+        h('div', { class: 'w-why', 'data-part': 'leftover' }, item.parkReason || ''),
+        h('ul', { class: 'w-why', 'data-part': 'proposed-removals' }, ...(item.proposedRemovals || []).map(r => h('li', {}, `${r.number}. ${r.text}`))),
+        h('div', { class: 'w-acts' },
+          h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-at-removal', title: 'Remove exactly these acceptance tests from the task',
+            onclick: confirm }, 'Remove these acceptance tests')));
+      return { el: li, age };
+    }
+
     if (item.kind === 'parked') {
       // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);

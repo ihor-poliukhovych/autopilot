@@ -147,6 +147,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
+| `paths.needs-person` | a change touches a built-in `MergeGate.NeedsPersonPaths` path (ADR 0252). The pipeline, not the gate, holds it: when it is the only finding (build and tests pass, the reviewer approves) the change is published as a draft for a person, no retry is used and auto-merge refuses it; with other findings the fix round and the retry note name only those (ADR 0258) | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail; tests that also fail on the base do not count (see `tests.base-failing` below) | |
 | `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |
@@ -218,6 +219,11 @@ Since ADR 0071:
   skipped: only documentation changed, the build still runs". Base and head both count zero tests, so there is no
   `tests.count` or `tests.pass` finding. Docs files in a change that also has code files add no project and cause no fallback.
 - With `gate.scope: full` (or unset) a docs-only change still runs the full suite.
+- `gate.alwaysRunTests` (ADR 0253) lists test projects, each with an optional `dotnet test --filter`, that run in every
+  affected plan (also the slice and conflict checks) whatever the change touches, for example the convention tests that
+  check the whole source tree. A project the change already picked keeps its whole run; the filter only applies to a
+  project that was not picked. A failing test fails the test step with its own message. Full and docs-only plans are
+  unchanged. Empty by default.
 - A test that fails on the branch in a test file the change does not touch is run again alone, up to 3 times (ADR 0161). It is flaky
   when any rerun passes, and the gate log lists every rerun with its result (`rerun 2 of 3: <test>: passed`). A test in a
   changed file is not rerun.

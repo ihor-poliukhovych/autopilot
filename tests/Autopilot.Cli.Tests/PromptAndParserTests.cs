@@ -193,6 +193,19 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_proposes_the_numbers_of_acceptance_tests_to_remove_and_keeps_only_existing_ones()
+    {
+        var tests = new[] { "a", "b", "c" };
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low", removeAcceptanceTests = new[] { 3, 2, 2, 0, 9 } });
+        var none = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low" });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var proposed, out _, tests));
+        Assert.Equal([2, 3], proposed.RemoveAcceptanceTests);
+        Assert.True(OutputParser.TryParseTriage(none, out var plain, out _, tests));
+        Assert.Null(plain.RemoveAcceptanceTests);
+    }
+
+    [Fact]
     public void Triage_keeps_the_related_project_of_each_option_in_order()
     {
         var run = FakeAgentRunner.Answer(new
@@ -374,6 +387,38 @@ public sealed class PromptAndParserTests
 
         Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": []}"), out var none, out _));
         Assert.Null(none.PreExisting);
+    }
+
+    [Fact]
+    public void A_review_that_contradicts_a_persons_note_is_sent_back_and_holds_auto_merge()
+    {
+        // The note says design B, the reviewer says the change builds design A: an approve is turned into request-changes.
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": true, \"reason\": \"the note asks for design B, the change builds design A\"}}"), out var review, out _));
+        Assert.Equal(ReviewVerdict.RequestChanges, review.Verdict);
+        Assert.Contains("design B", Assert.Single(review.Findings), StringComparison.Ordinal);
+        Assert.Equal("the note asks for design B, the change builds design A", review.ContradictsPerson);
+        var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, review.ContradictsPerson);
+        Assert.Contains("person's note", why, StringComparison.Ordinal);
+
+        // Not set (flag false or absent): the verdict and auto-merge behave as before.
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": false, \"reason\": \"\"}}"), out var ok, out _));
+        Assert.Equal(ReviewVerdict.Approve, ok.Verdict);
+        Assert.Null(ok.ContradictsPerson);
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, ok.ContradictsPerson));
+    }
+
+    [Fact]
+    public void A_diff_that_touches_a_needs_person_path_is_not_auto_merged()
+    {
+        var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
+        var diff = "diff --git a/src/Autopilot.Core/Prompts/reviewer.md b/src/Autopilot.Core/Prompts/reviewer.md\n--- a/src/Autopilot.Core/Prompts/reviewer.md\n+++ b/src/Autopilot.Core/Prompts/reviewer.md\n@@ -1 +1 @@\n-a\n+b\n";
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, string.Empty, string.Empty);
+        Assert.StartsWith("not auto-merged:", why, StringComparison.Ordinal);
+        Assert.Contains("reviewer.md", why, StringComparison.Ordinal);
+
+        var other = diff.Replace("src/Autopilot.Core/Prompts/reviewer.md", "src/Other.cs", StringComparison.Ordinal);
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, string.Empty, string.Empty));
     }
 
     [Fact]

@@ -176,6 +176,9 @@ public sealed record AutopilotPipelineOptions
     /// <summary>The clock of the goal check's minutes cap. Null is the system clock; tests give a fake one.</summary>
     public TimeProvider? Clock { get; init; }
 
+    /// <summary>How the pipeline waits for a usage limit to reset before the one retry of the second opinion (ADR 0247). Null waits on <see cref="Clock"/>; tests give their own.</summary>
+    public Func<TimeSpan, CancellationToken, Task>? SecondOpinionWait { get; init; }
+
     /// <summary>
     /// Fetches the base branch (the arguments are the remote, the branch). Null runs <c>git fetch &lt;remote&gt; &lt;branch&gt;</c>
     /// in the project; a test gives its own so that nothing touches a network.

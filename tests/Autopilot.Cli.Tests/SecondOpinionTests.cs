@@ -43,7 +43,7 @@ public sealed class SecondOpinionTests
         });
     }
 
-    private static async Task<(ImplementResult Result, RecordingFacts Facts, string RunFolder)> RunAsync(TestRepo repo, AutopilotConfig config, IAgentRunner runner)
+    private static async Task<(ImplementResult Result, RecordingFacts Facts, string RunFolder)> RunAsync(TestRepo repo, AutopilotConfig config, IAgentRunner runner, Func<TimeSpan, CancellationToken, Task>? wait = null)
     {
         var facts = new RecordingFacts();
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
@@ -57,6 +57,7 @@ public sealed class SecondOpinionTests
             Facts = facts,
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+            SecondOpinionWait = wait,
         });
         await pipeline.TriageAsync("001", CancellationToken.None);
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
@@ -131,7 +132,7 @@ public sealed class SecondOpinionTests
     }
 
     [Fact]
-    public async Task A_second_opinion_that_fails_is_skipped_and_the_run_is_still_published()
+    public async Task A_second_opinion_whose_model_is_unavailable_is_shown_as_not_run_with_the_reason_and_no_other_model_is_called()
     {
         using var repo = await PipelineTests.CreateProjectAsync();
         var runner = Runner("high", () => new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, SecondModel, "model unavailable"));
@@ -140,7 +141,67 @@ public sealed class SecondOpinionTests
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Null(Assert.Single(facts.Evidence).SecondOpinion);
-        Assert.DoesNotContain("Second opinion", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
+        var evidence = Assert.Single(facts.Evidence);
+        Assert.Contains("model unavailable", evidence.SecondOpinionNotRun!.Reason, StringComparison.Ordinal);
+        Assert.Contains("Second opinion: not run: the agent run failed: model unavailable", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
+        Assert.Contains("\"notRun\": true", File.ReadAllText(Path.Combine(folder, AutopilotPipeline.SecondOpinionFileName)), StringComparison.Ordinal);
+        // Only the configured model was asked, once; no other model took its place.
+        Assert.Single(runner.Requests, r => r.Model == SecondModel);
+        Assert.DoesNotContain(runner.Requests, r => r.SystemPrompt.Contains("second-opinion reviewer", StringComparison.Ordinal) && r.Model != SecondModel);
+        // And auto-merge is held for it (ADR 0247).
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []), "001", string.Empty, string.Empty, string.Empty, evidence.SecondOpinionNotRun);
+        Assert.Contains("Second opinion: not run", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_opinion_whose_output_cannot_be_parsed_is_shown_as_not_run()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var runner = Runner("high", () => new AgentRunResult(true, "I think it looks fine.", null, 0, TokenUsage.Zero, TimeSpan.Zero, SecondModel, null));
+
+        var (_, facts, folder) = await RunAsync(repo, WithSecondOpinion(new SecondOpinionConfig { Enabled = true, Model = SecondModel }), runner);
+
+        Assert.Contains("could not be parsed", Assert.Single(facts.Evidence).SecondOpinionNotRun!.Reason, StringComparison.Ordinal);
+        Assert.Contains("Second opinion: not run: the output could not be parsed", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task After_a_usage_limit_the_second_opinion_is_retried_once_after_the_reset_and_its_result_replaces_not_run()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var calls = 0;
+        var runner = Runner("high", () => ++calls == 1
+            ? new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, SecondModel, "You've hit your 5-hour limit")
+            : Findings());
+        var waits = new List<TimeSpan>();
+
+        var (_, facts, folder) = await RunAsync(repo, WithSecondOpinion(new SecondOpinionConfig { Enabled = true, Model = SecondModel }), runner,
+            (span, _) => { waits.Add(span); return Task.CompletedTask; });
+
+        Assert.Equal(2, calls);
+        Assert.Single(waits);
+        var evidence = Assert.Single(facts.Evidence);
+        Assert.Null(evidence.SecondOpinionNotRun);
+        Assert.NotNull(evidence.SecondOpinion);
+        Assert.Contains("It found nothing to report.", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_opinion_that_hits_the_limit_again_stays_not_run_after_one_retry()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var calls = 0;
+        var runner = Runner("high", () =>
+        {
+            calls++;
+            return new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, SecondModel, "You've hit your 5-hour limit");
+        });
+
+        var (_, facts, folder) = await RunAsync(repo, WithSecondOpinion(new SecondOpinionConfig { Enabled = true, Model = SecondModel }), runner, (_, _) => Task.CompletedTask);
+
+        Assert.Equal(2, calls);
+        Assert.Equal("the usage limit is reached", Assert.Single(facts.Evidence).SecondOpinionNotRun!.Reason);
+        Assert.Contains("Second opinion: not run: the usage limit is reached", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
     }
 
     [Fact]

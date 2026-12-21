@@ -9,6 +9,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Investigate;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Prompts;
 using Autopilot.Core.Tasks;
 
@@ -27,6 +28,27 @@ public sealed partial class AutopilotPipeline
             .Select(l => l[2..])
             .ToList();
         return bullets.Count > 0 ? bullets : [instruction.Trim()];
+    }
+
+    /// <summary>
+    /// ADR 0251: makes the local branch of a published pull request the remote branch's head when the remote is ahead (or the
+    /// local branch is gone). A local branch with commits the remote does not have stays as it is. A failed fetch changes nothing.
+    /// </summary>
+    private async Task UpdateLocalBranchFromRemoteAsync(string branch, CancellationToken ct)
+    {
+        var remote = _config.Remote;
+        var tracking = $"refs/remotes/{remote}/{branch}";
+        var fetch = await GitClient.RunAsync(_git.RepositoryPath, ["fetch", "--quiet", remote, $"+refs/heads/{branch}:{tracking}"], ct).ConfigureAwait(false);
+        if (!fetch.Succeeded || await _git.TryGetCommitAsync(tracking, ct).ConfigureAwait(false) is not { } remoteHead)
+        {
+            return;
+        }
+
+        var local = await _git.TryGetCommitAsync($"refs/heads/{branch}", ct).ConfigureAwait(false);
+        if (local is null || (local != remoteHead && await _git.IsAncestorAsync(local, remoteHead, ct).ConfigureAwait(false)))
+        {
+            await GitClient.RunAsync(_git.RepositoryPath, ["update-ref", $"refs/heads/{branch}", remoteHead], ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -89,6 +111,15 @@ public sealed partial class AutopilotPipeline
         }
 
         var branch = await NamingTemplates.ExistingTaskBranchAsync(_config, id, _git.BranchExistsAsync, ct).ConfigureAwait(false);
+        // ADR 0251: a task sent back for red CI works in the branch of its pull request, with the failures as the instruction.
+        var ciRework = string.IsNullOrWhiteSpace(reworkInstruction) ? CiRework.Read(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder)) : null;
+        if (ciRework is not null)
+        {
+            branch = ciRework.Branch;
+            reworkInstruction = ciRework.Instruction;
+            await UpdateLocalBranchFromRemoteAsync(branch, ct).ConfigureAwait(false);
+        }
+
         var rework = !string.IsNullOrWhiteSpace(reworkInstruction);
         var branchExists = await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
         if (rework && !branchExists)
@@ -177,6 +208,10 @@ public sealed partial class AutopilotPipeline
             await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
             previousFindings = [.. ReworkFindings(reworkInstruction!)];
             created = new CreatedWorktree(new PromptLibrary.RetryContinuation(1, previousFindings), null);
+            if (ciRework is not null)
+            {
+                CiRework.Clear(runFolder);
+            }
         }
         else
         {

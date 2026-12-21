@@ -34,7 +34,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         _task = _tasks.Add("Add the thing");
         runs.Record(new ImplementResult(_task.Id, ImplementOutcome.Published, "ok", $"autopilot/{_task.Number}", null, new GateDecision(GateOutcome.Passed, [])), DateTimeOffset.UtcNow);
         _requeue = new PoolConflictRequeue(_tasks, runs, new PoolStateStore(_workspace, "shop"), _pool, _events,
-            new ConflictRequeueStore(_workspace, "shop"), _source, "main");
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", null, null, RunFolder);
     }
 
     private readonly CancellationTokenSource _stop = new();
@@ -75,9 +75,29 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         public string? Failure { get; set; }
 
+        public string? HeadSha { get; set; }
+
+        public List<TaskPullRequestCheck> Checks { get; } = [];
+
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) =>
             Task.FromResult(Failure is not null ? TaskPullRequestListing.Failed(Failure)
-                : new TaskPullRequestListing([new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable)], null));
+                : new TaskPullRequestListing([new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable,
+                    HeadSha: HeadSha, Checks: [.. Checks])], null));
+
+        public Task<string?> FailureLogAsync(TaskPullRequestCheck check, CancellationToken ct) => Task.FromResult<string?>(
+            "test\tRun tests\t2026-12-19T10:00:00.0000000Z   Failed Shop.Tests.OrderTests.Totals_add_up [12 ms]\n"
+            + "test\tRun tests\t2026-12-19T10:00:00.0000001Z   Error Message:\n"
+            + "test\tRun tests\t2026-12-19T10:00:00.0000002Z    Assert.Equal() Failure: expected 3, actual 4\n");
+    }
+
+    private string RunFolder(string id) => Path.Combine(_temp, "runs", id);
+
+    private void RedCheck(string headSha)
+    {
+        _source.HeadSha = headSha;
+        _source.Checks.Clear();
+        _source.Checks.Add(new TaskPullRequestCheck("lint", "SUCCESS"));
+        _source.Checks.Add(new TaskPullRequestCheck("test (ubuntu)", "FAILURE", "https://github.com/acme/shop/actions/runs/99/job/1"));
     }
 
     private PoolMergedPullRequests Merged() => new(_tasks, new RunStore(_workspace, "shop"), _pool, null,
@@ -378,7 +398,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
                 return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
             });
         return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
-            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater);
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder);
     }
 
     private static async Task<string> RemoteGitAsync(string remote, params string[] args)
@@ -421,6 +441,65 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
 
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+    }
+
+    // ADR 0251
+    [Fact]
+    public async Task A_failed_check_puts_the_task_back_with_the_failing_tests_for_a_run_in_the_same_branch_once_per_head()
+    {
+        RedCheck("c0ffee1");
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, now));
+
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+        var request = CiRework.Read(RunFolder(_task.Id))!;
+        Assert.Equal("autopilot/1", request.Branch);
+        Assert.Contains("Shop.Tests.OrderTests.Totals_add_up", request.Instruction, StringComparison.Ordinal);
+        Assert.Contains("expected 3, actual 4", request.Instruction, StringComparison.Ordinal);
+        Assert.Contains("test (ubuntu)", request.Instruction, StringComparison.Ordinal);
+        Assert.DoesNotContain("lint", request.Instruction, StringComparison.Ordinal);
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("Totals_add_up", StringComparison.Ordinal));
+        Assert.Equal(TaskSignalKinds.CiFailure, Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue)).Kind);
+
+        // The same red head is not sent back again; a new head is.
+        _pool.Remove(_task.Id);
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, now));
+        RedCheck("c0ffee2");
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, now));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("SUCCESS")]
+    [InlineData("SKIPPED")]
+    [InlineData("CANCELLED")]
+    public async Task A_pending_green_or_missing_ci_does_not_send_the_task_back(string conclusion)
+    {
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        _source.HeadSha = "c0ffee1";
+        _source.Checks.Add(new TaskPullRequestCheck("test", conclusion));
+
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        Assert.Empty(_pool.List());
+    }
+
+    [Fact]
+    public async Task A_hot_file_merge_does_not_clear_a_red_pull_request_and_the_failures_send_the_task_back()
+    {
+        _source.Mergeable = "CONFLICTING";
+        RedCheck("c0ffee1");
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        var requeue = RequeueWith(git, () => null, () => true);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        // Main was merged into the branch and pushed, and the task still goes back with the CI failures for a run in that branch.
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", mainHead, "autopilot/1"], remote)).ExitCode);
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains("Totals_add_up", CiRework.Read(RunFolder(_task.Id))!.Instruction, StringComparison.Ordinal);
+        Assert.Equal([TaskSignalKinds.CiFailure], TaskSignal.Since(_events, DateTimeOffset.MinValue).Select(s => s.Kind));
     }
 
     [Theory]
