@@ -360,12 +360,12 @@ public sealed partial class AutopilotPipeline
 
             Write($"{id}: {step.Label}: {name} ({command.Trim()})");
             var outputBase = Path.Combine(runFolder, $"slice-{step.Number}-{name}");
-            var result = name == "test"
-                ? await RunScopedTestAsync(id, step.Label, command.Trim(), worktree, plan, outputBase, ct).ConfigureAwait(false)
-                : await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
-            if (result.Succeeded && name == "build" && plan is { ExtraBuilds.Count: > 0 })
+            var result = await RunOneAsync().ConfigureAwait(false);
+            if (!result.Succeeded && IsNxDatabaseError(result.Output))
             {
-                result = await RunExtraBuildsAsync(id, step.Label, command.Trim(), worktree, plan, ct).ConfigureAwait(false);
+                // Nx ran every task and then failed to write its own database: not the change, so run once more, with no fix round.
+                Write($"{id}: {step.Label}: {name}: the tasks succeeded and only an Nx database error followed; treated as an infrastructure error, run once more");
+                result = await RunOneAsync().ConfigureAwait(false);
             }
 
             if (!result.Succeeded)
@@ -374,9 +374,49 @@ public sealed partial class AutopilotPipeline
                 await File.WriteAllTextAsync(Path.Combine(runFolder, file), result.Output, ct).ConfigureAwait(false);
                 return new SliceCheckFailure($"the {name} command failed after the slice (output in {file})", name, result.Output);
             }
+
+            async Task<SliceCommandResult> RunOneAsync()
+            {
+                var run = name == "test"
+                    ? await RunScopedTestAsync(id, step.Label, command.Trim(), worktree, plan, outputBase, ct).ConfigureAwait(false)
+                    : await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
+                if (run.Succeeded && name == "build" && plan is { ExtraBuilds.Count: > 0 })
+                {
+                    run = await RunExtraBuildsAsync(id, step.Label, command.Trim(), worktree, plan, ct).ConfigureAwait(false);
+                }
+
+                return run;
+            }
         }
 
         return null;
+    }
+
+    /// <summary>True when the output says "Successfully ran targets" and after it only an Nx "DB transaction error" line (no other error text).</summary>
+    internal static bool IsNxDatabaseError(string output)
+    {
+        const string Ok = "Successfully ran targets";
+        var at = output.LastIndexOf(Ok, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return false;
+        }
+
+        var after = output[(at + Ok.Length)..].Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var sawDbError = false;
+        foreach (var line in after)
+        {
+            if (line.Contains("DB transaction error", StringComparison.Ordinal))
+            {
+                sawDbError = true;
+            }
+            else if (line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("fail", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return sawDbError;
     }
 
     // With gate.scope "affected": the plan of the branch's changes against the merge base (ADR 0071), shared by the build and the

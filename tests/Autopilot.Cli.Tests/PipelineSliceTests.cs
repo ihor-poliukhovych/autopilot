@@ -33,6 +33,11 @@ public sealed partial class PipelineSliceTests
 
         public HashSet<string> FixedSlices { get; } = [];
 
+        /// <summary>The next builds of the worktree with the file of slice 2 fail with <see cref="NxOutput"/> (this many times).</summary>
+        public int NxFailuresLeft { get; set; }
+
+        public string NxOutput { get; set; } = string.Empty;
+
         /// <summary>The implementer's first round of this slice number answers that the slice is too big and splits it (0: never).</summary>
         public int ReplanAtSlice { get; set; }
 
@@ -237,6 +242,12 @@ public sealed partial class PipelineSliceTests
                     var fails = !alone || world.FailsAgain;
                     WriteTrx(command, fails ? world.FlakyCount : 0);
                     return Task.FromResult(new SliceCommandResult(!fails, fails ? "a test failed" : "ok"));
+                }
+
+                if (name == "build" && world.NxFailuresLeft > 0 && File.Exists(Path.Combine(worktree, "src", "Slice2.cs")))
+                {
+                    world.NxFailuresLeft--;
+                    return Task.FromResult(new SliceCommandResult(false, world.NxOutput));
                 }
 
                 var failing = (world.FailTestsAtSlice > 0 && name == "test" && !world.FixedSlices.Contains(world.FailTestsAtSlice.ToString())
@@ -593,6 +604,58 @@ public sealed partial class PipelineSliceTests
         var current = (await File.ReadAllTextAsync(red)).Trim();
         Assert.Equal((await repo.GitAsync("rev-parse", "autopilot/001")).Trim(), current);
         Assert.NotEqual(rejected, current);
+    }
+
+    private const string NxDbError = "NX   Successfully ran targets lint, build\n\n NX   DB transaction error: SqliteFailure(Error { code: ConstraintViolation, extended_code: 787 }, Some(\"FOREIGN KEY constraint failed\"))\n";
+
+    // Issue #858: Nx ran every task and then failed on its own database; that is not the change, so the check runs once more.
+    [Fact]
+    public async Task An_Nx_database_error_after_a_passing_build_is_retried_once_without_a_fix_round()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { NxFailuresLeft = 1, NxOutput = NxDbError };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log);
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(4, world.Events.Count(e => e.StartsWith("implementer ", StringComparison.Ordinal)));
+        Assert.Contains("infrastructure error, run once more", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_Nx_database_error_twice_fails_the_check_as_before_after_one_retry()
+    {
+        using var repo = await ProjectAsync();
+        // Two failures in the first check (run and retry), two more in the check after the extra round.
+        var world = new World { NxFailuresLeft = 4, NxOutput = NxDbError };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(1 + 2 + 2, world.Events.Count(e => e == "build"));
+    }
+
+    [Theory]
+    [InlineData("NX   Ran targets lint, build\n NX   DB transaction error: SqliteFailure")]
+    [InlineData("NX   Successfully ran targets lint, build\nerror CS1002: ; expected\n NX   DB transaction error: x")]
+    [InlineData("error CS1002: ; expected")]
+    public async Task A_failure_that_is_not_only_an_Nx_database_error_is_not_retried(string output)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { NxFailuresLeft = 1, NxOutput = output };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        // The extra round of the failed check ran: five implementer runs for four slices.
+        Assert.Equal(5, world.Events.Count(e => e.StartsWith("implementer ", StringComparison.Ordinal)));
     }
 
     // Task 628: the pool runs the build and the tests when a slice ends; a failure gives the agent its output and one more round.
