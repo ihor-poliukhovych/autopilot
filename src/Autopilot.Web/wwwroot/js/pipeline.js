@@ -1091,6 +1091,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' },
     // ADR 0235: the auto-merge decision of the task's pull request, with its reason.
     opts.autoMerge ? h('p', { class: 'muted', 'data-part': 'auto-merge' }, `${opts.autoMerge.on ? 'Auto-merge on' : 'Auto-merge off'}: ${opts.autoMerge.reason}`) : null,
+    // ADR 0247: a required second opinion that did not run, with the reason.
+    opts.secondOpinionNotRun ? h('p', { 'data-part': 'second-opinion-not-run' }, `Second opinion: not run: ${opts.secondOpinionNotRun.reason}`) : null,
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
   // The tabs come first, then the head (D-055): the big task number and the title; then the next-step bar, the same on

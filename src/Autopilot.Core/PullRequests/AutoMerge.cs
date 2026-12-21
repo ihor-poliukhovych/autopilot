@@ -55,7 +55,7 @@ public static class AutoMergeRules
     }
 
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages)
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null)
     {
         var risk = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
         if (risk.Count > 0)
@@ -66,6 +66,12 @@ public static class AutoMergeRules
         if (options.HasPendingAssertionChanges?.Invoke(taskId) == true)
         {
             return "not auto-merged: changed assertions of existing tests wait for a person to approve them";
+        }
+
+        // ADR 0247: a required second opinion that did not run holds auto-merge, whatever the reason.
+        if (secondOpinionNotRun is not null)
+        {
+            return $"not auto-merged: {secondOpinionNotRun.Line}; a person reads the change without it";
         }
 
         return Leak(options.LeakPatterns, ("the diff", diff), ("the pull request body", body), ("the commit messages", commitMessages));

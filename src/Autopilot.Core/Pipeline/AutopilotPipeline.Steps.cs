@@ -65,6 +65,9 @@ internal sealed class StepRun(WorkItem item)
 
     /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
     public SecondOpinion? SecondOpinion { get; set; }
+    /// <summary>Set when a required second opinion did not run or could not be read (ADR 0247); cleared when a retry runs.</summary>
+    public SecondOpinionNotRun? SecondOpinionNotRun { get; set; }
+    public bool SecondOpinionRetried { get; set; }
     public int ReviewRound { get; set; } = 1;
 
     /// <summary>Fix rounds started so far in this run, by the review step and the gate together (see <see cref="FixRoundCap"/>).</summary>
@@ -965,6 +968,7 @@ public sealed partial class AutopilotPipeline
             {
                 held = null;
                 var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
+                await p.RetrySecondOpinionAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
                 // The base branch may have been merged in just now: the finished change is on this head.
                 var head = headCommit;
@@ -981,7 +985,7 @@ public sealed partial class AutopilotPipeline
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
-                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested, RegenerateFailures = regenerateFailures };
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { SecondOpinionNotRun = run.SecondOpinionNotRun, Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested, RegenerateFailures = regenerateFailures };
                 Facts.GateCheckLog.Reset(run.RunFolder);
                 try
                 {
@@ -1493,5 +1497,4 @@ public sealed partial class AutopilotPipeline
             }
         }
     }
-
 }
