@@ -103,6 +103,7 @@ public sealed class CliTests
         Assert.Equal(0, local.Exit);
         Assert.Contains("nothing is written to the tracker", local.Out);
         Assert.Contains("001  agent-ready", local.Out);
+        Assert.Contains("Local answers in the triage prompt: none found.", local.Out);
         Assert.NotEqual(0, other.Exit);
     }
 
