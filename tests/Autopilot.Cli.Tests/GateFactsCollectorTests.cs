@@ -1285,6 +1285,51 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task An_always_run_entry_that_fails_on_the_base_too_does_not_stop_the_head_and_the_full_run_still_judges_it()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Every run (base and head, filtered or not) fails the same named test: the base is red on it.
+        const string fake = """
+            @echo off
+            set RD=
+            :loop
+            if "%~1"=="" goto done
+            if "%~1"=="--results-directory" set "RD=%~2"
+            shift
+            goto loop
+            :done
+            if "%RD%"=="" exit /b 7
+            type "%CD%\result.trx" > "%RD%\r.trx"
+            exit /b 1
+            """;
+        using var dotnet = new FakeDotnetOnPath(fake);
+        var files = TwoProjectFiles();
+        files["result.trx"] = FailedTrx(3, "A.Convention");
+        using var repo = await TestRepo.CreateAsync(files);
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { AlwaysRunTests = [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }] },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+        var lines = new List<string>();
+        using var _ = GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
+        Assert.DoesNotContain("the full test projects are not started", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Null(input.Tests.CountsNotComparable);
+    }
+
     /// <summary>
     /// A stand-in for dotnet whose "dotnet test &lt;project&gt;" leaves a marker named after the project in the checkout and
     /// passes only once the markers of both test projects are there: the two projects ran at the same time. Run one

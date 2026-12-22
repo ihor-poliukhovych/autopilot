@@ -38,6 +38,14 @@ public sealed class SourceFileSizeTests
         Assert.True(stale.Count == 0, "Remove these from the exception list, they are within the limit now:\n" + string.Join('\n', stale));
     }
 
+    [Fact]
+    public void The_pipeline_steps_file_stays_at_least_200_lines_under_the_limit()
+    {
+        var lines = File.ReadLines(Path.Combine(RepositoryRoot(), "src", "Autopilot.Core", "Pipeline", "AutopilotPipeline.Steps.cs")).Count();
+
+        Assert.True(lines <= Limit - 200, $"AutopilotPipeline.Steps.cs has {lines} lines; keep it at most {Limit - 200}, split new code into another partial file.");
+    }
+
     private static IEnumerable<string> SourceFiles(string root) =>
         Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"));

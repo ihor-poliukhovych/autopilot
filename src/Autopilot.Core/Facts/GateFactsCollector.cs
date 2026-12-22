@@ -85,7 +85,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             // A run that went on after its tests ended (the pool died, the gate started again) finds the result of the same
             // head commit in the cache and does not run the tests again (task 1001).
             after = await ReusedHeadAsync(headCommit, log, ct).ConfigureAwait(false)
-                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
+                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes), baseFailed: before.Counts.FailedNames).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
         }
 
@@ -688,7 +688,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
     /// </summary>
     public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
-        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null)
+        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null,
+        IReadOnlyList<string>? baseFailed = null)
     {
         ArgumentNullException.ThrowIfNull(log);
         var workItemId = name;
@@ -778,7 +779,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     log.AppendLine($"== {label}: {plan.Description}");
                 }
 
-                if (label == "gate-head" && await RunAlwaysRunFirstAsync(path, build, plan, results, log, ct).ConfigureAwait(false) is { } early)
+                if (label == "gate-head" && await RunAlwaysRunFirstAsync(path, build, plan, results, log, baseFailed, ct).ConfigureAwait(false) is { } early)
                 {
                     return early;
                 }
@@ -842,60 +843,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
         }
-    }
-
-    /// <summary>
-    /// Runs the <c>gate.alwaysRunTests</c> entries right after the head build and before the full test step (ADR 0259). Returns
-    /// the failing result so the caller stops the round there, or null when they pass, are not set, or cannot run as a separate
-    /// stage (not plain <c>dotnet test</c>, <c>gate.testReport</c> set). A pass is not counted: the full run that follows
-    /// includes the same tests, so the head count has them once.
-    /// </summary>
-    private async Task<CheckoutRun?> RunAlwaysRunFirstAsync(string path, ProcessResult build, TestPlan? plan, string results, StringBuilder log, CancellationToken ct)
-    {
-        var entries = (config.Gate.AlwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
-        if (entries.Count == 0 || !IsDotnetTest(config.Commands.Test) || !UsesHarnessTrx())
-        {
-            return null;
-        }
-
-        var projects = new List<string>();
-        var filters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries)
-        {
-            var project = entry.Project.Trim().Replace('\\', '/');
-            if (!projects.Contains(project, StringComparer.OrdinalIgnoreCase))
-            {
-                projects.Add(project);
-            }
-
-            if (!string.IsNullOrWhiteSpace(entry.Filter))
-            {
-                filters[project] = filters.TryGetValue(project, out var other) ? $"({other})|({entry.Filter.Trim()})" : entry.Filter.Trim();
-            }
-        }
-
-        const string stage = "gate-head always-run";
-        log.AppendLine($"== {stage}: gate.alwaysRunTests before the full test step: {string.Join(", ", projects)}");
-        var early = new TestPlan(true, projects, "gate.alwaysRunTests") { TestFilters = filters };
-        // A folder of its own, outside the full run's results: the full run counts every TRX file under its folder.
-        var alwaysResults = results + "-always";
-        CheckoutRun run;
-        try
-        {
-            run = await RunAffectedAsync(path, stage, early, alwaysResults, build, log, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            DeleteFolder(alwaysResults);
-        }
-
-        if (run.TestsSucceeded)
-        {
-            return null;
-        }
-
-        log.AppendLine($"== {stage}: failed, so the full test projects are not started");
-        return run with { Plan = plan, EarlyStop = true };
     }
 
     private static bool IsAborted(ProcessResult test) => test.Output.Contains("Test Run Aborted", StringComparison.Ordinal);
