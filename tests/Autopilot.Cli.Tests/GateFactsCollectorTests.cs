@@ -1212,10 +1212,11 @@ public sealed class GateFactsCollectorTests
         :done
         if "%RD%"=="" exit /b 7
         type "%CD%\result.trx" > "%RD%\r.trx"
+        if defined FLT if exist "%CD%\small.trx" type "%CD%\small.trx" > "%RD%\r.trx"
         if defined FLT if exist "%CD%\conv.fail" exit /b 1
         """;
 
-    private async Task<(IReadOnlyList<string> Lines, TestFacts Tests)> CollectWithAlwaysRunAsync(bool breakConvention, IReadOnlyList<AlwaysRunTest> entries)
+    private async Task<(IReadOnlyList<string> Lines, TestFacts Tests, GateInput Input, AutopilotConfig Config)> CollectWithAlwaysRunAsync(bool breakConvention, IReadOnlyList<AlwaysRunTest> entries)
     {
         using var fake = new FakeDotnetOnPath(FakeDotnetFailingFilteredRun);
         using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
@@ -1224,6 +1225,8 @@ public sealed class GateFactsCollectorTests
         if (breakConvention)
         {
             repo.Write("conv.fail", "x");
+            // The filtered run reports fewer tests than the full one, as the real always-run tests do.
+            repo.Write("small.trx", Trx(1, 0));
         }
 
         var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
@@ -1236,7 +1239,7 @@ public sealed class GateFactsCollectorTests
         using (GateProgress.Begin(new GateProgress(lines.Add, _ => { })))
         {
             var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
-            return (lines, input.Tests);
+            return (lines, input.Tests, input, config);
         }
     }
 
@@ -1248,12 +1251,18 @@ public sealed class GateFactsCollectorTests
             return;
         }
 
-        var (lines, tests) = await CollectWithAlwaysRunAsync(true, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
+        var (lines, tests, input, config) = await CollectWithAlwaysRunAsync(true, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
 
         Assert.False(tests.TestsSucceeded, tests.Log);
         Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
         Assert.Contains("the full test projects are not started", tests.Log, StringComparison.Ordinal);
+
+        // The early stop counted only the always-run tests: that is no count drop (the base ran more).
+        Assert.NotNull(tests.CountsNotComparable);
+        Assert.True(tests.TestCountAfter < tests.TestCountBefore);
+        var findings = MergeGate.Evaluate(input, config).Findings;
+        Assert.DoesNotContain(findings, f => f.RuleId == "tests.count" && f.Message.Contains("dropped", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1264,14 +1273,14 @@ public sealed class GateFactsCollectorTests
             return;
         }
 
-        var (lines, tests) = await CollectWithAlwaysRunAsync(false, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
+        var (lines, tests, _, _) = await CollectWithAlwaysRunAsync(false, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
 
         Assert.True(tests.TestsSucceeded, tests.Log);
         Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
         Assert.Equal(3, tests.TestCountAfter);
 
-        var (plainLines, plain) = await CollectWithAlwaysRunAsync(true, []);
+        var (plainLines, plain, _, _) = await CollectWithAlwaysRunAsync(true, []);
         Assert.True(plain.TestsSucceeded, plain.Log);
         Assert.DoesNotContain(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
     }

@@ -134,7 +134,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
             TestsCutOff = cutOff,
-            CountsNotComparable = DiffDependent && !compareShared
+            CountsNotComparable = after.EarlyStop
+                ? "the round stopped after the always-run tests, so the full test projects were not counted"
+                : DiffDependent && !compareShared
                 ? "the test command picks its projects from the diff, so the base and the branch tested different project sets, and the test reports name no project both runs tested"
                 : null,
             CountedProjects = compareShared ? shared : null,
@@ -893,7 +895,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         log.AppendLine($"== {stage}: failed, so the full test projects are not started");
-        return run with { Plan = plan };
+        return run with { Plan = plan, EarlyStop = true };
     }
 
     private static bool IsAborted(ProcessResult test) => test.Output.Contains("Test Run Aborted", StringComparison.Ordinal);
@@ -1488,6 +1490,9 @@ public sealed record CheckoutRun(
 
     /// <summary>When that waiting began; null when there was none.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>True when the round stopped after the always-run entries: the counts cover only those tests.</summary>
+    public bool EarlyStop { get; init; }
 
     /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
     public IReadOnlyList<string>? TestNames => Counts.Names;
