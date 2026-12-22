@@ -21,7 +21,14 @@ Every tool call the agent makes goes through a PreToolUse hook written in C#
   package files, settings and auth code;
 - any path outside the worktree, inside `.git`, or through a link;
 - shell commands not on the role's short list, command chaining, redirection,
-  variables, and options that write or read elsewhere;
+  variables, and options that write or read elsewhere (also abbreviated, and dotnet's
+  `-p Name=value` property form);
+- anything that makes bash pass other words than the ones the hook checked: quotes, the
+  backslash escape, braces, brackets and parentheses, a word that starts with `#` (a comment) or
+  `@` (a response file with more arguments), blanks other than a space or a tab, and a `*` or `?`
+  glob unless the word starts with a letter or a digit and no globbed part starts with `.`
+  (so `git branch --list feat/*` works, `-*` does not). An absolute path is refused also as a
+  value after `=` or `,` (`--results-directory=/x`);
 - tools without a policy (web access, subagents, other shells), and calls past the
   role's limit.
 

@@ -27,10 +27,12 @@ public static class ToolPolicyEvaluator
 
     /// <summary>
     /// Shell text that could chain, redirect or substitute commands, expand variables or the home
-    /// folder (<c>$</c>, <c>%</c>, <c>~</c>), or hide a token boundary inside quotes.
+    /// folder (<c>$</c>, <c>%</c>, <c>~</c>), or make bash pass other words than the hook reads: quotes and the
+    /// backslash escape (<c>-\-output</c> reaches the program as <c>--output</c>), brace expansion (<c>-{-output=x,}</c>),
+    /// bracket globs and extended globs or subshells (<c>[</c>, <c>(</c>).
     /// </summary>
     private static readonly string[] ForbiddenShellText =
-        [";", "&", "|", ">", "<", "`", "$", "%", "~", "\"", "'", "\n", "\r"];
+        [";", "&", "|", ">", "<", "`", "$", "%", "~", "\"", "'", "\\", "{", "}", "[", "]", "(", ")", "\n", "\r"];
 
     /// <summary>
     /// Argument prefixes denied after an allowed command prefix. They write output to a chosen place
@@ -93,7 +95,7 @@ public static class ToolPolicyEvaluator
     /// <summary>
     /// Decides a shell command line a person stored on a task (the goal check, D-071) by the same rules as the shell of an
     /// agent: a project command exactly as configured, otherwise a command on the allowed list with arguments that pass
-    /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables or quotes.
+    /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables, quotes or escapes.
     /// </summary>
     public static PolicyDecision EvaluateShellCommand(string command, IReadOnlyList<string> allowedCommands, IReadOnlyList<string> configuredCommands)
     {
@@ -762,7 +764,7 @@ public static class ToolPolicyEvaluator
             if (command.StartsWith(line + " ", StringComparison.Ordinal))
             {
                 var extra = command[line.Length..];
-                if (ForbiddenTextProblem(Unfiltered(extra)) is null && CheckArguments(extra) is null)
+                if (ForbiddenTextProblem(Unfiltered(extra)) is null && CheckArguments(extra, ProgramOf(command)) is null)
                 {
                     return PolicyDecision.Allow("shell command is the configured build or test command with extra arguments");
                 }
@@ -793,7 +795,7 @@ public static class ToolPolicyEvaluator
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
                 var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(prefix, command[prefix.Length..]) : null)
-                    ?? CheckArguments(command[prefix.Length..], policy.AllowedUrlHosts, prefix.StartsWith("autopilot task add", StringComparison.Ordinal))
+                    ?? CheckArguments(command[prefix.Length..], ProgramOf(command), policy.AllowedUrlHosts, prefix.StartsWith("autopilot task add", StringComparison.Ordinal))
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
@@ -874,7 +876,7 @@ public static class ToolPolicyEvaluator
                 return PolicyDecision.Deny($"git rm '{token}' is a pattern; name each file");
             }
 
-            var problem = CheckArguments(" " + token);
+            var problem = CheckArguments(" " + token, "git");
             if (problem is not null)
             {
                 return PolicyDecision.Deny($"git rm: {problem}");
@@ -910,7 +912,10 @@ public static class ToolPolicyEvaluator
             : PolicyDecision.Allow($"git rm of {string.Join(", ", paths)}, inside the writable paths");
     }
 
-    /// <summary>Why the shell text is refused (chaining, redirection, variables, quotes, newlines), or null.</summary>
+    /// <summary>
+    /// Why the shell text is refused (chaining, redirection, variables, quotes, escapes, braces, brackets, newlines, other
+    /// control characters and any blank other than a space or a tab), or null.
+    /// </summary>
     private static string? ForbiddenTextProblem(string command)
     {
         foreach (var forbidden in ForbiddenShellText)
@@ -923,7 +928,17 @@ public static class ToolPolicyEvaluator
                     "\r" => "a carriage return",
                     _ => $"'{forbidden}'",
                 };
-                return $"shell command contains {shown}; chaining, redirection, substitution, variables and quotes are not allowed";
+                return $"shell command contains {shown}; chaining, redirection, substitution, variables, quotes, escapes, braces and brackets are not allowed";
+            }
+        }
+
+        // Bash splits words on spaces and tabs only, so any other blank or control character would make the hook's words
+        // differ from the ones the program gets.
+        foreach (var c in command)
+        {
+            if (c != ' ' && c != '\t' && (char.IsControl(c) || char.IsWhiteSpace(c)))
+            {
+                return $"shell command contains the character U+{(int)c:X4}; only spaces and tabs may separate words";
             }
         }
 
@@ -935,14 +950,9 @@ public static class ToolPolicyEvaluator
         || KnownTools.Contains(tool, StringComparer.Ordinal);
 
     /// <summary>
-    /// Checks the arguments after the allowed prefix (the prefix itself comes from the project's own
-    /// config). Tokens are split on whitespace; quotes are already denied, so a token cannot hide a space.
-    /// Returns null when every token is fine.
-    /// </summary>
-    /// <summary>
-    /// Long options ("--output") match the exact token or "--output=value", so "--configuration"
-    /// is not mistaken for "--config". Short options ("-o") and options ending in ':' ("-p:")
-    /// also match with an attached value ("-obin", "-p:X=1").
+    /// Long options ("--output") match the exact token, "--output=value" and an abbreviation of at least one letter that
+    /// git or another parser could expand ("--outp", "--outp=value"), so "--configuration" is still not mistaken for
+    /// "--config". Short options ("-o") and options ending in ':' ("-p:") also match with an attached value ("-obin", "-p:X=1").
     /// </summary>
     private static bool IsForbiddenOption(string token, string option)
     {
@@ -952,9 +962,14 @@ public static class ToolPolicyEvaluator
         }
 
         var isLong = option.StartsWith("--", StringComparison.Ordinal);
-        return isLong
-            ? token.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase)
-            : token.StartsWith(option, StringComparison.OrdinalIgnoreCase);
+        if (!isLong)
+        {
+            return token.StartsWith(option, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var eq = token.IndexOf('=');
+        var name = eq < 0 ? token : token[..eq];
+        return name.Length > 2 && name.StartsWith("--", StringComparison.Ordinal) && option.StartsWith(name, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -984,14 +999,53 @@ public static class ToolPolicyEvaluator
         return $"argument '{token}' is a URL whose host '{uri.Host}' is not in the allowedUrlHosts setting";
     }
 
-    private static string? CheckArguments(string arguments, IReadOnlyList<string>? urlHosts = null, bool titleColons = false)
+    /// <summary>
+    /// The dotnet CLI's names for an MSBuild property given as its own word (<c>dotnet build -p Name=value</c>): the
+    /// separate-word form of the refused <c>-p:</c>. Compared without case, also with an attached <c>=value</c>.
+    /// </summary>
+    private static readonly string[] DotnetPropertyOptions = ["-p", "--p", "-property", "-rp", "--rp", "-restoreproperty", "--restoreproperty"];
+
+    /// <summary>The program a command line starts with (its first word), for the rules that hold for one program only.</summary>
+    private static string ProgramOf(string command) =>
+        command.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries) is [var first, ..] ? first : string.Empty;
+
+    /// <summary>
+    /// Checks the arguments after the allowed prefix (the prefix itself comes from the project's own config). Tokens are
+    /// split on spaces and tabs, as bash splits them; quotes, escapes, braces and brackets are already denied, so a token is
+    /// the word the program gets, except for a <c>*</c> or <c>?</c> glob (see <see cref="GlobProblem"/>).
+    /// Returns null when every token is fine.
+    /// </summary>
+    private static string? CheckArguments(string arguments, string program, IReadOnlyList<string>? urlHosts = null, bool titleColons = false)
     {
+        var dotnet = program.Equals("dotnet", StringComparison.OrdinalIgnoreCase);
         foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
             var prefix = ForbiddenArgumentPrefixes.FirstOrDefault(p => IsForbiddenOption(token, p));
             if (prefix is not null)
             {
                 return $"argument '{token}' is not allowed ('{prefix}' options can write, run or read outside the worktree)";
+            }
+
+            if (dotnet)
+            {
+                var eq = token.IndexOf('=');
+                var name = eq < 0 ? token : token[..eq];
+                if (DotnetPropertyOptions.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    return $"argument '{token}' is not allowed (it sets an MSBuild property, like '-p:')";
+                }
+            }
+
+            // A response file: dotnet and MSBuild read more arguments from it, which this check never sees.
+            if (token.StartsWith('@'))
+            {
+                return $"argument '{token}' is not allowed (a word that starts with '@' reads arguments from a file)";
+            }
+
+            // Bash drops a word that starts with '#' and everything after it.
+            if (token.StartsWith('#'))
+            {
+                return $"argument '{token}' starts a shell comment";
             }
 
             if (token.Contains("..", StringComparison.Ordinal))
@@ -1018,10 +1072,50 @@ public static class ToolPolicyEvaluator
                 return $"argument '{token}' contains ':'";
             }
 
-            // Covers "/x", "\x" and "\\server\share"; drive paths already failed on ':'.
-            if (token.StartsWith('/') || token.StartsWith('\\') || Path.IsPathRooted(token))
+            if (GlobProblem(token) is { } glob)
             {
-                return $"argument '{token}' is an absolute path";
+                return glob;
+            }
+
+            // Covers "/x", "\x" and "\\server\share", also as a value after '=' or ',' ("OutDir=/x",
+            // "--results-directory=/x", "A=1,B=/x"); drive paths already failed on ':'.
+            foreach (var part in token.Split(['=', ',']))
+            {
+                if (part.StartsWith('/') || part.StartsWith('\\') || Path.IsPathRooted(part))
+                {
+                    return part.Length == token.Length
+                        ? $"argument '{token}' is an absolute path"
+                        : $"argument '{token}' carries an absolute path ('{part}')";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why a <c>*</c> or <c>?</c> glob in a token is refused, or null. Bash replaces a glob by the names it matches, which the
+    /// hook cannot see. A glob is kept only where every match is harmless: the token starts with a letter, a digit or '_'
+    /// (so no match can be an option or an absolute path), and no part of it that holds a glob starts with '.' (in older bash
+    /// <c>.*</c> also matches <c>..</c>, the parent folder).
+    /// </summary>
+    private static string? GlobProblem(string token)
+    {
+        if (token.IndexOfAny(['*', '?']) < 0)
+        {
+            return null;
+        }
+
+        if (!(char.IsAsciiLetterOrDigit(token[0]) || token[0] == '_'))
+        {
+            return $"argument '{token}' is a pattern that does not start with a letter or a digit; the shell could expand it to an option or a path outside the worktree";
+        }
+
+        foreach (var segment in token.Split('/'))
+        {
+            if (segment.StartsWith('.') && segment.IndexOfAny(['*', '?']) >= 0)
+            {
+                return $"argument '{token}' has a pattern that starts with '.'; the shell could expand it to '..'";
             }
         }
 
