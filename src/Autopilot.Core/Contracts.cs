@@ -520,7 +520,7 @@ public sealed record SecondOpinionFinding(string File, int Line, string Text, st
 /// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
 /// and never read by the gate or the verdict.
 /// </summary>
-public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
+public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings, string? MeaningfulWin = null, string? MergeRisk = null, string? Complexity = null);
 
 /// <summary>
 /// A required second opinion that did not run or gave no readable answer (ADR 0247). It is shown on the pull request and the task

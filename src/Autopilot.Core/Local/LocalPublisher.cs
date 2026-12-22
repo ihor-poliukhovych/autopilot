@@ -207,6 +207,12 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
                     + (string.IsNullOrWhiteSpace(f.RuleId) ? string.Empty : $" Rule: {f.RuleId}.")
                     + (string.IsNullOrWhiteSpace(f.Fix) ? string.Empty : $" Fix: {f.Fix}")).ToList());
             }
+
+            const string NotAnswered = "not answered";
+            text.AppendLine($"- Meaningful win? {(string.IsNullOrWhiteSpace(second.MeaningfulWin) ? NotAnswered : second.MeaningfulWin)}");
+            text.AppendLine($"- Risk of merging now? {(string.IsNullOrWhiteSpace(second.MergeRisk) ? NotAnswered : second.MergeRisk)}");
+            text.AppendLine($"- More complexity than it is worth? {(string.IsNullOrWhiteSpace(second.Complexity) ? NotAnswered : second.Complexity)}");
+            text.AppendLine();
         }
 
         if (evidence.SecondOpinionNotRun is { } notRun)

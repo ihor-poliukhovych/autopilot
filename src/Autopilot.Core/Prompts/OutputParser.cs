@@ -580,7 +580,8 @@ public static class OutputParser
             }
         }
 
-        result = new SecondOpinion(model, findings);
+        string? Answer(string name) => ReadString(json, name) is { } s && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        result = new SecondOpinion(model, findings, Answer("meaningfulWin"), Answer("mergeRisk"), Answer("complexity"));
         return true;
     }
 
