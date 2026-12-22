@@ -1,7 +1,9 @@
 using System.Text;
 using Autopilot.Core;
 using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
+using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Prompts;
@@ -167,7 +169,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null, bool[]? keptBranch = null, string? landOnBase = null, List<GateInput>? gateInputs = null)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null, bool[]? keptBranch = null, string? landOnBase = null, List<GateInput>? gateInputs = null, Func<GitClient, string, string, Task>? inspectGated = null)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -210,7 +212,7 @@ public sealed class ExistingTestGuardTests
             Runner = runner,
             Publisher = new LocalPublisher(repo.Root),
             Git = repo.Git,
-            Facts = new GreenTestStepTests.PassingFacts(),
+            Facts = inspectGated is null ? new GreenTestStepTests.PassingFacts() : new InspectingFacts((b, h) => inspectGated(repo.Git, b, h)),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, _) =>
             {
@@ -263,6 +265,16 @@ public sealed class ExistingTestGuardTests
         }
 
         return second;
+    }
+
+    /// <summary>Passing facts that hand the base and head commits the gate is asked about to a callback, while the repository still exists.</summary>
+    private sealed class InspectingFacts(Func<string, string, Task> inspect) : IGateFactsCollector
+    {
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            await inspect(baseCommit, headCommit);
+            return new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence);
+        }
     }
 
     private static void AddCalc(string worktree) =>
@@ -381,16 +393,28 @@ public sealed class ExistingTestGuardTests
     public async Task A_test_file_merged_into_the_base_during_the_hold_is_not_removed_by_the_approved_task()
     {
         var store = NewStore();
-        var gateInputs = new List<GateInput>();
+        var moved = "";
+        var movedInHead = false;
+        var checks = new List<(bool HeadHasNewTest, bool BaseHasNewTest, bool BaseInHead)>();
 
-        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, gateInputs: gateInputs,
-            landOnBase: "tests/NewTests.cs", betweenRuns: () => Assert.True(store.Approve("001", DateTimeOffset.UtcNow)));
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store,
+            landOnBase: "tests/NewTests.cs", betweenRuns: () => Assert.True(store.Approve("001", DateTimeOffset.UtcNow)),
+            inspectGated: async (git, baseCommit, headCommit) =>
+            {
+                var head = await git.ListFilesAtAsync(headCommit, "tests");
+                var baseFiles = await git.ListFilesAtAsync(baseCommit, "tests");
+                moved = await git.GetCommitAsync("main");
+                checks.Add((head.Contains("tests/NewTests.cs"), baseFiles.Contains("tests/NewTests.cs"), await git.IsAncestorAsync(baseCommit, headCommit)));
+                movedInHead = await git.IsAncestorAsync(moved, headCommit);
+            });
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
-        var last = gateInputs[^1];
-        // The gate got the caught-up head: the new test file is part of the branch, not a deletion.
-        Assert.DoesNotContain(last.Changes, c => c.Path == "tests/NewTests.cs");
-        Assert.DoesNotContain(last.Changes, c => c.Kind == FileChangeKind.Deleted);
+        Assert.NotEmpty(moved);
+        // The last gate run: the head holds the new test file, and so does the base it compares with, so nothing counts as removed.
+        var last = checks[^1];
+        Assert.True(last.HeadHasNewTest, "the gated head must contain tests/NewTests.cs");
+        Assert.True(movedInHead, "the gated head must contain the moved base head");
+        Assert.True(last.BaseInHead,"the base the gate compares with must be contained in the gated head");
     }
 
     [Fact]
