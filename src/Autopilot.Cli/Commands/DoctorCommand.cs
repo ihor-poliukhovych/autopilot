@@ -82,6 +82,9 @@ public sealed partial record DoctorOptions
     public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
     public string? ProjectKey { get; init; }
 
+    /// <summary>The open setup task of a project added without a build (<see cref="SetupWarning.ActiveTask"/>). While it is set, the writable paths, build and test checks wait for it instead of failing.</summary>
+    public int? SetupTask { get; init; }
+
     /// <summary>The workspace home folder to check (ADR 0129). Null means <see cref="Autopilot.Core.Knowledge.HomeKnowledge.Folder"/>.</summary>
     public string? HomeFolder { get; init; }
 
@@ -147,6 +150,9 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
                 ProjectKey = target.Project?.Key,
+                SetupTask = target.Project is { } setupProject && target.Workspace is { } setupWorkspace
+                    ? SetupWarning.ActiveTask(setupWorkspace, new ProjectRegistry(setupWorkspace).Get(setupProject.Key) ?? setupProject)
+                    : null,
                 GitHubRun = context.GitHubRun,
                 WorkspaceSchema = target.Workspace is { } schemaWorkspace ? WorkspaceSchemaInfo.Read(schemaWorkspace) : null,
                 AutopilotMode = target.Workspace is { } modeWorkspace ? new WorkspaceSettings(modeWorkspace).AutopilotModeValue() : null,
@@ -457,9 +463,17 @@ public static partial class DoctorCommand
         if (config is not null)
         {
             var missing = config.WritablePaths.Where(p => !LiteralPrefixExists(projectRoot, p)).ToList();
-            await Report(missing.Count == 0
-                ? new CheckResult(CheckStatus.Ok, "writable paths", string.Join(", ", config.WritablePaths))
-                : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
+            if (options.SetupTask is { } waitingFor)
+            {
+                // One line for the three checks that cannot pass before the setup task is merged.
+                await Report(new CheckResult(CheckStatus.Skip, "setup task", $"waiting for the setup task #{waitingFor}: writable paths, build command and test command are checked once it is closed (or the setup warning is turned off)")).ConfigureAwait(false);
+            }
+            else
+            {
+                await Report(missing.Count == 0
+                    ? new CheckResult(CheckStatus.Ok, "writable paths", string.Join(", ", config.WritablePaths))
+                    : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
+            }
 
             if (facts is not null && TestFilesCheck(config, facts) is { } testFiles)
             {
@@ -892,6 +906,11 @@ public static partial class DoctorCommand
         string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, BaseResolution? resolution, DoctorOptions options, TextWriter output, CancellationToken ct)
     {
         var interval = options.ProgressInterval is { } p && p > TimeSpan.Zero ? p : TimeSpan.FromSeconds(30);
+        if (options.SetupTask is not null && config is not null)
+        {
+            return [];
+        }
+
         if (options.SkipBuild)
         {
             return [new(CheckStatus.Skip, "build command", "--skip-build"), new(CheckStatus.Skip, "test command", "--skip-build")];

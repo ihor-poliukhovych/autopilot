@@ -130,7 +130,8 @@ public static class ProjectCommand
         var detect = new Option<bool>("--detect") { Description = "Analyze the folder and use what it finds: base branch, build and test commands, paths, context documents and, for an Azure DevOps remote, the task source. Prints what was chosen and why. --name, --base-branch and --source still win." };
         var yes = new Option<bool>("--yes") { Description = "Do not ask anything: with --detect, save without 'Add this project?'; repository agent files stay off (repoAssets none)." };
         var set = new Option<string[]>("--set") { Description = "Change a value before saving: key=value. Keys: branchTemplate, commitTemplate, prTitleTemplate, baseBranch, commands.build, commands.test. Repeatable.", AllowMultipleArgumentsPerToken = false };
-        var command = new Command("add", "Register a project and create its folder in the workspace. Nothing is written to the repository.") { key, repo, name, baseBranch, source, detect, yes, set };
+        var withoutBuildOption = new Option<bool>("--without-build") { Description = "For a repository without a buildable solution yet: save placeholder build and test commands, file the local task 'Set up build and test' and hold the pool's other tasks until it is closed (the same as the web wizard's setup-task step). Running it again does not file a second task." };
+        var command = new Command("add", "Register a project and create its folder in the workspace. Nothing is written to the repository.") { key, repo, name, baseBranch, source, detect, yes, set, withoutBuildOption };
         command.SetAction(async (parse, ct) =>
         {
             var registry = new ProjectRegistry(options.OpenWorkspace(parse));
@@ -230,6 +231,22 @@ public static class ProjectCommand
                 throw new UsageException(ex.Message);
             }
 
+            var withoutBuild = parse.GetValue(withoutBuildOption);
+            if (withoutBuild)
+            {
+                // The same placeholders the wizard saves (SetupWarning): a command given with --set stays.
+                bool given(string k) => sets.Any(s => s.StartsWith(k + "=", StringComparison.Ordinal));
+                config = config with
+                {
+                    Commands = config.Commands with
+                    {
+                        Build = given("commands.build") ? config.Commands.Build : SetupWarning.NotSetUpCommand,
+                        Test = given("commands.test") ? config.Commands.Test : SetupWarning.NotSetUpCommand,
+                    },
+                    WritablePaths = config.WritablePaths.Count == 0 || config.WritablePaths.All(string.IsNullOrWhiteSpace) ? [.. new AutopilotConfig().WritablePaths] : config.WritablePaths,
+                };
+            }
+
             if (detected is not null)
             {
                 await context.Out.WriteLineAsync(ProjectProposal.Describe(config, conventions)).ConfigureAwait(false);
@@ -258,7 +275,7 @@ public static class ProjectCommand
 
             var record = registry.Add(new NewProject(projectKey, repoFolder, parse.GetValue(name) ?? detected?.DisplayName.Value, config.BaseBranch, taskSource));
             var folder = registry.Workspace.ProjectFolder(record.Key);
-            if (seed is not null && branch is null && sets.Length == 0)
+            if (seed is not null && branch is null && sets.Length == 0 && !withoutBuild)
             {
                 // The same copy 'project import-local' makes, comments included.
                 File.Copy(ConfigLoader.ConfigPath(record.RepositoryFolder), ConfigLoader.ConfigPath(record.RepositoryFolder, folder), overwrite: true);
@@ -268,7 +285,17 @@ public static class ProjectCommand
                 ConfigLoader.Save(config, record.RepositoryFolder, folder);
             }
 
+            if (withoutBuild)
+            {
+                record = await SetupWarning.EnsureAsync(registry, record, ct).ConfigureAwait(false);
+            }
+
             await context.Out.WriteLineAsync($"Added project {record.Key} ({record.DisplayName}).").ConfigureAwait(false);
+            if (withoutBuild && SetupWarning.TaskOf(record) is { } setupTask)
+            {
+                await context.Out.WriteLineAsync($"  Setup task:   #{setupTask} \"{SetupWarning.TaskTitle}\"; the pool starts no other task until it is closed.").ConfigureAwait(false);
+            }
+
             if (seed is not null)
             {
                 await context.Out.WriteLineAsync($"Settings were seeded from {ConfigLoader.ConfigPath(record.RepositoryFolder)}; nothing was detected and no auto setup ran. The workspace copy is the one in use: after editing the repository file, run 'autopilot project import-local <repo> --key {record.Key}' to refresh it.").ConfigureAwait(false);

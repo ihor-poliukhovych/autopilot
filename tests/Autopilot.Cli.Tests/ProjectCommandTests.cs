@@ -49,6 +49,40 @@ public sealed class ProjectCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_without_build_files_the_setup_task_once_and_doctor_waits_for_it()
+    {
+        using var repo = await TestRepo.CreateAsync();
+
+        var add = await RunAsync("project", "add", "demo", "--repo", repo.Root, "--source", "local", "--yes", "--without-build");
+        Assert.Equal(0, add.Exit);
+        var again = await RunAsync("project", "add", "demo", "--repo", repo.Root, "--without-build");
+        Assert.Equal(2, again.Exit);
+
+        var workspace = new Autopilot.Core.Workspace.Workspace(WorkspacePath);
+        var registry = new Autopilot.Core.Workspace.ProjectRegistry(workspace);
+        var project = registry.Get("demo")!;
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, "demo");
+        var setup = Assert.Single(tasks.List(includeClosed: true), t => t.Title == Autopilot.Core.Workspace.SetupWarning.TaskTitle);
+        Assert.Equal(setup.Number, Autopilot.Core.Workspace.SetupWarning.TaskOf(project));
+        Assert.Contains("\"setupWarning\"", project.SettingsJson);
+        Assert.Contains(Autopilot.Core.Workspace.SetupWarning.SetupTaskBody(project.BaseBranch, "No stack was detected (the repository may be empty)."), tasks.Get(setup.Number)!.Body);
+        var saved = ConfigLoader.LoadFile(Path.Combine(WorkspacePath, "projects", "demo", "autopilot.json"));
+        Assert.Equal(Autopilot.Core.Workspace.SetupWarning.NotSetUpCommand, saved.Commands.Build);
+        Assert.Equal(Autopilot.Core.Workspace.SetupWarning.NotSetUpCommand, saved.Commands.Test);
+        Assert.NotEmpty(saved.WritablePaths);
+
+        var waiting = await RunAsync("doctor", "--project", "demo");
+        Assert.Contains($"waiting for the setup task #{setup.Number}", waiting.Out);
+        Assert.Single(waiting.Out.Split('\n'), l => l.Contains("setup task", StringComparison.Ordinal));
+        Assert.DoesNotContain(waiting.Out.Split('\n'), l => l.Contains("FAIL", StringComparison.Ordinal) && (l.Contains("writable paths", StringComparison.Ordinal) || l.Contains("build command", StringComparison.Ordinal) || l.Contains("test command", StringComparison.Ordinal)));
+
+        tasks.Close(setup.Number);
+        var closed = await RunAsync("doctor", "--project", "demo", "--skip-build");
+        Assert.DoesNotContain("waiting for the setup task", closed.Out);
+        Assert.Contains(closed.Out.Split('\n'), l => l.Contains("FAIL", StringComparison.Ordinal) && l.Contains("writable paths", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Add_refuses_a_duplicate_key_and_a_folder_that_is_not_a_repository()
     {
         using var repo = await TestRepo.CreateAsync();

@@ -95,7 +95,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `modules.diagnostics.type` | string | `"none"` | acts |  |
 | `modules.publisher` | object |  | acts |  |
 | `modules.publisher.settings` | map | `{}` | acts | Each value is a string; a list in the file is kept as its JSON text (ModuleSettingsConverter). |
-| `modules.publisher.type` | string | `"none"` | acts |  |
+| `modules.publisher.type` | string | `"local"` | acts |  |
 | `modules.workItems` | object |  | acts |  |
 | `modules.workItems.settings` | map | `{}` | acts | Each value is a string; a list in the file is kept as its JSON text (ModuleSettingsConverter). |
 | `modules.workItems.type` | string | `"none"` | acts |  |
