@@ -17,7 +17,7 @@ public static class ScheduleInbox
         var result = new List<ScheduleInboxEntry>();
         foreach (var schedule in store.List())
         {
-            var last = store.Runs(schedule.Id, 10).Where(r => r.State != PromptRunStates.Running).OrderByDescending(r => r.Id).FirstOrDefault();
+            var last = store.Runs(schedule.Id, 10).Where(r => r.State is not (PromptRunStates.Running or PromptRunStates.Skipped)).OrderByDescending(r => r.Id).FirstOrDefault();
             if (last is { NeedsLook: true })
             {
                 var line = PromptRunRules.StoppedSummary(last.Summary);

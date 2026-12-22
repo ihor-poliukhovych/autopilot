@@ -384,6 +384,7 @@ public sealed class GithubIntakeAutomationTests : IDisposable
 
         Assert.Equal(30, stored.EveryMinutes);
         Assert.Equal("every 30 min", stored.When);
-        Assert.Throws<WorkspaceException>(() => store.Add(new PromptSchedule("x", "X", "p", "daily", "08:00") { EveryMinutes = 30 }));
+        // Task 1182 removes the old rule on purpose: a prompt schedule may repeat every N minutes too.
+        Assert.Equal("every 30 min", store.Add(new PromptSchedule("x", "X", "p", "daily", "08:00") { EveryMinutes = 30 }).When);
     }
 }

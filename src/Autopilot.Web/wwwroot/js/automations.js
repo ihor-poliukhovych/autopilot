@@ -207,7 +207,7 @@ export async function render({ view, key }) {
     if (!s) return h('aside', { class: 'panel auto-panel' }, 'Loading…');
     const trigger0 = triggerOf(s);
     // The repeat of an event automation is a stored word, not a day list: the form starts from "every day".
-    const mode = repeatMode(trigger0 === 'schedule' ? s.repeat : 'daily');
+    const mode = s.everyMinutes && trigger0 === 'schedule' ? { mode: 'interval', days: [] } : repeatMode(trigger0 === 'schedule' ? s.repeat : 'daily');
     let days = [...mode.days];
 
     const id = h('input', { id: 'auto-id', value: s.id, readonly: !isNew, class: 'mono', 'aria-label': 'Id' });
@@ -217,8 +217,9 @@ export async function render({ view, key }) {
     const trigger = h('select', { id: 'auto-trigger', onchange: () => sync() },
       TRIGGERS.map(([v, t]) => h('option', { value: v, selected: v === trigger0 }, t)));
     const repeat = h('select', { id: 'auto-repeat', onchange: () => sync() },
-      [['daily', 'every day'], ['weekdays', 'weekdays'], ['days', 'days of the week']].map(([v, t]) => h('option', { value: v, selected: v === mode.mode }, t)));
+      [['daily', 'every day'], ['weekdays', 'weekdays'], ['days', 'days of the week'], ['interval', 'every N minutes']].map(([v, t]) => h('option', { value: v, selected: v === mode.mode }, t)));
     const at = h('input', { id: 'auto-at', class: 'mono', value: s.at, size: '5', placeholder: 'HH:mm' });
+    const every = h('input', { id: 'auto-every', class: 'mono', type: 'number', min: '5', max: '1440', value: String(s.everyMinutes || 60), size: '4', 'aria-label': 'Minutes between runs' });
     const dateInput = h('input', { id: 'auto-date', type: 'date', value: s.date || '' });
     const eventKind = h('select', { id: 'auto-event', onchange: () => sync() },
       EVENT_KINDS.map(([v, t]) => h('option', { value: v, selected: v === s.eventKind }, t)));
@@ -254,13 +255,13 @@ export async function render({ view, key }) {
     // The fields of each trigger (D-090): a schedule has Repeats and At (Days for "days of the week"), once has Date, At, Why
     // and Next step, an event has the event and, for "a task gets a label", the label.
     const fields = {
-      repeat: label('Repeats', repeat), at: label('At', at), date: label('Date', dateInput), days: label('Days', dayRow, null, false, 'div'),
+      repeat: label('Repeats', repeat), every: label('Every (minutes, 5 to 1440)', every), at: label('At', at), date: label('Date', dateInput), days: label('Days', dayRow, null, false, 'div'),
       event: label('Event', eventKind), eventLabel: label('Label', eventLabel), why: label('Why', why), nextStep: label('Next step', nextStep),
     };
     function sync() {
       const t = triggerNow();
       const shown = {
-        repeat: t === 'schedule', at: t !== 'event', date: t === 'once', days: t === 'schedule' && repeatNow() === 'days',
+        repeat: t === 'schedule', every: t === 'schedule' && repeatNow() === 'interval', at: t !== 'event', date: t === 'once', days: t === 'schedule' && repeatNow() === 'days',
         event: t === 'event', eventLabel: t === 'event' && eventNow() === 'task-labelled', why: t === 'once', nextStep: t === 'once',
       };
       for (const [k, el] of Object.entries(fields)) {
@@ -274,7 +275,8 @@ export async function render({ view, key }) {
       const t = triggerNow();
       return {
         id: id.value.trim(), name: name.value.trim(), prompt: prompt.value,
-        repeat: t === 'once' ? 'none' : repeatValue(repeatNow(), days), at: t === 'event' ? '00:00' : at.value.trim(),
+        repeat: t === 'once' ? 'none' : repeatNow() === 'interval' ? 'daily' : repeatValue(repeatNow(), days),
+        everyMinutes: t === 'schedule' && repeatNow() === 'interval' ? Number(every.value) || 60 : 0, at: t === 'event' ? '00:00' : at.value.trim(),
         date: t === 'once' ? dateInput.value || null : null,
         eventKind: t === 'event' ? eventNow() : '', eventLabel: t === 'event' && eventNow() === 'task-labelled' ? eventLabel.value.trim() : null,
         why: t === 'once' ? why.value : null, nextStep: t === 'once' ? nextStep.value : null,

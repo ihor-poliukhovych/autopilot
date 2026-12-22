@@ -21,6 +21,7 @@ internal static class PromptScheduleCommands
     public static void AddTo(Command schedule, ProjectOptions options, CliContext context)
     {
         schedule.Subcommands.Add(Add(options, context));
+        schedule.Subcommands.Add(Update(options, context));
         schedule.Subcommands.Add(List(options, context));
         schedule.Subcommands.Add(Run(options, context));
         schedule.Subcommands.Add(Switch("on", true, options, context));
@@ -147,7 +148,8 @@ internal static class PromptScheduleCommands
         var allow = new Option<string[]>("--allow-command") { Description = "An extra shell command this schedule's run may use, as a prefix such as \"mytool query\". Repeat for more. No shell operators and no autopilot command.", AllowMultipleArgumentsPerToken = false };
         var allowTool = new Option<string[]>("--allow-tool") { Description = "A web tool this schedule's run may use: WebFetch or WebSearch. WebFetch needs --web-host. Repeat for both.", AllowMultipleArgumentsPerToken = false };
         var webHost = new Option<string[]>("--web-host") { Description = "A host WebFetch may reach (and its subdomains), such as www.sec.gov. Repeat for more. Public https pages only.", AllowMultipleArgumentsPerToken = false };
-        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason, allow, allowTool, webHost };
+        var every = EveryOption();
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, every, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason, allow, allowTool, webHost };
         command.SetAction(async (parse, ct) =>
         {
             var jobs = Jobs(options, parse, context);
@@ -172,12 +174,15 @@ internal static class PromptScheduleCommands
                 throw new UsageException($"--allow-tool accepts WebFetch or WebSearch, not \"{badTool}\".");
             }
 
+            var everyValue = parse.GetValue(every);
+            CheckEvery(everyValue, parse.GetValue(at), parse.GetValue(onEvent), parse.GetValue(date));
             var repeatValue = parse.GetValue(repeat) ?? (parse.GetValue(date) is null ? ScheduleRepeats.Daily : ScheduleRepeats.None);
             // A new schedule starts off, so no job is installed yet; AddAsync installs one for a schedule that is on.
-            var time = parse.GetValue(at) ?? (parse.GetValue(onEvent) is null ? throw new UsageException("Give the time of day with --at HH:mm.") : "00:00");
+            var time = parse.GetValue(at) ?? (parse.GetValue(onEvent) is null && everyValue is null ? throw new UsageException("Give the time of day with --at HH:mm, or an interval with --every <minutes>.") : "00:00");
             var added = await jobs.AddAsync(new PromptSchedule(parse.GetRequiredValue(id), parse.GetRequiredValue(name), text, repeatValue, time)
             {
                 Date = parse.GetValue(date),
+                EveryMinutes = everyValue,
                 Model = parse.GetValue(model),
                 TimeLimitMinutes = parse.GetValue(limit) ?? PromptSchedule.DefaultTimeLimitMinutes,
                 Why = parse.GetValue(why),
@@ -192,6 +197,68 @@ internal static class PromptScheduleCommands
                 WebHosts = parse.GetValue(webHost) ?? [],
             }, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Option<int?> EveryOption() =>
+        new("--every") { Description = $"Repeat every this many minutes ({ScheduleKinds.MinEveryMinutes} to {ScheduleKinds.MaxEveryMinutes}) instead of at a time of day. Not with --at, --on-event or --date." };
+
+    private static void CheckEvery(int? every, string? at, string? onEvent, string? date)
+    {
+        if (every is not { } minutes)
+        {
+            return;
+        }
+
+        if (minutes is < ScheduleKinds.MinEveryMinutes or > ScheduleKinds.MaxEveryMinutes)
+        {
+            throw new UsageException($"--every is {ScheduleKinds.MinEveryMinutes} to {ScheduleKinds.MaxEveryMinutes} minutes, not {minutes}.");
+        }
+
+        if (at is not null)
+        {
+            throw new UsageException("--every and --at are mutually exclusive: give an interval or a time of day, not both.");
+        }
+
+        if (onEvent is not null)
+        {
+            throw new UsageException("--every cannot be combined with --on-event.");
+        }
+
+        if (date is not null)
+        {
+            throw new UsageException("--every cannot be combined with --date.");
+        }
+    }
+
+    private static Command Update(ProjectOptions options, CliContext context)
+    {
+        var id = new Argument<string>("id") { Description = "The schedule's id." };
+        var at = new Option<string?>("--at") { Description = "New time of day, HH:mm. Switches an interval schedule back to a time of day." };
+        var every = EveryOption();
+        var repeat = new Option<string?>("--repeat") { Description = "daily, weekdays or days such as mon,wed. With --at." };
+        var command = new Command("update", "Change when a prompt schedule runs: --every <minutes>, or --at HH:mm with --repeat. An enabled schedule gets its job installed again.") { id, at, every, repeat };
+        command.SetAction(async (parse, ct) =>
+        {
+            var jobs = Jobs(options, parse, context);
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var current = new PromptScheduleStore(workspace, project.Key).Get(parse.GetRequiredValue(id))
+                ?? throw new UsageException($"There is no schedule \"{parse.GetRequiredValue(id)}\" in project {project.Key}.");
+            var everyValue = parse.GetValue(every);
+            var atValue = parse.GetValue(at);
+            CheckEvery(everyValue, atValue, current.EventKind, current.Date);
+            if (everyValue is null && atValue is null && parse.GetValue(repeat) is null)
+            {
+                throw new UsageException("Give --every <minutes> or --at HH:mm.");
+            }
+
+            var changed = everyValue is { } minutes
+                ? current with { EveryMinutes = minutes, Repeat = parse.GetValue(repeat) ?? current.Repeat }
+                : current with { EveryMinutes = null, At = atValue ?? current.At, Repeat = parse.GetValue(repeat) ?? current.Repeat };
+            var updated = await jobs.UpdateAsync(changed, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Updated schedule {updated.Id}: {updated.When}{(updated.Enabled ? string.Empty : ", off")}.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;

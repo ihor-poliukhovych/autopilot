@@ -81,6 +81,49 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.Equal("every day 23:59", read.When);
     }
 
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(60, true)]
+    [InlineData(1440, true)]
+    [InlineData(4, false)]
+    [InlineData(1441, false)]
+    public void A_prompt_schedule_stores_an_interval_of_5_to_1440_minutes(int every, bool valid)
+    {
+        var store = Store();
+        var schedule = Hello() with { EveryMinutes = every };
+        if (!valid)
+        {
+            Assert.Contains("5 to 1440", Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => store.Add(schedule)).Message);
+            return;
+        }
+
+        Assert.Equal(every, store.Add(schedule).EveryMinutes);
+        Assert.Equal(every, store.Get("hello")!.EveryMinutes);
+        Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => store.Add(Hello("ev") with { EveryMinutes = every, EventKind = ScheduleEventKinds.PoolRunFinished }));
+        Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => store.Add(Hello("dt") with { EveryMinutes = every, Repeat = "none", Date = "2030-01-01" }));
+    }
+
+    [Fact]
+    public async Task A_scheduled_start_of_an_interval_schedule_that_overlaps_the_previous_run_is_skipped_and_recorded()
+    {
+        var store = Store();
+        store.Add(Hello() with { EveryMinutes = 5 });
+        var schedule = store.Get("hello")!;
+        Assert.Equal("every 5 min", schedule.When);
+        Assert.NotNull(store.TryStartRun("hello", true, TimeSpan.FromHours(2)));
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("x")));
+
+        var outcome = await Runner(store, agent).RunAsync(schedule, true, default);
+
+        Assert.True(outcome.AlreadyRunning);
+        Assert.Equal("hello already running", outcome.Line);
+        Assert.Empty(agent.Requests);
+        var runs = store.Runs("hello");
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(PromptRunStates.Skipped, runs[0].State);
+        Assert.Equal(PromptRunStates.Running, runs[1].State);
+    }
+
     [Fact]
     public async Task A_schedule_may_run_its_own_extra_commands_and_no_other_run_may()
     {
