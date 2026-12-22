@@ -35,6 +35,29 @@ public sealed class AcceptanceTestsSectionTests
     }
 
     [Fact]
+    public void A_master_answer_after_the_list_is_story_not_a_test_and_the_triage_prompt_shows_it()
+    {
+        // Issue #870: the answer lines used to be dropped, so the next triage asked the same question again.
+        var original = "Story\n\n## Acceptance tests\n\n- one\n- two";
+        IReadOnlyList<string> options = ["first", "second"];
+        var answer = Autopilot.Core.Pool.MasterGuard.AnswerLine(new Autopilot.Core.Pool.MasterAnswer(true, 2, "", "because", "other", true), "because", options);
+        var body = original + "\n\n" + answer;
+
+        var (story, items) = AcceptanceTestsSection.Parse(body);
+
+        Assert.Equal(["one", "two"], items);
+        Assert.Contains("Answer: option 2 (pool master)", story, StringComparison.Ordinal);
+        Assert.Contains("Reason: because", story, StringComparison.Ordinal);
+        Assert.Contains("Decided (pool master): option 2 — second", story, StringComparison.Ordinal);
+        Assert.Contains("Decided (pool master): option 2 — second",
+            Autopilot.Core.Prompts.PromptLibrary.TriagePrompt(new Autopilot.Core.WorkItem("1", "T", body, [])), StringComparison.Ordinal);
+        Assert.Equal(original, Autopilot.Core.Pool.MasterGuard.RetractAnswers(body));
+        var person = AcceptanceTestsSection.Parse("Story\n\n## Acceptance tests\n- one\n\n## Answer from a person\nok");
+        Assert.Equal(["one"], person.Items);
+        Assert.Equal("Story\n\n## Answer from a person\nok", person.Story);
+    }
+
+    [Fact]
     public void Render_and_parse_round_trip_without_losing_or_reordering_items()
     {
         IReadOnlyList<string> items = ["z last alphabetically", "a first", "given X, when Y, then Z"];
