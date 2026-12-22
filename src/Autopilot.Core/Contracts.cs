@@ -450,7 +450,9 @@ public sealed record ReviewResult(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Autopilot.Core.Review.EarlierFindingStatus>? EarlierStatuses = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Autopilot.Core.Review.EarlierFindingStatus>? EarlierStatuses = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ChangeRating? Win = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ChangeRating? ShippingRisk = null)
 {
     /// <summary>
     /// Set (to the reviewer's short reason) when the change does the opposite of a person's retry note or recorded answer, or an ADR lists
@@ -458,6 +460,36 @@ public sealed record ReviewResult(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ContradictsPerson { get; init; }
+}
+
+/// <summary>
+/// One of the reviewer's two ratings of a change (ADR 0246): <paramref name="Level"/> is high, medium or low, and
+/// <paramref name="Reason"/> is its one line of reason. The win (how much the change gains) and the shipping risk (how risky it is to
+/// ship as it stands) are rated apart.
+/// </summary>
+public sealed record ChangeRating(string Level, string Reason)
+{
+    public const string High = "high";
+    public const string Medium = "medium";
+    public const string Low = "low";
+
+    /// <summary>The level in lower case when it is high, medium or low; otherwise null.</summary>
+    public static string? NormalizeLevel(string? level) => level?.Trim().ToLowerInvariant() switch
+    {
+        High => High,
+        Medium => Medium,
+        Low => Low,
+        _ => null,
+    };
+}
+
+/// <summary>The two ratings of a published change, kept for the task page, the Inbox and the Pool page (ADR 0246). Either may be null when the reviewer gave none.</summary>
+public sealed record ChangeRatings(ChangeRating? Win, ChangeRating? ShippingRisk)
+{
+    /// <summary>Sort key of the Pool page: high win first, then low risk first; a missing rating sorts last.</summary>
+    public static int Rank(ChangeRatings? ratings) =>
+        ((ratings?.Win?.Level switch { ChangeRating.High => 0, ChangeRating.Medium => 1, ChangeRating.Low => 2, _ => 3 }) * 4)
+        + (ratings?.ShippingRisk?.Level switch { ChangeRating.Low => 0, ChangeRating.Medium => 1, ChangeRating.High => 2, _ => 3 });
 }
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
@@ -520,7 +552,7 @@ public sealed record SecondOpinionFinding(string File, int Line, string Text, st
 /// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
 /// and never read by the gate or the verdict.
 /// </summary>
-public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
+public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings, string? MeaningfulWin = null, string? MergeRisk = null, string? Complexity = null);
 
 /// <summary>
 /// A required second opinion that did not run or gave no readable answer (ADR 0247). It is shown on the pull request and the task

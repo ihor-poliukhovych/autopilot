@@ -327,6 +327,9 @@ public sealed class SharedTaskPanelTests
         var store = new Autopilot.Core.PullRequests.AutoMergeStore(ui.Workspace.ProjectFolder("demo"));
         store.Set("1", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on: checks decide"));
         store.Set("2", new Autopilot.Core.PullRequests.AutoMergeDecision(false, "not auto-merged: the change touches a risk path (src/Security/a.cs)"));
+        var ratings = new Autopilot.Core.PullRequests.ChangeRatingStore(ui.Workspace.ProjectFolder("demo"));
+        ratings.Set("1", new Autopilot.Core.ChangeRatings(new Autopilot.Core.ChangeRating("medium", "Rare path."), new Autopilot.Core.ChangeRating("low", "Tiny diff.")));
+        ratings.Set("2", new Autopilot.Core.ChangeRatings(new Autopilot.Core.ChangeRating("high", "Hot path."), new Autopilot.Core.ChangeRating("high", "Touches data.")));
 
         // ADR 0247: a required second opinion that did not run is on the card of that task only.
         var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "2", ui.Workspace.ProjectFolder("demo"));
@@ -347,6 +350,10 @@ public sealed class SharedTaskPanelTests
         Assert.True(listed["1"].GetProperty("on").GetBoolean());
         Assert.False(listed["2"].GetProperty("on").GetBoolean());
         Assert.Contains("risk path", listed["2"].GetProperty("reason").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Tiny diff.", on.GetProperty("ratings").GetProperty("shippingRisk").GetProperty("reason").GetString());
+        Assert.Equal("high", off.GetProperty("ratings").GetProperty("win").GetProperty("level").GetString());
+        // The Pool page lists waiting pull requests with high win first, whatever the risk.
+        Assert.Equal(["2", "1"], status.GetProperty("ratings").EnumerateArray().Select(e => e.GetProperty("id").GetString()));
     }
 
     [Fact]

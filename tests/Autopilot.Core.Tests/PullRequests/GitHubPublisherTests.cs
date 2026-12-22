@@ -81,7 +81,7 @@ public sealed class GitHubPublisherTests
     {
         var item = new WorkItem("42", "Return 404 for unknown products", "The endpoint returns 500.", ["autopilot"], url);
         var triage = new TriageResult(TriageLabel.AgentReady, "Small.", ["GET /products/999 returns 404"], RiskLevel.Low);
-        var evidence = new Evidence("42", triage, new SelfReview("Return NotFound.", ["ProductsTests.Unknown_id_returns_404"], []), new ReviewResult(ReviewVerdict.Approve, []));
+        var evidence = new Evidence("42", triage, new SelfReview("Return NotFound.", ["ProductsTests.Unknown_id_returns_404"], []), new ReviewResult(ReviewVerdict.Approve, [], Win: new ChangeRating("high", "Runs on every request."), ShippingRisk: new ChangeRating("low", "Small and covered.")));
         return new PublishRequest(item, branch, "diff --git a/x b/x", new GateDecision(outcome, []), evidence, Title: title);
     }
 
@@ -134,6 +134,35 @@ public sealed class GitHubPublisherTests
         Assert.True(result.Succeeded, result.Error);
         Assert.False(result.AutoMerge!.On);
         Assert.Contains("Pull request is not mergeable", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("medium", "not auto-merged: the reviewer rates the shipping risk medium")]
+    [InlineData("high", "not auto-merged: the reviewer rates the shipping risk high")]
+    [InlineData(null, "not auto-merged: the reviewer gave no shipping-risk rating")]
+    public async Task A_change_not_rated_low_shipping_risk_is_not_auto_merged_and_the_reason_says_so(string? level, string reason)
+    {
+        var run = new FakeRun();
+        var request = RequestWithDiff(CleanDiff);
+        request = request with { Evidence = request.Evidence with { Review = request.Evidence.Review! with { ShippingRisk = level is null ? null : new ChangeRating(level, "Touches the cache.") } } };
+
+        var result = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.StartsWith(reason, result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+    }
+
+    [Fact]
+    public async Task The_pull_request_body_shows_win_and_shipping_risk_each_with_its_reason()
+    {
+        var run = new FakeRun();
+
+        await Publisher(run).PublishAsync(Request(), default);
+
+        Assert.Contains("Win: high. Runs on every request.", run.Body, StringComparison.Ordinal);
+        Assert.Contains("Shipping risk: low. Small and covered.", run.Body, StringComparison.Ordinal);
     }
 
     [Fact]

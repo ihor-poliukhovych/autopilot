@@ -56,6 +56,13 @@ public static class AutoMergeRules
 
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
     public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson);
+
+    /// <summary>The same decision plus ADR 0246: only a change rated low shipping risk is merged without a person; a missing, medium or high rating names itself in the reason.</summary>
+    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson);
+
+    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson)
     {
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
         if (!string.IsNullOrWhiteSpace(contradictsPerson))
@@ -79,6 +86,17 @@ public static class AutoMergeRules
         if (options.HasPendingAssertionChanges?.Invoke(taskId) == true)
         {
             return "not auto-merged: changed assertions of existing tests wait for a person to approve them";
+        }
+
+        // ADR 0246: only a change the reviewer rates low shipping risk is merged without a person.
+        if (checkRating && shippingRisk is null)
+        {
+            return "not auto-merged: the reviewer gave no shipping-risk rating";
+        }
+
+        if (checkRating && !string.Equals(shippingRisk!.Level, ChangeRating.Low, StringComparison.Ordinal))
+        {
+            return $"not auto-merged: the reviewer rates the shipping risk {shippingRisk.Level}" + (string.IsNullOrWhiteSpace(shippingRisk.Reason) ? string.Empty : $" ({shippingRisk.Reason})");
         }
 
         // ADR 0247: a required second opinion that did not run holds auto-merge, whatever the reason.
@@ -125,6 +143,61 @@ public static class AutoMergeRules
     }
 
     private static string Shorten(string pattern) => pattern.Length <= 60 ? pattern : pattern[..57] + "...";
+}
+
+/// <summary>The ratings of each published task, kept in <c>ratings.json</c> in the project folder of the workspace (ADR 0246).</summary>
+public sealed class ChangeRatingStore(string folder)
+{
+    public const string FileName = "ratings.json";
+
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly Lock Gate = new();
+
+    private string PathOfFile => Path.Combine(folder, FileName);
+
+    public void Set(string taskId, ChangeRatings ratings)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        lock (Gate)
+        {
+            var data = Read();
+            data[taskId] = ratings;
+            Directory.CreateDirectory(folder);
+            var temp = PathOfFile + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+            File.Move(temp, PathOfFile, overwrite: true);
+        }
+    }
+
+    public ChangeRatings? Get(string taskId)
+    {
+        lock (Gate)
+        {
+            return Read().GetValueOrDefault(taskId);
+        }
+    }
+
+    public IReadOnlyDictionary<string, ChangeRatings> All()
+    {
+        lock (Gate)
+        {
+            return Read();
+        }
+    }
+
+    private Dictionary<string, ChangeRatings> Read()
+    {
+        try
+        {
+            return File.Exists(PathOfFile)
+                ? JsonSerializer.Deserialize<Dictionary<string, ChangeRatings>>(File.ReadAllText(PathOfFile), Options) ?? []
+                : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return [];
+        }
+    }
 }
 
 /// <summary>The auto-merge decision of each task, kept in <c>auto-merge.json</c> in the project folder of the workspace (ADR 0235).</summary>

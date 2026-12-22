@@ -458,7 +458,20 @@ public static class OutputParser
         result = new ReviewResult(verdictValue, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
             preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null)
         { ContradictsPerson = contradicts };
+        result = result with { Win = ReadRating(json, "win"), ShippingRisk = ReadRating(json, "shippingRisk") };
         return true;
+    }
+
+    /// <summary>Reads a rating object ({level, reason}). A missing object or an unknown level gives null.</summary>
+    private static ChangeRating? ReadRating(JsonElement json, string name)
+    {
+        if (!TryGetProperty(json, name, out var value) || value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var level = ChangeRating.NormalizeLevel(ReadString(value, "level"));
+        return level is null ? null : new ChangeRating(level, ReadString(value, "reason")?.Trim() ?? string.Empty);
     }
 
     /// <summary>Reads <c>contradictsPerson</c> ({flag, reason}). Returns the reason (never empty) when the flag is true, else null.</summary>
@@ -580,7 +593,8 @@ public static class OutputParser
             }
         }
 
-        result = new SecondOpinion(model, findings);
+        string? Answer(string name) => ReadString(json, name) is { } s && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        result = new SecondOpinion(model, findings, Answer("meaningfulWin"), Answer("mergeRisk"), Answer("complexity"));
         return true;
     }
 

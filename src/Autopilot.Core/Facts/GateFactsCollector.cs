@@ -74,19 +74,32 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
                 planner: root => PlanFor(root, changes), changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
-            before = await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
+            before = await FailedOnlyBaseAsync(workItemId, baseCommit, after, log, ct, after.Plan).ConfigureAwait(false)
+                ?? await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
             ThrowIfTimedOut(before, "the base", log);
         }
         else
         {
             log.AppendLine(TestPlan.Full.Description);
-            before = await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
-            ThrowIfTimedOut(before, "the base", log);
-            // A run that went on after its tests ended (the pool died, the gate started again) finds the result of the same
-            // head commit in the cache and does not run the tests again (task 1001).
+            // The branch runs first, so a failed branch run can limit the base run to the failing tests. A run that went on after
+            // its tests ended (the pool died, the gate started again) finds the result of the same head commit in the cache and
+            // does not run the tests again (task 1001).
             after = await ReusedHeadAsync(headCommit, log, ct).ConfigureAwait(false)
-                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes), baseFailed: before.Counts.FailedNames).ConfigureAwait(false);
+                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
+            before = await FailedOnlyBaseAsync(workItemId, baseCommit, after, log, ct, null).ConfigureAwait(false)
+                ?? await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
+            ThrowIfTimedOut(before, "the base", log);
+
+            // The round stopped after the always-run tests, but every test that failed there fails on the base too: the base
+            // is red on them (ADR 0130), so the head runs in full as before and the merge gate judges the failures.
+            if (after.EarlyStop && after.Counts.FailedNames is { Count: > 0 } early
+                && before.Counts.FailedNames is { } baseNames && early.All(n => baseNames.Contains(n, StringComparer.Ordinal)))
+            {
+                log.Replace("failed, so the full test projects are not started", "failed where the base is red too, so the full test projects run as before");
+                after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes), baseFailed: baseNames).ConfigureAwait(false);
+                ThrowIfTimedOut(after, "the branch", log);
+            }
         }
 
         var cutOff = IsCutOff(after);
@@ -129,7 +142,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
             TestCountBefore: compareShared ? shared.Sum(p => before.Counts.ProjectTotals![p]) : before.Counts.Total,
             TestCountAfter: compareShared ? shared.Sum(p => after.Counts.ProjectTotals![p]) : after.Counts.Total,
-            SkipsAdded: Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
+            // A filtered base run carries no counts: its skip count is unknown, so nothing counts as newly skipped.
+            SkipsAdded: before.BaseSource == FilteredSource ? 0 : Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
             Log: log.ToString(),
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
@@ -440,8 +454,138 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         : testCommand;
 
     private const string FreshSource = "a fresh run of this gate";
+    private const string FilteredSource = "a run of only the branch's failing tests on the base";
     private const string SharedSource = "the run of another task for the same base";
     private static string CacheSource(string tree) => $"the cache for base tree {tree[..Math.Min(12, tree.Length)]}";
+
+    /// <summary>Most failed head tests the base is asked about one by one; more than this runs the full base.</summary>
+    public const int MaxFailedOnlyBaseTests = 50;
+
+    /// <summary>
+    /// After a failed branch run: runs only the failing tests on the base, so the gate can tell new failures from old ones without
+    /// the full base suite (9 to 22 minutes). Returns null when the full base must be used instead: the branch run did not fail
+    /// in named tests, the run was cut off, the command is not a harness-reported dotnet test, a base result is cached or being
+    /// made by another task (no test runs then anyway), the filtered run gave no usable result, or every failing test also fails
+    /// on the base (the gate would pass under ADR 0130, so its verdict needs the full counts). The result is never cached, and
+    /// carries no counts, so no count is compared.
+    /// </summary>
+    private async Task<CheckoutRun?> FailedOnlyBaseAsync(string workItemId, string baseCommit, CheckoutRun head, StringBuilder log, CancellationToken ct, TestPlan? plan)
+    {
+        var names = head.Counts.FailedNames;
+        if (!head.BuildSucceeded || head.TestsSucceeded || head.SetupFailed || head.Test is null || head.Test.TimedOut || IsCutOff(head)
+            || names is not { Count: > 0 } || names.Count > MaxFailedOnlyBaseTests
+            || DiffDependent || !IsDotnetTest(config.Commands.Test) || !UsesHarnessTrx())
+        {
+            return null;
+        }
+
+        var affected = plan is { IsAffected: true };
+        if (BaseCacheFolder is not null)
+        {
+            var testKey = TestKey(affected ? plan : null);
+            var tree = await git.GetTreeAsync(baseCommit, ct).ConfigureAwait(false);
+            var file = CacheFile(tree, testKey);
+            if (BaseRuns.ContainsKey(file) || FromCache(file, tree, testKey, baseCommit, new StringBuilder()) is not null)
+            {
+                return null;
+            }
+        }
+
+        var command = TrxTestCounts.RetryCommand(config.Commands.Test, names);
+        if (command is null)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-base"));
+        string? results = null;
+        var created = false;
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                await git.RemoveWorktreeAsync(path, ct).ConfigureAwait(false);
+            }
+
+            await git.AddDetachedWorktreeAsync(path, baseCommit, ct).ConfigureAwait(false);
+            created = true;
+            log.AppendLine($"== gate-base ({Short(baseCommit)}): the branch run failed {names.Count} test(s), so the base runs only these tests, not the full suite: {string.Join(", ", names)}");
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                var setup = await Tracked("gate-base", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
+                if (!setup.Skipped)
+                {
+                    AppendLog(log, setup.Result!);
+                    if (!setup.Ok)
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            log.AppendLine($"== gate-base: {config.Commands.Build}");
+            var build = await Tracked("gate-base", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
+            AppendLog(log, build);
+            if (!build.Succeeded)
+            {
+                return null;
+            }
+
+            results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-base-trx-" + Guid.NewGuid().ToString("N")[..8]));
+            DeleteFolder(results);
+            Directory.CreateDirectory(results);
+            var filtered = TrxTestCounts.WithTrxLogger(command, results) ?? command;
+            log.AppendLine($"== gate-base: {filtered}");
+            var started = DateTime.UtcNow.AddSeconds(-2);
+            var test = await Tracked("gate-base", "test", filtered, () => Shell(filtered, path, ct), Outcome).ConfigureAwait(false);
+            AppendLog(log, test);
+            if (test.TimedOut)
+            {
+                return null;
+            }
+
+            var failedOnBase = TrxTestCounts.FailedTests(results, started);
+            if (failedOnBase.Count == 0 && !test.Succeeded)
+            {
+                // A failed run that names no failed test (crash): nothing can be said.
+                return null;
+            }
+
+            if (names.All(n => failedOnBase.Contains(n)))
+            {
+                log.AppendLine("== gate-base: every failing test also fails on the base, so the full base suite runs for the verdict");
+                return null;
+            }
+
+            log.AppendLine($"== gate-base: ran only the failing tests; {names.Count(n => !failedOnBase.Contains(n))} of {names.Count} pass on the base, so they are new. The full base suite was not run, its test count is not known, and the result is not cached.");
+            return new CheckoutRun(true, failedOnBase.Count == 0, TrxCounts.None with { FailedNames = [.. failedOnBase.Order(StringComparer.Ordinal)] },
+                build, test, filtered) { BaseSource = FilteredSource };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.AppendLine($"== gate-base: the filtered run of the failing tests did not work, so the full base suite runs: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            if (results is not null)
+            {
+                DeleteFolder(results);
+            }
+
+            if (created)
+            {
+                try
+                {
+                    await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.AppendLine($"== gate-base: the worktree could not be removed: {ex.Message}");
+                }
+            }
+        }
+    }
 
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
@@ -1350,97 +1494,5 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
     }
 
-    /// <summary>Reports a check of the branch's checkout; the base's build and tests judge nothing of the change.</summary>
-    private static void ReportHead(string label, string check, bool passed)
-    {
-        if (label == "gate-head")
-        {
-            GateProgress.Current?.Check(check, passed);
-        }
-    }
 
-    /// <summary>
-    /// Runs one gate command and tells the gate's <see cref="GateProgress"/> (when there is one) that it started and how it
-    /// ended, so the run log and the pool status show what the gate is doing while it runs (task 919).
-    /// </summary>
-    private async Task<T> Tracked<T>(string label, string step, string command, Func<Task<T>> run, Func<T, string> outcome)
-    {
-        var progress = GateProgress.Current;
-        if (progress is null)
-        {
-            return await run().ConfigureAwait(false);
-        }
-
-        // The branch's build and tests are the Builds and Tests pass checks of the gate: they show as running while they run (#582).
-        if (label == "gate-head" && step is "build" or "test")
-        {
-            progress.CheckStarted(step == "build" ? GateCheckLog.Builds : GateCheckLog.Tests);
-        }
-
-        var started = progress.Started(label, step, command, CommandTimeout);
-        var ended = "stopped";
-        try
-        {
-            var result = await run().ConfigureAwait(false);
-            ended = outcome(result);
-            return result;
-        }
-        finally
-        {
-            progress.Ended(label, step, started, ended);
-        }
-    }
-
-    private static string Outcome(ProcessResult result) => result.TimedOut ? "timed out" : $"ended with exit code {result.ExitCode}";
-
-    private static string SetupEnd(SetupOutcome setup) => setup.Skipped ? "skipped, unchanged since the last successful run" : Outcome(setup.Result!);
-
-    private static void AppendLog(StringBuilder log, ProcessResult result)
-    {
-        var output = result.Output;
-        if (output.Length > MaxLogCharsPerStep)
-        {
-            output = "(earlier output cut)\n" + output[^MaxLogCharsPerStep..];
-        }
-
-        log.AppendLine(output);
-        log.AppendLine(result.TimedOut ? "-> timed out" : $"-> exit code {result.ExitCode}");
-    }
-
-
-}
-
-/// <summary>The test command of an agent's folder: its result, the whole output, and the tests that only passed when run again alone.</summary>
-public sealed record TestCommandRun(bool Succeeded, string Output, IReadOnlyList<string> FlakyTests);
-
-/// <summary>
-/// Build and test of one commit on a clean checkout. <see cref="Build"/> and <see cref="Test"/> hold the
-/// full output; both are null when the result came from the base cache, and Test is null when the build failed.
-/// </summary>
-public sealed record CheckoutRun(
-    bool BuildSucceeded,
-    bool TestsSucceeded,
-    TrxCounts Counts,
-    ProcessResult? Build,
-    ProcessResult? Test,
-    string TestCommand,
-    bool FromCache = false,
-    TestPlan? Plan = null,
-    IReadOnlyList<string>? FlakyTests = null,
-    bool SetupFailed = false)
-{
-    /// <summary>How long this run waited for another task's run of the same commit before it had a result. Zero for none.</summary>
-    public TimeSpan Waited { get; init; }
-
-    /// <summary>Where a base result came from (ADR 0236): a fresh run, the cache for the base tree, or another task's run. Null for a branch run.</summary>
-    public string? BaseSource { get; init; }
-
-    /// <summary>When that waiting began; null when there was none.</summary>
-    public DateTimeOffset? WaitStarted { get; init; }
-
-    /// <summary>True when the round stopped after the always-run entries: the counts cover only those tests.</summary>
-    public bool EarlyStop { get; init; }
-
-    /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
-    public IReadOnlyList<string>? TestNames => Counts.Names;
 }

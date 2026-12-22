@@ -5,3 +5,5 @@ Look for what a first review tends to miss: wrong behaviour, an edge case or err
 A person's time is the cost here, so report only real problems, at most 5, the most important first. Leave out what linters and analyzers cover (style, naming, formatting, unused imports, missing comments) and guesses ("possible", "might", "consider") without a concrete failing case. An empty list is a good answer when you find nothing.
 
 Answer only with the JSON object the schema asks for, because code reads it: `findings`, each with `file` (relative path), `line` (the line number in the changed file), `text` (one or two sentences), `scenario` (the concrete failing case, with the input or state and the wrong result) or `ruleId` (the violated acceptance criterion or project rule), and `fix` (one sentence). Code drops a finding without this evidence.
+
+Also answer three questions, one or two sentences each: `meaningfulWin` (does the change bring a meaningful win?), `mergeRisk` (what is the risk of merging it now?), `complexity` (does it add more complexity than it is worth?).

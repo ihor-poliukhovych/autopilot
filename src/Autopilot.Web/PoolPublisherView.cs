@@ -1,3 +1,4 @@
+using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.PullRequests;
 using Autopilot.Core.Runs;
@@ -12,6 +13,16 @@ public sealed record PoolAutoMergeView(string Id, string Title, bool On, string 
 {
     public static IReadOnlyList<PoolAutoMergeView> For(AutoMergeStore store, IReadOnlyDictionary<string, string> titles) =>
         [.. store.All().Select(p => new PoolAutoMergeView(p.Key, titles.GetValueOrDefault(p.Key, p.Key), p.Value.On, p.Value.Reason))];
+}
+
+/// <summary>The win and shipping-risk ratings of one published pull request that waits for a merge decision (ADR 0246).</summary>
+public sealed record PoolRatingView(string Id, string Title, ChangeRating? Win, ChangeRating? ShippingRisk)
+{
+    /// <summary>The waiting (not merged) published pull requests with a rating, best first: high win before lower, then low risk before higher.</summary>
+    public static IReadOnlyList<PoolRatingView> For(ChangeRatingStore store, IReadOnlySet<string> mergedIds, IReadOnlyDictionary<string, string> titles) =>
+        [.. store.All().Where(p => !mergedIds.Contains(p.Key))
+            .OrderBy(p => ChangeRatings.Rank(p.Value)).ThenBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => new PoolRatingView(p.Key, titles.GetValueOrDefault(p.Key, p.Key), p.Value.Win, p.Value.ShippingRisk))];
 }
 
 /// <summary>

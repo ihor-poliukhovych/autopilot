@@ -57,6 +57,36 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void Waiting_pull_requests_are_ordered_high_win_first_then_low_risk_and_merged_ones_are_left_out()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            static Autopilot.Core.ChangeRatings R(string win, string risk) => new(new Autopilot.Core.ChangeRating(win, "w"), new Autopilot.Core.ChangeRating(risk, "r"));
+            var store = new Autopilot.Core.PullRequests.ChangeRatingStore(folder);
+            store.Set("1", R("low", "low"));
+            store.Set("2", R("high", "high"));
+            store.Set("3", R("high", "low"));
+            store.Set("4", R("medium", "low"));
+            store.Set("5", R("high", "medium"));
+            store.Set("6", R("high", "low"));
+            store.Set("7", new Autopilot.Core.ChangeRatings(null, null));
+
+            var views = PoolRatingView.For(store, new HashSet<string> { "6" }, new Dictionary<string, string> { ["3"] = "Best" });
+
+            Assert.Equal(["3", "5", "2", "4", "1", "7"], views.Select(v => v.Id));
+            Assert.Equal("Best", views[0].Title);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void The_pool_status_lists_the_auto_merge_decision_of_each_task_as_on_or_off_with_its_reason()
     {
         var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

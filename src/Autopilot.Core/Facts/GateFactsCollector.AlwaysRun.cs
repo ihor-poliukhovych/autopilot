@@ -10,8 +10,9 @@ public sealed partial class GateFactsCollector
     /// Runs the <c>gate.alwaysRunTests</c> entries right after the head build and before the full test step (ADR 0259). Returns
     /// the failing result so the caller stops the round there, or null when they pass, are not set, or cannot run as a separate
     /// stage (not plain <c>dotnet test</c>, <c>gate.testReport</c> set). A pass is not counted: the full run that follows
-    /// includes the same tests, so the head count has them once. A failure that is only on tests the base fails too does not
-    /// stop the round (the merge gate warns about those, ADR 0130), and neither does an unknown base: the full run then judges.
+    /// includes the same tests, so the head count has them once. A failure that is only on tests a known base fails too does not
+    /// stop the round (the merge gate warns about those, ADR 0130). The branch runs before the base, so the base is usually
+    /// unknown here and the failure stops the round; the base run then covers the failed tests.
     /// </summary>
     private async Task<CheckoutRun?> RunAlwaysRunFirstAsync(string path, ProcessResult build, TestPlan? plan, string results, StringBuilder log, IReadOnlyList<string>? baseFailed, CancellationToken ct)
     {
@@ -57,9 +58,9 @@ public sealed partial class GateFactsCollector
             return null;
         }
 
-        if (baseFailed is null || (run.Counts.FailedNames is { Count: > 0 } names && names.All(n => baseFailed.Contains(n, StringComparer.Ordinal))))
+        if (baseFailed is not null && run.Counts.FailedNames is { Count: > 0 } names && names.All(n => baseFailed.Contains(n, StringComparer.Ordinal)))
         {
-            log.AppendLine($"== {stage}: failed only where the base is red or unknown, so the full test projects run as before");
+            log.AppendLine($"== {stage}: failed only where the base is red, so the full test projects run as before");
             return null;
         }
 
