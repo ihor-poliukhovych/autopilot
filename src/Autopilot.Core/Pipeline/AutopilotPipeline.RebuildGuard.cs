@@ -115,7 +115,7 @@ public sealed partial class AutopilotPipeline
         {
             var writable = _config.WritablePaths;
             var fix = await RunAgentAsync(run.Id, AgentRole.Implementer, run.Worktree,
-                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, _config.Commands, [finding], run.Context, blockedPaths: BlockedPaths()), writable, ct, round: run.ReviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
+                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, _config.Commands, [finding], run.Context, blockedPaths: BlockedPaths(), alwaysRunTests: _config.Gate.AlwaysRunTests), writable, ct, round: run.ReviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
             if (fix.Succeeded)
             {
                 await _git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(_config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);

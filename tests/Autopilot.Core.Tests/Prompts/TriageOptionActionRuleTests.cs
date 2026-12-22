@@ -3,6 +3,7 @@ using Autopilot.Core.Prompts;
 
 namespace Autopilot.Core.Tests.PromptBudgets;
 
+[Trait("Category", "Convention")]
 public sealed class TriageOptionActionRuleTests
 {
     [Fact]

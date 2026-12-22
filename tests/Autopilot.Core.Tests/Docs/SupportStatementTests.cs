@@ -1,6 +1,7 @@
 namespace Autopilot.Core.Tests.Docs;
 
 /// <summary>#615: the README says Windows and macOS are supported, so CI must build on both.</summary>
+[Trait("Category", "Convention")]
 public sealed class SupportStatementTests
 {
     [Fact]

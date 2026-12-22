@@ -136,7 +136,7 @@ public sealed partial class AutopilotPipeline
             var round = run.ReviewRound + 1;
             var fixRun = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                 PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, run.Review?.Findings, run.Context,
-                    blockedPaths: p.BlockedPaths(), checkFailure: new PromptLibrary.CheckFailure(GoalCheckName, output)),
+                    blockedPaths: p.BlockedPaths(), checkFailure: new PromptLibrary.CheckFailure(GoalCheckName, output), alwaysRunTests: p._config.Gate.AlwaysRunTests),
                 writable, ct, round: round, images: run.Item.Images).ConfigureAwait(false);
             var cost = fixRun.CostUsd ?? 0m;
             if (!fixRun.Succeeded)

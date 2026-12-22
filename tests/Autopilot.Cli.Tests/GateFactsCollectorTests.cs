@@ -1198,6 +1198,84 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(docs.TestProjects);
     }
 
+    /// <summary>The fake dotnet, except that a run with a <c>--filter</c> fails while the checkout holds conv.fail (ADR 0259).</summary>
+    private const string FakeDotnetFailingFilteredRun = """
+        @echo off
+        set RD=
+        set FLT=
+        :loop
+        if "%~1"=="" goto done
+        if "%~1"=="--results-directory" set "RD=%~2"
+        if "%~1"=="--filter" set "FLT=%~2"
+        shift
+        goto loop
+        :done
+        if "%RD%"=="" exit /b 7
+        type "%CD%\result.trx" > "%RD%\r.trx"
+        if defined FLT if exist "%CD%\conv.fail" exit /b 1
+        """;
+
+    private async Task<(IReadOnlyList<string> Lines, TestFacts Tests)> CollectWithAlwaysRunAsync(bool breakConvention, IReadOnlyList<AlwaysRunTest> entries)
+    {
+        using var fake = new FakeDotnetOnPath(FakeDotnetFailingFilteredRun);
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        if (breakConvention)
+        {
+            repo.Write("conv.fail", "x");
+        }
+
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { AlwaysRunTests = entries },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+        var lines = new List<string>();
+        using (GateProgress.Begin(new GateProgress(lines.Add, _ => { })))
+        {
+            var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+            return (lines, input.Tests);
+        }
+    }
+
+    [Fact]
+    public async Task A_failing_always_run_entry_stops_the_head_before_the_full_test_projects_start()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (lines, tests) = await CollectWithAlwaysRunAsync(true, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
+
+        Assert.False(tests.TestsSucceeded, tests.Log);
+        Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
+        Assert.Contains("the full test projects are not started", tests.Log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_passing_always_run_entry_is_followed_by_the_full_run_and_not_counted_twice_and_an_empty_list_changes_nothing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (lines, tests) = await CollectWithAlwaysRunAsync(false, [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }]);
+
+        Assert.True(tests.TestsSucceeded, tests.Log);
+        Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
+        Assert.Equal(3, tests.TestCountAfter);
+
+        var (plainLines, plain) = await CollectWithAlwaysRunAsync(true, []);
+        Assert.True(plain.TestsSucceeded, plain.Log);
+        Assert.DoesNotContain(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// A stand-in for dotnet whose "dotnet test &lt;project&gt;" leaves a marker named after the project in the checkout and
     /// passes only once the markers of both test projects are there: the two projects ran at the same time. Run one

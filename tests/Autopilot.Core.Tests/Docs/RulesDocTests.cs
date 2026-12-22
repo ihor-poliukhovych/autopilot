@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Core.Tests.Docs;
 
 /// <summary>#189: docs/RULES.md holds the ten engineering rules, each complete, with a review checklist and real code examples.</summary>
+[Trait("Category", "Convention")]
 public sealed partial class RulesDocTests
 {
     private static readonly string Root = FindRoot();

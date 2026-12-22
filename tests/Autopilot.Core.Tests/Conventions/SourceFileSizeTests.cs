@@ -5,6 +5,7 @@ namespace Autopilot.Core.Tests.Conventions;
 /// conflicts between parallel tasks. The files in <see cref="Exceptions"/> are over the limit today; remove each
 /// from the list in the pull request that splits it.
 /// </summary>
+[Trait("Category", "Convention")]
 public sealed class SourceFileSizeTests
 {
     private const int Limit = 1500;
