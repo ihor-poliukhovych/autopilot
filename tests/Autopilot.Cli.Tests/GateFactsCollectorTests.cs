@@ -682,6 +682,130 @@ public sealed class GateFactsCollectorTests
         Assert.Contains(decision.Warnings, w => w.RuleId == "baseRed");
     }
 
+    /// <summary>The fake dotnet that also fails when result.trx names a failed test, and appends each call (folder and arguments) to a log.</summary>
+    private static string LoggingDotnet(string logFile) => FakeDotnet + "\n"
+        + $"echo %CD% %* >> \"{logFile}\"\n"
+        + "findstr /c:\"Failed\" \"%CD%\\result.trx\" >nul && exit /b 1\n";
+
+    private static async Task<(string Base, string Head)> BaseAndHeadAsync(TestRepo repo, string headTrx)
+    {
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "work", "main");
+        repo.Write("result.trx", headTrx);
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change");
+        return (baseCommit, head!);
+    }
+
+    private static AutopilotConfig DotnetConfig(string scope = "full") =>
+        new() { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" }, Gate = new GateConfig { Scope = scope } };
+
+    [Fact]
+    public async Task A_failed_branch_run_runs_only_the_failing_tests_on_the_base_and_keeps_the_new_and_old_split()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var logs = new TempFolder();
+        var callLog = Path.Combine(logs.Path, "calls.log");
+        using var fake = new FakeDotnetOnPath(LoggingDotnet(callLog));
+        using var repo = await TestRepo.CreateAsync(Files(FailedTrx(5, "A.Old")));
+        using var cache = new TempFolder();
+        var (baseCommit, head) = await BaseAndHeadAsync(repo, FailedTrx(7, "A.Old", "A.New").Replace("notExecuted=\"0\"", "notExecuted=\"3\"", StringComparison.Ordinal));
+        var config = DotnetConfig();
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = "1" }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        // The branch has skipped tests, but the filtered base gives no skip count: no false tests.skips finding.
+        Assert.Equal(0, input.Tests.SkipsAdded);
+        Assert.DoesNotContain(MergeGate.Evaluate(input, config).Findings, f => f.RuleId == "tests.skips");
+        // The base ran with a filter that names only the failing tests, never the full projects.
+        var baseCalls = File.ReadAllLines(callLog).Where(l => l.Contains("@gate-base", StringComparison.Ordinal)).ToList();
+        var baseTest = Assert.Single(baseCalls);
+        Assert.Contains("--filter", baseTest, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName~A.Old", baseTest, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName~A.New", baseTest, StringComparison.Ordinal);
+        Assert.Contains("ran only the failing tests", input.Tests.Log, StringComparison.Ordinal);
+        // New and pre-existing failures are still told apart; the verdict rejects only the new one.
+        var split = MergeGate.SplitFailures(input.Tests)!;
+        Assert.Equal(["A.New"], split.New);
+        Assert.Equal(["A.Old"], split.OnBase);
+        Assert.Contains(MergeGate.Evaluate(input, config).Findings, f => f.RuleId == "tests.pass" && f.Message.Contains("A.New", StringComparison.Ordinal));
+        // The filtered run is no full base result: no counts, no tests.count drop finding, nothing cached for the base tree.
+        Assert.False(input.Tests.TestCountsKnown);
+        Assert.DoesNotContain(MergeGate.Evaluate(input, config).Findings, f => f.RuleId == "tests.count");
+        Assert.False(File.Exists(Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1") + ".json")));
+    }
+
+    [Fact]
+    public async Task A_failed_branch_run_whose_failures_all_fail_on_the_base_too_still_runs_the_full_base()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var logs = new TempFolder();
+        var callLog = Path.Combine(logs.Path, "calls.log");
+        using var fake = new FakeDotnetOnPath(LoggingDotnet(callLog));
+        using var repo = await TestRepo.CreateAsync(Files(FailedTrx(5, "A.Old")));
+        var (baseCommit, head) = await BaseAndHeadAsync(repo, FailedTrx(6, "A.Old"));
+        var config = DotnetConfig();
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        // The filtered run first, then the full base (a call without a filter), as before the change.
+        var baseCalls = File.ReadAllLines(callLog).Where(l => l.Contains("@gate-base", StringComparison.Ordinal)).ToList();
+        Assert.Contains(baseCalls, l => l.Contains("--filter", StringComparison.Ordinal));
+        Assert.Contains(baseCalls, l => !l.Contains("--filter", StringComparison.Ordinal));
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(5, input.Tests.TestCountBefore);
+        Assert.Equal(6, input.Tests.TestCountAfter);
+        Assert.Equal(["A.Old"], MergeGate.SplitFailures(input.Tests)!.OnBase);
+        Assert.DoesNotContain(MergeGate.Evaluate(input, config).Findings, f => f.RuleId.StartsWith("tests.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_passing_branch_run_runs_the_full_base_and_a_cached_base_runs_no_base_tests_after_a_failed_branch_run()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var logs = new TempFolder();
+        var callLog = Path.Combine(logs.Path, "calls.log");
+        using var fake = new FakeDotnetOnPath(LoggingDotnet(callLog));
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var (baseCommit, head) = await BaseAndHeadAsync(repo, Trx(5, 1));
+        var collector = new GateFactsCollector(repo.Git, DotnetConfig(), repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = "1" };
+
+        var passing = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        var baseCall = Assert.Single(File.ReadAllLines(callLog), l => l.Contains("@gate-base", StringComparison.Ordinal));
+        Assert.DoesNotContain("--filter", baseCall, StringComparison.Ordinal);
+        Assert.True(passing.Tests.TestCountsKnown);
+        Assert.Equal(3, passing.Tests.TestCountBefore);
+        Assert.Equal(5, passing.Tests.TestCountAfter);
+        Assert.Equal(1, passing.Tests.SkipsAdded);
+
+        // A second branch with a failed test, same base: the cached base result is used and no base test runs.
+        File.Delete(callLog);
+        await repo.GitAsync("checkout", "-q", "-b", "work2", "main");
+        repo.Write("result.trx", FailedTrx(4, "A.New"));
+        var head2 = (await repo.Git.CommitAllAsync(repo.Root, "change 2"))!;
+
+        var failing = await collector.CollectAsync("002", baseCommit, head2, NoEvidence, CancellationToken.None);
+
+        Assert.DoesNotContain(File.ReadAllLines(callLog), l => l.Contains("@gate-base", StringComparison.Ordinal));
+        Assert.Contains("reused the cached result", failing.Tests.Log, StringComparison.Ordinal);
+        Assert.True(failing.Tests.TestCountsKnown);
+        Assert.Equal(["A.New"], MergeGate.SplitFailures(failing.Tests)!.New);
+    }
+
     [Fact]
     public async Task A_green_base_has_no_red_fact()
     {
