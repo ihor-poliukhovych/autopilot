@@ -502,7 +502,7 @@ public sealed partial class SetupService(WebUiOptions options)
         ConfigLoader.Save(config, record.RepositoryFolder, options.Workspace.ProjectFolder(record.Key));
         if (withoutBuild)
         {
-            record = await AddSetupWarningAsync(registry, record, ct).ConfigureAwait(false);
+            record = await SetupWarning.EnsureAsync(registry, record, ct).ConfigureAwait(false);
         }
 
         // ADR 0105: what the repository already says (naming, rule files) is set now, not left to the checklist.
@@ -520,40 +520,7 @@ public sealed partial class SetupService(WebUiOptions options)
     }
 
     /// <summary>The command a project added without a passing build and test starts with until its setup task has set up the real one.</summary>
-    public const string NotSetUpCommand = "echo Build and test are not set up yet: merge the task Set up build and test, or turn the setup warning off. 1>&2 && exit 1";
-
-    /// <summary>Creates the first local task once and records the warning that names it (task 644).</summary>
-    private async Task<ProjectRecord> AddSetupWarningAsync(ProjectRegistry registry, ProjectRecord record, CancellationToken ct)
-    {
-        var tasks = new LocalTaskService(options.Workspace, record.Key);
-        var number = tasks.List(includeClosed: true).FirstOrDefault(t => t.Title == SetupWarning.TaskTitle)?.Number;
-        if (number is null)
-        {
-            var stack = await StackTextAsync(record.RepositoryFolder, ct).ConfigureAwait(false);
-            number = tasks.Add(SetupWarning.TaskTitle, SetupTaskBody(record.BaseBranch, stack), ["onboarding"], "autopilot").Number;
-        }
-
-        return registry.Update(record.Key, new ProjectUpdate(SettingsJson: SetupWarning.SettingsJson(number.Value)));
-    }
-
-    private static async Task<string> StackTextAsync(string folder, CancellationToken ct)
-    {
-        try
-        {
-            var analysis = (await ProjectProposal.DetectAsync(folder, ct).ConfigureAwait(false)).Analysis;
-            return analysis.Stacks.Count == 0
-                ? "No stack was detected (the repository may be empty)."
-                : "Detected stack: " + string.Join(", ", analysis.Stacks.Select(s => s.Kind + (!string.IsNullOrEmpty(s.Path) && s.Path != "." ? $" ({s.Path})" : string.Empty))) + ".";
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return "The stack could not be detected.";
-        }
-    }
-
-    public static string SetupTaskBody(string baseBranch, string stack) =>
-        $"The project was added without a passing build and test. {stack}{Environment.NewLine}{Environment.NewLine}"
-        + $"Do: set up the build and the tests of this repository on the base branch ({baseBranch}) so that both pass, and put the commands in the project settings (Build and test). Add the smallest working project and one test if the repository has none. Until this task is merged, or the setup warning is turned off on the Pool page, the pool starts no other task of this project.";
+    public const string NotSetUpCommand = SetupWarning.NotSetUpCommand;
 
     /// <summary>Saves a project's settings and its registry entry from the draft. Nothing is written when it is not valid.</summary>
     public ProjectDraft Save(ProjectScope scope, ProjectDraft draft)

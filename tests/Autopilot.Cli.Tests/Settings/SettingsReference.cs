@@ -58,6 +58,12 @@ internal static partial class SettingsReference
             return "";
         }
 
+        if (entry.Path == "modules.publisher.type")
+        {
+            // The module record itself defaults to "none"; ModulesConfig gives the publisher "local" (a repository without a remote).
+            return "`\"" + new Autopilot.Core.Config.ModulesConfig().Publisher.Type + "\"`";
+        }
+
         try
         {
             var owner = Activator.CreateInstance(entry.Owner);

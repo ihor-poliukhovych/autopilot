@@ -51,6 +51,22 @@ This writes:
 
 Commit `.autopilot/` so the settings are reviewed like code.
 
+### A repository without a solution yet
+
+A new repository has no project file, so no build or test command can pass on its base branch. Add it with the setup
+task instead of writing commands by hand. Both ways do the same (one shared code path, `SetupWarning`):
+
+- **Web UI:** in the *Add a project* wizard choose to add the project without a passing build and test.
+- **Command line:** `autopilot project add <key> --repo <path> --source local --base-branch main --yes --without-build`.
+
+Either way Autopilot saves placeholder build and test commands that fail loudly, uses the default `writablePaths` when
+none are given, files the local task "Set up build and test" and records it as the setup warning of the project. The pool
+starts no other task of the project until that task is closed or the warning is turned off on the Pool page. While it is
+open, `autopilot doctor --project <key>` prints one line, "waiting for the setup task #N", instead of failing the
+writable paths, build and test checks; they run as before once the task is closed. Running the command again does not
+file a second task. A repository without a git remote keeps the default publisher `local` (`modules.publisher.type`):
+the finished draft stays in the workspace and nothing leaves the machine.
+
 ## 3. Check the settings
 
 Open `.autopilot/autopilot.json` and check at least:
