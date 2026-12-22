@@ -712,12 +712,15 @@ public sealed class GateFactsCollectorTests
         using var fake = new FakeDotnetOnPath(LoggingDotnet(callLog));
         using var repo = await TestRepo.CreateAsync(Files(FailedTrx(5, "A.Old")));
         using var cache = new TempFolder();
-        var (baseCommit, head) = await BaseAndHeadAsync(repo, FailedTrx(7, "A.Old", "A.New"));
+        var (baseCommit, head) = await BaseAndHeadAsync(repo, FailedTrx(7, "A.Old", "A.New").Replace("notExecuted=\"0\"", "notExecuted=\"3\"", StringComparison.Ordinal));
         var config = DotnetConfig();
 
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = "1" }
             .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
+        // The branch has skipped tests, but the filtered base gives no skip count: no false tests.skips finding.
+        Assert.Equal(0, input.Tests.SkipsAdded);
+        Assert.DoesNotContain(MergeGate.Evaluate(input, config).Findings, f => f.RuleId == "tests.skips");
         // The base ran with a filter that names only the failing tests, never the full projects.
         var baseCalls = File.ReadAllLines(callLog).Where(l => l.Contains("@gate-base", StringComparison.Ordinal)).ToList();
         var baseTest = Assert.Single(baseCalls);

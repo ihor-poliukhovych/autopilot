@@ -132,7 +132,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
             TestCountBefore: compareShared ? shared.Sum(p => before.Counts.ProjectTotals![p]) : before.Counts.Total,
             TestCountAfter: compareShared ? shared.Sum(p => after.Counts.ProjectTotals![p]) : after.Counts.Total,
-            SkipsAdded: Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
+            // A filtered base run carries no counts: its skip count is unknown, so nothing counts as newly skipped.
+            SkipsAdded: before.BaseSource == FilteredSource ? 0 : Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
             Log: log.ToString(),
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
@@ -441,6 +442,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         : testCommand;
 
     private const string FreshSource = "a fresh run of this gate";
+    private const string FilteredSource = "a run of only the branch's failing tests on the base";
     private const string SharedSource = "the run of another task for the same base";
     private static string CacheSource(string tree) => $"the cache for base tree {tree[..Math.Min(12, tree.Length)]}";
 
@@ -545,7 +547,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
             log.AppendLine($"== gate-base: ran only the failing tests; {names.Count(n => !failedOnBase.Contains(n))} of {names.Count} pass on the base, so they are new. The full base suite was not run, its test count is not known, and the result is not cached.");
             return new CheckoutRun(true, failedOnBase.Count == 0, TrxCounts.None with { FailedNames = [.. failedOnBase.Order(StringComparer.Ordinal)] },
-                build, test, filtered) { BaseSource = "a run of only the branch's failing tests on the base" };
+                build, test, filtered) { BaseSource = FilteredSource };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
