@@ -32,6 +32,8 @@ public static class AcceptanceTestsSection
 
         var end = start + 1;
         var items = new List<string>();
+        var answers = new List<string>();
+        var inAnswer = false;
         for (; end < lines.Length; end++)
         {
             var line = lines[end];
@@ -40,6 +42,22 @@ public static class AcceptanceTestsSection
                 break;
             }
 
+            // A pool master's answer block appended after the list belongs to the story, not to the tests.
+            if (line.StartsWith("Assumed (pool master):", StringComparison.Ordinal)
+                || (line.StartsWith("Answer:", StringComparison.Ordinal) && line.Contains("(pool master)", StringComparison.Ordinal)))
+            {
+                inAnswer = true;
+                answers.Add(line);
+                continue;
+            }
+
+            if (inAnswer && (line.StartsWith("Reason:", StringComparison.Ordinal) || line.StartsWith("Decided (pool master):", StringComparison.Ordinal)))
+            {
+                answers.Add(line);
+                continue;
+            }
+
+            inAnswer = false;
             var m = Bullet.Match(line);
             if (m.Success)
             {
@@ -57,7 +75,8 @@ public static class AcceptanceTestsSection
         }
 
         var before = string.Join('\n', lines.Take(start)).TrimEnd();
-        var after = string.Join('\n', lines.Skip(end)).Trim();
+        var rest = string.Join('\n', lines.Skip(end)).Trim();
+        var after = answers.Count == 0 ? rest : (string.Join('\n', answers) + (rest.Length > 0 ? "\n\n" + rest : string.Empty)).Trim();
         var story = before.Length > 0 && after.Length > 0 ? before + "\n\n" + after : before + after;
         return (story.Trim(), items);
     }
