@@ -415,7 +415,8 @@ public static class PromptLibrary
         IReadOnlyList<string>? redTests = null,
         IReadOnlyList<string>? blockedPaths = null,
         CheckFailure? checkFailure = null,
-        bool fixStep = false)
+        bool fixStep = false,
+        IReadOnlyList<AlwaysRunTest>? alwaysRunTests = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -626,6 +627,19 @@ public static class PromptLibrary
             ? "The build and the tests of your change must pass before you finish. Do not run the whole test suite, even when the item asks for it: it takes longer than one command may run, and the merge gate runs it. Run only your tests, for example `dotnet test <project> --filter FullyQualifiedName~<TestClass>`."
             : "Both must pass before you finish.");
         text.AppendLine();
+        var always = (alwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
+        if (always.Count > 0)
+        {
+            text.AppendLine("Before you finish, run these cheap checks too. The gate runs them first and stops the round when one fails (they are `gate.alwaysRunTests`); run each and fix what it reports:");
+            foreach (var entry in always)
+            {
+                var filter = string.IsNullOrWhiteSpace(entry.Filter) ? string.Empty : $" --filter \"{entry.Filter.Trim()}\"";
+                text.AppendLine($"- `dotnet test \"{entry.Project.Trim()}\"{filter}`");
+            }
+
+            text.AppendLine();
+        }
+
         if (redTests is { Count: > 0 })
         {
             AppendRedTests(text, redTests);

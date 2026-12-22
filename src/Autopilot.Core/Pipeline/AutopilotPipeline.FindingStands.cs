@@ -57,7 +57,7 @@ public sealed partial class AutopilotPipeline
         Write($"{run.Id}: the fix round changed nothing; the implementer runs once more with the reviewer's finding first");
         var writable = _config.WritablePaths;
         var prompt = RerunInstruction(findings) + "\n\n"
-            + PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, _config.Commands, findings, run.Context, blockedPaths: BlockedPaths());
+            + PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, _config.Commands, findings, run.Context, blockedPaths: BlockedPaths(), alwaysRunTests: _config.Gate.AlwaysRunTests);
         var fix = await RunAgentAsync(run.Id, AgentRole.Implementer, run.Worktree, prompt, writable, ct, round: round, images: run.Item.Images).ConfigureAwait(false);
         if (!fix.Succeeded)
         {

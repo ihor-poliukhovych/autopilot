@@ -5,6 +5,7 @@ namespace Autopilot.Core.Tests.Conventions;
 /// conflicts between parallel tasks. The files in <see cref="Exceptions"/> are over the limit today; remove each
 /// from the list in the pull request that splits it.
 /// </summary>
+[Trait("Category", "Convention")]
 public sealed class SourceFileSizeTests
 {
     private const int Limit = 1500;
@@ -35,6 +36,14 @@ public sealed class SourceFileSizeTests
             .ToList();
 
         Assert.True(stale.Count == 0, "Remove these from the exception list, they are within the limit now:\n" + string.Join('\n', stale));
+    }
+
+    [Fact]
+    public void The_pipeline_steps_file_stays_at_least_200_lines_under_the_limit()
+    {
+        var lines = File.ReadLines(Path.Combine(RepositoryRoot(), "src", "Autopilot.Core", "Pipeline", "AutopilotPipeline.Steps.cs")).Count();
+
+        Assert.True(lines <= Limit - 200, $"AutopilotPipeline.Steps.cs has {lines} lines; keep it at most {Limit - 200}, split new code into another partial file.");
     }
 
     private static IEnumerable<string> SourceFiles(string root) =>

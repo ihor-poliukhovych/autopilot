@@ -1,5 +1,6 @@
 namespace Autopilot.Core.Tests.Conventions;
 
+[Trait("Category", "Convention")]
 public sealed class TestSourceScannerTests
 {
     private static int[] Lines(string source) => TestSourceScanner.Scan(source).Select(f => f.Line).ToArray();

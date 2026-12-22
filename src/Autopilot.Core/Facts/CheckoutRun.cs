@@ -31,6 +31,9 @@ public sealed record CheckoutRun(
     /// <summary>When that waiting began; null when there was none.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
 
+    /// <summary>True when the round stopped after the always-run entries: the counts cover only those tests.</summary>
+    public bool EarlyStop { get; init; }
+
     /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
     public IReadOnlyList<string>? TestNames => Counts.Names;
 }

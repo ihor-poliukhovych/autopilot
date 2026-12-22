@@ -8,6 +8,7 @@ namespace Autopilot.Core.Tests.Conventions;
 /// a person's input: <c>depends-on:*</c>, research, consolidation, <c>on-hold</c>, <c>blocked</c>, <c>from-pool</c> (a mark the pool writes on the subtasks it makes, never read), <c>release:*</c> and
 /// <c>verified:dev|prod</c> (the Verify step after the merge). Reading the person-task label goes through <c>PersonTasks.HasLabel</c>.
 /// </summary>
+[Trait("Category", "Convention")]
 public sealed partial class LabelsCarryNoRunStateTests
 {
     private static readonly string[] AllowedPrefixes = ["depends-on", "release:", "verified:"];

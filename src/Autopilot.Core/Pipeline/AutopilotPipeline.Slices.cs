@@ -84,7 +84,7 @@ public sealed partial class AutopilotPipeline
             ReportStage(id, Pool.PoolStages.Slice(step.Label));
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step, blockedPaths: BlockedPaths()),
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step, blockedPaths: BlockedPaths(), alwaysRunTests: _config.Gate.AlwaysRunTests),
                 writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images, slice: number).ConfigureAwait(false);
             if (!run.Succeeded)
             {
@@ -135,7 +135,7 @@ public sealed partial class AutopilotPipeline
                 Write($"{id}: {step.Label}: {checks.Summary}; the implementer gets the output and one more round");
                 var again = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                     PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, slice: step, blockedPaths: BlockedPaths(),
-                        checkFailure: new PromptLibrary.CheckFailure(checks.Name, TailOf(checks.Output))),
+                        checkFailure: new PromptLibrary.CheckFailure(checks.Name, TailOf(checks.Output)), alwaysRunTests: _config.Gate.AlwaysRunTests),
                     writable, ct, round: number, images: item.Images, slice: number).ConfigureAwait(false);
                 if (!again.Succeeded)
                 {
@@ -301,7 +301,7 @@ public sealed partial class AutopilotPipeline
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images, slice: step.Number).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths(), alwaysRunTests: _config.Gate.AlwaysRunTests), writable, ct, round: step.Number, images: item.Images, slice: step.Number).ConfigureAwait(false);
         if (!fix.Succeeded && Evals.InfrastructureErrors.ClassifyRun(fix) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);

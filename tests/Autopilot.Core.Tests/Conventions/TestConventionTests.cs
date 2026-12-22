@@ -1,8 +1,29 @@
 namespace Autopilot.Core.Tests.Conventions;
 
 /// <summary>The time and skip rules of docs/TESTING.md, checked on the source of every test project.</summary>
+[Trait("Category", "Convention")]
 public sealed class TestConventionTests
 {
+    [Fact]
+    public void Every_test_class_of_the_convention_docs_and_prompt_budget_namespaces_carries_the_convention_trait()
+    {
+        var prefixes = new[] { "Autopilot.Core.Tests.Conventions", "Autopilot.Core.Tests.Docs", "Autopilot.Core.Tests.PromptBudgets" };
+        var missing = typeof(TestConventionTests).Assembly.GetTypes()
+            .Where(t => prefixes.Any(p => t.Namespace == p || (t.Namespace?.StartsWith(p + ".", StringComparison.Ordinal) ?? false)))
+            .Where(t => t.GetMethods().Any(m => m.GetCustomAttributes(typeof(FactAttribute), true).Length > 0))
+            .Where(t => !HasConventionTrait(t))
+            .Select(t => t.FullName)
+            .ToList();
+
+        Assert.True(missing.Count == 0, "Add [Trait(\"Category\", \"Convention\")] (the gate's fast conventions stage, ADR 0259) to: " + string.Join(", ", missing));
+    }
+
+    private static bool HasConventionTrait(Type type) =>
+        type.CustomAttributes.Any(a => a.AttributeType == typeof(TraitAttribute)
+            && a.ConstructorArguments.Count == 2
+            && a.ConstructorArguments[0].Value as string == "Category"
+            && a.ConstructorArguments[1].Value as string == "Convention");
+
     [Fact]
     public void Test_sources_have_no_unmarked_pauses_time_asserts_or_skips_without_an_issue()
     {

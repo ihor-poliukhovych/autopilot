@@ -10,6 +10,7 @@ namespace Autopilot.Core.Tests.PromptBudgets;
 /// Each role prompt has a size budget in prompt-budget.json (UTF-8 bytes, line ends counted as one byte: a Windows checkout turns them into two). A prompt that grows past its budget
 /// fails the test until the budget file is updated in the same pull request.
 /// </summary>
+[Trait("Category", "Convention")]
 public sealed class PromptBudgetTests
 {
     private const string SecondOpinion = "second-opinion";

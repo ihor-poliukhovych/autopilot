@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Core.Tests.Docs;
 
+[Trait("Category", "Convention")]
 public sealed class AdrStructureTests
 {
     private static readonly string[] RequiredHeadings =
