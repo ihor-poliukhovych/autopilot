@@ -1,0 +1,36 @@
+using Autopilot.Core.Gate;
+using Autopilot.Core.Process;
+
+namespace Autopilot.Core.Facts;
+
+/// <summary>The test command of an agent's folder: its result, the whole output, and the tests that only passed when run again alone.</summary>
+public sealed record TestCommandRun(bool Succeeded, string Output, IReadOnlyList<string> FlakyTests);
+
+/// <summary>
+/// Build and test of one commit on a clean checkout. <see cref="Build"/> and <see cref="Test"/> hold the
+/// full output; both are null when the result came from the base cache, and Test is null when the build failed.
+/// </summary>
+public sealed record CheckoutRun(
+    bool BuildSucceeded,
+    bool TestsSucceeded,
+    TrxCounts Counts,
+    ProcessResult? Build,
+    ProcessResult? Test,
+    string TestCommand,
+    bool FromCache = false,
+    TestPlan? Plan = null,
+    IReadOnlyList<string>? FlakyTests = null,
+    bool SetupFailed = false)
+{
+    /// <summary>How long this run waited for another task's run of the same commit before it had a result. Zero for none.</summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>Where a base result came from (ADR 0236): a fresh run, the cache for the base tree, or another task's run. Null for a branch run.</summary>
+    public string? BaseSource { get; init; }
+
+    /// <summary>When that waiting began; null when there was none.</summary>
+    public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
+    public IReadOnlyList<string>? TestNames => Counts.Names;
+}
