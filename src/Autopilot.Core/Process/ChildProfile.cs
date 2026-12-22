@@ -45,9 +45,10 @@ public sealed class ChildProfile : IDisposable
 
         // Nx 24 keeps its cache and task database in $HOME/.nx/<workspace id>, so every checkout of a run would share one
         // database through the fake profile. A folder inside the checkout gives each checkout its own; a set value wins.
+        // It is .nx/workspace-data, which Nx's default .gitignore lists, so the files are never committed.
         if (!string.IsNullOrEmpty(workingDirectory) && File.Exists(Path.Combine(workingDirectory, "nx.json")))
         {
-            Pin(environment, "NX_WORKSPACE_DATA_DIRECTORY", Path.Combine(workingDirectory, ".nx", "autopilot-workspace-data"));
+            Pin(environment, "NX_WORKSPACE_DATA_DIRECTORY", Path.Combine(workingDirectory, ".nx", "workspace-data"));
         }
 
         Set(environment, "USERPROFILE", folder);
