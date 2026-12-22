@@ -1409,8 +1409,10 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task An_always_run_entry_that_fails_on_the_base_too_does_not_stop_the_head_and_the_full_run_still_judges_it()
+    [Theory]
+    [InlineData("full")]
+    [InlineData("affected")]
+    public async Task An_always_run_entry_that_fails_on_the_base_too_does_not_stop_the_head_and_the_full_run_still_judges_it(string scope)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -1440,11 +1442,11 @@ public sealed class GateFactsCollectorTests
         var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
         var config = new AutopilotConfig
         {
-            Gate = new GateConfig { AlwaysRunTests = [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }] },
+            Gate = new GateConfig { Scope = scope, AlwaysRunTests = [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }] },
             Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
         };
         var lines = new List<string>();
-        using var _ = GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
+        using var _ =GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
 
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
 

@@ -90,16 +90,20 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             before = await FailedOnlyBaseAsync(workItemId, baseCommit, after, log, ct, null).ConfigureAwait(false)
                 ?? await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
             ThrowIfTimedOut(before, "the base", log);
+        }
 
-            // The round stopped after the always-run tests, but every test that failed there fails on the base too: the base
-            // is red on them (ADR 0130), so the head runs in full as before and the merge gate judges the failures.
-            if (after.EarlyStop && after.Counts.FailedNames is { Count: > 0 } early
-                && before.Counts.FailedNames is { } baseNames && early.All(n => baseNames.Contains(n, StringComparer.Ordinal)))
-            {
-                log.Replace("failed, so the full test projects are not started", "failed where the base is red too, so the full test projects run as before");
-                after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes), baseFailed: baseNames).ConfigureAwait(false);
-                ThrowIfTimedOut(after, "the branch", log);
-            }
+        // The round stopped after the always-run tests, but every test that failed there fails on the base too: the base
+        // is red on them (ADR 0130), so the head runs in full as before and the merge gate judges the failures.
+        if (after.EarlyStop && after.Counts.FailedNames is { Count: > 0 } early
+            && before.Counts.FailedNames is { } baseNames && early.All(n => baseNames.Contains(n, StringComparer.Ordinal)))
+        {
+            log.Replace("failed, so the full test projects are not started", "failed where the base is red too, so the full test projects run as before");
+            after = NarrowScope
+                ? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
+                    planner: root => PlanFor(root, changes), changedPaths: ChangedPaths(changes), baseFailed: baseNames).ConfigureAwait(false)
+                : await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
+                    changedPaths: ChangedPaths(changes), baseFailed: baseNames).ConfigureAwait(false);
+            ThrowIfTimedOut(after, "the branch", log);
         }
 
         var cutOff = IsCutOff(after);
