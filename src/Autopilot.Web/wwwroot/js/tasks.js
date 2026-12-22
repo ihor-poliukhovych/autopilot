@@ -777,6 +777,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   let pool = null;
   let jobs = [];
   let autoMerge = null; // ADR 0235: the auto-merge decision of the task's pull request
+  let ratings = null; // ADR 0246: the reviewer's win and shipping-risk ratings
   let secondOpinionNotRun = null; // ADR 0247: a required second opinion that did not run, with its reason
   // The task's background jobs and the pool state, read again on every reload so the banner never goes stale.
   const refresh = async () => {
@@ -796,11 +797,11 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   refresh().then(paint).catch(() => {});
-  get(`${base(key)}/tasks/${encodeURIComponent(id)}/card`).then(one => { if (one && (one.autoMerge || one.secondOpinionNotRun)) { autoMerge = one.autoMerge || null; secondOpinionNotRun = one.secondOpinionNotRun || null; paint(); } }).catch(() => {});
+  get(`${base(key)}/tasks/${encodeURIComponent(id)}/card`).then(one => { if (one && (one.autoMerge || one.ratings || one.secondOpinionNotRun)) { autoMerge = one.autoMerge || null; ratings = one.ratings || null; secondOpinionNotRun = one.secondOpinionNotRun || null; paint(); } }).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   const readSteps = async () => { try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; } };
   // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.

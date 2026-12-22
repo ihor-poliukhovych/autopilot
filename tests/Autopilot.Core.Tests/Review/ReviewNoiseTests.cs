@@ -193,6 +193,18 @@ public sealed class ReviewNoiseTests
     }
 
     [Fact]
+    public void The_win_and_shipping_risk_ratings_are_read_with_their_reasons_and_a_missing_or_unknown_one_is_null()
+    {
+        Assert.True(OutputParser.TryParseReview(Run("""{"verdict":"approve","findings":[],"win":{"level":"High","reason":"Runs on every request."},"shippingRisk":{"level":"low","reason":"Small diff."}}"""), out var rated, out var error), error);
+        Assert.Equal(new ChangeRating("high", "Runs on every request."), rated.Win);
+        Assert.Equal(new ChangeRating("low", "Small diff."), rated.ShippingRisk);
+
+        Assert.True(OutputParser.TryParseReview(Run("""{"verdict":"approve","findings":[],"shippingRisk":{"level":"severe","reason":"x"}}"""), out var unrated, out _));
+        Assert.Null(unrated.Win);
+        Assert.Null(unrated.ShippingRisk);
+    }
+
+    [Fact]
     public void The_reviewer_prompt_leaves_out_what_linters_cover_and_asks_for_evidence()
     {
         var prompt = PromptLibrary.SystemPrompt(AgentRole.Reviewer);
@@ -201,6 +213,13 @@ public sealed class ReviewNoiseTests
         Assert.Contains("scenario", prompt, StringComparison.Ordinal);
         Assert.Contains("`fix`", prompt, StringComparison.Ordinal);
         Assert.Contains("At most 5", prompt, StringComparison.Ordinal);
+
+        // ADR 0246: two separate ratings, and what "low shipping risk" means.
+        Assert.Contains("`win`", prompt, StringComparison.Ordinal);
+        Assert.Contains("`shippingRisk`", prompt, StringComparison.Ordinal);
+        Assert.Contains("low means the exact current diff would be shipped as it is, with no fix, extra test or caveat", prompt, StringComparison.Ordinal);
+        Assert.Contains("A green gate, green CI or bot approvals alone do not make a change low risk", prompt, StringComparison.Ordinal);
+        Assert.Contains("The severity of the problem the task fixes does not raise or lower this rating", prompt, StringComparison.Ordinal);
 
         var schema = PromptLibrary.OutputSchema(AgentRole.Reviewer);
         using var doc = JsonDocument.Parse(schema);

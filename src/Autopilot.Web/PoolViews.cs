@@ -284,6 +284,9 @@ public sealed record PoolStatusView(
     /// <summary>ADR 0235: the auto-merge decision of each published pull request, by task id, with its reason.</summary>
     public IReadOnlyList<PoolAutoMergeView> AutoMerge { get; init; } = [];
 
+    /// <summary>ADR 0246: the waiting published pull requests with their win and shipping risk, high win and low risk first.</summary>
+    public IReadOnlyList<PoolRatingView> Ratings { get; init; } = [];
+
     /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
 

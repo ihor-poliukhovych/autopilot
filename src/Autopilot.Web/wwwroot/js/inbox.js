@@ -1,6 +1,6 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
-import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock, ratingsLine } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -577,6 +577,7 @@ export async function render({ view, key }) {
         item.assertionChanges?.length ? h('ul', { class: 'w-why', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
           h('li', {}, `${c.file}: `, h('code', {}, c.old), ' → ', h('code', {}, c.new)))) : null,
         item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
+        ratingsLine(item.ratings),
         tracker
           ? h('p', { class: 'qfoot', 'data-part': 'tracker' }, 'This task lives in its tracker. End it there.',
             item.trackerUrl ? h('a', { href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Answer in its tracker ↗') : null)

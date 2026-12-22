@@ -51,6 +51,26 @@
       "description": "Problems that were already in the code before this change. They are reported to the person and never block the change.",
       "type": "array", "items": { "type": "string" }
     },
+    "win": {
+      "description": "How much the change gains for the people who use the product, with a one-line reason.",
+      "type": "object",
+      "properties": {
+        "level": { "type": "string", "enum": ["high", "medium", "low"] },
+        "reason": { "type": "string" }
+      },
+      "required": ["level", "reason"],
+      "additionalProperties": false
+    },
+    "shippingRisk": {
+      "description": "How risky it is to ship the exact current diff as it stands, with a one-line reason.",
+      "type": "object",
+      "properties": {
+        "level": { "type": "string", "enum": ["low", "medium", "high"] },
+        "reason": { "type": "string" }
+      },
+      "required": ["level", "reason"],
+      "additionalProperties": false
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

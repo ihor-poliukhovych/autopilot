@@ -172,12 +172,17 @@ public sealed class InboxApiTests
         await ui.CreateProjectAsync();
         new LocalTaskService(ui.Workspace, "demo").Add("rejected");  // 1
         new PoolStateStore(ui.Workspace, "demo").Park("1", null, "The reviewer's finding is still open, so a person decides.", DateTimeOffset.UtcNow, ParkCode.Rejected);
+        new Autopilot.Core.PullRequests.ChangeRatingStore(ui.Workspace.ProjectFolder("demo")).Set("1",
+            new Autopilot.Core.ChangeRatings(new Autopilot.Core.ChangeRating("high", "Hot path."), new Autopilot.Core.ChangeRating("medium", "Touches data.")));
 
         var (_, items) = await ui.GetAsync(Inbox);
 
         var item = Assert.Single(items.EnumerateArray());
         Assert.Equal(("1", "parked"), (item.GetProperty("id").GetString(), item.GetProperty("kind").GetString()));
         Assert.Equal("The reviewer's finding is still open, so a person decides.", item.GetProperty("parkReason").GetString());
+        var ratings = item.GetProperty("ratings");
+        Assert.Equal(("high", "Hot path."), (ratings.GetProperty("win").GetProperty("level").GetString(), ratings.GetProperty("win").GetProperty("reason").GetString()));
+        Assert.Equal(("medium", "Touches data."), (ratings.GetProperty("shippingRisk").GetProperty("level").GetString(), ratings.GetProperty("shippingRisk").GetProperty("reason").GetString()));
     }
 
     [Fact]

@@ -73,6 +73,23 @@ public sealed class PanelButtonSystemTests
     }
 
     [Fact]
+    public void The_task_panel_shows_win_and_shipping_risk_with_their_reasons_only_when_the_task_has_ratings()
+    {
+        var r = Run("""
+            const view = await taskTab(7);
+            const ratings = { win: { level: 'high', reason: 'Hot path.' }, shippingRisk: { level: 'low', reason: 'Tiny diff.' } };
+            const part = (p, n) => find(p, e => e.attrs['data-part'] === n).map(text);
+            const rated = await panel(items[0], 'task', view, { ratings });
+            const plain = await panel(items[0], 'task', view);
+            console.log(JSON.stringify({ win: part(rated, 'ratings-win'), risk: part(rated, 'ratings-risk'), none: part(plain, 'ratings-win').length }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Win high: Hot path."], v.GetProperty("win").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Shipping risk low: Tiny diff."], v.GetProperty("risk").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("none").GetInt32());
+    }
+
+    [Fact]
     public void Buttons_drawn_only_in_some_states_are_in_the_bt_system_too()
     {
         // An active job (Stop), an answered question with its change form open (Cancel), and the pool and triage cards of the editor.

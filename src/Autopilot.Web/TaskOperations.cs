@@ -179,6 +179,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
         card with
         {
             AutoMerge = new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(id),
+            Ratings = new Autopilot.Core.PullRequests.ChangeRatingStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(id),
             SecondOpinionNotRun = SecondOpinionNotRunOf(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)),
         };
 

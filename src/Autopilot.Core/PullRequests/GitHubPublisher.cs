@@ -117,7 +117,7 @@ public sealed partial class GitHubPublisher : IPublisher
             return new AutoMergeDecision(false, "not auto-merged: the commit messages could not be read for the leak check");
         }
 
-        if (AutoMergeRules.WhyNot(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput, request.Evidence.SecondOpinionNotRun, request.Evidence.Review?.ContradictsPerson) is { } why)
+        if (AutoMergeRules.WhyNotRated(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput, request.Evidence.Review?.ShippingRisk, request.Evidence.SecondOpinionNotRun, request.Evidence.Review?.ContradictsPerson) is { } why)
         {
             return new AutoMergeDecision(false, why);
         }
@@ -130,7 +130,7 @@ public sealed partial class GitHubPublisher : IPublisher
 
         var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch"], ct).ConfigureAwait(false);
         return merge.Succeeded
-            ? new AutoMergeDecision(true, "auto-merge on: no risk path, no held assertion changes, leak check clean; GitHub merges it when its checks pass")
+            ? new AutoMergeDecision(true, "auto-merge on: no risk path, no held assertion changes, shipping risk rated low, leak check clean; GitHub merges it when its checks pass")
             : new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr merge", merge)}");
     }
 

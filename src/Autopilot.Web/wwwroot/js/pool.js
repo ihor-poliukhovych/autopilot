@@ -3,7 +3,7 @@ import { releaseUrl, releaseName, runReleaseControl, releaseBranch } from './rel
 import { ensureStepRegistry } from './stepnames.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { RESUMED } from './nextbar.js';
-import { h, clear, put, toast, undoToast, emptyState, ask, busy, liveIndicator, mountLive } from './dom.js';
+import { h, clear, put, toast, undoToast, emptyState, ask, busy, liveIndicator, mountLive, ratingText } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
@@ -313,6 +313,12 @@ export async function render({ view, key, rest = [] }) {
     const autoMerge = status?.autoMerge ?? [];
     const autoMergeItem = autoMerge.length === 0 ? null : h('li', { 'data-part': 'pool-auto-merge' },
       autoMerge.slice(-5).map(a => h('span', { title: a.reason }, `#${a.id}: ${a.on ? 'auto-merge on' : 'auto-merge off'} (${a.reason})`)).flatMap((x, at) => at ? ['; ', x] : [x]));
+    // ADR 0246: waiting published pull requests, high win and low shipping risk first (the server sorts them).
+    const rated = status?.ratings ?? [];
+    const ratedItem = rated.length === 0 ? null : h('li', { 'data-part': 'pool-ratings' }, 'Waiting for a merge decision: ',
+      rated.slice(0, 8).map(r => h('span', { title: `Win: ${ratingText(r.win)}. Shipping risk: ${ratingText(r.shippingRisk)}` },
+        `#${r.id} (win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'})`)).flatMap((x, at) => at ? ['; ', x] : [x]),
+      rated.length > 8 ? ' …' : '');
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
     const role = projectBranchRole(status);
@@ -379,6 +385,7 @@ export async function render({ view, key, rest = [] }) {
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         draftsItem,
         autoMergeItem,
+        ratedItem,
         role === 'current' && finalPr ? h('li', {}, finalPr) : null,
         role === 'current' && merged ? h('li', {}, merged) : null,
         // Task 804: each release with an integration branch has its own final PR.

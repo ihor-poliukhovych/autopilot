@@ -75,6 +75,12 @@ public sealed class TaskHistoryPublisher(IPublisher inner, LocalTaskService task
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
         var result = await inner.PublishAsync(request, ct).ConfigureAwait(false);
+        if (result.Succeeded && request.Evidence.Review is { } review)
+        {
+            // Stored for every publisher (local, GitHub, Azure DevOps), so the task page, Inbox and Pool page show the ratings (ADR 0246).
+            new PullRequests.ChangeRatingStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, new ChangeRatings(review.Win, review.ShippingRisk));
+        }
+
         if (LocalTaskService.TryParseNumber(request.WorkItem.Id, out var number) && tasks.Get(number) is not null)
         {
             var findings = request.Decision.Findings.Select(f => $"- {f.RuleId}: {f.Message}");
