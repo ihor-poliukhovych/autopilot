@@ -25,7 +25,7 @@ public sealed class ChildProfile : IDisposable
     /// <paramref name="environment"/> in place: the profile variables point into it, and the package cache and the dotnet
     /// home keep the person's real folders. Call after <see cref="ChildEnvironment.Apply"/>, so the real values are still known.
     /// </summary>
-    public static ChildProfile Apply(IDictionary<string, string?> environment, string? parent = null)
+    public static ChildProfile Apply(IDictionary<string, string?> environment, string? parent = null, string? workingDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         var realHome = Get(environment, OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME") ?? Get(environment, "HOME") ?? Get(environment, "USERPROFILE");
@@ -41,6 +41,13 @@ public sealed class ChildProfile : IDisposable
         {
             Pin(environment, "NUGET_PACKAGES", Path.Combine(realHome, ".nuget", "packages"));
             Pin(environment, "DOTNET_CLI_HOME", realHome);
+        }
+
+        // Nx 24 keeps its cache and task database in $HOME/.nx/<workspace id>, so every checkout of a run would share one
+        // database through the fake profile. A folder inside the checkout gives each checkout its own; a set value wins.
+        if (!string.IsNullOrEmpty(workingDirectory) && File.Exists(Path.Combine(workingDirectory, "nx.json")))
+        {
+            Pin(environment, "NX_WORKSPACE_DATA_DIRECTORY", Path.Combine(workingDirectory, ".nx", "autopilot-workspace-data"));
         }
 
         Set(environment, "USERPROFILE", folder);

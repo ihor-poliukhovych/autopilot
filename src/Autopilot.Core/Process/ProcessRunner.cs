@@ -60,7 +60,7 @@ public static class ProcessRunner
             ChildEnvironment.Apply(startInfo.Environment, passEnvironment);
         }
 
-        using var profile = isolateProfile ? ChildProfile.Apply(startInfo.Environment) : null;
+        using var profile = isolateProfile ? ChildProfile.Apply(startInfo.Environment, workingDirectory: startInfo.WorkingDirectory) : null;
 
         if (environment is not null)
         {

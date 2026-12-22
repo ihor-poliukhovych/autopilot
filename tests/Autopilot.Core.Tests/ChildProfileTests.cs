@@ -77,6 +77,38 @@ public sealed class ChildProfileTests : IDisposable
     }
 
     [Fact]
+    public void An_nx_checkout_gets_its_own_workspace_data_folder_a_plain_one_none_and_a_set_value_is_kept()
+    {
+        var head = Path.Combine(_parent, "head");
+        var baseDir = Path.Combine(_parent, "base");
+        var plain = Path.Combine(_parent, "plain");
+        foreach (var dir in new[] { head, baseDir, plain })
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        File.WriteAllText(Path.Combine(head, "nx.json"), "{}");
+        File.WriteAllText(Path.Combine(baseDir, "nx.json"), "{}");
+
+        var headEnv = PersonalEnvironment();
+        var baseEnv = PersonalEnvironment();
+        var plainEnv = PersonalEnvironment();
+        var setEnv = PersonalEnvironment();
+        setEnv["nx_workspace_data_directory"] = "D:/mine";
+
+        using var a = ChildProfile.Apply(headEnv, _parent, head);
+        using var b = ChildProfile.Apply(baseEnv, _parent, baseDir);
+        using var c = ChildProfile.Apply(plainEnv, _parent, plain);
+        using var d = ChildProfile.Apply(setEnv, _parent, head);
+
+        Assert.StartsWith(head, headEnv["NX_WORKSPACE_DATA_DIRECTORY"], StringComparison.Ordinal);
+        Assert.StartsWith(baseDir, baseEnv["NX_WORKSPACE_DATA_DIRECTORY"], StringComparison.Ordinal);
+        Assert.NotEqual(headEnv["NX_WORKSPACE_DATA_DIRECTORY"], baseEnv["NX_WORKSPACE_DATA_DIRECTORY"]);
+        Assert.False(plainEnv.ContainsKey("NX_WORKSPACE_DATA_DIRECTORY"));
+        Assert.Equal("D:/mine", setEnv["nx_workspace_data_directory"]);
+    }
+
+    [Fact]
     public void Each_run_gets_its_own_folder_and_dispose_deletes_it()
     {
         var first = ChildProfile.Apply(PersonalEnvironment(), _parent);
