@@ -177,6 +177,9 @@ public static class PromptRunStates
 
     /// <summary>Stopped at the time limit. It counts as failed.</summary>
     public const string Stopped = "stopped";
+
+    /// <summary>A scheduled start of an interval schedule that found the previous run still going; it started nothing and is not a failure.</summary>
+    public const string Skipped = "skipped";
 }
 
 public sealed record PromptRun(string ScheduleId, long Id, DateTimeOffset StartedAt, string State, bool Scheduled)
@@ -265,9 +268,23 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             throw new WorkspaceException("A schedule needs a prompt.");
         }
 
-        if (schedule.EveryMinutes is { } every && (schedule.Kind is null || every is < ScheduleKinds.MinEveryMinutes or > ScheduleKinds.MaxEveryMinutes))
+        // A prompt schedule may repeat every N minutes too (task 1182); the old rule that only a built-in automation could is removed on purpose.
+        if (schedule.EveryMinutes is { } every)
         {
-            throw new WorkspaceException($"Only a built-in automation repeats every N minutes, and N is {ScheduleKinds.MinEveryMinutes} to {ScheduleKinds.MaxEveryMinutes}.");
+            if (every is < ScheduleKinds.MinEveryMinutes or > ScheduleKinds.MaxEveryMinutes)
+            {
+                throw new WorkspaceException($"Every N minutes: N is {ScheduleKinds.MinEveryMinutes} to {ScheduleKinds.MaxEveryMinutes}, not {every}.");
+            }
+
+            if (schedule.EventKind is not null)
+            {
+                throw new WorkspaceException("An interval (--every) cannot be combined with an event trigger (--on-event).");
+            }
+
+            if (schedule.Date is not null || ScheduleRepeats.Normalize(schedule.Repeat) == ScheduleRepeats.None)
+            {
+                throw new WorkspaceException("An interval (--every) cannot be combined with a date (--date) or a schedule that does not repeat.");
+            }
         }
 
         var isEvent = schedule.EventKind is not null;
@@ -551,6 +568,18 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return new PromptRun(scheduleId, Convert.ToInt64(id.ExecuteScalar(), CultureInfo.InvariantCulture), now, PromptRunStates.Running, scheduled);
+    }
+
+    /// <summary>Records a scheduled start that was skipped because the previous run still runs: a finished run in the state skipped.</summary>
+    public PromptRun RecordSkipped(string scheduleId, string reason)
+    {
+        var now = _clock.GetUtcNow();
+        using var connection = Open();
+        Db.Execute(connection,
+            "INSERT INTO prompt_runs (project_key, schedule_id, started_at, finished_at, state, summary, scheduled) VALUES ($k, $s, $now, $now, $state, $why, 1)",
+            ("$k", projectKey), ("$s", scheduleId), ("$now", Db.Stamp(now)), ("$state", PromptRunStates.Skipped), ("$why", reason));
+        using var id = Db.Command(connection, "SELECT last_insert_rowid()");
+        return new PromptRun(scheduleId, Convert.ToInt64(id.ExecuteScalar(), CultureInfo.InvariantCulture), now, PromptRunStates.Skipped, true) { FinishedAt = now, Summary = reason };
     }
 
     public void SetLogPath(long runId, string logPath)

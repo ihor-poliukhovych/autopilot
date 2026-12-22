@@ -144,9 +144,18 @@ public sealed class ScheduledPromptRunner(
         var run = store.TryStartRun(schedule.Id, scheduled, limit + StaleGrace, onceKey);
         if (run is null)
         {
-            return onceKey is not null && store.OnceKeyUsed(schedule.Id, onceKey)
-                ? new PromptRunOutcome(false, null, $"{schedule.Id} already ran for {onceKey}") { AlreadyRan = true }
-                : new PromptRunOutcome(true, null, $"{schedule.Id} already running");
+            if (onceKey is not null && store.OnceKeyUsed(schedule.Id, onceKey))
+            {
+                return new PromptRunOutcome(false, null, $"{schedule.Id} already ran for {onceKey}") { AlreadyRan = true };
+            }
+
+            // An interval prompt schedule starts often: a start that overlaps the previous run is recorded as skipped (task 1182).
+            if (scheduled && schedule.EveryMinutes is not null && !schedule.IsBuiltIn)
+            {
+                store.RecordSkipped(schedule.Id, "Skipped: the previous run was still running.");
+            }
+
+            return new PromptRunOutcome(true, null, $"{schedule.Id} already running");
         }
 
         var folder = Path.Combine(runsFolder, schedule.Id, run.Id.ToString(CultureInfo.InvariantCulture));

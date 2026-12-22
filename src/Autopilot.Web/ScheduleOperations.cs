@@ -15,6 +15,9 @@ public sealed record PromptScheduleBody(
 
     public string? NextStep { get; init; }
 
+    /// <summary>A prompt schedule that repeats every this many minutes (5 to 1440). On a change a missing value keeps it and 0 switches back to a time of day.</summary>
+    public int? EveryMinutes { get; init; }
+
     /// <summary>An event kind makes it an automation on an event; an empty text on a change turns the event trigger off.</summary>
     public string? EventKind { get; init; }
 
@@ -154,6 +157,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
         var schedule = new PromptSchedule(body.Id?.Trim() ?? string.Empty, body.Name ?? string.Empty, body.Prompt ?? string.Empty, body.Repeat ?? (body.Date is null ? ScheduleRepeats.Daily : ScheduleRepeats.None), body.At ?? string.Empty)
         {
             Date = body.Date,
+            EveryMinutes = body.EveryMinutes is > 0 ? body.EveryMinutes : null,
             Model = Blank(body.Model),
             TimeLimitMinutes = body.TimeLimitMinutes ?? PromptSchedule.DefaultTimeLimitMinutes,
             McpServers = body.McpServers ?? [],
@@ -185,6 +189,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             Repeat = repeat,
             At = body.At ?? current.At,
             Date = repeat == ScheduleRepeats.None ? body.Date ?? current.Date : null,
+            EveryMinutes = current.IsBuiltIn ? current.EveryMinutes : body.EveryMinutes is null ? current.EveryMinutes : body.EveryMinutes > 0 ? body.EveryMinutes : null,
             Why = body.Why is null ? current.Why : body.Why,
             NextStep = body.NextStep is null ? current.NextStep : body.NextStep,
             EventKind = eventKind,
@@ -369,7 +374,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
     {
         var store = Store(scope);
         var schedule = store.Get(id) ?? throw NotFound(scope, id);
-        if (store.Runs(id, 1).FirstOrDefault() is { State: PromptRunStates.Running })
+        if (store.Runs(id, 50).FirstOrDefault(r => r.State != PromptRunStates.Skipped) is { State: PromptRunStates.Running })
         {
             throw new ConflictException($"{schedule.Name} is running already.");
         }
@@ -444,7 +449,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
     {
         public string? Warning { get; init; }
 
-        public PromptRun? Last => Runs.FirstOrDefault();
+        // A skipped start is not the last run: the run it overlapped may still be going.
+        public PromptRun? Last => Runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
 
         public bool NeedsLook => Last is { NeedsLook: true };
 

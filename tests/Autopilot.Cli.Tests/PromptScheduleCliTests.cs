@@ -53,6 +53,42 @@ public sealed class PromptScheduleCliTests : IDisposable
         Assert.Equal(0, (await RunAsync("schedule", "add", "--id", id, "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--project", "demo")).Exit);
 
     [Fact]
+    public async Task Every_repeats_a_prompt_schedule_every_n_minutes_is_refused_with_at_event_date_or_a_bad_range_and_update_switches_back_and_forth()
+    {
+        using var repo = await AddProjectAsync();
+        string[] common = ["schedule", "add", "--id", "watch", "--name", "Watch", "--prompt", "x", "--project", "demo"];
+
+        var tooSmall = await RunAsync([.. common, "--every", "3"]);
+        Assert.NotEqual(0, tooSmall.Exit);
+        Assert.Contains("5 to 1440", tooSmall.Out + tooSmall.Err);
+        var withAt = await RunAsync([.. common, "--every", "60", "--at", "08:00"]);
+        Assert.NotEqual(0, withAt.Exit);
+        Assert.Contains("mutually exclusive", withAt.Out + withAt.Err);
+        Assert.Contains("--on-event", (await RunAsync([.. common, "--every", "60", "--on-event", "pool-run-finished"])).Out + (await RunAsync([.. common, "--every", "60", "--on-event", "pool-run-finished"])).Err);
+        Assert.Contains("--date", (await RunAsync([.. common, "--every", "60", "--date", "2030-01-01"])).Err + (await RunAsync([.. common, "--every", "60", "--date", "2030-01-01"])).Out);
+        Assert.Contains("No prompt schedules", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        var added = await RunAsync([.. common, "--every", "60"]);
+        Assert.Equal(0, added.Exit);
+        Assert.Contains("every 1 h", added.Out);
+        Assert.Equal(0, (await RunAsync("schedule", "on", "watch", "--project", "demo")).Exit);
+        var job = Assert.Single(_scheduler.Jobs.Values);
+        Assert.Equal(60, job.EveryMinutes);
+        Assert.Contains("PT60M", WindowsTaskScheduler.DefinitionXml(job, DateTime.Now));
+
+        // A daily schedule switches to an interval and back; the job is installed again each time.
+        await AddHelloAsync();
+        Assert.Equal(0, (await RunAsync("schedule", "on", "hello", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("schedule", "update", "hello", "--every", "30", "--project", "demo")).Exit);
+        Assert.Equal(30, _scheduler.Jobs["Autopilot demo schedule hello"].EveryMinutes);
+        Assert.NotEqual(0, (await RunAsync("schedule", "update", "hello", "--every", "30", "--at", "08:00", "--project", "demo")).Exit);
+        var back = await RunAsync("schedule", "update", "hello", "--at", "07:15", "--project", "demo");
+        Assert.Equal(0, back.Exit);
+        Assert.Null(_scheduler.Jobs["Autopilot demo schedule hello"].EveryMinutes);
+        Assert.Contains("every day 07:15", (await RunAsync("schedule", "show", "hello", "--project", "demo")).Out);
+    }
+
+    [Fact]
     public async Task Add_with_web_tools_needs_a_host_for_WebFetch_and_show_prints_them()
     {
         using var repo = await AddProjectAsync();
