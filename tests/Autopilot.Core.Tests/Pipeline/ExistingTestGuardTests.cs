@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null, bool[]? keptBranch = null)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false, int[]? implementerRuns = null, Action? betweenRuns = null, bool[]? keptBranch = null, string? landOnBase = null, List<GateInput>? gateInputs = null)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -212,7 +212,11 @@ public sealed class ExistingTestGuardTests
             Git = repo.Git,
             Facts = new GreenTestStepTests.PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
-            EvaluateGate = (input, _) => new GateDecision(GateOutcome.Passed, []),
+            EvaluateGate = (input, _) =>
+            {
+                gateInputs?.Add(input);
+                return new GateDecision(GateOutcome.Passed, []);
+            },
             AssertionApprovals = approvals,
             ResolvePipeline = c =>
             {
@@ -245,6 +249,13 @@ public sealed class ExistingTestGuardTests
 
         // The run again after a person decided about the hold (task 1175).
         betweenRuns();
+        if (landOnBase is not null)
+        {
+            // Another task merged a new test file into the base while this one was held (task 1186).
+            repo.Write(landOnBase, "public class NewTests\n{\n    [Fact]\n    public void New()\n    {\n        Assert.Equal(1, 1);\n    }\n}\n");
+            await repo.Git.CommitAllAsync(repo.Root, "other task adds a test");
+        }
+
         var second = await pipeline.ImplementAsync("001", CancellationToken.None);
         if (keptBranch is not null)
         {
@@ -364,6 +375,22 @@ public sealed class ExistingTestGuardTests
             Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
             Assert.Equal(2, runs[0]);
         }
+    }
+
+    [Fact]
+    public async Task A_test_file_merged_into_the_base_during_the_hold_is_not_removed_by_the_approved_task()
+    {
+        var store = NewStore();
+        var gateInputs = new List<GateInput>();
+
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, gateInputs: gateInputs,
+            landOnBase: "tests/NewTests.cs", betweenRuns: () => Assert.True(store.Approve("001", DateTimeOffset.UtcNow)));
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var last = gateInputs[^1];
+        // The gate got the caught-up head: the new test file is part of the branch, not a deletion.
+        Assert.DoesNotContain(last.Changes, c => c.Path == "tests/NewTests.cs");
+        Assert.DoesNotContain(last.Changes, c => c.Kind == FileChangeKind.Deleted);
     }
 
     [Fact]

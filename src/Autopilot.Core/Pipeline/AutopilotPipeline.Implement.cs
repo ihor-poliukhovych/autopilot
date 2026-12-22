@@ -303,7 +303,12 @@ public sealed partial class AutopilotPipeline
         await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(runFolder, AttemptTextFileName), textHash, ct).ConfigureAwait(false);
         run.Branch = branch;
-        run.BaseCommit = baseCommit;
+        // An approved head is on its old branch, which may lack the commits the base got while it was held. The gate compares
+        // with a commit the branch contains (the merge base), so tests other tasks added meanwhile are not "removed"; the
+        // catch-up step then merges the current head (task 1186).
+        run.BaseCommit = approvedHold is not null
+            ? await _git.MergeBaseAsync(baseCommit, branch, ct).ConfigureAwait(false) ?? baseCommit
+            : baseCommit;
         run.Worktree = worktree;
         run.RunFolder = runFolder;
         run.Context = context;
