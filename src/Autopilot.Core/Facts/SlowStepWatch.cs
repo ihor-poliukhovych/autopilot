@@ -11,10 +11,11 @@ public sealed record SlowStep(string Label, string Step, string Command, double 
 /// the last <see cref="Keep"/> runs of each) and says when a step is slow against them. A slow step is written to the run folder
 /// as <c>slow-steps.json</c>, which the Web API returns for the pipeline page. Nothing here may fail or slow a gate: every error is swallowed.
 /// </summary>
-public sealed class SlowStepWatch(string historyFile, string runFolder, Func<string>? machine = null)
+public sealed partial class SlowStepWatch(string historyFile, string runFolder, Func<string>? machine = null)
 {
     public const int Keep = 10;
     public const int MinRuns = 3;
+    public const int MaxKeys = 100;
     public const double Factor = 2;
     public const string FileName = "slow-steps.json";
 
@@ -30,7 +31,7 @@ public sealed class SlowStepWatch(string historyFile, string runFolder, Func<str
         try
         {
             // The command is part of the key: the gate runs several test projects under one step name, and their times differ.
-            var key = $"{label} {step} {command}";
+            var key = $"{label} {step} {StableCommand(command)}";
             var seconds = took.TotalSeconds;
             List<double> prior;
             lock (Gate)
@@ -38,7 +39,13 @@ public sealed class SlowStepWatch(string historyFile, string runFolder, Func<str
                 var all = ReadHistory();
                 prior = all.TryGetValue(key, out var list) ? list : [];
                 var next = new List<double>(prior) { seconds };
+                all.Remove(key);
                 all[key] = [.. next.Skip(Math.Max(0, next.Count - Keep))];
+                while (all.Count > MaxKeys)
+                {
+                    all.Remove(all.Keys.First());
+                }
+
                 WriteHistory(all);
             }
 
@@ -62,6 +69,26 @@ public sealed class SlowStepWatch(string historyFile, string runFolder, Func<str
             return null;
         }
     }
+
+    /// <summary>
+    /// The command without the parts that change on every run: the trx logger and its results folder (a new folder with a GUID
+    /// each run, under the task's worktree), so the same test project has one history.
+    /// </summary>
+    public static string StableCommand(string command)
+    {
+        var text = ResultsDirectory().Replace(command ?? string.Empty, " ");
+        text = Logger().Replace(text, " ");
+        return Spaces().Replace(text, " ").Trim();
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("""\s--results-directory(?:[\s=]+)(?:"[^"]*"|'[^']*'|\S+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex ResultsDirectory();
+
+    [System.Text.RegularExpressions.GeneratedRegex("""\s--logger(?:[\s=:]+)(?:"[^"]*"|'[^']*'|\S+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Logger();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]
+    private static partial System.Text.RegularExpressions.Regex Spaces();
 
     /// <summary>The line for gate-progress.txt and the pool log.</summary>
     public static string Line(SlowStep s) =>

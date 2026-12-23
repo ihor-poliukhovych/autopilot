@@ -113,9 +113,9 @@ public sealed class PoolSlotStepTests : IDisposable
         return (new GateProgress(lines.Add, _ => { }, clock, slowSteps: watch, reportSlow: pool.Add), clock, lines, pool, runFolder);
     }
 
-    private static void RunStep(GateProgress progress, Microsoft.Extensions.Time.Testing.FakeTimeProvider clock, TimeSpan took)
+    private static void RunStep(GateProgress progress, Microsoft.Extensions.Time.Testing.FakeTimeProvider clock, TimeSpan took, string command = "dotnet test core")
     {
-        var started = progress.Started("gate-head", "test", "dotnet test core", TimeSpan.FromMinutes(120));
+        var started = progress.Started("gate-head", "test", command, TimeSpan.FromMinutes(120));
         clock.Advance(took);
         progress.Ended("gate-head", "test", started, "ended with exit code 0");
     }
@@ -142,6 +142,23 @@ public sealed class PoolSlotStepTests : IDisposable
         var stored = Assert.Single(SlowStepWatch.Read(runFolder));
         Assert.Equal(33 * 60, stored.Seconds);
         Assert.Equal(11 * 60, stored.MedianSeconds);
+    }
+
+    [Fact]
+    public void Commands_that_differ_only_in_the_trx_results_folder_share_one_history()
+    {
+        var (progress, clock, lines, _, _) = SlowWatch();
+        static string Command(string id) => $"dotnet test \"core.csproj\" --logger trx --results-directory \"C:/w/worktrees/{id}-gate-head-trx-{id}/p0\" -c Release";
+        foreach (var id in new[] { "a1", "b2", "c3", "d4" })
+        {
+            RunStep(progress, clock, TimeSpan.FromMinutes(10), Command(id));
+        }
+
+        Assert.DoesNotContain(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+
+        RunStep(progress, clock, TimeSpan.FromMinutes(31), Command("e5"));
+
+        Assert.Single(lines, l => l.Contains("slow step", StringComparison.Ordinal));
     }
 
     [Fact]
