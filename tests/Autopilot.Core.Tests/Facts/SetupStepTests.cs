@@ -152,6 +152,23 @@ public sealed class SetupStepTests : IDisposable
     }
 
     [Fact]
+    public async Task Post_merge_check_runs_its_commands_with_the_gate_environment()
+    {
+        var print = OperatingSystem.IsWindows() ? "set" : "env";
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Setup = $"{print}>> env.txt", Build = $"{print}>> env.txt", Test = $"{print}>> env.txt" },
+        };
+
+        var (ok, message) = await IntegrationService.BuildAndTestAsync(config, Checkout, CancellationToken.None);
+
+        Assert.True(ok, message);
+        var lines = File.ReadAllLines(Path.Combine(Checkout, "env.txt")).Select(l => l.Trim()).ToArray();
+        Assert.Equal(3, lines.Count(l => l == "MSBUILDDISABLENODEREUSE=1"));
+        Assert.Equal(3, lines.Count(l => l == "DOTNET_CLI_USE_MSBUILD_SERVER=0"));
+    }
+
+    [Fact]
     public async Task Post_merge_check_reuses_the_setup_cache()
     {
         var config = new AutopilotConfig

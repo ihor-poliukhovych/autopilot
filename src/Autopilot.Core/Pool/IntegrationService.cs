@@ -1285,7 +1285,7 @@ public sealed class IntegrationService(
     {
         if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
         {
-            var setup = await Facts.SetupStep.RunAsync(config.Commands.Setup, path, setupCacheFolder, TimeSpan.FromMinutes(30), null, config.PassEnvironment, ct).ConfigureAwait(false);
+            var setup = await Facts.SetupStep.RunAsync(config.Commands.Setup, path, setupCacheFolder, TimeSpan.FromMinutes(30), Facts.GateFactsCollector.CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
             if (!setup.Ok)
             {
                 return (false, $"{Facts.SetupStep.FailureMessage(config.Commands.Setup)}\n{setup.Result!.StandardOutput}\n{setup.Result.StandardError}".Trim());
@@ -1295,7 +1295,7 @@ public sealed class IntegrationService(
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
             var timeout = config.Gate.CommandTimeout();
-            var result = await ShellRunner.RunAsync(command, path, timeout, null, ct, config.PassEnvironment).ConfigureAwait(false);
+            var result = await ShellRunner.RunAsync(command, path, timeout, Facts.GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
             if (result.TimedOut)
             {
                 return (false, $"{Facts.GateTimeout.Message(timeout, $"the merged branch ({name})")}\n{result.StandardOutput}\n{result.StandardError}".Trim());
