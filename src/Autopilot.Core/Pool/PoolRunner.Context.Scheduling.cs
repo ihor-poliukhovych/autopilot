@@ -276,6 +276,15 @@ public sealed partial class PoolRunner
                                 continue;
                             }
 
+                            // ADR 0261: the claim is checked before the step starts; a task that was lost or withdrawn is not started.
+                            if ((await SourceClaimsAsync().ConfigureAwait(false)).Contains(id))
+                            {
+                                pending.RemoveAt(i);
+                                handled.Add(id);
+                                handledGone.Add(id);
+                                continue;
+                            }
+
                             // Task 1159: a published task whose pull request is merged is closed, never started again.
                             if (await MergedCheckAsync([id], autoMergeOnly: false).ConfigureAwait(false))
                             {
@@ -410,6 +419,7 @@ public sealed partial class PoolRunner
                     await StopByPersonAsync().ConfigureAwait(false);
                     await StopGoneRunningAsync().ConfigureAwait(false);
                     await StopMergedRunningAsync().ConfigureAwait(false);
+                    await StopLostClaimsAsync().ConfigureAwait(false);
 
                     var waiting = new List<Task>(running.Keys);
                     waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));

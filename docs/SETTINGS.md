@@ -75,6 +75,15 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `intake.github.intervalMinutes` | number | `30` | acts | How often the pool loop looks, while the pool runs. |
 | `intake.github.labels` | list | `["bug","enhancement"]` | acts | An issue is taken in when it carries at least one of these labels. |
 | `intake.github.repository` | string | `null` | acts | The repository as owner/name. |
+| `intake.http` | object |  | acts |  |
+| `intake.http.autoQueue` | string | `null` | acts | As AutoQueue (ADR 0116): null behaves as master. |
+| `intake.http.enabled` | bool | `false` | acts |  |
+| `intake.http.intervalSeconds` | number | `60` | acts |  |
+| `intake.http.leaseSeconds` | number | `900` | acts |  |
+| `intake.http.project` | string | `null` | acts | The project's name in the source. |
+| `intake.http.runner` | string | `null` | acts | This machine's name in the source's claims. |
+| `intake.http.tokenEnvVar` | string | `null` | acts | The name of the environment variable that holds the bearer token. |
+| `intake.http.url` | string | `null` | acts | The base address of the source, such as http://localhost:8080/api/task-source/v1. |
 | `investigate` | object |  | acts | Investigate tasks: a question is investigated read-only before anything is decided (ADR 0133). |
 | `investigate.enabled` | bool | `true` | acts | On by default: the agent can only read. |
 | `investigate.maxCostUsd` | number | `null` | acts | The most money one investigation may cost, in US dollars. |

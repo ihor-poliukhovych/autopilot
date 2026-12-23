@@ -63,6 +63,7 @@ public sealed partial class PoolRunner
         private DateTimeOffset nextConflictCheckAt;
         private DateTimeOffset nextMergedCheckAt;
         private DateTimeOffset nextRunningMergedCheckAt;
+        private DateTimeOffset nextSourceClaimCheckAt;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;

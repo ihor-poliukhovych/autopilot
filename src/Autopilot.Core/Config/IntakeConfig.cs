@@ -8,6 +8,61 @@ public sealed record IntakeConfig
     public GithubIntakeConfig Github { get; init; } = new();
 
     public AzureDevOpsIntakeConfig AzureDevOps { get; init; } = new();
+
+    public HttpIntakeConfig Http { get; init; } = new();
+}
+
+/// <summary>
+/// <c>intake.http</c>: ready tasks of a task source that speaks the HTTP contract of ADR 0261 are claimed and imported.
+/// Off by default. The bearer token is never a setting: <see cref="TokenEnvVar"/> only names the environment variable
+/// that holds it.
+/// </summary>
+public sealed partial record HttpIntakeConfig
+{
+    public const int DefaultIntervalSeconds = 60;
+    public const int MinIntervalSeconds = 5;
+    public const int MaxIntervalSeconds = 24 * 60 * 60;
+    public const int DefaultLeaseSeconds = 900;
+    public const int MinLeaseSeconds = 30;
+    public const int MaxLeaseSeconds = 24 * 60 * 60;
+
+    public bool Enabled { get; init; }
+
+    /// <summary>The base address of the source, such as <c>http://localhost:8080/api/task-source/v1</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; init; }
+
+    /// <summary>The project's name in the source.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Project { get; init; }
+
+    /// <summary>The name of the environment variable that holds the bearer token.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TokenEnvVar { get; init; }
+
+    /// <summary>This machine's name in the source's claims.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Runner { get; init; }
+
+    public int IntervalSeconds { get; init; } = DefaultIntervalSeconds;
+
+    public int LeaseSeconds { get; init; } = DefaultLeaseSeconds;
+
+    /// <summary>As <see cref="GithubIntakeConfig.AutoQueue"/> (ADR 0116): null behaves as <c>master</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoQueue { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveAutoQueue => AutoQueue ?? IntakeAutoQueue.Master;
+
+    public static bool IsEnvVarName(string? text) => !string.IsNullOrWhiteSpace(text) && EnvVarPattern().IsMatch(text.Trim());
+
+    /// <summary>An absolute http or https address without user info.</summary>
+    public static bool IsUrl(string? text) =>
+        Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo);
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,99}$")]
+    private static partial Regex EnvVarPattern();
 }
 
 /// <summary>

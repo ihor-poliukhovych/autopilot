@@ -295,7 +295,7 @@ public sealed class TrackerWriteBackService(
 
             var source = evt.Source ?? TaskEventNames.Sources.Of(externalId);
             var skip = string.IsNullOrWhiteSpace(externalId) ? "the task has no external id (it did not come from a tracker)"
-                : source is not (TaskEventNames.Sources.GitHub or TaskEventNames.Sources.AzureDevOps) ? $"the source \"{source}\" has no write-back"
+                : source is not (TaskEventNames.Sources.GitHub or TaskEventNames.Sources.AzureDevOps or Intake.HttpIntakeAutomation.SystemName) ? $"the source \"{source}\" has no write-back"
                 : null;
             if (skip is null && !rule.Matches(source, evt.Reason))
             {

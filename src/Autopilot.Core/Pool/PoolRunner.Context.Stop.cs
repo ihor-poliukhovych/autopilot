@@ -194,6 +194,53 @@ public sealed partial class PoolRunner
             }
         }
 
+        // ADR 0261: the leases of the held tasks are renewed on the loop turn; a running task whose claim was lost or withdrawn is
+        // stopped at the next step boundary and its branch stays. A source that cannot be reached leaves everything running.
+        async Task<IReadOnlyList<string>> SourceClaimsAsync()
+        {
+            if (_options.SourceClaimCheck is not { } check)
+            {
+                return [];
+            }
+
+            try
+            {
+                return await check(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return [];
+            }
+        }
+
+        async Task StopLostClaimsAsync()
+        {
+            if (_options.SourceClaimCheck is null || clock.GetUtcNow() < nextSourceClaimCheckAt)
+            {
+                return;
+            }
+
+            nextSourceClaimCheckAt = clock.GetUtcNow() + _options.SourceClaimInterval;
+            foreach (var id in await SourceClaimsAsync().ConfigureAwait(false))
+            {
+                if (!taskStops.TryGetValue(id, out var stop))
+                {
+                    continue;
+                }
+
+                goneStopped[id] = "its claim in the task source ended";
+                Record(PoolRunEvent.TaskDropped, id, "Stopped: the claim on the task in the task source was lost or withdrawn. The branch is left in place.");
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
         void ClearPersonStop(string id)
         {
             try
