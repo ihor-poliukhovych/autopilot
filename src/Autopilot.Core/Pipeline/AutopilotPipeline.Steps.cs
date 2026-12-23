@@ -778,7 +778,9 @@ public sealed partial class AutopilotPipeline
                         var progressFile = Path.Combine(run.RunFolder, GateProgressFile);
                         var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note),
                             reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok),
-                            reportCheckStart: check => Facts.GateCheckLog.Start(run.RunFolder, check));
+                            reportCheckStart: check => Facts.GateCheckLog.Start(run.RunFolder, check),
+                            slowSteps: p.Options.GateStepTimesFile is { Length: > 0 } timesFile ? new Facts.SlowStepWatch(timesFile, run.RunFolder) : null,
+                            reportSlow: line => p.Write($"{id}: {line}"));
                         progress.Note($"gate started on {headCommit[..Math.Min(12, headCommit.Length)]}");
                         try
                         {

@@ -178,6 +178,45 @@ public sealed class PipelineRunStepsTests
         Assert.Equal("n/a", empty.GetProperty("cost").GetProperty("total").GetString());
     }
 
+    [Fact]
+    public async Task The_pipeline_page_shows_a_slow_gate_step_with_its_time_and_the_median()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var runFolder = Path.Combine(Path.GetTempPath(), "autopilot-slow-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var watch = new Autopilot.Core.Facts.SlowStepWatch(Path.Combine(runFolder, "times.json"), runFolder, () => "cpu load 93%");
+            foreach (var minutes in new[] { 10, 11, 12 })
+            {
+                watch.Check("gate-head", "test", "dotnet test", TimeSpan.FromMinutes(minutes), T0);
+            }
+
+            Assert.NotNull(watch.Check("gate-head", "test", "dotnet test", TimeSpan.FromMinutes(52), T0));
+
+            var steps = PipelineRunView.For(new AgentRunStore(ui.Workspace, "demo"), "7", runFolder: runFolder);
+
+            var slow = Assert.Single(steps.SlowSteps!);
+            Assert.Equal("gate-head test", slow.Step);
+            Assert.Equal("52 min 0 s", slow.Time);
+            Assert.Equal("11 min 0 s", slow.Median);
+
+            var json = System.Text.Json.JsonSerializer.Serialize(steps.SlowSteps, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var r = Eval("const { slowStepsBlock } = await import('./pipeline.js');\n" +
+                $"const block = slowStepsBlock({json});\n" +
+                "console.log(JSON.stringify({ rows: find(block, e => e.attrs['data-row'] === 'slow-step').map(text), none: slowStepsBlock([]) }));");
+            if (r is { } v)
+            {
+                Assert.Equal("gate-head test: 52 min 0 s (median 11 min 0 s)", Assert.Single(v.GetProperty("rows").EnumerateArray()).GetString());
+                Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(runFolder)) Directory.Delete(runFolder, true);
+        }
+    }
+
     private static JsonElement? Eval(string body)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-steps-" + Guid.NewGuid().ToString("N"));

@@ -87,6 +87,7 @@ public static class ProjectServices
             Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
+            GateStepTimesFile = (tasks is null ? dataFolder : tasks.Workspace.ProjectFolder(tasks.ProjectKey)) is { } timesFolder ? Path.Combine(timesFolder, "gate-step-times.json") : null,
             OnBaseRed = tasks is null ? null : (red, taskId) =>
             {
                 var store = new BaseRedStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));

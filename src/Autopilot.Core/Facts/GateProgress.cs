@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 /// and the end of each command, and the step a slot shows in <c>pool status</c>. The gate sets it for the task it
 /// runs (<see cref="Begin"/>) and <see cref="GateFactsCollector"/> reads it, so the facts collector keeps its interface.
 /// </summary>
-public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null, Action<string>? reportCheckStart = null)
+public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null, Action<string>? reportCheckStart = null, SlowStepWatch? slowSteps = null, Action<string>? reportSlow = null)
 {
     private static readonly AsyncLocal<GateProgress?> Scope = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -16,6 +16,7 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     // from several threads. The lock keeps each line whole, and the step shown is the latest that is still running.
     private readonly Lock _lock = new();
     private readonly List<GateStepNote> _running = [];
+    private readonly Dictionary<(string Step, DateTimeOffset Since), string> _commands = [];
 
     /// <summary>The progress of the gate running in this flow of execution; null when there is none.</summary>
     public static GateProgress? Current => Scope.Value;
@@ -37,6 +38,7 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
         {
             Write($"{Stamp(now)} {label} {step} started (limit {Minutes(limit)} min): {command}");
             _running.Add(note);
+            _commands[(step, now)] = command;
             reportStep(note);
         }
 
@@ -47,8 +49,11 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     public void Ended(string label, string step, DateTimeOffset started, string outcome)
     {
         var now = _clock.GetUtcNow();
+        string command;
         lock (_lock)
         {
+            _commands.Remove((step, started), out var known);
+            command = known ?? string.Empty;
             Write($"{Stamp(now)} {label} {step} {outcome} after {Minutes(now - started)} min");
             var at = _running.FindIndex(n => n.Name == step && n.Since == started);
             if (at >= 0)
@@ -57,6 +62,35 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
             }
 
             reportStep(_running.Count > 0 ? _running[^1] : null);
+        }
+
+        CheckSlow(label, step, command, now - started, outcome, now);
+    }
+
+    /// <summary>A step that took over twice the median of the earlier runs of this project writes one slow-step line (task 1189). Never throws.</summary>
+    private void CheckSlow(string label, string step, string command, TimeSpan took, string outcome, DateTimeOffset now)
+    {
+        if (slowSteps is null || outcome.StartsWith("skipped", StringComparison.Ordinal) || outcome.StartsWith("stopped", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            if (slowSteps.Check(label, step, command, took, now) is { } slow)
+            {
+                var line = SlowStepWatch.Line(slow);
+                lock (_lock)
+                {
+                    Write($"{Stamp(now)} {line}");
+                }
+
+                reportSlow?.Invoke(line);
+            }
+        }
+        catch (Exception)
+        {
+            // The gate never fails or waits because of this.
         }
     }
 

@@ -676,6 +676,18 @@ export function costBlock(cost) {
 }
 
 /**
+ * Gate steps that took over twice the median of the project's earlier runs (task 1189): the step, its time against the
+ * median, and the machine's load at that moment on hover. Null when there is none.
+ */
+export function slowStepsBlock(slow) {
+  if (!slow || !slow.length) return null;
+  return h('section', { class: 'pdetail-slow', 'data-part': 'slow-steps', 'aria-label': 'Slow gate steps' },
+    secHead('Slow gate steps'),
+    h('ul', { class: 'slow-steps' }, slow.map(s => h('li', { 'data-row': 'slow-step', title: s.machine || null },
+      `${s.step}: ${s.time} (median ${s.median})`))));
+}
+
+/**
  * The token total of the task and of each slice of its plan (task 629). A step that reported no usage reads "unknown" and adds
  * nothing; a total that misses such a step says "incomplete". Context is the size the agent CLI reported, else "unknown".
  */
@@ -1124,6 +1136,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       // Task 681: regression links recorded after the merge of this task; 0 when there are none.
       h('div', { class: 'meta', 'data-row': 'regressions', title: 'A merge undone, a failed check, a reopen or a bug task that names this task within 14 days of its merge' },
         `Regressions after merge: ${(steps && steps.regressions) || 0}`),
+      slowStepsBlock(steps && steps.slowSteps),
       costBlock(steps && steps.cost),
       (() => { const block = logBlock(log, { key, taskId: item.id }); return block ? [secHead('Log'), block] : null; })()));
 }

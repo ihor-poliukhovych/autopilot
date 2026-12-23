@@ -37,6 +37,12 @@ public sealed record AutopilotPipelineOptions
     public required string WorktreeRoot { get; init; }
 
     /// <summary>
+    /// The file that keeps the times of the gate's steps per project (the last 10 runs of each), so a step much slower than usual
+    /// is noticed (task 1189). Null: slow steps are not watched.
+    /// </summary>
+    public string? GateStepTimesFile { get; init; }
+
+    /// <summary>
     /// Told after each gate run whether its base commit is red (ADR 0162): the fact, or null when the base is green, and the task id.
     /// The pool's workspace keeps one Inbox item per red base commit. Null: nobody is told.
     /// </summary>
