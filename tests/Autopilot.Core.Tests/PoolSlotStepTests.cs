@@ -103,6 +103,81 @@ public sealed class PoolSlotStepTests : IDisposable
             steps);
     }
 
+    private (GateProgress Progress, Microsoft.Extensions.Time.Testing.FakeTimeProvider Clock, List<string> Lines, List<string> Pool, string RunFolder) SlowWatch(Func<string>? machine = null)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0);
+        var lines = new List<string>();
+        var pool = new List<string>();
+        var runFolder = Path.Combine(_temp, "run");
+        var watch = new SlowStepWatch(Path.Combine(_temp, "times.json"), runFolder, machine ?? (() => "cpu load 93%, free memory 1.2 GB"));
+        return (new GateProgress(lines.Add, _ => { }, clock, slowSteps: watch, reportSlow: pool.Add), clock, lines, pool, runFolder);
+    }
+
+    private static void RunStep(GateProgress progress, Microsoft.Extensions.Time.Testing.FakeTimeProvider clock, TimeSpan took, string command = "dotnet test core")
+    {
+        var started = progress.Started("gate-head", "test", command, TimeSpan.FromMinutes(120));
+        clock.Advance(took);
+        progress.Ended("gate-head", "test", started, "ended with exit code 0");
+    }
+
+    [Fact]
+    public void A_step_three_times_the_median_writes_one_slow_step_line_and_one_near_it_writes_none()
+    {
+        var (progress, clock, lines, pool, runFolder) = SlowWatch();
+        foreach (var minutes in new[] { 10, 11, 12, 10 })
+        {
+            RunStep(progress, clock, TimeSpan.FromMinutes(minutes));
+        }
+
+        RunStep(progress, clock, TimeSpan.FromMinutes(12));
+        Assert.DoesNotContain(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+
+        RunStep(progress, clock, TimeSpan.FromMinutes(33));
+
+        var slow = Assert.Single(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+        Assert.Contains("gate-head test took 33 min 0 s", slow, StringComparison.Ordinal);
+        Assert.Contains("median of the last 5 runs 11 min 0 s", slow, StringComparison.Ordinal);
+        Assert.Contains("cpu load 93%, free memory 1.2 GB", slow, StringComparison.Ordinal);
+        Assert.Single(pool);
+        var stored = Assert.Single(SlowStepWatch.Read(runFolder));
+        Assert.Equal(33 * 60, stored.Seconds);
+        Assert.Equal(11 * 60, stored.MedianSeconds);
+    }
+
+    [Fact]
+    public void Commands_that_differ_only_in_the_trx_results_folder_share_one_history()
+    {
+        var (progress, clock, lines, _, _) = SlowWatch();
+        static string Command(string id) => $"dotnet test \"core.csproj\" --logger trx --results-directory \"C:/w/worktrees/{id}-gate-head-trx-{id}/p0\" -c Release";
+        foreach (var id in new[] { "a1", "b2", "c3", "d4" })
+        {
+            RunStep(progress, clock, TimeSpan.FromMinutes(10), Command(id));
+        }
+
+        Assert.DoesNotContain(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+
+        RunStep(progress, clock, TimeSpan.FromMinutes(31), Command("e5"));
+
+        Assert.Single(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void With_fewer_than_three_earlier_runs_no_slow_step_line_is_written_and_a_failing_machine_read_is_swallowed()
+    {
+        var (progress, clock, lines, pool, runFolder) = SlowWatch(() => throw new InvalidOperationException("no counters"));
+        RunStep(progress, clock, TimeSpan.FromMinutes(1));
+        RunStep(progress, clock, TimeSpan.FromMinutes(1));
+        RunStep(progress, clock, TimeSpan.FromMinutes(50));
+
+        Assert.DoesNotContain(lines, l => l.Contains("slow step", StringComparison.Ordinal));
+        Assert.Empty(pool);
+
+        RunStep(progress, clock, TimeSpan.FromMinutes(60));
+
+        Assert.Contains("cpu load unknown, free memory unknown", Assert.Single(lines, l => l.Contains("slow step", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Single(SlowStepWatch.Read(runFolder));
+    }
+
     [Fact]
     public void A_progress_whose_log_cannot_be_written_never_fails_the_gate()
     {

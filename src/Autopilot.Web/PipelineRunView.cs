@@ -37,7 +37,11 @@ public sealed record PipelineStageModel(string Stage, string Role, string Model)
 
 /// <summary>What the detail panel loads for the selected task: the log by stage, the cost, the live sub-steps, the models the runs used and the questions.</summary>
 public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live,
-    IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null, int Regressions = 0);
+    IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null, int Regressions = 0,
+    IReadOnlyList<PipelineSlowStep>? SlowSteps = null);
+
+/// <summary>A gate step that took over twice the median of the project's earlier runs (task 1189): the step, its time, the median and the machine at that moment.</summary>
+public sealed record PipelineSlowStep(string Step, string Time, string Median, string Machine, string At);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView
@@ -140,7 +144,9 @@ public static class PipelineRunView
             gateChecks: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.Read(runFolder),
             gateRunning: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.ReadRunning(runFolder), history: taskHistory);
         var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
-        return new PipelineRunSteps(LogOf(runs, logDirs, pause, runFolder: runFolder), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+        return new PipelineRunSteps(LogOf(runs, logDirs, pause, runFolder: runFolder), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog),
+            SlowSteps: runFolder is null ? [] : [.. Autopilot.Core.Facts.SlowStepWatch.Read(runFolder).Select(s => new PipelineSlowStep(
+                $"{s.Label} {s.Step}", Autopilot.Core.Facts.SlowStepWatch.Text(s.Seconds), Autopilot.Core.Facts.SlowStepWatch.Text(s.MedianSeconds), s.Machine, Stamp(s.At)))]);
     }
 
     public const string DefaultModel = "default";
