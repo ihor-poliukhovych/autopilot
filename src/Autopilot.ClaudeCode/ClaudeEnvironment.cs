@@ -39,6 +39,10 @@ public static class ClaudeEnvironment
 
         // Without this, a command that reaches its time limit moves to the background and keeps the run open.
         environment[DisableBackgroundTasksVariable] = "1";
+
+        // A build the agent starts must not hand projects to a foreign MSBuild node that cannot see the worktree (#878).
+        environment["MSBUILDDISABLENODEREUSE"] = "1";
+        environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
     }
 
     /// <summary>The key variable the claude process of an api run reads. Set on that one process only (ADR 0195).</summary>
