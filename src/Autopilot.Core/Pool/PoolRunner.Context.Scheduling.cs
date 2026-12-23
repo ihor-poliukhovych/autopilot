@@ -153,6 +153,7 @@ public sealed partial class PoolRunner
                             await InfoAsync(known).ConfigureAwait(false);
                         }
 
+                        string? loadHeld = null;
                         for (var i = 0; i < pending.Count && stopped is null;)
                         {
                             var id = pending[i];
@@ -265,8 +266,11 @@ public sealed partial class PoolRunner
                             }
 
                             // The first agent always starts; one more waits while the machine is over a limit.
-                            if (running.Count > 0 && BusyReason(id) is { } busy)
+                            // Once the load has held a task in this pass, no later task starts and the load is not read again,
+                            // so a lower reading cannot let a later task take the place of the first one.
+                            if (running.Count > 0 && (loadHeld ?? BusyReason(id)) is { } busy)
                             {
+                                loadHeld = busy;
                                 SetWait(id, busy);
                                 i++;
                                 continue;
