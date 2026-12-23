@@ -2200,6 +2200,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .empty { padding: 24px 16px; }
 .inbox-pool { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 13px; color: var(--text); }
 .inbox-pool .why { color: var(--muted); }
+/* Task 1196: the release filter hides items that wait; one amber line says how many and offers all releases. */
+.inbox-hidden { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 6px; font-size: 12.5px; color: var(--text); }
+.inbox-hidden .rest { color: var(--muted); }
+.inbox-hidden .bt { margin-left: auto; }
+.bt-seg-item .bt-of, .bt-seg-item.hot .bt-c .bt-of { color: var(--muted); font-weight: 400; }
+@media (pointer: coarse), (max-width: 640px) {
+  .inbox-hidden .bt { margin-left: 0; min-height: var(--h-touch); }
+}
 @media (max-width: 1000px) { .inbox-cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) {
   .inbox .w-line { flex-wrap: wrap; }
