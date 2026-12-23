@@ -58,6 +58,22 @@ public sealed class AcceptanceTestsSectionTests
     }
 
     [Fact]
+    public void A_master_note_with_bullets_after_the_tests_is_story_not_tests()
+    {
+        var prefix = Autopilot.Core.Pool.PipelinePoolTasks.NextAttemptNotePrefix;
+        var body = "Story\n\n## Acceptance tests\n\n- one\n- two\n\n" + prefix + "\n- Never delete or rewrite existing test files\n- Run the full test suite first";
+
+        var (story, items) = AcceptanceTestsSection.Parse(body);
+
+        Assert.Equal(["one", "two"], items);
+        Assert.Equal("Story\n\n" + prefix + "\n- Never delete or rewrite existing test files\n- Run the full test suite first", story);
+
+        var oneLine = AcceptanceTestsSection.Parse("S\n\n## Acceptance tests\n- one\n\n" + prefix + " be careful");
+        Assert.Equal(["one"], oneLine.Items);
+        Assert.Equal("S\n\n" + prefix + " be careful", oneLine.Story);
+    }
+
+    [Fact]
     public void Render_and_parse_round_trip_without_losing_or_reordering_items()
     {
         IReadOnlyList<string> items = ["z last alphabetically", "a first", "given X, when Y, then Z"];

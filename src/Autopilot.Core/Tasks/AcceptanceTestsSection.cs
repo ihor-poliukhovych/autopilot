@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Autopilot.Core.Pool;
 
 namespace Autopilot.Core.Tasks;
 
@@ -34,12 +35,28 @@ public static class AcceptanceTestsSection
         var items = new List<string>();
         var answers = new List<string>();
         var inAnswer = false;
+        var inNote = false;
         for (; end < lines.Length; end++)
         {
             var line = lines[end];
             if (AnyHeading.IsMatch(line) && !Bullet.IsMatch(line))
             {
                 break;
+            }
+
+            // The master's note for the next attempt, with the bullets under it, is instructions: story, not tests.
+            if (line.StartsWith(PipelinePoolTasks.NextAttemptNotePrefix, StringComparison.Ordinal))
+            {
+                inNote = true;
+                inAnswer = false;
+                answers.Add(line);
+                continue;
+            }
+
+            if (inNote)
+            {
+                answers.Add(line);
+                continue;
             }
 
             // A pool master's answer block appended after the list belongs to the story, not to the tests.
