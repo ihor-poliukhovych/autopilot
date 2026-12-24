@@ -114,10 +114,24 @@ public sealed class PoolResourceGateTests : IDisposable
         _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
         var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var release = new TaskCompletionSource();
-        var run = RunAsync(async id => { order.Enqueue(id); await release.Task; return Published(id); });
+        // The bodies run on pool threads, so their entry order is a race under load. What must hold is that task 2 was
+        // already released (running) when task 3 started, never still waiting.
+        var twoWasRunningWhenThreeStarted = false;
+        var run = RunAsync(async id =>
+        {
+            if (id == "3")
+            {
+                twoWasRunningWhenThreeStarted = _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running");
+            }
+
+            order.Enqueue(id);
+            await release.Task;
+            return Published(id);
+        });
 
         await WaitAsync(() => order.Count == 3);
-        Assert.Equal(["1", "2", "3"], order.ToArray());
+        Assert.Equal("1", order.First());
+        Assert.True(twoWasRunningWhenThreeStarted);
         release.SetResult();
         Assert.Equal(3, (await run).Done.Count);
     }
