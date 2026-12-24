@@ -84,6 +84,17 @@ public sealed class HttpIntakeAutomationTests : IDisposable
 
         public List<string> Posted { get; } = [];
 
+        /// <summary>What the source now says a claimed task looks like (a person edited it there).</summary>
+        public Dictionary<string, SourceTask> Edits { get; } = [];
+
+        /// <summary>The comments people wrote on a claimed task, oldest first; the claimed list returns those after the cursor.</summary>
+        public Dictionary<string, List<SourceComment>> Comments { get; } = [];
+
+        /// <summary>The bodies of <c>POST /projects/shop/tasks</c> and the status the source answers it with (404: no such call).</summary>
+        public List<string> Created { get; } = [];
+
+        public int CreateStatus { get; set; } = 201;
+
         public int Claims(string id) => Requests.Count(r => r.Path.EndsWith($"/tasks/{id}/claim", StringComparison.Ordinal));
 
         public void TakeAway(string id) => _claims.Remove(id);
@@ -101,8 +112,20 @@ public sealed class HttpIntakeAutomationTests : IDisposable
                 Requests.Add((request.Method, path, request.Headers.Authorization?.ToString()));
                 if (request.Method == HttpMethod.Get && path.Contains("state=claimed", StringComparison.Ordinal))
                 {
-                    var held = _claims.Where(c => c.Value == "desk-1").Select(c => new { id = c.Key, number = 1, title = "t", withdrawn = Withdrawn.Contains(c.Key) });
+                    var after = path.Contains("&after=", StringComparison.Ordinal) ? Uri.UnescapeDataString(path[(path.IndexOf("&after=", StringComparison.Ordinal) + 7)..]) : null;
+                    var held = _claims.Where(c => c.Value == "desk-1").Select(c =>
+                    {
+                        var text = Edits.TryGetValue(c.Key, out var edited) ? edited : ready.FirstOrDefault(r => r.Id == c.Key) ?? new SourceTask { Id = c.Key, Number = 1, Title = "t" };
+                        var comments = Comments.GetValueOrDefault(c.Key)?.Where(m => after is null || string.CompareOrdinal(m.Id, after) > 0).ToList();
+                        return text with { Withdrawn = Withdrawn.Contains(c.Key), Comments = comments };
+                    });
                     return Task.FromResult(Json(HttpStatusCode.OK, held));
+                }
+
+                if (request.Method == HttpMethod.Post && path == "/api/task-source/v1/projects/shop/tasks")
+                {
+                    Created.Add(request.Content!.ReadAsStringAsync(cancellationToken).Result);
+                    return Task.FromResult(CreateStatus == 201 ? Json(HttpStatusCode.Created, new { id = "n-1", url = "http://source.test/tasks/n-1" }) : new HttpResponseMessage((HttpStatusCode)CreateStatus));
                 }
 
                 if (request.Method == HttpMethod.Post && (path.EndsWith("/events", StringComparison.Ordinal) || path.EndsWith("/comments", StringComparison.Ordinal) || path.EndsWith("/release", StringComparison.Ordinal)))
@@ -424,6 +447,117 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         var after = (checks, source.Claims("t-1"));
         await Task.Delay(200); // pause-allowed: proves that nothing happens after the run, so no event exists to wait for
         Assert.Equal(after, (checks, source.Claims("t-1")));
+    }
+
+    [Fact]
+    public async Task An_edit_in_the_source_reaches_a_waiting_task_but_never_a_running_step()
+    {
+        var tasks = Machine("a");
+        var (relay, _, source) = await ImportedAsync(tasks);
+        var running = true;
+        var keeper = new HttpClaimKeeper(tasks, new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null), relay,
+            new HttpClaimHooks { IsRunning = _ => running });
+        source.Edits["t-1"] = Ready("t-1", 5) with
+        {
+            Title = "Add a basket",
+            Body = "The shopper keeps products.",
+            Acceptance = [new SourceAcceptance { Number = 1, Text = "Basket survives a restart" }],
+            Labels = ["other"],
+        };
+
+        await keeper.CheckAsync(default);
+        Assert.Equal("Add a cart", tasks.Get(5)!.Title); // a running step keeps the text it started with
+
+        running = false;
+        await keeper.CheckAsync(default);
+        var task = tasks.Get(5)!;
+        Assert.Equal("Add a basket", task.Title);
+        Assert.StartsWith("The shopper keeps products.", task.Body);
+        Assert.Equal(["Basket survives a restart"], task.AcceptanceTests);
+        Assert.Contains("feature", task.Labels); // labels and the link of the copy stay as they are
+        Assert.Equal("http://source.test/tasks/t-1", task.ExternalUrl);
+
+        var before = tasks.Show(5)!.History.Count;
+        await keeper.CheckAsync(default);
+        Assert.Equal(before, tasks.Show(5)!.History.Count); // the same text again changes nothing
+    }
+
+    [Fact]
+    public async Task A_comment_of_a_person_after_needs_human_is_the_answer_and_the_task_is_triaged_again()
+    {
+        var tasks = Machine("a");
+        var (relay, _, source) = await ImportedAsync(tasks);
+        var cursor = new SourceCursorStore(Path.Combine(_temp, "cursor.txt"));
+        var waiting = false;
+        var answered = new List<int>();
+        var keeper = new HttpClaimKeeper(tasks, new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null), relay,
+            new HttpClaimHooks
+            {
+                AwaitsAnswer = (_, _) => Task.FromResult(waiting),
+                Answered = (task, _) => { answered.Add(task.Number); return Task.CompletedTask; },
+                Cursor = cursor,
+            });
+        var body = tasks.Get(5)!.Body;
+        source.Comments["t-1"] =
+        [
+            new SourceComment { Id = "c1", Author = "ann", Body = "Use the second option.", At = "2026-12-23T10:00:00Z" },
+            new SourceComment { Id = "c2", Author = "desk-1", Body = "The triage reason.", At = "2026-12-23T10:01:00Z" },
+        ];
+
+        await keeper.CheckAsync(default);
+        Assert.Empty(answered); // the task does not wait for an answer: the comment is no answer
+        Assert.DoesNotContain(tasks.Show(5)!.Comments, c => c.Body.Contains("second option", StringComparison.Ordinal));
+
+        waiting = true;
+        cursor.Write("c0");
+        await keeper.CheckAsync(default);
+        Assert.Equal([5], answered);
+        var comment = Assert.Single(tasks.Show(5)!.Comments);
+        Assert.StartsWith(EarlierAnswers.AnswerPrefix, comment.Body, StringComparison.Ordinal);
+        Assert.Contains("Use the second option.", comment.Body, StringComparison.Ordinal);
+        Assert.Equal("ann", comment.Author);
+        Assert.Equal(body, tasks.Get(5)!.Body); // the text of the copy is the source's
+        Assert.Equal("c1", cursor.Read());
+
+        await keeper.CheckAsync(default);
+        Assert.Equal([5], answered); // read from the cursor on: the same comment is never an answer twice
+        Assert.Contains(source.Requests, r => r.Path.EndsWith("state=claimed&runner=desk-1&after=c1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_task_made_here_is_created_in_the_source_or_refused_with_its_address()
+    {
+        var tasks = Machine("a");
+        var config = Config();
+        var source = new FakeSource();
+        var client = new HttpTaskSourceClient(new HttpClient(source), config, name => name == EnvName ? Token : null);
+        Assert.Null(SourceTaskCreator.ActiveFor(tasks)); // no settings file: nothing is routed
+
+        var parent = tasks.Import(new TaskImport("tasksource:t-0", "Earlier", "", [], false, null, 9)).Task;
+        var made = await SourceTaskCreator.CreateAsync(config,
+            SourceTaskCreator.NewTask("Split the cart", "Story.\n\n## Acceptance tests\n- One\n- Two\n", SourceTaskCreator.ParentOf(parent), "A follow-up."), default, client);
+
+        Assert.Equal("n-1", made.Id);
+        Assert.Contains("http://source.test/api/task-source/v1", SourceTaskCreator.Describe(config, made), StringComparison.Ordinal);
+        var sent = JsonDocument.Parse(Assert.Single(source.Created)).RootElement;
+        Assert.Equal("Split the cart", sent.GetProperty("title").GetString());
+        Assert.Equal("Story.", sent.GetProperty("body").GetString());
+        Assert.Equal(["One", "Two"], sent.GetProperty("acceptance").EnumerateArray().Select(a => a.GetProperty("text").GetString()));
+        Assert.Equal(2, sent.GetProperty("acceptance")[1].GetProperty("number").GetInt32());
+        Assert.Equal("t-0", sent.GetProperty("parent").GetProperty("id").GetString());
+        Assert.Equal("A follow-up.", sent.GetProperty("reason").GetString());
+        Assert.Equal("Bearer " + Token, source.Requests.Single().Auth);
+        Assert.Single(tasks.List()); // no task exists only here
+
+        source.CreateStatus = 404;
+        var refused = await Assert.ThrowsAsync<WorkspaceException>(() => SourceTaskCreator.CreateAsync(config, SourceTaskCreator.NewTask("Another", null, null, null), default, client));
+        Assert.Contains("http://source.test/api/task-source/v1", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, refused.Message, StringComparison.Ordinal);
+        Assert.Single(tasks.List());
+
+        source.Down = true;
+        var down = await Assert.ThrowsAsync<WorkspaceException>(() => SourceTaskCreator.CreateAsync(config, SourceTaskCreator.NewTask("Another", null, null, null), default, client));
+        Assert.Contains("http://source.test/api/task-source/v1", down.Message, StringComparison.Ordinal);
     }
 
     [Fact]

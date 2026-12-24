@@ -55,6 +55,12 @@ public sealed partial record HttpIntakeConfig
     [System.Text.Json.Serialization.JsonIgnore]
     public string EffectiveAutoQueue => AutoQueue ?? IntakeAutoQueue.Master;
 
+    /// <summary>True when the intake is on and names the source, the project, this runner and the token variable.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsComplete =>
+        Enabled && !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrWhiteSpace(Project)
+        && !string.IsNullOrWhiteSpace(Runner) && !string.IsNullOrWhiteSpace(TokenEnvVar);
+
     public static bool IsEnvVarName(string? text) => !string.IsNullOrWhiteSpace(text) && EnvVarPattern().IsMatch(text.Trim());
 
     /// <summary>An absolute http or https address without user info.</summary>

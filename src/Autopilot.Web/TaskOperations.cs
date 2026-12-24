@@ -423,6 +423,22 @@ public sealed partial class TaskOperations(WebUiOptions options)
         return await ReleasesAsync(scope, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The create of the UI. With the HTTP task source (ADR 0261) the task is created in the source and only its address comes back
+    /// (<c>createdInSource</c>); a source without that call refuses with its address. Otherwise it is <see cref="Add"/>.
+    /// </summary>
+    public async Task<object> AddAsync(ProjectScope scope, string title, string? body, IEnumerable<string>? labels, CancellationToken ct)
+    {
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(Local(scope)) is not { } http)
+        {
+            return Add(scope, title, body, labels);
+        }
+
+        var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http,
+            Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Created in the Autopilot UI."), ct).ConfigureAwait(false);
+        return new { createdInSource = true, sourceId = made.Id, url = made.Url, source = http.Url!.Trim(), message = Autopilot.Core.Intake.SourceTaskCreator.Describe(http, made) };
+    }
+
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
         Local(scope).Add(title, body, ReleasesOf(scope).WithDefault(labels), Author());
 

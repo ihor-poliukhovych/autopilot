@@ -38,7 +38,34 @@ public sealed record SourceTask
 
     /// <summary>In the claimed list: a person took the task back.</summary>
     public bool Withdrawn { get; init; }
+
+    /// <summary>In the claimed list: the comments people wrote since the <c>after</c> cursor, oldest first.</summary>
+    public IReadOnlyList<SourceComment>? Comments { get; init; }
 }
+
+/// <summary>A comment a person wrote on a claimed task in the source. <see cref="Id"/> (else <see cref="At"/>) is the cursor.</summary>
+public sealed record SourceComment
+{
+    public string? Id { get; init; }
+
+    public string? Author { get; init; }
+
+    public string Body { get; init; } = string.Empty;
+
+    public string? At { get; init; }
+
+    /// <summary>The value to send as <c>?after=</c> to read only what follows this comment.</summary>
+    public string? Cursor => !string.IsNullOrWhiteSpace(Id) ? Id!.Trim() : string.IsNullOrWhiteSpace(At) ? null : At!.Trim();
+}
+
+/// <summary>A task the tool itself raises in the source (<c>POST /projects/{project}/tasks</c>).</summary>
+public sealed record SourceNewTask(string Title, string? Body, IReadOnlyList<SourceAcceptance> Acceptance, SourceParent? Parent, string? Reason);
+
+/// <summary>The parent of a new task: the source's id and the title.</summary>
+public sealed record SourceParent(string Id, string? Title);
+
+/// <summary>The answer to a create: <see cref="Offered"/> is false when the source has no such call (404, 405 or 501).</summary>
+public sealed record SourceCreateResult(bool Offered, string? Id, string? Url);
 
 /// <summary>The answer to a claim: 200 won, 409 held by another runner. Anything else is an exception.</summary>
 public sealed record ClaimResult(bool Won, string? LeaseUntil, string? ClaimedBy);
@@ -141,6 +168,37 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
         }
 
         return response.IsSuccessStatusCode ? true : throw Failure("POST", path, response);
+    }
+
+    /// <summary>
+    /// <c>POST /projects/{project}/tasks</c>: a task the tool itself raises. The source decides whether a person must confirm it.
+    /// A source without the call answers 404, 405 or 501: <see cref="SourceCreateResult.Offered"/> is then false.
+    /// </summary>
+    public async Task<SourceCreateResult> CreateTaskAsync(SourceNewTask task, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        var path = $"/projects/{Escape(config.Project)}/tasks";
+        var payload = new
+        {
+            title = task.Title,
+            body = task.Body,
+            acceptance = task.Acceptance.Select(a => new { number = a.Number, text = a.Text }),
+            parent = task.Parent is { } p ? new { id = p.Id, title = p.Title } : null,
+            reason = task.Reason,
+        };
+        using var response = await SendAsync(HttpMethod.Post, path, payload, ct).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+        {
+            return new SourceCreateResult(false, null, null);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw Failure("POST", path, response);
+        }
+
+        var body = await ReadObjectAsync(response, ct).ConfigureAwait(false);
+        return new SourceCreateResult(true, Text(body, "id"), Text(body, "url"));
     }
 
     /// <summary><c>POST /tasks/{id}/release</c>: gives a claim back.</summary>

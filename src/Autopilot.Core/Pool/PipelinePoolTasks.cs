@@ -398,15 +398,29 @@ public sealed class PipelinePoolTasks(
         }
     }
 
-    public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
+    public async Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
     {
         if (tasks is null)
         {
-            return Task.FromResult("(not created: this project's tasks live in a tracker)");
+            return "(not created: this project's tasks live in a tracker)";
+        }
+
+        // ADR 0261: with the HTTP task source the bug is raised in the source; a source without that call refuses, and the pool goes on.
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
+        {
+            try
+            {
+                var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Raised by the pool master."), ct).ConfigureAwait(false);
+                return "(created in the task source" + (string.IsNullOrWhiteSpace(made.Url) ? string.Empty : ": " + made.Url) + ")";
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                return "(not created: " + ex.Message + ")";
+            }
         }
 
         var bug = tasks.Add(title, body, ["bug", "from-pool"], "pool master");
-        return Task.FromResult("#" + bug.Id);
+        return "#" + bug.Id;
     }
 
     public Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)

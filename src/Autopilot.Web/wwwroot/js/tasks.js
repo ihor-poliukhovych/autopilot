@@ -742,11 +742,11 @@ function showAddForm(ctx, holder, reload, presetTitle = '') {
     if (submit) submit.disabled = true;
     try {
       await images.settled();
-      await post(`${base(ctx.key)}/tasks`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
+      const made = await post(`${base(ctx.key)}/tasks`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       // Added: the form is cleared and closed, the toast stays; a new task starts from an empty form.
       title.value = ''; body.value = ''; labels.value = ''; at.input.value = '';
       form.remove();
-      toast('Task added.');
+      toast(made && made.createdInSource ? made.message : 'Task added.');
       await reload();
     } catch (e) { toast(e.message, true); if (submit) submit.disabled = false; }
     finally { adding = false; }

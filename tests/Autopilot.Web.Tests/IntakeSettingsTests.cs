@@ -72,6 +72,56 @@ public sealed class IntakeSettingsTests
     }
 
     [Fact]
+    public async Task The_http_task_source_panel_shows_the_last_check_and_counts_without_the_token_and_a_create_goes_to_the_source()
+    {
+        const string token = "panel-token-value-1185";
+        const string variable = "AUTOPILOT_TEST_TASK_SOURCE_TOKEN_1185";
+        var source = "http://127.0.0.1:1/api/task-source/v1"; // nothing listens: every call fails at once
+        Environment.SetEnvironmentVariable(variable, token);
+        try
+        {
+            await using var ui = new UiFixture();
+            await ui.CreateProjectAsync();
+            const string http = "/api/projects/demo/intake-http";
+
+            var (_, off) = await ui.GetAsync(http);
+            Assert.False(off.GetProperty("enabled").GetBoolean());
+            var (refusedOff, _) = await ui.SendAsync(HttpMethod.Post, http + "/check");
+            Assert.NotEqual(HttpStatusCode.OK, refusedOff); // off: no call is made
+
+            var (saved, view) = await ui.SendAsync(HttpMethod.Put, http, new { enabled = true, url = source, project = "shop", runner = "desk-1", tokenEnvVar = variable });
+            Assert.Equal(HttpStatusCode.OK, saved);
+            Assert.True(view.GetProperty("tokenAvailable").GetBoolean());
+            new LocalTaskService(ui.Workspace, "demo").Import(new TaskImport("tasksource:t-1", "From the source", "", [], false, null, 7));
+
+            var (checkedStatus, after) = await ui.SendAsync(HttpMethod.Post, http + "/check");
+            Assert.Equal(HttpStatusCode.OK, checkedStatus);
+            Assert.StartsWith("Could not check", after.GetProperty("last").GetProperty("note").GetString(), StringComparison.Ordinal);
+            Assert.Equal(1, after.GetProperty("taken").GetInt32());
+            Assert.Equal(1, after.GetProperty("claimsHeld").GetInt32());
+            Assert.Equal(variable, after.GetProperty("tokenEnvVar").GetString());
+
+            // The task is created in the source, never only here: the refusal names the source's address.
+            var (created, problem) = await ui.SendAsync(HttpMethod.Post, "/api/projects/demo/tasks", new { title = "A new task", body = "text" });
+            Assert.NotEqual(HttpStatusCode.OK, created);
+            Assert.Contains(source, problem.ToString(), StringComparison.Ordinal);
+            Assert.Single(new LocalTaskService(ui.Workspace, "demo").List(includeClosed: true));
+
+            // The token is in no setting, view, error or task text.
+            var settingsFile = Directory.EnumerateFiles(ui.RepoFolder, "autopilot.json", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(ui.Workspace.Root, "autopilot.json", SearchOption.AllDirectories));
+            Assert.All(settingsFile, f => Assert.DoesNotContain(token, File.ReadAllText(f), StringComparison.Ordinal));
+            foreach (var text in new[] { view.ToString(), after.ToString(), problem.ToString(), JsonSerializer.Serialize(new LocalTaskService(ui.Workspace, "demo").Show(7)) })
+            {
+                Assert.DoesNotContain(token, text, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
     public async Task Switching_the_intake_on_creates_the_automation_with_its_own_interval_and_off_removes_the_job()
     {
         await using var ui = new UiFixture();

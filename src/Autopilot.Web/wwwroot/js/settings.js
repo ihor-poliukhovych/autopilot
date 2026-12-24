@@ -14,6 +14,7 @@ import { settingsHistoryBlock } from './settingshistory.js';
 import { settingsDeployedBlock } from './settingsdeployed.js';
 import { intakePanel } from './intakepanel.js';
 import { adoIntakePanel } from './adointakepanel.js';
+import { httpIntakePanel } from './httpintakepanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
@@ -499,6 +500,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'tasks' && draft.taskSource === 'azure-devops') body.append(adoIntakePanel({ url: `${base(key)}/intake-ado` }));
     if (id === 'tasks' && draft.taskSource === 'local') body.append(intakePanel({ url: `${base(key)}/intake-github` }));
+    if (id === 'tasks' && draft.taskSource === 'local') body.append(httpIntakePanel({ url: `${base(key)}/intake-http` }));
     if (id === 'agent') {
       if (knownModels === null) {
         try { knownModels = await get('/models/known'); } catch { knownModels = []; /* the selectors then offer Default and Other only */ }

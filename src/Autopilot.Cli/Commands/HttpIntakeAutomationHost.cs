@@ -1,3 +1,4 @@
+using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Intake;
 using Autopilot.Core.Local;
@@ -19,7 +20,7 @@ internal static class HttpIntakeAutomationHost
     internal static string? LastNote { get; private set; }
 
     /// <summary>The loop turn: imports when due, then renews the leases. Returns the tasks whose claim was lost or withdrawn.</summary>
-    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null)
+    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null, CliContext? context = null)
     {
         if (target.LocalTasks is not { } local)
         {
@@ -59,9 +60,33 @@ internal static class HttpIntakeAutomationHost
                 LastNote = HttpIntakeAutomation.QueueImported(http, guard, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
             }
 
-            return await new HttpClaimKeeper(local, client, relays?.Current()).CheckAsync(ct).ConfigureAwait(false);
+            return await new HttpClaimKeeper(local, client, relays?.Current(), Hooks(target, workspace, projectKey, state, pool, context)).CheckAsync(ct).ConfigureAwait(false);
         };
     }
+
+    /// <summary>
+    /// What the keeper needs from the pool: an edit waits while a step of the task runs, a person's comment is an answer only for a
+    /// task whose stored triage is needs-human, and an answer triages the task again and puts it back in the pool, as <c>task answer</c> does.
+    /// </summary>
+    internal static HttpClaimHooks Hooks(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, PoolStateStore state, PoolService pool, CliContext? context) => new()
+    {
+        IsRunning = task => state.Slots().Any(s => s.State == "running" && s.WorkItemId == task.Id),
+        AwaitsAnswer = async (task, ct) => (await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(task.Id, ct).ConfigureAwait(false))?.Label == TriageLabel.NeedsHuman,
+        Answered = async (task, ct) =>
+        {
+            state.Unpark(task.Id);
+            if (context is not null)
+            {
+                await PipelineCommands.TriageInProcessAsync(target, task.Id, false, null, context, ct).ConfigureAwait(false);
+            }
+
+            if ((await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(task.Id, ct).ConfigureAwait(false))?.Label == TriageLabel.AgentReady)
+            {
+                pool.Add(task.Id);
+            }
+        },
+        Cursor = new SourceCursorStore(Path.Combine(workspace.ProjectFolder(projectKey), "source-cursor.txt")),
+    };
 
     /// <summary>
     /// The one event relay of a pool run (ADR 0261). It is also the run's sync publisher: each lifecycle event the pool records goes

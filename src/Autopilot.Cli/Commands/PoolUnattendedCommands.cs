@@ -351,7 +351,7 @@ internal static class PoolUnattendedCommands
                     ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock),
                     httpRelays),
                 // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
-                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock, httpRelays),
+                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock, httpRelays, context),
                 SourceClaimInterval = HttpIntakeAutomationHost.TickInterval(config.Intake.Http),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },

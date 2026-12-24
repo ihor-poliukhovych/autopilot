@@ -194,7 +194,7 @@ public sealed class HttpTaskSourceWriteBackConnector(Func<HttpTaskSourceClient> 
 /// lost or withdrawn, leaving its branch where it is. An unreachable source changes nothing: the pool goes on with what it holds.
 /// It is called only while a pool runs, so a stopped pool renews no lease.
 /// </summary>
-public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient client, HttpEventRelay? relay = null)
+public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient client, HttpEventRelay? relay = null, HttpClaimHooks? hooks = null)
 {
     public const string LostReason = "The claim on this task in the task source is lost.";
     public const string WithdrawnReason = "A person took this task back in the task source.";
@@ -218,7 +218,7 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
         IReadOnlyList<SourceTask> claimed;
         try
         {
-            claimed = await client.ListClaimedAsync(null, ct).ConfigureAwait(false);
+            claimed = await client.ListClaimedAsync(hooks?.Cursor?.Read(), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
             or TaskCanceledException && !ct.IsCancellationRequested)
@@ -227,6 +227,7 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
         }
 
         var lost = new List<string>();
+        var seen = new List<SourceComment>();
         foreach (var task in held)
         {
             var id = HttpEventRelay.SourceIdOf(task.ExternalId)!;
@@ -247,6 +248,8 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
 
             if (reason is null)
             {
+                var current = ApplyEdit(task, entry!);
+                seen.AddRange(await TakeAnswerAsync(current, entry!, ct).ConfigureAwait(false));
                 continue;
             }
 
@@ -255,6 +258,64 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
             lost.Add(task.Number.ToString(CultureInfo.InvariantCulture));
         }
 
+        if (hooks?.Cursor is { } cursor && NewestCursor(seen) is { } newest)
+        {
+            cursor.Write(newest);
+        }
+
         return lost;
+    }
+
+    // An edit reaches a waiting or parked task before its next step; a running step keeps the text it started with.
+    // Only the title and the body (with the acceptance tests) are taken: labels, the link and the state of the copy stay as they are.
+    private LocalTask ApplyEdit(LocalTask task, SourceTask entry)
+    {
+        if (task.Closed || string.IsNullOrWhiteSpace(entry.Title) || hooks?.IsRunning?.Invoke(task) == true)
+        {
+            return task;
+        }
+
+        var item = HttpIntakeAutomation.ToImport(entry, task.ExternalId!);
+        if (item.Title == task.Title && item.Body == task.Body)
+        {
+            return task;
+        }
+
+        return tasks.Import(item with { Labels = task.Labels, Url = task.ExternalUrl ?? item.Url, Number = null }).Task;
+    }
+
+    // A person's comment after needs-human is the answer: it is recorded as `task answer` records it (a comment on the copy; the
+    // text of the copy is the source's) and the task is triaged again. Comments of this runner itself are not answers.
+    private async Task<IReadOnlyList<SourceComment>> TakeAnswerAsync(LocalTask task, SourceTask entry, CancellationToken ct)
+    {
+        var comments = (entry.Comments ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Body)
+            && !string.Equals(c.Author?.Trim(), client.Runner, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (comments.Count == 0 || task.Closed || hooks?.AwaitsAnswer is not { } awaits || !await awaits(task, ct).ConfigureAwait(false))
+        {
+            return comments;
+        }
+
+        var author = comments[^1].Author?.Trim() is { Length: > 0 } who ? who : "task source";
+        TriageAnswer.Record(tasks, task.Number, string.Join("\n\n", comments.Select(c => c.Body.Trim())), author, trackerCopy: true);
+        if (hooks.Answered is { } answered)
+        {
+            await answered(task, ct).ConfigureAwait(false);
+        }
+
+        return comments;
+    }
+
+    private static string? NewestCursor(IReadOnlyList<SourceComment> comments)
+    {
+        var withCursor = comments.Where(c => c.Cursor is not null).ToList();
+        if (withCursor.Count == 0)
+        {
+            return null;
+        }
+
+        var dated = withCursor.Where(c => DateTimeOffset.TryParse(c.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _)).ToList();
+        return (dated.Count == withCursor.Count
+            ? dated.MaxBy(c => DateTimeOffset.Parse(c.At!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal))!
+            : withCursor[^1]).Cursor;
     }
 }
