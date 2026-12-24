@@ -313,6 +313,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
             log.AppendLine($"== gate-basetests: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
+            using var slot = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
             var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             if (test.TimedOut)
@@ -541,6 +542,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var filtered = TrxTestCounts.WithTrxLogger(command, results) ?? command;
             log.AppendLine($"== gate-base: {filtered}");
             var started = DateTime.UtcNow.AddSeconds(-2);
+            using var slot = await TestSlotAsync("gate-base", ct).ConfigureAwait(false);
             var test = await Tracked("gate-base", "test", filtered, () => Shell(filtered, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             if (test.TimedOut)
@@ -943,6 +945,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 var started = DateTime.UtcNow.AddSeconds(-2);
                 // Report files already in the checkout (committed to the repo) are not this run's result.
                 var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
+                using var slot = await TestSlotAsync(label, ct).ConfigureAwait(false);
                 var test = await Tracked(label, "test", testCommand, () => Shell(testCommand, path, ct), Outcome).ConfigureAwait(false);
                 AppendLog(log, test);
                 if (test.TimedOut)
@@ -1316,6 +1319,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"== {label}: the {ran} test projects run at the same time, at most {MaxParallelTestProjects} at once; their output follows in plan order");
         }
 
+        using var slot = ran == 0 ? null : await TestSlotAsync(label, ct).ConfigureAwait(false);
         var runs = await RunProjectsAsync(path, label, projects.Select(p => p.Command).ToList(), ct).ConfigureAwait(false);
         for (var i = 0; i < projects.Count; i++)
         {

@@ -6,6 +6,13 @@ namespace Autopilot.Core.Facts;
 
 public sealed partial class GateFactsCollector
 {
+    /// <summary>The slots that cap the gate test steps of the machine (<c>gate.maxConcurrentTestSteps</c>). Tests give their own.</summary>
+    public GateTestSlots TestSlots { get; init; } = GateTestSlots.Shared;
+
+    /// <summary>Takes a test-step slot, writing one line to the gate progress when it has to wait for another gate. The slot is released when the result is disposed.</summary>
+    private Task<IDisposable> TestSlotAsync(string label, CancellationToken ct) =>
+        TestSlots.AcquireAsync(config.Gate.MaxConcurrentTestSteps, () => GateProgress.Current?.Note($"{label} test {GateTestSlots.WaitingText}"), ct);
+
     /// <summary>Reports a check of the branch's checkout; the base's build and tests judge nothing of the change.</summary>
     private static void ReportHead(string label, string check, bool passed)
     {

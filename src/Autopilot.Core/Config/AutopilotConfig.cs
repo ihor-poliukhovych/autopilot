@@ -456,6 +456,12 @@ public sealed record GateConfig
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
 
+    /// <summary>
+    /// How many gate test steps may run at once on this machine (ADR 0260). Each gate's test projects run in parallel inside its
+    /// slot; the other gates wait. At least 1.
+    /// </summary>
+    public int MaxConcurrentTestSteps { get; init; } = 1;
+
     /// <summary>The default of <see cref="CommandTimeoutMinutes"/>.</summary>
     public const int DefaultCommandTimeoutMinutes = 30;
 

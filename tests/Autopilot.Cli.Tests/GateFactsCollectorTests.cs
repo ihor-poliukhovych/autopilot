@@ -970,6 +970,18 @@ public sealed class GateFactsCollectorTests
 
     [Theory]
     [InlineData(0, true)]
+    [InlineData(-1, true)]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    public void Gate_max_concurrent_test_steps_must_be_at_least_1(int steps, bool invalid)
+    {
+        var problems = ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { MaxConcurrentTestSteps = steps } });
+
+        Assert.Equal(invalid, problems.Any(p => p.StartsWith($"gate.maxConcurrentTestSteps is {steps}.", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
     [InlineData(-5, true)]
     [InlineData(1441, true)]
     [InlineData(1, false)]

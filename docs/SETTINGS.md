@@ -42,6 +42,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `gate.alwaysRunTests` | list |  | acts | Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the whole source tree). |
 | `gate.alwaysRunTests[].filter` | string | `null` | acts | A dotnet test --filter expression; empty runs the whole project. |
 | `gate.alwaysRunTests[].project` | string | `""` | acts | The test project (*.csproj) path relative to the checkout root. |
+| `gate.maxConcurrentTestSteps` | number | `1` | acts | How many gate test steps may run at once on this machine; the other gates wait (`waiting for another gate's tests`). At least 1. |
 | `gate.commandTimeoutMinutes` | number | `null` | acts | How long one gate command (setup, build, or one test run) may take on a clean checkout. |
 | `gate.maxFilesChanged` | number | `null` | acts | gate.maxFilesChanged as the project set it. |
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |
