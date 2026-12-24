@@ -558,6 +558,22 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         source.Down = true;
         var down = await Assert.ThrowsAsync<WorkspaceException>(() => SourceTaskCreator.CreateAsync(config, SourceTaskCreator.NewTask("Another", null, null, null), default, client));
         Assert.Contains("http://source.test/api/task-source/v1", down.Message, StringComparison.Ordinal);
+
+        // A split by the pool master is refused the same way: no local-only children, and the parent's comment names the source.
+        var project = new ProjectRegistry(tasks.Workspace).Get("shop")!;
+        var folder = tasks.Workspace.ProjectFolder("shop");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(ConfigLoader.ConfigPath(project.RepositoryFolder, folder),
+            "{ \"intake\": { \"http\": { \"enabled\": true, \"url\": \"http://source.test/api/task-source/v1\", \"project\": \"shop\", \"runner\": \"desk-1\", \"tokenEnvVar\": \"" + EnvName + "\" } } }");
+        Assert.NotNull(SourceTaskCreator.ActiveFor(tasks));
+        var poolTasks = new PipelinePoolTasks(null!, new LocalTaskWorkItemSource(tasks, new Autopilot.Core.Local.TriageStore(project.RepositoryFolder, folder)), null!, tasks, null!, new AutopilotConfig(), null);
+        var before = tasks.List().Count;
+
+        var split = await poolTasks.SplitAsync(parent.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), [new BudgetSubtask("One", "Text"), new BudgetSubtask("Two", "Text")], default);
+
+        Assert.Null(split);
+        Assert.Equal(before, tasks.List().Count);
+        Assert.Contains("http://source.test/api/task-source/v1", tasks.Show(parent.Number)!.Comments.Last().Body, StringComparison.Ordinal);
     }
 
     [Fact]

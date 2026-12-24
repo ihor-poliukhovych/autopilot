@@ -430,6 +430,14 @@ public sealed class PipelinePoolTasks(
             return Task.FromResult<IReadOnlyList<string>?>(null);
         }
 
+        // ADR 0261: no task exists only in Autopilot. The pool needs the local ids of the subtasks to queue them, which a task made in
+        // the source does not have yet, so with the HTTP source the split is refused (the task is left to a person) and the comment names the source.
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks!) is { } http)
+        {
+            tasks!.Comment(parent.Number, $"Not split: the tasks of this project live in the task source at {http.Url!.Trim()}, and a task made only in Autopilot would not exist there. Split it in the source.", "pool master");
+            return Task.FromResult<IReadOnlyList<string>?>(null);
+        }
+
         // The expected files only order the subtasks: a Paths: line would also limit what each one may change (ADR 0061).
         // Task 821: a Paths line in a subtask text is rewritten as real globs, so the gate can match the files it allows.
         var order = SplitOrder.Dependencies(subtasks);

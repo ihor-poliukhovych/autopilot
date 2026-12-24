@@ -127,6 +127,12 @@ public static class ProjectServices
     /// </summary>
     public static IReadOnlyList<string> RecordFlaky(LocalTaskService tasks, IReadOnlyList<string> names, string taskId)
     {
+        // ADR 0261: with the HTTP task source no task is made only in Autopilot, so no fix task is filed here.
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is not null)
+        {
+            return [];
+        }
+
         try
         {
             var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
