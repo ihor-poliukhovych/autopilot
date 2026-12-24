@@ -129,13 +129,38 @@ public sealed class SessionGuard
                 if (IsChange(context.Request.Method)
                     && (!context.Request.Headers.ContainsKey(RequestHeader) || !OriginMatches(context.Request)))
                 {
-                    await Deny(context, StatusCodes.Status403Forbidden, "The request did not come from the UI page.").ConfigureAwait(false);
+                    await Deny(context, StatusCodes.Status403Forbidden, RefusalFor(context.Request.Path)).ConfigureAwait(false);
                     return;
                 }
             }
 
             await next(context).ConfigureAwait(false);
         });
+    }
+
+    private const string RefusalText = "The request did not come from the UI page.";
+
+    private static readonly System.Text.RegularExpressions.Regex AnswerRoute = new(
+        @"^/api/projects/(?<key>[^/]+)/tasks/(?<number>[^/]+)/(?:answer|answer-and-continue)/?$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex SafeKey = new(
+        "^[A-Za-z0-9._-]{1,64}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The refusal text; for the two answer routes it names the CLI command that does the same.</summary>
+    private static string RefusalFor(PathString path)
+    {
+        var match = AnswerRoute.Match(path.Value ?? "");
+        if (!match.Success)
+        {
+            return RefusalText;
+        }
+
+        var number = match.Groups["number"].Value;
+        var key = match.Groups["key"].Value;
+        var id = number.Length is > 0 and <= 18 && number.All(char.IsAsciiDigit) ? number : "<id>";
+        var project = SafeKey.IsMatch(key) ? key : "<key>";
+        return $"{RefusalText} To answer this question from a script or an agent, run: autopilot task answer {id} --option N --project {project}";
     }
 
     private static async Task Deny(HttpContext context, int status, string message)
