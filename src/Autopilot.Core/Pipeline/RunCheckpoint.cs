@@ -71,6 +71,12 @@ public sealed record RunCheckpoint(string TextHash)
     /// </summary>
     public string? AssertionHold { get; init; }
 
+    /// <summary>
+    /// The head a gate started on (task 1199). A pool that dies inside the gate leaves it; the run after it goes back to the gate on
+    /// this head, without the implementer and the reviewer, when the branch still ends there and the review of it approved.
+    /// </summary>
+    public string? GateStartedHead { get; init; }
+
     /// <summary>Whether a person approved the changes the task was held for: no hold is left and an approval is recorded.</summary>
     public static bool HoldApproved(Gate.AssertionApprovalStore? store, string taskId) =>
         store is not null && store.Pending(taskId) is null && store.ApprovedChanges(taskId).Count > 0;

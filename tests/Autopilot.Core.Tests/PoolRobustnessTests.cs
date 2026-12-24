@@ -253,6 +253,33 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.True(File.Exists(result.ReportPath));
     }
 
+    // Task 1199: why the pool process ends is in out/pool.log.
+    [Fact]
+    public async Task An_unhandled_exception_in_a_slot_task_ends_the_run_with_one_pool_log_line_naming_the_exception_and_the_task()
+    {
+        Add("7");
+        _state.FaultInPark = () => throw new InvalidOperationException("injected park failure");
+
+        var result = await RunAsync(_ => throw new ArgumentException("boom"));
+
+        Assert.Contains("unexpected error", result.StoppedBecause, StringComparison.Ordinal);
+        var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+        Assert.Contains("crashed: unhandled System.InvalidOperationException: injected park failure", line, StringComparison.Ordinal);
+        Assert.Contains("slot task 7", line, StringComparison.Ordinal);
+        Assert.Contains("stack:", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_that_ends_cleanly_writes_a_stopped_line_with_the_cause_to_the_pool_log()
+    {
+        Add("7");
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+        Assert.Contains("stopped: nothing left to do", line, StringComparison.Ordinal);
+    }
+
     // ---------- Windows stopped a child process (task 819) ----------
 
     private static Autopilot.Core.Git.BranchKeepException HostStoppedBranch(string id) => new(

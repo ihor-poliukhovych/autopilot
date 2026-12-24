@@ -317,6 +317,41 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Empty(_requests);
     }
 
+    private sealed class CutOffOnceFacts : IGateFactsCollector
+    {
+        public int Runs { get; private set; }
+
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            ++Runs == 1 ? throw new OperationCanceledException() : new PassingFacts().CollectAsync(workItemId, baseCommit, headCommit, evidence, ct);
+    }
+
+    // Task 1199: the pool died inside the gate's test step; the next run gates the same head and runs no implementer or reviewer.
+    [Fact]
+    public async Task A_gate_cut_off_by_a_dead_pool_runs_again_on_the_same_head_without_the_implementer_and_the_reviewer()
+    {
+        await InitAsync();
+        var facts = new CutOffOnceFacts();
+        var pipeline = await PipelineAsync(r =>
+        {
+            Edit(r.WorkingDirectory);
+            return Implemented();
+        }, facts: facts);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        var head = await GitAsync("rev-parse", Branch);
+        Assert.Equal([AgentRole.Implementer, AgentRole.Reviewer], Roles());
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(Root), new TriageStore(Root), null, _git, config, integration);
+        Assert.True(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
+        _requests.Clear();
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Empty(_requests);
+        Assert.Equal(2, facts.Runs);
+        Assert.Equal(head, await GitAsync("rev-parse", Branch));
+    }
+
     [Fact]
     public async Task A_run_stopped_during_the_review_runs_only_the_reviewer_again()
     {

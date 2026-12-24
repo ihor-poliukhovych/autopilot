@@ -133,7 +133,8 @@ public sealed partial class PoolRunner
         // ADR 0203, ADR 0243: the run parked for changed assertions and a person approved them. When the branch still holds the
         // approved head and the text is the same, the branch is kept as it is: the run goes to the catch-up merge and the gate
         // without the implementer and the reviewer, and uses no run of the budget. Anything else is implemented again.
-        if (gatedEarlier is null && IsAssertionHoldPark(c.Prior) && _options.Tasks is { } holding
+        // Task 1199: the same for a run cut off inside the gate (the pool died): only the gate runs again, on the same head.
+        if (gatedEarlier is null && _options.Tasks is { } holding
             && await holding.ApprovedAssertionHoldAsync(c.Id, c.Ct).ConfigureAwait(false))
         {
             c.ApprovedHold = true;
