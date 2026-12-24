@@ -219,7 +219,7 @@ const actions = () => {
 const confirmAsk = async () => { const buttons = askDialog.querySelectorAll('button'); buttons[buttons.length - 1].click(); await tick(); };
 const menuItem = (root, action) => root.querySelector(`[data-action="${action}"]`);
 const allText = t => view.querySelectorAll('button').concat(view.querySelectorAll('a')).filter(b => b.textContent === t).length;
-if (scenario.startsWith('resume') || ['pauseNow', 'pausing', 'running', 'empty', 'dash', 'dashOk'].includes(scenario)) {
+if (scenario.startsWith('resume') || ['pauseNow', 'pausing', 'running', 'empty', 'idle', 'dash', 'dashOk'].includes(scenario)) {
   out.state = view.querySelector('.pool-state').getAttribute('data-state');
   out.say = say()?.textContent ?? '';
   out.stateChip = view.querySelector('.pool-state').children.some(c => String(c.className).split(' ').includes('chip'));

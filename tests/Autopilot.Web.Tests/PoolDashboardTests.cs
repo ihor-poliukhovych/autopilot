@@ -94,9 +94,12 @@ public sealed class PoolDashboardTests
         Assert.True(paused.GetProperty("stateChip").GetBoolean());
         Assert.True(paused.GetProperty("sayDrawn").GetBoolean());
         Assert.Equal("paused", paused.GetProperty("state").GetString());
-        var empty = Run("empty");
-        Assert.True(empty.GetProperty("stateChip").GetBoolean());
-        Assert.True(empty.GetProperty("sayDrawn").GetBoolean());
+        Assert.Equal(1, paused.GetProperty("resumes").GetInt32());
+        var idle = Run("idle");
+        Assert.Equal("idle", idle.GetProperty("state").GetString());
+        Assert.True(idle.GetProperty("stateChip").GetBoolean());
+        Assert.True(idle.GetProperty("sayDrawn").GetBoolean());
+        Assert.Equal(["Run pool (blue)"], Strings(idle.GetProperty("actions")));
     }
 
     [Fact]
