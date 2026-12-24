@@ -347,6 +347,9 @@ internal static class PoolUnattendedCommands
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
                     warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
                     ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
+                // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
+                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock),
+                SourceClaimInterval = HttpIntakeAutomationHost.TickInterval(config.Intake.Http),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
