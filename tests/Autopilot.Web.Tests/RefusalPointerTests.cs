@@ -31,7 +31,7 @@ public sealed class RefusalPointerTests
         var (status, error) = await Send(path, "http://localhost", header: false);
         Assert.Equal(HttpStatusCode.Forbidden, status);
         Assert.StartsWith(Base, error);
-        Assert.Contains("autopilot task answer 12 --option N --project x", error);
+        Assert.EndsWith("autopilot task answer 12 --option N --project x", error);
     }
 
     [Fact]

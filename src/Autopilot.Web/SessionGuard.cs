@@ -160,7 +160,7 @@ public sealed class SessionGuard
         var key = match.Groups["key"].Value;
         var id = number.Length is > 0 and <= 18 && number.All(char.IsAsciiDigit) ? number : "<id>";
         var project = SafeKey.IsMatch(key) ? key : "<key>";
-        return $"{RefusalText} To answer this question from a script or an agent, run: autopilot task answer {id} --option N --project {project}.";
+        return $"{RefusalText} To answer this question from a script or an agent, run: autopilot task answer {id} --option N --project {project}";
     }
 
     private static async Task Deny(HttpContext context, int status, string message)
