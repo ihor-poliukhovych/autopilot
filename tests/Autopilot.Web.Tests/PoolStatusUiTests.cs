@@ -286,7 +286,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.settle();
             const find = s => view.querySelector(s);
             const guide = () => find('[data-part="pool-signin-guide"]');
-            const running = () => [find('[data-part="pool-say"]').textContent, find('[data-part="pool-slots"] .pool-slot').getAttribute('data-id')].join('|');
+            const running = () => [find('.pool-state').getAttribute('data-state'),find('[data-part="pool-slots"] .pool-slot').getAttribute('data-id')].join('|');
             const out = {};
             const before = running();
             await find('[data-action="sign-in-another"]').click();

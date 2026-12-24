@@ -220,8 +220,10 @@ const confirmAsk = async () => { const buttons = askDialog.querySelectorAll('but
 const menuItem = (root, action) => root.querySelector(`[data-action="${action}"]`);
 const allText = t => view.querySelectorAll('button').concat(view.querySelectorAll('a')).filter(b => b.textContent === t).length;
 if (scenario.startsWith('resume') || ['pauseNow', 'pausing', 'running', 'empty', 'dash', 'dashOk'].includes(scenario)) {
-  out.state = say().getAttribute('data-state');
-  out.say = say().textContent;
+  out.state = view.querySelector('.pool-state').getAttribute('data-state');
+  out.say = say()?.textContent ?? '';
+  out.stateChip = view.querySelector('.pool-state').children.some(c => String(c.className).split(' ').includes('chip'));
+  out.sayDrawn = !!say();
   out.actions = actions();
   out.blue = top().querySelectorAll('.bt').filter(b => b.className.split(' ').includes('p')).length;
   out.menu = (view.querySelector('[data-part="pool-head-menu"]')?.querySelectorAll('[role="menuitem"]') ?? []).map(b => b.querySelector('.nb-mi-label').textContent);

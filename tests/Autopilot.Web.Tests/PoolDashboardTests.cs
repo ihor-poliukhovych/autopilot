@@ -77,12 +77,26 @@ public sealed class PoolDashboardTests
     {
         var r = Run("running");
         Assert.Equal("running", r.GetProperty("state").GetString());
-        Assert.StartsWith("Nothing to press", r.GetProperty("say").GetString(), StringComparison.Ordinal);
+        Assert.Equal("", r.GetProperty("say").GetString());
+        Assert.False(r.GetProperty("sayDrawn").GetBoolean());
+        Assert.False(r.GetProperty("stateChip").GetBoolean());
         Assert.Equal(["Pause (outlined)"], Strings(r.GetProperty("actions")));
         Assert.Equal(0, r.GetProperty("blue").GetInt32());
         Assert.Equal(["Pause now"], Strings(r.GetProperty("menu")));
         Assert.True(r.GetProperty("asked").GetBoolean());
         Assert.Equal(["pause {}", "pause {\"now\":true}"], Strings(r.GetProperty("calls")));
+    }
+
+    [Fact]
+    public void A_paused_pool_and_an_idle_pool_with_a_queue_still_draw_the_chip_and_the_sentence()
+    {
+        var paused = Run("pauseNow");
+        Assert.True(paused.GetProperty("stateChip").GetBoolean());
+        Assert.True(paused.GetProperty("sayDrawn").GetBoolean());
+        Assert.Equal("paused", paused.GetProperty("state").GetString());
+        var empty = Run("empty");
+        Assert.True(empty.GetProperty("stateChip").GetBoolean());
+        Assert.True(empty.GetProperty("sayDrawn").GetBoolean());
     }
 
     [Fact]

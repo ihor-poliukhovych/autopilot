@@ -249,11 +249,13 @@ export async function render({ view, key, rest = [] }) {
       if (x.action === 'sign-in') return signInButton(cls, x.label, openGuide, x.action);
       return h('button', { type: 'button', class: cls, 'data-action': x.action, onclick: ev => busyRun(ev.currentTarget, () => headAction(x.action)) }, x.label);
     };
+    const quiet = line.state === 'running';
+    top.classList.toggle('quiet', quiet);
     put(top,
-      h('div', { class: 'pool-state' },
+      h('div', { class: 'pool-state', 'data-state': line.state },
         h('h1', {}, 'Pool'),
-        h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
-        h('span', { class: 'pool-say', 'data-part': 'pool-say', 'data-state': line.state }, line.text)),
+        quiet ? null : h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
+        quiet ? null : h('span', { class: 'pool-say', 'data-part': 'pool-say', 'data-state': line.state }, line.text)),
       h('div', { class: 'pool-actions', 'data-part': 'pool-actions' },
         line.links.map(linkOf),
         line.pause ? h('button', { type: 'button', class: 'bt', 'data-action': 'pause', title: 'Started tasks finish; no new ones start',
