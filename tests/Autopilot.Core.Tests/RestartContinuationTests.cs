@@ -317,12 +317,12 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Empty(_requests);
     }
 
-    private sealed class CutOffOnceFacts : IGateFactsCollector
+    private sealed class CutOffOnceFacts(int cutOffs = 1) : IGateFactsCollector
     {
         public int Runs { get; private set; }
 
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
-            ++Runs == 1 ? throw new OperationCanceledException() : new PassingFacts().CollectAsync(workItemId, baseCommit, headCommit, evidence, ct);
+            ++Runs <= cutOffs ? throw new OperationCanceledException() : new PassingFacts().CollectAsync(workItemId, baseCommit, headCommit, evidence, ct);
     }
 
     // Task 1199: the pool died inside the gate's test step; the next run gates the same head and runs no implementer or reviewer.
@@ -350,6 +350,26 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Empty(_requests);
         Assert.Equal(2, facts.Runs);
         Assert.Equal(head, await GitAsync("rev-parse", Branch));
+    }
+
+    // A gate that keeps killing the pool is resumed alone once; a second cut-off on the same head goes the normal way (budget).
+    [Fact]
+    public async Task A_gate_cut_off_twice_on_the_same_head_is_not_resumed_alone_a_second_time()
+    {
+        await InitAsync();
+        var pipeline = await PipelineAsync(r =>
+        {
+            Edit(r.WorkingDirectory);
+            return Implemented();
+        }, facts: new CutOffOnceFacts(2));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(Root), new TriageStore(Root), null, _git, config, integration);
+        Assert.True(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+
+        Assert.False(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
     }
 
     [Fact]

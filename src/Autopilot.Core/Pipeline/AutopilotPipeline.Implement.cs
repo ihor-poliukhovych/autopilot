@@ -288,6 +288,7 @@ public sealed partial class AutopilotPipeline
             {
                 ImplementedHead = approvedHold.AssertionHold ?? approvedHold.GateStartedHead,
                 GateStartedHead = approvedHold.GateStartedHead,
+                GateResumes = approvedHold.GateResumes + (approvedHold.AssertionHold is null ? 1 : 0),
                 SelfReview = approvedHold.SelfReview,
                 ReviewRound = approvedHold.ReviewRound,
                 Review = approvedHold.Review,

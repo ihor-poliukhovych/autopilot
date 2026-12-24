@@ -77,6 +77,13 @@ public sealed record RunCheckpoint(string TextHash)
     /// </summary>
     public string? GateStartedHead { get; init; }
 
+    /// <summary>
+    /// How many times a run went back to the gate alone on <see cref="GateStartedHead"/> after a cut-off (task 1199). The first
+    /// resume is free; a second cut-off on the same head falls back to a normal attempt, which uses the task's budget, so a gate
+    /// that keeps killing the pool cannot loop for ever.
+    /// </summary>
+    public int GateResumes { get; init; }
+
     /// <summary>Whether a person approved the changes the task was held for: no hold is left and an approval is recorded.</summary>
     public static bool HoldApproved(Gate.AssertionApprovalStore? store, string taskId) =>
         store is not null && store.Pending(taskId) is null && store.ApprovedChanges(taskId).Count > 0;

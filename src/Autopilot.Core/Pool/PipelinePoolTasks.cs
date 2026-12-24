@@ -607,6 +607,7 @@ public sealed class PipelinePoolTasks(
         if (await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is not { Review.Verdict: ReviewVerdict.Approve } checkpoint
             || checkpoint.GatedHead is not null || checkpoint.MergeWaiting is not null
             || (checkpoint.AssertionHold is not null && !RunCheckpoint.HoldApproved(pipeline?.ApprovalStore, workItemId))
+            || (checkpoint.AssertionHold is null && checkpoint.GateResumes > 0)
             || (checkpoint.AssertionHold ?? checkpoint.GateStartedHead) is not { } held
             || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
             || checkpoint.TextHash != TriageStore.TextHash(item))
