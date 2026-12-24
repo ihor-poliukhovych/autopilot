@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Facts;
 
 /// <summary>
-/// Caps how many gate test steps run at once on this machine (<c>gate.maxConcurrentTestSteps</c>, ADR 0260). A gate takes a
+/// Caps how many gate test steps run at once on this machine (<c>gate.maxConcurrentTestSteps</c>, ADR 0262). A gate takes a
 /// slot for its whole test step; its own test projects still run in parallel inside it. Waiting gates start in the order they
 /// asked. The slot is released when the step ends, fails, times out or is cancelled.
 /// </summary>
