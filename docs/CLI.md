@@ -373,4 +373,6 @@ autopilot task list --json --project demo
 
 `find` prints the task number and state, and exits non-zero with a message when no task matches. `--json` on
 `task show` (under `task`), `task list` and `task find` prints, per task: `number`, `externalIds`, `state`,
-`labels`, `poolState`, `branch` and `pullRequest` (null when absent).
+`labels`, `poolState`, `branch` and `pullRequest` (null when absent). `poolState` is the slot state of a task that
+has a slot (for example `running`), else `parked` for a parked task, else `queued` for a task in the pool that waits for
+a run, else `none`.
