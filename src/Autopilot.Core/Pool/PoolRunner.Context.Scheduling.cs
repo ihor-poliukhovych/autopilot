@@ -460,6 +460,13 @@ public sealed partial class PoolRunner
                         _options.AgentRuns?.StopRunning(doneId, "stopped by a person (Pause now)");
                         outcome = new Processed(BucketStopped, null, PersonPauseNowStop, true, "Stopped by \"Pause now\": the work is saved and the next run goes on from it.");
                     }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // Task 1199: an exception no handler of the slot took ends the run; the log names it and the slot's task.
+                        state?.LogCrash(clock.GetUtcNow(), pid, doneId, ex);
+                        ex.Data["poolLogged"] = true;
+                        throw;
+                    }
 
                     await HandleOutcomeAsync(doneId, doneStarted, outcome).ConfigureAwait(false);
                 }
@@ -471,6 +478,10 @@ public sealed partial class PoolRunner
                     ? $"Infrastructure stop: database busy in {StoreNameOf(ex)}. Another process held the workspace database longer than the wait ({ex.Message}). Start the pool again."
                     : $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
                 crashed = true;
+                if (!ex.Data.Contains("poolLogged"))
+                {
+                    state?.LogCrash(clock.GetUtcNow(), pid, null, ex);
+                }
             }
             finally
             {
