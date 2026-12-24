@@ -174,9 +174,6 @@ internal static class PoolUnattendedCommands
         var current = config;
         var webhook = config.Notifications.Webhook;
         var lastSync = config;
-        // ADR 0261: with intake.http on, events and comments go back to the source and the leases are kept while this run lives.
-        var taskSource = ProjectServices.CreateTaskSource(project.Key, target, workspace, config, clock);
-
         AutopilotConfig ReadSync()
         {
             // Read again each time, so a changed sync.onChange applies to the next event. A bad file keeps the last good one.
@@ -349,12 +346,7 @@ internal static class PoolUnattendedCommands
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
                     warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
-                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock, taskSource?.Client),
-                    taskSource is { } relayed ? (Autopilot.Core.Sync.ITaskSyncPublisher)relayed.Relay : new Autopilot.Core.Sync.CompositeSyncPublisher()),
-                SourceClaimCheck = taskSource is { } source ? source.Keeper.CheckAsync : null,
-                SourceClaimInterval = taskSource is { } held
-                    ? TimeSpan.FromSeconds(Math.Clamp(held.Client.LeaseSeconds / 3, 5, 300))
-                    : TimeSpan.FromMinutes(1),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
