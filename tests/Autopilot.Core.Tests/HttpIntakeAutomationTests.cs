@@ -278,7 +278,9 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         await Automation(tasks, source, Config()).RunAsync(Config(), default);
         var client = new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null);
         var log = TaskEventLog.For(tasks.Workspace, "shop");
-        return (new HttpEventRelay(log, new SyncOutbox(Path.Combine(tasks.Workspace.ProjectFolder("shop"), "source-outbox")), client), log, source);
+        return (new HttpEventRelay(log, new SyncOutbox(Path.Combine(tasks.Workspace.ProjectFolder("shop"), "source-outbox")), client, null,
+            number => number == 5 ? new TaskProgress(2, new TaskGateProgress("rejected", "Tests failed."), new TaskCostProgress(1.25m, "USD", TaskProgress.CostMark)) : null,
+            number => number == 5 ? [new AtResult("first", AtStatus.Passed), new AtResult("second", AtStatus.Failed)] : []), log, source);
     }
 
     [Fact]
@@ -304,6 +306,16 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         Assert.Equal("desk-1", started.GetProperty("runner").GetString());
         Assert.Equal("autopilot/5", started.GetProperty("branch").GetString());
         Assert.False(string.IsNullOrEmpty(started.GetProperty("idempotencyKey").GetString()));
+        Assert.Equal(2, started.GetProperty("attempt").GetInt32());
+        Assert.Equal("rejected", started.GetProperty("gate").GetProperty("verdict").GetString());
+        Assert.Equal("Tests failed.", started.GetProperty("gate").GetProperty("summary").GetString());
+        Assert.Equal(1.25m, started.GetProperty("cost").GetProperty("amount").GetDecimal());
+        Assert.Equal("USD", started.GetProperty("cost").GetProperty("currency").GetString());
+        Assert.Equal(TaskProgress.CostMark, started.GetProperty("cost").GetProperty("mark").GetString());
+        var acceptance = started.GetProperty("acceptance");
+        Assert.Equal(2, acceptance.GetArrayLength());
+        Assert.Equal(2, acceptance[1].GetProperty("number").GetInt32());
+        Assert.Equal("failed", acceptance[1].GetProperty("status").GetString());
         Assert.Contains(source.Posted, p => p.StartsWith("comments", StringComparison.Ordinal) && p.Contains("The gate rejected the change.", StringComparison.Ordinal));
 
         log.Record(TaskEventNames.Released, 5, "run-1");

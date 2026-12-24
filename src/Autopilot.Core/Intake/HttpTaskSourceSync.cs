@@ -6,8 +6,12 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Intake;
 
-/// <summary>The one piece of the contract's <c>POST /tasks/{id}/events</c> body that this slice fills (ADR 0261).</summary>
-internal sealed record SourceEventBody(string IdempotencyKey, string Event, DateTimeOffset At, string Runner, string? Branch, string? PullRequest, string? Reason);
+/// <summary>One acceptance test of the contract's event body: its number (1-based) and status (passed, failed, manual, not-covered).</summary>
+internal sealed record SourceAcceptanceStatus(int Number, string Status);
+
+/// <summary>The body of the contract's <c>POST /tasks/{id}/events</c> (ADR 0261). Parts nothing is known for are left out.</summary>
+internal sealed record SourceEventBody(string IdempotencyKey, string Event, DateTimeOffset At, string Runner, string? Branch, string? PullRequest, string? Reason,
+    int? Attempt = null, TaskGateProgress? Gate = null, TaskCostProgress? Cost = null, IReadOnlyList<SourceAcceptanceStatus>? Acceptance = null);
 
 /// <summary>One stored delivery: an event, a comment or a release, for the task with this source id.</summary>
 internal sealed record SourceDelivery(string Kind, string SourceId, string? Json, string? Text = null);
@@ -19,7 +23,8 @@ internal sealed record SourceDelivery(string Kind, string SourceId, string? Json
 /// A <c>failed</c> event with a reason also posts that reason as a comment (the gate report), and <c>released</c> ends with
 /// <c>POST /tasks/{id}/release</c>. A 409 means this runner no longer holds the claim: the item is dropped, it can never be accepted.
 /// </summary>
-public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTaskSourceClient client, TimeProvider? clock = null) : ITaskSyncPublisher
+public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTaskSourceClient client, TimeProvider? clock = null,
+    Func<int, TaskProgress?>? progress = null, Func<int, IReadOnlyList<AtResult>>? acceptance = null) : ITaskSyncPublisher
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
@@ -66,7 +71,20 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
                 continue;
             }
 
-            var body = new SourceEventBody(evt.Id, evt.Event, evt.At, client.Runner, evt.Branch, evt.PullRequest, evt.Reason);
+            TaskProgress? now = null;
+            IReadOnlyList<SourceAcceptanceStatus>? statuses = null;
+            if (evt.TaskNumber is { } number)
+            {
+                now = SafeRead(() => progress?.Invoke(number));
+                var results = SafeRead(() => acceptance?.Invoke(number));
+                if (results is { Count: > 0 })
+                {
+                    statuses = results.Select((r, i) => new SourceAcceptanceStatus(i + 1, AtResult.StatusText(r.Status))).ToList();
+                }
+            }
+
+            var body = new SourceEventBody(evt.Id, evt.Event, evt.At, client.Runner, evt.Branch, evt.PullRequest, evt.Reason,
+                now?.Attempt, now?.Gate, now?.Cost, statuses);
             Add(evt.Id, evt.At, new SourceDelivery("event", id, JsonSerializer.Serialize(body, Json)));
             if (evt.Event == TaskEventNames.Failed && !string.IsNullOrWhiteSpace(evt.Reason) && !WriteBackTemplate.HoldsSecret(evt.Reason))
             {
@@ -77,6 +95,19 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
             {
                 Add(evt.Id + "-release", evt.At, new SourceDelivery("release", id, null,"The task was released."));
             }
+        }
+    }
+
+    // Progress is extra: a store that cannot be read never stops an event.
+    private static T? SafeRead<T>(Func<T?> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
         }
     }
 

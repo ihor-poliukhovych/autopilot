@@ -93,7 +93,7 @@ internal static class HttpIntakeAutomationHost
     /// to <c>POST /tasks/{id}/events</c> through the file outbox. The settings are read again at each call; with the intake off or
     /// incomplete nothing is sent. One instance serves the pool and the lease tick, so an event is never sent twice at once.
     /// </summary>
-    internal sealed class RelayHolder(Autopilot.Core.Workspace.Workspace workspace, string projectKey, Func<HttpIntakeConfig> config, TimeProvider clock) : Autopilot.Core.Sync.ITaskSyncPublisher
+    internal sealed class RelayHolder(Autopilot.Core.Workspace.Workspace workspace, string projectKey, Func<HttpIntakeConfig> config, TimeProvider clock, string repoRoot, string? dataFolder) : Autopilot.Core.Sync.ITaskSyncPublisher
     {
         private readonly object _lock = new();
         private HttpIntakeConfig? _built;
@@ -112,7 +112,9 @@ internal static class HttpIntakeAutomationHost
                 if (_relay is null || _built != http)
                 {
                     var outbox = new Autopilot.Core.Sync.SyncOutbox(Path.Combine(workspace.ProjectFolder(projectKey), "source-outbox"));
-                    _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, HttpTaskSourceClient.Create(http), clock);
+                    _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, HttpTaskSourceClient.Create(http), clock,
+                        number => Autopilot.Core.Sync.TaskProgress.Read(workspace, projectKey, repoRoot, dataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                        number => Autopilot.Core.Tasks.AtResultReader.Read(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder));
                     _built = http;
                 }
 

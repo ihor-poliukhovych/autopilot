@@ -189,7 +189,7 @@ internal static class PoolUnattendedCommands
             return lastSync;
         }
 
-        var httpRelays = new HttpIntakeAutomationHost.RelayHolder(workspace, project.Key, () => ReadSync().Intake.Http, clock);
+        var httpRelays = new HttpIntakeAutomationHost.RelayHolder(workspace, project.Key, () => ReadSync().Intake.Http, clock, target.RepoRoot, target.DataFolder);
 
         PoolConfig ReadPool()
         {
