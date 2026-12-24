@@ -86,12 +86,18 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
     private async Task<int> DeliverAsync(CancellationToken ct)
     {
         var delivered = 0;
+        var blocked = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in outbox.Pending())
         {
             if (JsonSerializer.Deserialize<SourceDelivery>(item.Payload, Json) is not { } delivery)
             {
                 outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), null);
                 continue;
+            }
+
+            if (blocked.Contains(delivery.SourceId))
+            {
+                continue; // An earlier item of this task was refused: keep this task's order.
             }
 
             try
@@ -107,10 +113,25 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
                 outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), accepted ? null : 409);
                 delivered++;
             }
+            catch (SourceStatusException ex) when (ex.IsRefusal)
+            {
+                // The source refuses this one call (404, 400 ...): only this task waits behind it, and after a few tries it is given up,
+                // so it never holds back the items of other tasks.
+                var final = item.Attempts + 1 >= MaxRefusals;
+                if (final)
+                {
+                    outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), ex.Status);
+                }
+                else
+                {
+                    outbox.MarkFailed(item.IdempotencyKey, ex.Status, ex.Message);
+                    blocked.Add(delivery.SourceId);
+                }
+            }
             catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
                 or TaskCanceledException && !ct.IsCancellationRequested)
             {
-                // The source is down or refused: the item stays, later ones wait behind it so the order is kept.
+                // The source is down or has a server fault: the item stays, later ones wait behind it so the order is kept.
                 outbox.MarkFailed(item.IdempotencyKey, null, ex.Message);
                 break;
             }
@@ -118,6 +139,9 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
 
         return delivered;
     }
+
+    /// <summary>How many times the source may refuse one delivery (a 4xx other than 409) before it is given up.</summary>
+    public const int MaxRefusals = 5;
 
     private async Task<bool> ReleaseAsync(SourceDelivery delivery, CancellationToken ct)
     {

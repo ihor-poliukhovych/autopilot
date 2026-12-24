@@ -201,7 +201,15 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
 
     // The text names the call and the status only: never a header, the token or the answer's body.
     private static IntakeReadException Failure(string method, string path, HttpResponseMessage response) =>
-        new(string.Create(CultureInfo.InvariantCulture, $"The task source answered {(int)response.StatusCode} to {method} {path.Split('?')[0]}."));
+        new SourceStatusException((int)response.StatusCode, string.Create(CultureInfo.InvariantCulture, $"The task source answered {(int)response.StatusCode} to {method} {path.Split('?')[0]}."));
 
     private static string Escape(string? value) => Uri.EscapeDataString(value?.Trim() ?? string.Empty);
+}
+
+/// <summary>The task source answered with a status that is not a success. A 4xx other than 408 and 429 is a refusal of this one call.</summary>
+public sealed class SourceStatusException(int status, string message) : IntakeReadException(message)
+{
+    public int Status { get; } = status;
+
+    public bool IsRefusal => Status is >= 400 and < 500 and not 408 and not 429;
 }

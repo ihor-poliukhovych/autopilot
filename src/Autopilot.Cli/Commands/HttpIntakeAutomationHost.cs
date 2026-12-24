@@ -15,6 +15,9 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 internal static class HttpIntakeAutomationHost
 {
+    /// <summary>Why the last import queued nothing or not every task (the intake note), or null.</summary>
+    internal static string? LastNote { get; private set; }
+
     /// <summary>The loop turn: imports when due, then renews the leases. Returns the tasks whose claim was lost or withdrawn.</summary>
     public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null)
     {
@@ -30,9 +33,12 @@ internal static class HttpIntakeAutomationHost
         return async ct =>
         {
             HttpIntakeConfig http;
+            AutoQueueConfig guard;
             try
             {
-                http = HttpIntakeAutomation.ConfigOf(settings.Read().Config.Intake);
+                var config = settings.Read().Config;
+                http = HttpIntakeAutomation.ConfigOf(config.Intake);
+                guard = config.AutoQueue;
             }
             catch (ConfigException)
             {
@@ -50,13 +56,7 @@ internal static class HttpIntakeAutomationHost
             {
                 lastCheck = now;
                 var report = await new HttpIntakeAutomation(local, client, clock).RunAsync(http, ct).ConfigureAwait(false);
-                if (string.Equals(http.EffectiveAutoQueue, IntakeAutoQueue.AgentReady, StringComparison.Ordinal))
-                {
-                    foreach (var number in report.Imported)
-                    {
-                        GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, number.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    }
-                }
+                LastNote = HttpIntakeAutomation.QueueImported(http, guard, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
             }
 
             return await new HttpClaimKeeper(local, client, relays?.Current()).CheckAsync(ct).ConfigureAwait(false);

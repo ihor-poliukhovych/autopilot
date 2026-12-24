@@ -62,6 +62,37 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
     /// <summary>The project's <c>intake.http</c> settings, or the defaults (off) when the section is missing.</summary>
     public static HttpIntakeConfig ConfigOf(IntakeConfig? intake) => intake?.Http ?? new HttpIntakeConfig();
 
+    /// <summary>
+    /// Queues the imported tasks when <c>intake.http.autoQueue</c> is <c>agent-ready</c> and the project's <c>autoQueue.enabled</c> is on
+    /// (ADR 0116). An imported task has had no triage yet, so <c>autoQueue.maxRisk</c> is applied by the pool's own triage, not here.
+    /// Returns the note saying why a task was not queued, or null.
+    /// </summary>
+    public static string? QueueImported(HttpIntakeConfig http, AutoQueueConfig guard, IReadOnlyList<int> imported, Func<string, string?> queue)
+    {
+        if (imported.Count == 0 || !string.Equals(http.EffectiveAutoQueue, IntakeAutoQueue.AgentReady, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (!guard.Enabled)
+        {
+            var names = string.Join(", ", imported.Select(n => "#" + n.ToString(CultureInfo.InvariantCulture)));
+            return $"autoQueue.enabled is false, so agent-ready queues nothing ({names} wait). Switch autoQueue.enabled on to queue them.";
+        }
+
+        var notes = new List<string>();
+        foreach (var number in imported)
+        {
+            var id = number.ToString(CultureInfo.InvariantCulture);
+            if (queue(id) is { } why)
+            {
+                notes.Add($"#{id} {why}");
+            }
+        }
+
+        return notes.Count == 0 ? null : string.Join(" ", notes);
+    }
+
     /// <summary>True when the intake is on and one interval (<c>intake.http.intervalSeconds</c>) has passed since the last check.</summary>
     public static bool IsDue(HttpIntakeConfig config, DateTimeOffset? lastCheck, DateTimeOffset now)
     {

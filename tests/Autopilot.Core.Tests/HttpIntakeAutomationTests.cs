@@ -79,6 +79,9 @@ public sealed class HttpIntakeAutomationTests : IDisposable
 
         public HashSet<string> Withdrawn { get; } = [];
 
+        /// <summary>Tasks whose events, comments and release the source answers with 404.</summary>
+        public HashSet<string> Refused { get; } = [];
+
         public List<string> Posted { get; } = [];
 
         public int Claims(string id) => Requests.Count(r => r.Path.EndsWith($"/tasks/{id}/claim", StringComparison.Ordinal));
@@ -105,6 +108,11 @@ public sealed class HttpIntakeAutomationTests : IDisposable
                 if (request.Method == HttpMethod.Post && (path.EndsWith("/events", StringComparison.Ordinal) || path.EndsWith("/comments", StringComparison.Ordinal) || path.EndsWith("/release", StringComparison.Ordinal)))
                 {
                     var id = path[(path.IndexOf("/tasks/", StringComparison.Ordinal) + 7)..path.LastIndexOf('/')];
+                    if (Refused.Contains(id))
+                    {
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                    }
+
                     if (!_claims.TryGetValue(id, out var owner) || owner != "desk-1")
                     {
                         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict));
@@ -284,6 +292,50 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         source.TakeAway("t-1");
         Assert.Equal(1, await relay.RunAsync(default));
         Assert.Equal(0, await relay.RunAsync(default));
+    }
+
+    [Fact]
+    public async Task A_task_the_source_refuses_with_404_does_not_hold_back_the_events_of_other_tasks()
+    {
+        var tasks = Machine("a");
+        var source = new FakeSource(Ready("t-1", 5), Ready("t-2", 6));
+        await Automation(tasks, source, Config()).RunAsync(Config(), default);
+        var client = new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null);
+        var log = TaskEventLog.For(tasks.Workspace, "shop");
+        var relay = new HttpEventRelay(log, new SyncOutbox(Path.Combine(tasks.Workspace.ProjectFolder("shop"), "source-outbox")), client);
+
+        source.Refused.Add("t-1");
+        log.Record(TaskEventNames.Started, 5, "run-1");
+        log.Record(TaskEventNames.Started, 6, "run-2");
+
+        Assert.Equal(1, await relay.RunAsync(default));
+        Assert.Single(source.Posted, p => p.StartsWith("events t-2 ", StringComparison.Ordinal));
+
+        // The refused item is tried a capped number of times, then given up: it is not retried for ever.
+        for (var i = 0; i < HttpEventRelay.MaxRefusals + 2; i++)
+        {
+            await relay.RunAsync(default);
+        }
+
+        var refusedCalls = source.Requests.Count(r => r.Path.EndsWith("/tasks/t-1/events", StringComparison.Ordinal));
+        Assert.Equal(HttpEventRelay.MaxRefusals, refusedCalls);
+        Assert.Single(source.Posted, p => p.StartsWith("events t-2 ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Agent_ready_auto_queue_queues_nothing_when_the_project_guard_is_off_and_says_why()
+    {
+        var http = Config() with { AutoQueue = IntakeAutoQueue.AgentReady };
+        var queued = new List<string>();
+        string? Queue(string id) { queued.Add(id); return id == "6" ? "is parked." : null; }
+
+        var off = HttpIntakeAutomation.QueueImported(http, new AutoQueueConfig { Enabled = false }, [5, 6], Queue);
+        Assert.Empty(queued);
+        Assert.Contains("autoQueue.enabled is false", off, StringComparison.Ordinal);
+
+        var on = HttpIntakeAutomation.QueueImported(http, new AutoQueueConfig { Enabled = true }, [5, 6], Queue);
+        Assert.Equal(["5", "6"], queued);
+        Assert.Equal("#6 is parked.", on);
     }
 
     [Fact]
