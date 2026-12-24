@@ -16,7 +16,7 @@ namespace Autopilot.Cli.Commands;
 internal static class HttpIntakeAutomationHost
 {
     /// <summary>The loop turn: imports when due, then renews the leases. Returns the tasks whose claim was lost or withdrawn.</summary>
-    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock)
+    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null)
     {
         if (target.LocalTasks is not { } local)
         {
@@ -59,15 +59,64 @@ internal static class HttpIntakeAutomationHost
                 }
             }
 
-            return await new HttpClaimKeeper(local, client).CheckAsync(ct).ConfigureAwait(false);
+            return await new HttpClaimKeeper(local, client, relays?.Current()).CheckAsync(ct).ConfigureAwait(false);
         };
+    }
+
+    /// <summary>
+    /// The one event relay of a pool run (ADR 0261). It is also the run's sync publisher: each lifecycle event the pool records goes
+    /// to <c>POST /tasks/{id}/events</c> through the file outbox. The settings are read again at each call; with the intake off or
+    /// incomplete nothing is sent. One instance serves the pool and the lease tick, so an event is never sent twice at once.
+    /// </summary>
+    internal sealed class RelayHolder(Autopilot.Core.Workspace.Workspace workspace, string projectKey, Func<HttpIntakeConfig> config, TimeProvider clock) : Autopilot.Core.Sync.ITaskSyncPublisher
+    {
+        private readonly object _lock = new();
+        private HttpIntakeConfig? _built;
+        private HttpEventRelay? _relay;
+
+        public HttpEventRelay? Current()
+        {
+            var http = config();
+            if (!IsComplete(http))
+            {
+                return null;
+            }
+
+            lock (_lock)
+            {
+                if (_relay is null || _built != http)
+                {
+                    var outbox = new Autopilot.Core.Sync.SyncOutbox(Path.Combine(workspace.ProjectFolder(projectKey), "source-outbox"));
+                    _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, HttpTaskSourceClient.Create(http), clock);
+                    _built = http;
+                }
+
+                return _relay;
+            }
+        }
+
+        public async Task PublishAsync(Autopilot.Core.Sync.TaskSyncEvent syncEvent, CancellationToken ct)
+        {
+            if (Current() is { } relay)
+            {
+                await relay.PublishAsync(syncEvent, ct).ConfigureAwait(false);
+            }
+        }
+
+        public async Task FlushPendingAsync(CancellationToken ct)
+        {
+            if (Current() is { } relay)
+            {
+                await relay.FlushPendingAsync(ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>How often the loop turn runs: a third of the lease, so a lease is renewed several times, and not slower than the interval.</summary>
     public static TimeSpan TickInterval(HttpIntakeConfig http) =>
         TimeSpan.FromSeconds(Math.Clamp(Math.Min(http.LeaseSeconds / 3, http.IntervalSeconds), 5, 300));
 
-    private static bool IsComplete(HttpIntakeConfig http) =>
-        !string.IsNullOrWhiteSpace(http.Url) && !string.IsNullOrWhiteSpace(http.Project)
+    internal static bool IsComplete(HttpIntakeConfig http) =>
+        http.Enabled && !string.IsNullOrWhiteSpace(http.Url) && !string.IsNullOrWhiteSpace(http.Project)
         && !string.IsNullOrWhiteSpace(http.Runner) && !string.IsNullOrWhiteSpace(http.TokenEnvVar);
 }

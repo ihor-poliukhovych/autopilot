@@ -189,6 +189,8 @@ internal static class PoolUnattendedCommands
             return lastSync;
         }
 
+        var httpRelays = new HttpIntakeAutomationHost.RelayHolder(workspace, project.Key, () => ReadSync().Intake.Http, clock);
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -346,9 +348,10 @@ internal static class PoolUnattendedCommands
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
                     warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
-                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock),
+                    httpRelays),
                 // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
-                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock),
+                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock, httpRelays),
                 SourceClaimInterval = HttpIntakeAutomationHost.TickInterval(config.Intake.Http),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },

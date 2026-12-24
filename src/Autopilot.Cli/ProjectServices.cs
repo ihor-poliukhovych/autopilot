@@ -370,7 +370,12 @@ public static class ProjectServices
         // ADR 0110: the GitHub issue goes through gh, an Azure DevOps work item through the project's module; the settings read again
         // for every event, with closeOnMerge: true of an old config read as the default GitHub rule on released.
         var gitHub = new Autopilot.Core.Sync.GitHubWriteBackConnector(() => config().Intake.Github, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser());
-        var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector);
+        // ADR 0261: the triage and final comments of a task of the HTTP task source go to its comments call.
+        Autopilot.Core.Sync.ITrackerWriteBackConnector? TaskSource() =>
+            HttpIntakeAutomationHost.IsComplete(config().Intake.Http)
+                ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
+                : null;
+        var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
         return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => EffectiveWriteBack(config()),
             number => target.LocalTasks?.Get(number), () => routed,
             new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
