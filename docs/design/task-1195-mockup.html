@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1195 – 403 body names the CLI answer command</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (see docs/ui-tokens.md). */
+.light { --page:#faf9f8; --surface:#ffffff; --raised:#f3f2f1; --log:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9;
+  --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --link:#0062ad; --red:#c4314b; --amber-text:#8a5300; --green:#107c10; }
+.dark { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --log:#1b1a19; --line:#3b3a39; --line-soft:#323130;
+  --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --link:#4fa3e3; --red:#e05a52; --amber-text:#f1a940; --green:#54b054; }
+:root { --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, "Courier New", monospace;
+  --radius: 8px; --radius-sm: 6px; --s2: 8px; --s3: 12px; --s4: 16px; --fs-sm: 12px; --fs-body: 13px; --fs-label: 10.5px; }
+body { margin: 0; font: 14px/1.45 var(--sans); background: #8a8886; }
+.note { max-width: 980px; margin: 16px auto; padding: 0 16px; color: #fff; font-size: 13px; }
+.frames { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; padding: 0 16px 24px; }
+.frame { background: var(--page); color: var(--text); padding: var(--s4); border-radius: var(--radius); width: 600px; box-sizing: border-box; }
+.frame.phone { width: 375px; }
+.cap { font: 700 var(--fs-label)/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 var(--s3); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); margin: 0 0 var(--s4); }
+.card h2 { margin: 0 0 var(--s2); font-size: 15px; }
+.req { font: var(--fs-sm)/1.5 var(--mono); color: var(--muted); margin: 0 0 var(--s2); overflow-wrap: anywhere; }
+.status { display: inline-block; font: 700 var(--fs-sm)/1 var(--sans); color: var(--red); margin: 0 0 var(--s2); }
+.log { background: var(--log); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: var(--s3);
+  font: var(--fs-sm)/1.55 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.log .k { color: var(--muted); }
+.log mark { background: transparent; color: var(--link); font-weight: 700; }
+.muted { color: var(--muted); font-size: var(--fs-sm); margin: var(--s2) 0 0; }
+</style>
+</head>
+<body>
+<p class="note">Task 1195. The change is only the text of the JSON body of the 403 that <code>SessionGuard</code> sends for a write request without the UI header (or with a wrong Origin). The UI page always sends the header, so no screen changes; the frames show the response a script or an agent sees. The highlighted part is new.</p>
+
+<div class="frames">
+  <section class="frame light" aria-label="Light, desktop">
+    <p class="cap">Light · desktop</p>
+    <div class="card">
+      <h2>Answer route: the pointer is added</h2>
+      <p class="req">POST /api/projects/demo/tasks/12/answer-and-continue</p>
+      <span class="status">403 Forbidden · application/json</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page. <mark>To answer this question from a script or an agent, run: autopilot task answer 12 --option N --project demo</mark>"
+}</pre>
+    </div>
+    <div class="card">
+      <h2>Any other write route: unchanged</h2>
+      <p class="req">POST /api/projects/demo/pool</p>
+      <span class="status">403 Forbidden · application/json</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page."
+}</pre>
+    </div>
+  </section>
+
+  <section class="frame dark" aria-label="Dark, desktop">
+    <p class="cap">Dark · desktop</p>
+    <div class="card">
+      <h2>Answer route: the pointer is added</h2>
+      <p class="req">POST /api/projects/demo/tasks/12/answer</p>
+      <span class="status">403 Forbidden · application/json</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page. <mark>To answer this question from a script or an agent, run: autopilot task answer 12 --option N --project demo</mark>"
+}</pre>
+    </div>
+    <div class="card">
+      <h2>Any other write route: unchanged</h2>
+      <p class="req">DELETE /api/projects/demo/pool/12</p>
+      <span class="status">403 Forbidden · application/json</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page."
+}</pre>
+    </div>
+  </section>
+
+  <section class="frame phone light" aria-label="Light, 375px">
+    <p class="cap">Light · 375px</p>
+    <div class="card">
+      <h2>Answer route</h2>
+      <p class="req">POST /api/projects/demo/tasks/12/answer-and-continue</p>
+      <span class="status">403 Forbidden</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page. <mark>To answer this question from a script or an agent, run: autopilot task answer 12 --option N --project demo</mark>"
+}</pre>
+      <p class="muted">Long text wraps; nothing scrolls sideways.</p>
+    </div>
+  </section>
+
+  <section class="frame phone dark" aria-label="Dark, 375px">
+    <p class="cap">Dark · 375px</p>
+    <div class="card">
+      <h2>Answer route</h2>
+      <p class="req">POST /api/projects/demo/tasks/12/answer</p>
+      <span class="status">403 Forbidden</span>
+      <pre class="log">{
+  <span class="k">"error":</span> "The request did not come from the UI page. <mark>To answer this question from a script or an agent, run: autopilot task answer 12 --option N --project demo</mark>"
+}</pre>
+      <p class="muted">Long text wraps; nothing scrolls sideways.</p>
+    </div>
+  </section>
+</div>
+</body>
+</html>
