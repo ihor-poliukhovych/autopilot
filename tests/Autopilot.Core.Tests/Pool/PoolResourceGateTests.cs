@@ -116,8 +116,12 @@ public sealed class PoolResourceGateTests : IDisposable
         var release = new TaskCompletionSource();
         var run = RunAsync(async id => { order.Enqueue(id); await release.Task; return Published(id); });
 
+        // Task 2 is held in the first pass; task 3 must not have started before it. (Once both start, their bodies
+        // run on separate threads, so the order they enqueue in is not a fair check.)
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.DoesNotContain("3", order.ToArray());
+        Assert.DoesNotContain(_state.Slots(), s => s.WorkItemId == "3" && s.State == "running");
         await WaitAsync(() => order.Count == 3);
-        Assert.Equal(["1", "2", "3"], order.ToArray());
         release.SetResult();
         Assert.Equal(3, (await run).Done.Count);
     }
