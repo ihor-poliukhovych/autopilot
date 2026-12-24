@@ -279,6 +279,12 @@ public sealed class TaskCommandTests : IDisposable
             Assert.Equal(JsonValueKind.Null, element.GetProperty("branch").ValueKind);
             Assert.Equal(JsonValueKind.Null, element.GetProperty("pullRequest").ValueKind);
         }
+
+        // The comments and the history are in the JSON too, so an outside system can reconcile.
+        Assert.Equal(0, (await RunAsync("task", "comment", "1", "Seen", "by", "a", "person", "--project", "demo")).Exit);
+        using var withComment = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        Assert.Equal("Seen by a person", Assert.Single(withComment.RootElement.GetProperty("comments").EnumerateArray()).GetProperty("body").GetString());
+        Assert.NotEmpty(withComment.RootElement.GetProperty("history").EnumerateArray());
     }
 
     [Fact]

@@ -347,7 +347,8 @@ internal static class PoolUnattendedCommands
                     number => target.LocalTasks?.Get(number),
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
-                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    progress: number => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture))),
                     ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock),
                     httpRelays),
                 // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
@@ -378,7 +379,9 @@ internal static class PoolUnattendedCommands
                     },
                     null,
                     w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
-                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
+                    null,
+                    id => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, id)),
             });
 
         pipeline.StageReporter = runner.ReportStage;

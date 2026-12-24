@@ -20,7 +20,8 @@ public sealed record WebhookDelivery(bool Sent, bool Succeeded, int? StatusCode,
 }
 
 /// <summary>The JSON body. The per-AT statuses field is left out until the AT status feature exists.</summary>
-public sealed record WebhookPayload(string Id, string Title, string State, string? Link, DateTimeOffset Time)
+public sealed record WebhookPayload(string Id, string Title, string State, string? Link, DateTimeOffset Time,
+    int? Attempt = null, Autopilot.Core.Sync.TaskGateProgress? Gate = null, Autopilot.Core.Sync.TaskCostProgress? Cost = null)
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -42,7 +43,8 @@ public sealed class WebhookNotifier(
     Action<string, string, WebhookDelivery>? onFailed = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     Func<WebhookConfig, string?>? secret = null,
-    string? allowedHost = null) : ITaskNotifier
+    string? allowedHost = null,
+    Func<string, Autopilot.Core.Sync.TaskProgress?>? progress = null) : ITaskNotifier
 {
     /// <summary>The header that carries <c>sha256=</c> and the hex HMAC-SHA256 of the exact body bytes.</summary>
     public const string SignatureHeader = "X-Autopilot-Signature";
@@ -79,7 +81,17 @@ public sealed class WebhookNotifier(
         try
         {
             var title = await titleOf(taskId, ct).ConfigureAwait(false) ?? string.Empty;
-            body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow()).ToJson();
+            Autopilot.Core.Sync.TaskProgress? known = null;
+            try
+            {
+                known = progress?.Invoke(taskId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Progress is extra: the notification still goes out without it.
+            }
+
+            body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow(), known?.Attempt, known?.Gate, known?.Cost).ToJson();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
