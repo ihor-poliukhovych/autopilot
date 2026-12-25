@@ -107,6 +107,30 @@ public sealed record SyncWriteBackConfig
         return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
     }
 
+    /// <summary>
+    /// ADR 0261: a project with a complete <c>intake.http</c> gets, for the tasks of that source only, the triage comment and the built-in
+    /// final comment without any <c>sync.writeBack</c> setting. A rule the project has for the event wins. When write-back is off the two
+    /// rules are all that is on; in preview they are only previewed.
+    /// </summary>
+    public SyncWriteBackConfig WithTaskSource(string source)
+    {
+        var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
+        var events = off
+            ? new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, WriteBackRule>(Events, StringComparer.OrdinalIgnoreCase);
+        if (!events.ContainsKey(SyncEvents.Triaged) && !Events.ContainsKey(SyncEvents.Triaged))
+        {
+            events[SyncEvents.Triaged] = new WriteBackRule { Source = source };
+        }
+
+        if (!events.ContainsKey(SyncEvents.Released) && !Events.ContainsKey(SyncEvents.Released))
+        {
+            events[SyncEvents.Released] = new WriteBackRule { Comment = FinalCommentConfig.Marker, Source = source };
+        }
+
+        return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
+    }
+
     /// <summary>The fixed comment <c>intake.github.closeOnMerge</c> posts on the issue when the task's pull request opens.</summary>
     public const string PullRequestComment = "Work started: {pullRequest}.";
 
@@ -124,6 +148,11 @@ public sealed record SyncWriteBackConfig
         if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && FinalComment.Active && string.IsNullOrWhiteSpace(rule?.Comment))
         {
             return new ResolvedWriteBack((rule ?? new WriteBackRule()) with { Comment = FinalCommentConfig.Marker }, FinalComment.Mode, true);
+        }
+
+        if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && rule?.Comment == FinalCommentConfig.Marker)
+        {
+            return new ResolvedWriteBack(rule, Mode, true); // A built-in rule (WithTaskSource): the final comment under the write-back mode.
         }
 
         return rule is null ? null : new ResolvedWriteBack(rule, Mode, false);

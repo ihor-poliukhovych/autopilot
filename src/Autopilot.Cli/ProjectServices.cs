@@ -390,8 +390,13 @@ public static class ProjectServices
     }
 
     /// <summary>The write-back settings in effect: <c>sync.writeBack</c> plus the legacy <c>intake.github.closeOnMerge</c> rule (ADR 0110, section 6).</summary>
-    public static SyncWriteBackConfig EffectiveWriteBack(AutopilotConfig config) =>
-        config.Sync.WriteBack.WithCloseOnMerge(config.Intake.Github.CloseOnMerge);
+    public static SyncWriteBackConfig EffectiveWriteBack(AutopilotConfig config)
+    {
+        var effective = config.Sync.WriteBack.WithCloseOnMerge(config.Intake.Github.CloseOnMerge);
+        return HttpIntakeAutomationHost.IsComplete(config.Intake.Http)
+            ? effective.WithTaskSource(Autopilot.Core.Intake.HttpIntakeAutomation.SystemName)
+            : effective;
+    }
 
     /// <summary>
     /// The local source and publisher. With <paramref name="tasks"/> (a registered project whose tasks are local) the

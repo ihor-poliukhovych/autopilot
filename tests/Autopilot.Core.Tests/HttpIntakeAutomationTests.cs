@@ -330,6 +330,34 @@ public sealed class HttpIntakeAutomationTests : IDisposable
     }
 
     [Fact]
+    public async Task With_default_write_back_settings_the_triage_reason_and_the_final_comment_go_to_the_comments_call_with_the_event_key()
+    {
+        var tasks = Machine("wb");
+        var (_, log, source) = await ImportedAsync(tasks);
+        var client = new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null);
+        // The project has no sync.writeBack block: the built-in rules of the source are all that is on.
+        Func<SyncWriteBackConfig> effective = () => new SyncWriteBackConfig().WithTaskSource(HttpIntakeAutomation.SystemName);
+        var router = new SourceRoutedWriteBackConnector(() => null, () => null, () => new HttpTaskSourceWriteBackConnector(() => client));
+        var service = new TrackerWriteBackService("shop", effective, n => tasks.Get(n), () => router,
+            new SyncOutbox(Path.Combine(_temp, "wb-outbox")), audit: (n, s, d) => tasks.AppendHistory(n, "write-back", s, d));
+        var automation = new SourceWriteBackAutomation(log, service, effective);
+
+        log.Record(TaskEventNames.Triaged, 5, "tr-1", e => e with { Verdict = "needs-human", Reason = "Which currency does the cart use?", Understanding = "A cart that keeps items." });
+        log.Record(TaskEventNames.Released, 5, "abc123", e => e with { Commit = "abc123", BaseBranch = "main", PullRequest = "https://example.test/pr/9" });
+        await automation.RunAsync(default);
+        await automation.RunAsync(default);
+
+        var comments = source.Posted.Where(p => p.StartsWith("comments t-1 ", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, comments.Count);
+        Assert.Contains(comments, c => c.Contains("Which currency does the cart use?", StringComparison.Ordinal));
+        Assert.All(comments, c => Assert.False(string.IsNullOrEmpty(JsonDocument.Parse(c["comments t-1 ".Length..]).RootElement.GetProperty("idempotencyKey").GetString())));
+        Assert.DoesNotContain(Token, string.Join('\n', source.Posted), StringComparison.Ordinal);
+
+        // A task of another source is not touched by the built-in rules.
+        Assert.False(effective().Resolve(SyncEvents.Released)!.Rule.Matches("github", null));
+    }
+
+    [Fact]
     public async Task A_task_the_source_refuses_with_404_does_not_hold_back_the_events_of_other_tasks()
     {
         var tasks = Machine("a");
