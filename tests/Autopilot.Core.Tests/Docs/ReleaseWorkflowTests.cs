@@ -65,20 +65,25 @@ public sealed class ReleaseWorkflowTests
         Assert.Contains("dotnet nuget push", release, StringComparison.Ordinal);
     }
 
+    /// <summary>What the report job does with each result is in <see cref="ReleaseReportTests"/>.</summary>
     [Fact]
-    public void A_red_run_opens_or_updates_an_urgent_bug_with_the_failing_tests_of_every_system()
+    public void The_report_job_runs_after_every_test_and_release_result_and_alone_writes_issues()
     {
-        var report = Job(Workflow("release.yml"), "report");
+        var workflow = Workflow("release.yml");
+        var report = Job(workflow, "report");
 
-        Assert.Contains("    needs: test\n", report, StringComparison.Ordinal);
-        Assert.Contains("    if: always() && ", report, StringComparison.Ordinal);
-        Assert.Contains("gh issue create --title \"Nightly tests are red on main\" --label bug --label tests-red --label urgent ", report, StringComparison.Ordinal);
-        Assert.Contains("gh issue edit \"$open_issue\" --add-label bug --add-label urgent", report, StringComparison.Ordinal);
-        Assert.Contains("for os in windows-latest ubuntu-latest macos-latest; do", report, StringComparison.Ordinal);
-        foreach (var filter in new[] { "failed-test-jobs.jq", "passed-test-jobs-count.jq" })
-        {
-            Assert.Contains("(windows|ubuntu|macos)", File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "ci", filter)), StringComparison.Ordinal);
-        }
+        Assert.Contains("    needs: [test, release]\n", report, StringComparison.Ordinal);
+        Assert.Contains("    if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))\n", report, StringComparison.Ordinal);
+        Assert.Contains("          PUBLISH: ${{ needs.release.outputs.publish }}\n", report, StringComparison.Ordinal);
+        Assert.Contains("        run: node .github/ci/report-release.js\n", report, StringComparison.Ordinal);
+        Assert.Contains("      publish: ${{ steps.version.outputs.publish }}", Job(workflow, "release"), StringComparison.Ordinal);
+        // The script finds the jobs by these names.
+        Assert.Contains("    name: test (${{ matrix.os }})\n", Job(workflow, "test"), StringComparison.Ordinal);
+        Assert.Contains("    name: Pack, push and release\n", Job(workflow, "release"), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(workflow, "issues: write"));
+        Assert.Contains("      issues: write", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("id-token", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("contents: write", report, StringComparison.Ordinal);
     }
 
     private static string Workflow(string name) =>

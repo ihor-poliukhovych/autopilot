@@ -25,12 +25,29 @@ full tests and the package once a day, and a task of high priority when they fai
   Nothing is published when a tag is already on that commit or on a later one.
 - The same run starts by hand ("Run workflow" on main or on a version tag) and on a pushed tag `vMAJOR.MINOR.PATCH`,
   which still releases exactly that version and must be on main. A run by hand on another branch only tests.
-- A red run of main or of a tag publishes nothing and opens or updates the `tests-red` issue, labelled `bug` (the intake
-  skips an issue without a configured label) and `urgent`, with the failing tests of each system. macOS now counts.
+- Every run of main or of a tag that neither published a version nor had nothing new to publish is reported, in three
+  kinds. Each has its own title and marker label, so one kind is never taken for another:
+  - a test job failed: "Nightly tests are red on main", `tests-red`, with the failing tests of each system (macOS now
+    counts);
+  - a job was cancelled or ran over its time limit (also no runner, or a test or release job that never ran):
+    "A daily release job was cancelled or timed out", `release-cancelled`;
+  - the tests passed and the publish job failed: "The daily release failed to publish", `publish-failed`, with the failed
+    step.
+  Every such issue also has `bug` (the intake skips an issue without a configured label) and `urgent`.
+- While an issue of that kind is open, the next run with the same result comments on it. It closes the issue and opens a
+  new one instead when a fix was tried: a pull request of this repository references the issue (GitHub's cross-reference
+  or a manual link), was merged after the issue was opened, and the tested commit holds its merge commit. A fix merged
+  while the run was already testing an older commit is therefore not counted against it. The intake makes no new task
+  for an issue that has one, so without the new issue a second red day would bring no work.
+- A later run on main closes the open issue: `tests-red` when all three test jobs passed, `release-cancelled` when the
+  tests and the release job passed, `publish-failed` when a version was really published (a tag run too). "Nothing new to
+  publish" does not close `publish-failed`: a failed tag run leaves its tag, and main then has nothing new.
+- A run on another branch reports nothing. The logic is `.github/ci/report-release.js`; `ReleaseReportTests` run it with
+  a fake `gh`.
 - `[skip release]` is dropped: with one release for all commits of a day, one commit message cannot keep its change out.
 - The test jobs moved from `build.yml` to `release.yml`, because NuGet.org trusts that file name and the push must follow
   the tests in the same run. The test jobs can only read the repository; only the release job gets `contents: write` and
-  `id-token: write`, and only the report job gets `issues: write`.
+  `id-token: write`, and only the report job gets `issues: write`, with read access to the run and to pull requests.
 
 The rules of ADR 0205 on which number goes up, and on databases and settings of older releases, stay.
 
@@ -40,9 +57,11 @@ Good: every package on NuGet.org passed the full suite on all three systems; few
 
 Bad: an error that only the full run finds can stay on main for up to a day, and the day's package waits until it is
 fixed, so a fix on main can take a day or more to reach the installed tool. A red or flaky test on any one system, macOS
-included, holds the release back. A job that GitHub cancels (no runner, time limit) publishes nothing and opens no issue,
-and a failed push to NuGet.org opens none either; both are seen only on the Actions tab. The new workflow cannot be tried
-by a pull request: its first real publishing run is the first run on main after the merge.
+included, holds the release back. A run that a person cancels on main is reported too. A pull request that only mentions
+an open issue and is merged counts as a tried fix, so the next bad run replaces the issue. A fix that reaches main without
+a pull request that references the issue (for example through a squashed integration branch) is not seen: the run keeps
+commenting until a good run closes the issue. A failure of the report job itself is seen only on the Actions tab. The new
+workflow cannot be tried by a pull request: its first real publishing run is the first run on main after the merge.
 
 A narrower task gate changes nothing here: what the gate runs is a project setting. ADR 0236 asks a project with
 `gate.scope` `ci` to run the full suite on every pull request, and this repository's pull requests do not. A test that a
