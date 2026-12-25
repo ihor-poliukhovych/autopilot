@@ -8,7 +8,7 @@ Thanks for helping. This page is short on purpose.
 2. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 3. Keep a change focused: one idea per pull request.
 4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
-   leaves out the slow end-to-end classes; run everything before you push, because pull request checks run the fast tests (`Category!=E2E`) and the full suite runs nightly (ADR 0164). Tests
+   leaves out the slow end-to-end classes; run everything before you push, because pull request checks run the fast tests (`Category!=E2E`, on Ubuntu) and the full suite runs once a day on `main` (ADR 0164, 0266). Tests
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
    Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
    the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
@@ -93,8 +93,11 @@ git config commit.template .gitmessage
 
 ## Release checklist
 
-Every push to `main` publishes the next patch version to NuGet.org (ADR 0205; add `[skip release]` to a commit message to
-skip it), and a minor or major version is a tag `vX.Y.0` pushed by hand. Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
+A push to `main` publishes nothing. Once a day `release.yml` runs the full test suite on `main` on Windows, Ubuntu and
+macOS, and only when all three are green it publishes the tested commit to NuGet.org as the next patch version, with a
+GitHub release; with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
+starts the same run by hand. A minor or major version is a tag `vX.Y.0` pushed by hand; it runs the same tests first.
+Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
 
 Which number goes up (ADR 0205, "when to bump"):
@@ -104,7 +107,7 @@ Which number goes up (ADR 0205, "when to bump"):
   project behaves). Mark it `!` and `BREAKING CHANGE:`.
 - Minor: a set of new user-visible abilities (`feat` commits that add a command, page, pipeline step or integration).
   Proposed with the list of `feat` commits since the last minor, tagged after the owner's yes and the eval report.
-- Patch: everything else, published by the push to `main`.
+- Patch: everything else, published by the daily run.
 
 Users keep their own workspaces and may skip versions, so every release opens a workspace of any earlier release
 (details in ADR 0205):
@@ -142,17 +145,19 @@ Find out whether a test is flaky before changing it: build, then run the class m
 `node tests/tools/repeat-test.js <test project folder> <class or test name> 20 3` (it uses `dotnet test --no-build`).
 Show a test stable with 20 or more green runs and a fix with 30.
 
-## Nightly tests
+## Daily tests
 
-Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164). The full test suite runs every night at 02:00 UTC
-on `main` on Windows, Ubuntu and macOS, and on demand with "Run workflow" on the Build and test workflow. Results are
-on the Actions tab (workflow "Build and test", jobs `test (...)`; the TRX files are attached to the run for 14 days).
+Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164).
+The full test suite runs once a day (schedule 02:00 UTC, GitHub often starts it hours later) on `main` on Windows, Ubuntu
+and macOS, in the "Release" workflow (`release.yml`). "Run workflow" starts it by hand; on a branch other than `main` it
+only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are attached to the run for 14 days).
 
-When a Windows or Ubuntu job is red, the run opens one issue labelled `bug` and `tests-red` with the failing jobs,
-failing test names, the run link and the commit; later red nights add a comment to the same issue. When both pass
-again, the run comments "main is green again". It never closes the issue: the task that fixes the tests does. The
-GitHub intake automation imports the issue like any other bug, so a red night becomes a task. A red macOS job opens
-no issue; look at the run. The reasons are in [ADR 0106](docs/adr/0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md).
+When a job of `main` or of a version tag is red, nothing is published, and the run opens one issue labelled `bug`,
+`tests-red` and `urgent` with the failing jobs, the failing test names per system, the run link and the commit; later red
+runs add a comment to the same issue. When all three pass again on `main`, the run comments "main is green again". It
+never closes the issue: the task that fixes the tests does. The GitHub intake imports the issue like any other bug, so a
+red run becomes a task; the `urgent` label does not move that task to the front of the pool by itself, so move it by hand
+(`autopilot pool move`). The reasons are in [ADR 0266](docs/adr/0266-the-full-tests-run-once-a-day-and-only-a-green-commit-is-published.md).
 
 ## Issues
 

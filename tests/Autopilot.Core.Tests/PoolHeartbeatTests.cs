@@ -176,7 +176,8 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Equal(100, last.Value.Pid);
     }
 
-    // The run's loop does not turn during these tests (it waits an hour): only the timer can keep the beat fresh.
+    // The run's loop waits the shorter of the two intervals in real time, ten minutes here, so it does not turn during
+    // these tests, however slow the machine: only the timer on the fake clock can keep the beat fresh.
     private async Task<(PoolRunner Runner, Task Run, TaskCompletionSource Release)> StartSilentRunAsync(Func<bool> childAlive)
     {
         const int pid = 5;
@@ -193,7 +194,7 @@ public sealed class PoolHeartbeatTests : IDisposable
                 IsProcessAlive = _ => true,
                 CurrentPid = () => pid,
                 PollInterval = TimeSpan.FromHours(1),
-                HeartbeatInterval = TimeSpan.FromSeconds(30),
+                HeartbeatInterval = TimeSpan.FromMinutes(10),
                 ChildProcessAlive = childAlive,
             });
         var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
