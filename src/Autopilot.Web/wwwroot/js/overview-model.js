@@ -31,16 +31,44 @@ export function updatedText(iso, now = Date.now()) {
   return s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ago`;
 }
 
+/** The age of an item in one unit: "14 min", "4 h", "2 days". */
+export function ageText(iso, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return '<1 min';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h`;
+  return plural(Math.floor(minutes / 1440), 'day', 'days');
+}
+
+/** A count with its thousands separated: "1,193". */
+export const countText = n => Number(n || 0).toLocaleString('en-US');
+
+/** A long folder cut to its last two parts; the full one stays in the title of the line. */
+export function shortPath(path) {
+  const text = String(path || '');
+  if (text.length <= 40) return text;
+  const separator = text.includes('\\') ? '\\' : '/';
+  return ['…', ...text.split(separator).filter(Boolean).slice(-2)].join(separator);
+}
+
+const SOURCES = { schedule: 'automation', paused: 'pool', sync: 'sync', 'base-red': 'base branch' };
+
+/** What an Inbox item is about: its task, or a word for an item that belongs to no task. */
+export const needSource = need => need.ref || SOURCES[need.kind] || '';
+
+/** "1 needs you", "5 need you". */
+export const needYouText = count => `${countText(count)} ${count === 1 ? 'needs' : 'need'} you`;
+
 /** The tone of the state pill: running green, paused by you amber, the rest grey. */
 export const stateTone = state => (state === 'Running' || state === 'All done' ? 'ok' : state === 'Paused by you' ? 'warn' : '');
 
-/** The pool numbers in the order of the cards. */
-export function poolNumbers(pool) {
+/** The pool numbers in the order of the cards; a small card leaves out "ready to merge" while nothing is. */
+export function poolNumbers(pool, big = true) {
   return [
     { key: 'in-work', label: 'in work', value: pool.inWork },
     { key: 'waiting', label: 'waiting', value: pool.waiting },
     { key: 'on-hold', label: 'on hold', value: pool.onHold, hot: pool.onHold > 0 },
-    { key: 'ready', label: 'ready to merge', value: pool.readyToMerge },
+    ...(big || pool.readyToMerge > 0 ? [{ key: 'ready', label: 'ready to merge', value: pool.readyToMerge }] : []),
   ];
 }
 
