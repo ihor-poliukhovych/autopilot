@@ -41,7 +41,7 @@ public sealed class HttpIntakeOperations(ScheduleOperations schedules, Func<Http
         var held = tasks?.List().Count(t => t.ExternalId is not null && t.ExternalId.StartsWith(Prefix, StringComparison.Ordinal)) ?? 0;
         var tokenName = http.TokenEnvVar?.Trim();
         return new HttpIntakeView(http.Enabled, http.Url, http.Project, http.Runner, http.TokenEnvVar,
-            !string.IsNullOrEmpty(tokenName) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(tokenName)),
+            HttpIntakeConfig.IsTokenEnvVar(tokenName) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(tokenName!)),
             http.IntervalSeconds, http.LeaseSeconds, http.EffectiveAutoQueue, IntakeAutoQueue.All,
             last is { } l ? new IntakeLastCheck(l.At, l.Note) : null, taken, held);
     }
@@ -63,6 +63,8 @@ public sealed class HttpIntakeOperations(ScheduleOperations schedules, Func<Http
         }
 
         // ADR 0261: the triage reason and the final comment are written by the source write-back automation, so its schedule follows the intake.
+        var saved = scope.Settings.Read().Config.Intake.Http;
+        await schedules.SyncHttpIntakeAsync(scope, saved.IsComplete, saved.IntervalSeconds, ct).ConfigureAwait(false);
         await schedules.SyncSourceWriteBackAsync(scope, HttpIntakeAutomation.EffectiveWriteBack(scope.Settings.Read().Config).Enabled, ct).ConfigureAwait(false);
         return Get(scope);
     }
@@ -84,7 +86,13 @@ public sealed class HttpIntakeOperations(ScheduleOperations schedules, Func<Http
         }
 
         var tasks = scope.LocalTasks ?? throw new WorkspaceException("This project keeps its tasks in a tracker, so the HTTP task source does not apply.");
-        await new HttpIntakeAutomation(tasks, (clients ?? (config => HttpTaskSourceClient.Create(config)))(http)).RunAsync(http, ct).ConfigureAwait(false);
+        var report = await new HttpIntakeAutomation(tasks, (clients ?? HttpTaskSourceClient.Create)(http)).RunAsync(http, ct).ConfigureAwait(false);
+        var state = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (HttpIntakeAutomation.LeaseNote(http, report) is { } note
+            && !state.IsRunAlive(DateTimeOffset.UtcNow, Autopilot.Core.Pool.PoolStateStore.DefaultStaleAfter, Autopilot.Core.Pool.ProjectRunLock.IsAlive, Environment.ProcessId))
+        {
+            tasks.MarkIntake(DateTimeOffset.UtcNow, report.Summary + " " + note);
+        }
         return Get(scope);
     }
 }

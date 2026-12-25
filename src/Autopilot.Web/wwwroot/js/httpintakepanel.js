@@ -14,7 +14,7 @@ export function httpIntakePanel({ url }) {
     const address = field('url', 'Address', view.url, 'http://localhost:8080/api/task-source/v1');
     const project = field('project', 'Project in the source', view.project, 'shop');
     const runner = field('runner', 'This machine (runner)', view.runner, 'desk-1');
-    const tokenVar = field('tokenEnvVar', 'Environment variable with the token', view.tokenEnvVar, 'TASK_SOURCE_TOKEN');
+    const tokenVar = field('tokenEnvVar', 'Environment variable with the token', view.tokenEnvVar, 'AUTOPILOT_TASKSOURCE_TOKEN');
     const value = el => el.querySelector('input').value;
     const save = h('button', { type: 'button', class: 'bt p', 'data-action': 'save-intake-http' }, 'Save');
     const check = h('button', { type: 'button', class: 'sm', 'data-action': 'check-intake-http', disabled: !view.enabled }, 'Check now');

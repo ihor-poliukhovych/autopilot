@@ -3,24 +3,66 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Intake;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
+using Autopilot.Core.Scheduling;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// Runs the built-in HTTP intake (ADR 0261) while a pool runs: on each turn of the pool loop it imports the ready tasks of the
-/// task source when one interval (<c>intake.http.intervalSeconds</c>) has passed, queues them as <c>intake.http.autoQueue</c>
-/// says, and keeps the leases of the tasks this machine holds. With <c>intake.http.enabled</c> false no call is made. A stopped
-/// pool renews no lease and imports nothing.
+/// Runs the built-in HTTP intake (ADR 0261). While a pool runs, beside the pool loop: it imports the ready tasks when one
+/// interval (<c>intake.http.intervalSeconds</c>) has passed, queues them as <c>intake.http.autoQueue</c> says, and keeps the
+/// leases of the tasks this machine holds. While none runs, the <c>task-source-intake</c> schedule imports. With
+/// <c>intake.http.enabled</c> false no call is made. A stopped pool renews no lease.
 /// </summary>
 internal static class HttpIntakeAutomationHost
 {
+    /// <summary>The time one tick may spend on the source, all calls together.</summary>
+    public static readonly TimeSpan TickTimeout = TimeSpan.FromMinutes(1);
+
     /// <summary>Why the last import queued nothing or not every task (the intake note), or null.</summary>
     internal static string? LastNote { get; private set; }
 
+    /// <summary>One run of the schedule: imports once when no pool run does it, and starts a pool run for what it queued.</summary>
+    public static async Task<BuiltInResult> RunAsync(CliContext context, ProjectTarget target, CancellationToken ct)
+    {
+        var (project, workspace) = target.RequireRegistered();
+        var clock = TimeProvider.System;
+        var config = new ProjectSettingsService(target.RepoRoot, target.DataFolder).Read().Config;
+        var http = HttpIntakeAutomation.ConfigOf(config.Intake);
+        if (!IsComplete(http))
+        {
+            return new BuiltInResult(true, $"{GithubIntakeAutomationReport.NothingNew} the HTTP task source intake is off or incomplete for this project.");
+        }
+
+        if (target.LocalTasks is not { } local)
+        {
+            return new BuiltInResult(false, "This project keeps its tasks in a tracker, so the HTTP task source does not apply.");
+        }
+
+        var state = new PoolStateStore(workspace, project.Key);
+        if (state.IsRunAlive(clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId))
+        {
+            return new BuiltInResult(true, $"{GithubIntakeAutomationReport.NothingNew} a pool run is alive and takes in the tasks of the source itself.");
+        }
+
+        var pool = new PoolService(workspace, project.Key);
+        var before = IntakePoolAutoStart.Snapshot(pool);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TickTimeout);
+        var report = await new HttpIntakeAutomation(local, ClientFor(context, http), clock).RunAsync(http, limit.Token).ConfigureAwait(false);
+        var queueNote = HttpIntakeAutomation.QueueImported(http, config.AutoQueue, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
+        var text = string.Join(' ', new[] { report.Summary, queueNote, HttpIntakeAutomation.LeaseNote(http, report) }.Where(t => t is not null))
+            + IntakePoolAutoStart.AfterIntake(context, target, state, pool, before, clock);
+        var nothing = report.Succeeded && report.Imported.Count == 0 && (report.Reopened?.Count ?? 0) == 0 && report.Problems.Count == 0;
+        return new BuiltInResult(report.Succeeded, nothing ? $"{GithubIntakeAutomationReport.NothingNew} {text}" : text);
+    }
+
+    private static HttpTaskSourceClient ClientFor(CliContext? context, HttpIntakeConfig http) =>
+        (context?.TaskSourceClient ?? HttpTaskSourceClient.Create)(http);
+
     /// <summary>The loop turn: imports when due, then renews the leases. Returns the tasks whose claim was lost or withdrawn.</summary>
-    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null, CliContext? context = null)
+    public static Func<CancellationToken, Task<IReadOnlyList<string>>>? CreateTick(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string projectKey, TimeProvider clock, RelayHolder? relays = null, CliContext? context = null, TimeSpan? timeout = null)
     {
         if (target.LocalTasks is not { } local)
         {
@@ -46,21 +88,31 @@ internal static class HttpIntakeAutomationHost
                 return [];
             }
 
-            if (!http.Enabled || !IsComplete(http))
+            if (!IsComplete(http))
             {
                 return [];
             }
 
-            var client = HttpTaskSourceClient.Create(http);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(timeout ?? TickTimeout);
+            var client = ClientFor(context, http);
             var now = clock.GetUtcNow();
             if (HttpIntakeAutomation.IsDue(http, lastCheck, now))
             {
                 lastCheck = now;
-                var report = await new HttpIntakeAutomation(local, client, clock).RunAsync(http, ct).ConfigureAwait(false);
-                LastNote = HttpIntakeAutomation.QueueImported(http, guard, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
+                try
+                {
+                    var report = await new HttpIntakeAutomation(local, client, clock).RunAsync(http, limit.Token).ConfigureAwait(false);
+                    LastNote = HttpIntakeAutomation.QueueImported(http, guard, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return [];
+                }
             }
 
-            return await new HttpClaimKeeper(local, client, relays?.Current(), Hooks(target, workspace, projectKey, state, pool, context)).CheckAsync(ct).ConfigureAwait(false);
+            return await new HttpClaimKeeper(local, client, relays?.Current(), Hooks(target, workspace, projectKey, state, pool, context), clock)
+                .CheckAsync(limit.Token, ct).ConfigureAwait(false);
         };
     }
 
@@ -85,7 +137,6 @@ internal static class HttpIntakeAutomationHost
                 pool.Add(task.Id);
             }
         },
-        Cursor = new SourceCursorStore(Path.Combine(workspace.ProjectFolder(projectKey), "source-cursor.txt")),
     };
 
     /// <summary>
@@ -114,7 +165,8 @@ internal static class HttpIntakeAutomationHost
                     var outbox = new Autopilot.Core.Sync.SyncOutbox(Path.Combine(workspace.ProjectFolder(projectKey), "source-outbox"));
                     _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, HttpTaskSourceClient.Create(http), clock,
                         number => Autopilot.Core.Sync.TaskProgress.Read(workspace, projectKey, repoRoot, dataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                        number => Autopilot.Core.Tasks.AtResultReader.Read(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder));
+                        number => Autopilot.Core.Tasks.AtResultReader.Read(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder),
+                        SourceClaimStore.For(workspace, projectKey));
                     _built = http;
                 }
 
@@ -143,7 +195,5 @@ internal static class HttpIntakeAutomationHost
     public static TimeSpan TickInterval(HttpIntakeConfig http) =>
         TimeSpan.FromSeconds(Math.Clamp(Math.Min(http.LeaseSeconds / 3, http.IntervalSeconds), 5, 300));
 
-    internal static bool IsComplete(HttpIntakeConfig http) =>
-        http.Enabled && !string.IsNullOrWhiteSpace(http.Url) && !string.IsNullOrWhiteSpace(http.Project)
-        && !string.IsNullOrWhiteSpace(http.Runner) && !string.IsNullOrWhiteSpace(http.TokenEnvVar);
+    internal static bool IsComplete(HttpIntakeConfig http) => http.IsComplete;
 }

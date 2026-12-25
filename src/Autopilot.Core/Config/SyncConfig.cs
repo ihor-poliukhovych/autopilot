@@ -68,7 +68,7 @@ public sealed record SyncWriteBackConfig
     public bool RulesEnabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);
 
     /// <summary>True when something is written: the rules are on, or the final comment is on or in preview.</summary>
-    public bool Enabled => RulesEnabled || FinalComment.Active;
+    public bool Enabled => RulesEnabled || FinalComment.Active || TaskSource is { Enabled: true };
 
     public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
 
@@ -108,27 +108,39 @@ public sealed record SyncWriteBackConfig
     }
 
     /// <summary>
-    /// ADR 0261: a project with a complete <c>intake.http</c> gets, for the tasks of that source only, the triage comment and the built-in
-    /// final comment without any <c>sync.writeBack</c> setting. A rule the project has for the event wins. When write-back is off the two
-    /// rules are all that is on; in preview they are only previewed.
+    /// ADR 0261: the rules for the tasks of the HTTP task source, kept apart so that write-back of every other source stays
+    /// exactly as the project set it. Null: the project has no such source.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SyncWriteBackConfig? TaskSource { get; init; }
+
+    /// <summary>The settings that apply to a task of <paramref name="source"/>.</summary>
+    public SyncWriteBackConfig For(string? source) =>
+        TaskSource is { } own && string.Equals(source, Autopilot.Core.Intake.HttpIntakeAutomation.SystemName, StringComparison.Ordinal) ? own : this;
+
+    /// <summary>
+    /// ADR 0261: adds <see cref="TaskSource"/>: the triage comment and the built-in final comment without any <c>sync.writeBack</c>
+    /// setting. A rule the project has for the event wins unless it names another source. When write-back is off the two rules are
+    /// all that is on; in preview they are only previewed.
     /// </summary>
     public SyncWriteBackConfig WithTaskSource(string source)
     {
         var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
-        var events = off
-            ? new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, WriteBackRule>(Events, StringComparer.OrdinalIgnoreCase);
-        if (!events.ContainsKey(SyncEvents.Triaged) && !Events.ContainsKey(SyncEvents.Triaged))
+        var events = new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase);
+        if (!off)
         {
-            events[SyncEvents.Triaged] = new WriteBackRule { Source = source };
+            foreach (var (name, rule) in Events)
+            {
+                if (string.IsNullOrWhiteSpace(rule.Source) || string.Equals(rule.Source, source, StringComparison.OrdinalIgnoreCase))
+                {
+                    events[name] = rule;
+                }
+            }
         }
 
-        if (!events.ContainsKey(SyncEvents.Released) && !Events.ContainsKey(SyncEvents.Released))
-        {
-            events[SyncEvents.Released] = new WriteBackRule { Comment = FinalCommentConfig.Marker, Source = source };
-        }
-
-        return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
+        events.TryAdd(SyncEvents.Triaged, new WriteBackRule { Source = source });
+        events.TryAdd(SyncEvents.Released, new WriteBackRule { Comment = FinalCommentConfig.Marker, Source = source });
+        return this with { TaskSource = this with { Mode = off ? WriteBackModes.On : Mode, Events = events, States = new WriteBackStates(), TaskSource = null } };
     }
 
     /// <summary>The fixed comment <c>intake.github.closeOnMerge</c> posts on the issue when the task's pull request opens.</summary>

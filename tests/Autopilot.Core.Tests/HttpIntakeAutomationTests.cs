@@ -15,10 +15,10 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tests;
 
 /// <summary>ADR 0261, slice 1: ready tasks of an HTTP task source are claimed, then imported. The source is a fake handler.</summary>
-public sealed class HttpIntakeAutomationTests : IDisposable
+public sealed partial class HttpIntakeAutomationTests : IDisposable
 {
     private const string Token = "s3cret-token-value-4711";
-    private const string EnvName = "TASK_SOURCE_TOKEN";
+    private const string EnvName = "AUTOPILOT_TASKSOURCE_TOKEN";
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
 
     public void Dispose()
@@ -42,7 +42,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
     private static HttpIntakeConfig Config(string runner = "desk-1") => new()
     {
         Enabled = true,
-        Url = "http://source.test/api/task-source/v1",
+        Url = "https://source.test/api/task-source/v1",
         Project = "shop",
         TokenEnvVar = EnvName,
         Runner = runner,
@@ -60,7 +60,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         Acceptance = [new SourceAcceptance { Number = 2, Text = "Cart survives a restart" }, new SourceAcceptance { Number = 1, Text = "Item can be added" }],
         Labels = ["feature"],
         DependsOn = dependsOn,
-        Url = "http://source.test/tasks/" + id,
+        Url = "https://source.test/tasks/" + id,
     };
 
     private sealed class FakeSource(params SourceTask[] ready) : HttpMessageHandler
@@ -73,6 +73,9 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         public int ListStatus { get; set; } = 200;
 
         public void Hold(string id, string runner) => _claims[id] = runner;
+
+        /// <summary>The lease ran out in the source: nobody holds the task.</summary>
+        public void Expire(string id) => _claims.Remove(id);
 
         /// <summary>True: every call fails as an unreachable source does.</summary>
         public bool Down { get; set; }
@@ -125,7 +128,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
                 if (request.Method == HttpMethod.Post && path == "/api/task-source/v1/projects/shop/tasks")
                 {
                     Created.Add(request.Content!.ReadAsStringAsync(cancellationToken).Result);
-                    return Task.FromResult(CreateStatus == 201 ? Json(HttpStatusCode.Created, new { id = "n-1", url = "http://source.test/tasks/n-1" }) : new HttpResponseMessage((HttpStatusCode)CreateStatus));
+                    return Task.FromResult(CreateStatus == 201 ? Json(HttpStatusCode.Created, new { id = "n-1", url = "https://source.test/tasks/n-1" }) : new HttpResponseMessage((HttpStatusCode)CreateStatus));
                 }
 
                 if (request.Method == HttpMethod.Post && (path.EndsWith("/events", StringComparison.Ordinal) || path.EndsWith("/comments", StringComparison.Ordinal) || path.EndsWith("/release", StringComparison.Ordinal)))
@@ -183,10 +186,10 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         var task = tasks.FindByExternalId("tasksource:t-77")!;
         Assert.Equal(42, task.Number);
         Assert.Equal("Add a cart", task.Title);
-        Assert.Equal("http://source.test/tasks/t-77", task.ExternalUrl);
-        Assert.StartsWith("The shopper keeps items.", task.Body);
+        Assert.Equal("https://source.test/tasks/t-77", task.ExternalUrl);
+        Assert.Contains("> The shopper keeps items.", task.Body);
         Assert.Equal(["Item can be added", "Cart survives a restart"], task.AcceptanceTests);
-        Assert.Contains("feature", task.Labels);
+        Assert.DoesNotContain("feature", task.Labels); // of the source's labels only bug and idea are taken
         Assert.Equal([HttpMethod.Get, HttpMethod.Post], source.Requests.Select(r => r.Method));
         Assert.All(source.Requests, r => Assert.Equal("Bearer " + Token, r.Auth));
 
@@ -354,7 +357,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         Assert.DoesNotContain(Token, string.Join('\n', source.Posted), StringComparison.Ordinal);
 
         // A task of another source is not touched by the built-in rules.
-        Assert.False(effective().Resolve(SyncEvents.Released)!.Rule.Matches("github", null));
+        Assert.Null(effective().For("github").Resolve(SyncEvents.Released));
     }
 
     [Fact]
@@ -425,7 +428,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
 
         var other = Machine("b");
         var (_, _, lostSource) = await ImportedAsync(other);
-        lostSource.TakeAway("t-1");
+        lostSource.Hold("t-1", "desk-2"); // only a claim another runner holds is lost
         var lostKeeper = new HttpClaimKeeper(other, new HttpTaskSourceClient(new HttpClient(lostSource), Config(), name => name == EnvName ? Token : null));
         Assert.Equal(["5"], await lostKeeper.CheckAsync(default));
         Assert.Contains(other.Show(5)!.History, h => (h.Summary + h.Detail).Contains("branch is left in place", StringComparison.Ordinal));
@@ -512,10 +515,10 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         await keeper.CheckAsync(default);
         var task = tasks.Get(5)!;
         Assert.Equal("Add a basket", task.Title);
-        Assert.StartsWith("The shopper keeps products.", task.Body);
+        Assert.Contains("> The shopper keeps products.", task.Body);
         Assert.Equal(["Basket survives a restart"], task.AcceptanceTests);
-        Assert.Contains("feature", task.Labels); // labels and the link of the copy stay as they are
-        Assert.Equal("http://source.test/tasks/t-1", task.ExternalUrl);
+        Assert.DoesNotContain("feature", task.Labels); // of the source's labels only bug and idea are taken // labels and the link of the copy stay as they are
+        Assert.Equal("https://source.test/tasks/t-1", task.ExternalUrl);
 
         var before = tasks.Show(5)!.History.Count;
         await keeper.CheckAsync(default);
@@ -527,7 +530,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
     {
         var tasks = Machine("a");
         var (relay, _, source) = await ImportedAsync(tasks);
-        var cursor = new SourceCursorStore(Path.Combine(_temp, "cursor.txt"));
+        var claims = SourceClaimStore.For(tasks.Workspace, "shop");
         var waiting = false;
         var answered = new List<int>();
         var keeper = new HttpClaimKeeper(tasks, new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null), relay,
@@ -535,7 +538,6 @@ public sealed class HttpIntakeAutomationTests : IDisposable
             {
                 AwaitsAnswer = (_, _) => Task.FromResult(waiting),
                 Answered = (task, _) => { answered.Add(task.Number); return Task.CompletedTask; },
-                Cursor = cursor,
             });
         var body = tasks.Get(5)!.Body;
         source.Comments["t-1"] =
@@ -548,8 +550,8 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         Assert.Empty(answered); // the task does not wait for an answer: the comment is no answer
         Assert.DoesNotContain(tasks.Show(5)!.Comments, c => c.Body.Contains("second option", StringComparison.Ordinal));
 
+        Assert.Null(claims.Get("t-1").Cursor); // and it stays unread
         waiting = true;
-        cursor.Write("c0");
         await keeper.CheckAsync(default);
         Assert.Equal([5], answered);
         var comment = Assert.Single(tasks.Show(5)!.Comments);
@@ -557,11 +559,11 @@ public sealed class HttpIntakeAutomationTests : IDisposable
         Assert.Contains("Use the second option.", comment.Body, StringComparison.Ordinal);
         Assert.Equal("ann", comment.Author);
         Assert.Equal(body, tasks.Get(5)!.Body); // the text of the copy is the source's
-        Assert.Equal("c1", cursor.Read());
+        Assert.Equal("c2", claims.Get("t-1").Cursor); // past the answer and this runner's own comment
 
         await keeper.CheckAsync(default);
         Assert.Equal([5], answered); // read from the cursor on: the same comment is never an answer twice
-        Assert.Contains(source.Requests, r => r.Path.EndsWith("state=claimed&runner=desk-1&after=c1", StringComparison.Ordinal));
+        Assert.Contains(source.Requests, r => r.Path.EndsWith("state=claimed&runner=desk-1&after=c2", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -578,7 +580,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
             SourceTaskCreator.NewTask("Split the cart", "Story.\n\n## Acceptance tests\n- One\n- Two\n", SourceTaskCreator.ParentOf(parent), "A follow-up."), default, client);
 
         Assert.Equal("n-1", made.Id);
-        Assert.Contains("http://source.test/api/task-source/v1", SourceTaskCreator.Describe(config, made), StringComparison.Ordinal);
+        Assert.Contains("https://source.test/api/task-source/v1", SourceTaskCreator.Describe(config, made), StringComparison.Ordinal);
         var sent = JsonDocument.Parse(Assert.Single(source.Created)).RootElement;
         Assert.Equal("Split the cart", sent.GetProperty("title").GetString());
         Assert.Equal("Story.", sent.GetProperty("body").GetString());
@@ -591,20 +593,20 @@ public sealed class HttpIntakeAutomationTests : IDisposable
 
         source.CreateStatus = 404;
         var refused = await Assert.ThrowsAsync<WorkspaceException>(() => SourceTaskCreator.CreateAsync(config, SourceTaskCreator.NewTask("Another", null, null, null), default, client));
-        Assert.Contains("http://source.test/api/task-source/v1", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("https://source.test/api/task-source/v1", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(Token, refused.Message, StringComparison.Ordinal);
         Assert.Single(tasks.List());
 
         source.Down = true;
         var down = await Assert.ThrowsAsync<WorkspaceException>(() => SourceTaskCreator.CreateAsync(config, SourceTaskCreator.NewTask("Another", null, null, null), default, client));
-        Assert.Contains("http://source.test/api/task-source/v1", down.Message, StringComparison.Ordinal);
+        Assert.Contains("https://source.test/api/task-source/v1", down.Message, StringComparison.Ordinal);
 
         // A split by the pool master is refused the same way: no local-only children, and the parent's comment names the source.
         var project = new ProjectRegistry(tasks.Workspace).Get("shop")!;
         var folder = tasks.Workspace.ProjectFolder("shop");
         Directory.CreateDirectory(folder);
         File.WriteAllText(ConfigLoader.ConfigPath(project.RepositoryFolder, folder),
-            "{ \"intake\": { \"http\": { \"enabled\": true, \"url\": \"http://source.test/api/task-source/v1\", \"project\": \"shop\", \"runner\": \"desk-1\", \"tokenEnvVar\": \"" + EnvName + "\" } } }");
+            "{ \"intake\": { \"http\": { \"enabled\": true, \"url\": \"https://source.test/api/task-source/v1\", \"project\": \"shop\", \"runner\": \"desk-1\", \"tokenEnvVar\": \"" + EnvName + "\" } } }");
         Assert.NotNull(SourceTaskCreator.ActiveFor(tasks));
         var poolTasks = new PipelinePoolTasks(null!, new LocalTaskWorkItemSource(tasks, new Autopilot.Core.Local.TriageStore(project.RepositoryFolder, folder)), null!, tasks, null!, new AutopilotConfig(), null);
         var before = tasks.List().Count;
@@ -613,7 +615,7 @@ public sealed class HttpIntakeAutomationTests : IDisposable
 
         Assert.Null(split);
         Assert.Equal(before, tasks.List().Count);
-        Assert.Contains("http://source.test/api/task-source/v1", tasks.Show(parent.Number)!.Comments.Last().Body, StringComparison.Ordinal);
+        Assert.Contains("https://source.test/api/task-source/v1", tasks.Show(parent.Number)!.Comments.Last().Body, StringComparison.Ordinal);
     }
 
     [Fact]

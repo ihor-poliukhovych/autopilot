@@ -899,12 +899,12 @@ public static class ConfigLoader
 
         if (http.Url is not null && !HttpIntakeConfig.IsUrl(http.Url))
         {
-            problems.Add("intake.http.url must be an http or https address without a user name or password.");
+            problems.Add("intake.http.url must be an https address (http only for this machine itself) without a user name or password.");
         }
 
-        if (http.TokenEnvVar is not null && !HttpIntakeConfig.IsEnvVarName(http.TokenEnvVar))
+        if (http.TokenEnvVar is not null && !HttpIntakeConfig.IsTokenEnvVar(http.TokenEnvVar))
         {
-            problems.Add("intake.http.tokenEnvVar must be the name of an environment variable, never the token itself.");
+            problems.Add($"intake.http.tokenEnvVar must be the name of an environment variable that starts with {HttpIntakeConfig.TokenEnvVarPrefix}, never the token itself.");
         }
 
         if (http.Enabled)

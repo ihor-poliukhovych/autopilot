@@ -79,24 +79,35 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The largest answer read from the source. A larger one is refused, so a source cannot fill the memory or the task store.</summary>
+    public const int MaxResponseBytes = 5 * 1024 * 1024;
+
+    /// <summary>The time one call may take, the answer's body included.</summary>
+    public static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+
+    // One handler for every client, with no redirects: a redirect would send the token to another host.
+    private static readonly HttpClient Shared = new(OutboundHostGuard.NoRedirectHandler()) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
     private readonly Func<string, string?> _env = env ?? Environment.GetEnvironmentVariable;
 
-    /// <summary>A client with no redirects: a redirect would send the token to another host.</summary>
-    public static HttpTaskSourceClient Create(HttpIntakeConfig config, TimeSpan? timeout = null) =>
-        new(new HttpClient(OutboundHostGuard.NoRedirectHandler()) { Timeout = timeout ?? TimeSpan.FromSeconds(30) }, config);
+    public static HttpTaskSourceClient Create(HttpIntakeConfig config) => new(Shared, config);
 
     /// <summary><c>GET /projects/{project}/tasks?state=ready&amp;runner={runner}</c>.</summary>
     public async Task<IReadOnlyList<SourceTask>> ListReadyAsync(CancellationToken ct)
     {
         var path = $"/projects/{Escape(config.Project)}/tasks?state=ready&runner={Escape(config.Runner)}";
-        using var response = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
-        if (response.StatusCode != HttpStatusCode.OK)
+        return await ListAsync(path, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<SourceTask>> ListAsync(string path, CancellationToken ct)
+    {
+        var response = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
+        if (response.Status != HttpStatusCode.OK)
         {
             throw Failure("GET", path, response);
         }
 
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var document = JsonDocument.Parse(text);
+        using var document = JsonDocument.Parse(response.Body);
         var root = document.RootElement;
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("tasks", out var inner))
         {
@@ -112,9 +123,9 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
     public async Task<ClaimResult> ClaimAsync(string id, CancellationToken ct)
     {
         var path = $"/tasks/{Escape(id)}/claim";
-        using var response = await SendAsync(HttpMethod.Post, path, new { runner = config.Runner, leaseSeconds = config.LeaseSeconds }, ct).ConfigureAwait(false);
-        var body = await ReadObjectAsync(response, ct).ConfigureAwait(false);
-        return response.StatusCode switch
+        var response = await SendAsync(HttpMethod.Post, path, new { runner = config.Runner, leaseSeconds = config.LeaseSeconds }, ct).ConfigureAwait(false);
+        var body = ReadObject(response.Body);
+        return response.Status switch
         {
             HttpStatusCode.OK => new ClaimResult(true, Text(body, "leaseUntil"), null),
             HttpStatusCode.Conflict => new ClaimResult(false, null, Text(body, "claimedBy")),
@@ -127,23 +138,7 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
     {
         var path = $"/projects/{Escape(config.Project)}/tasks?state=claimed&runner={Escape(config.Runner)}"
             + (string.IsNullOrWhiteSpace(after) ? string.Empty : "&after=" + Escape(after));
-        using var response = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
-        if (response.StatusCode != HttpStatusCode.OK)
-        {
-            throw Failure("GET", path, response);
-        }
-
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var document = JsonDocument.Parse(text);
-        var root = document.RootElement;
-        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("tasks", out var inner))
-        {
-            root = inner;
-        }
-
-        return root.ValueKind == JsonValueKind.Array
-            ? root.Deserialize<List<SourceTask>>(Json) ?? []
-            : throw new IntakeReadException("The task source answered with something that is not a list of tasks.");
+        return await ListAsync(path, ct).ConfigureAwait(false);
     }
 
     /// <summary>The lease length in seconds this client asks for; leases are renewed several times within it.</summary>
@@ -161,13 +156,13 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
 
     private async Task<bool> PostAcceptedAsync(string path, object payload, CancellationToken ct)
     {
-        using var response = await SendAsync(HttpMethod.Post, path, payload, ct).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.Conflict)
+        var response = await SendAsync(HttpMethod.Post, path, payload, ct).ConfigureAwait(false);
+        if (response.Status == HttpStatusCode.Conflict)
         {
             return false;
         }
 
-        return response.IsSuccessStatusCode ? true : throw Failure("POST", path, response);
+        return response.IsSuccess ? true : throw Failure("POST", path, response);
     }
 
     /// <summary>
@@ -186,18 +181,18 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
             parent = task.Parent is { } p ? new { id = p.Id, title = p.Title } : null,
             reason = task.Reason,
         };
-        using var response = await SendAsync(HttpMethod.Post, path, payload, ct).ConfigureAwait(false);
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+        var response = await SendAsync(HttpMethod.Post, path, payload, ct).ConfigureAwait(false);
+        if (response.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
         {
             return new SourceCreateResult(false, null, null);
         }
 
-        if (!response.IsSuccessStatusCode)
+        if (!response.IsSuccess)
         {
             throw Failure("POST", path, response);
         }
 
-        var body = await ReadObjectAsync(response, ct).ConfigureAwait(false);
+        var body = ReadObject(response.Body);
         return new SourceCreateResult(true, Text(body, "id"), Text(body, "url"));
     }
 
@@ -205,23 +200,34 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
     public async Task ReleaseAsync(string id, string reason, CancellationToken ct)
     {
         var path = $"/tasks/{Escape(id)}/release";
-        using var response = await SendAsync(HttpMethod.Post, path, new { runner = config.Runner, reason }, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        var response = await SendAsync(HttpMethod.Post, path, new { runner = config.Runner, reason }, ct).ConfigureAwait(false);
+        if (!response.IsSuccess)
         {
             throw Failure("POST", path, response);
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    private readonly record struct Answer(HttpStatusCode Status, string Body)
+    {
+        public bool IsSuccess => (int)Status is >= 200 and < 300;
+    }
+
+    private async Task<Answer> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         var name = config.TokenEnvVar?.Trim();
-        var token = string.IsNullOrEmpty(name) ? null : _env(name);
+        if (!HttpIntakeConfig.IsTokenEnvVar(name))
+        {
+            throw new IntakeReadException($"intake.http.tokenEnvVar must name a variable that starts with {HttpIntakeConfig.TokenEnvVarPrefix}; nothing was sent.");
+        }
+
+        var token = _env(name!);
         if (string.IsNullOrWhiteSpace(token))
         {
-            throw new IntakeReadException($"The environment variable {name ?? "(intake.http.tokenEnvVar is not set)"} holds no token.");
+            throw new IntakeReadException($"The environment variable {name} holds no token.");
         }
 
         var uri = new Uri(config.Url!.Trim().TrimEnd('/') + path, UriKind.Absolute);
+        OutboundHostGuard.EnsureAllowed(uri, name!, new Uri(config.Url.Trim()).Host); // https only, except loopback
         using var request = new HttpRequestMessage(method, uri);
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token.Trim());
         request.Headers.TryAddWithoutValidation("Accept", "application/json");
@@ -230,16 +236,36 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
             request.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
         }
 
-        var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(CallTimeout);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
         OutboundHostGuard.EnsureNotRedirected(response, name!);
-        return response;
+        return new Answer(response.StatusCode, await ReadCappedAsync(response.Content, limit.Token).ConfigureAwait(false));
     }
 
-    private static async Task<JsonElement?> ReadObjectAsync(HttpResponseMessage response, CancellationToken ct)
+    private static async Task<string> ReadCappedAsync(HttpContent content, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new IntakeReadException(string.Create(CultureInfo.InvariantCulture, $"The answer of the task source is larger than {MaxResponseBytes / (1024 * 1024)} MiB; it was not read."));
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    private static JsonElement? ReadObject(string text)
     {
         try
         {
-            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(text))
             {
                 return null;
@@ -258,8 +284,8 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
         element is { } e && e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     // The text names the call and the status only: never a header, the token or the answer's body.
-    private static IntakeReadException Failure(string method, string path, HttpResponseMessage response) =>
-        new SourceStatusException((int)response.StatusCode, string.Create(CultureInfo.InvariantCulture, $"The task source answered {(int)response.StatusCode} to {method} {path.Split('?')[0]}."));
+    private static IntakeReadException Failure(string method, string path, Answer response) =>
+        new SourceStatusException((int)response.Status, string.Create(CultureInfo.InvariantCulture, $"The task source answered {(int)response.Status} to {method} {path.Split('?')[0]}."));
 
     private static string Escape(string? value) => Uri.EscapeDataString(value?.Trim() ?? string.Empty);
 }

@@ -80,6 +80,9 @@ public static class ProjectServices
             RerunUnchangedFix = true,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
+            // ADR 0261: a task of the HTTP task source goes on only while this machine holds its claim.
+            ConfirmClaim = tasks is null ? null : (id, token) => new Autopilot.Core.Intake.SourceClaimGuard(tasks, context.TaskSourceClient)
+                .ConfirmAsync(id, context.Out.WriteLine, wait: true, token),
             Runner = CreateRunner(context, config, projectRoot, dataFolder, tasks?.Workspace),
             SignIns = tasks is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(tasks.Workspace),
             ModelSelection = context.ModelSelection,
@@ -127,18 +130,14 @@ public static class ProjectServices
     /// </summary>
     public static IReadOnlyList<string> RecordFlaky(LocalTaskService tasks, IReadOnlyList<string> names, string taskId)
     {
-        // ADR 0261: with the HTTP task source no task is made only in Autopilot, so no fix task is filed here.
-        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is not null)
-        {
-            return [];
-        }
-
+        // ADR 0261: with the HTTP task source no task is made only in Autopilot, so the runs are counted and no fix task is filed.
+        var fromSource = Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is not null;
         try
         {
             var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
             return store.Record(names, taskId, DateTimeOffset.UtcNow,
                 id => int.TryParse(id, out var number) && tasks.Get(number) is { Closed: false },
-                test => tasks.Add(
+                test => fromSource ? null : tasks.Add(
                     $"fix(tests): make the flaky test {test} stable",
                     $"The gate saw `{test}` fail and pass only when it was run again alone in {FlakyTestStore.Threshold} runs (ADR 0161, ADR 0189). "
                     + "Find why it is not stable (a race, a shared file or port, a time limit) and fix the test or the code it runs. Do not skip it.",

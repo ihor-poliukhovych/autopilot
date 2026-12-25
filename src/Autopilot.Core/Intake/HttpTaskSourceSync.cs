@@ -21,10 +21,11 @@ internal sealed record SourceDelivery(string Kind, string SourceId, string? Json
 /// event log is stored once in a file outbox (the id of the event is the idempotency key) and sent to
 /// <c>POST /tasks/{id}/events</c>; a failed or unreachable source leaves the item pending and it goes out on a later run, in order.
 /// A <c>failed</c> event with a reason also posts that reason as a comment (the gate report), and <c>released</c> ends with
-/// <c>POST /tasks/{id}/release</c>. A 409 means this runner no longer holds the claim: the item is dropped, it can never be accepted.
+/// <c>POST /tasks/{id}/release</c>. A 409 means this runner does not hold the claim: it claims again and sends once more, and
+/// drops the item only when the claim is finally lost (the claim answers 409, or the claim keeper already closed the task).
 /// </summary>
 public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTaskSourceClient client, TimeProvider? clock = null,
-    Func<int, TaskProgress?>? progress = null, Func<int, IReadOnlyList<AtResult>>? acceptance = null) : ITaskSyncPublisher
+    Func<int, TaskProgress?>? progress = null, Func<int, IReadOnlyList<AtResult>>? acceptance = null, SourceClaimStore? claims = null) : ITaskSyncPublisher
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
@@ -83,8 +84,11 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
                 }
             }
 
-            var body = new SourceEventBody(evt.Id, evt.Event, evt.At, client.Runner, evt.Branch, evt.PullRequest, evt.Reason,
-                now?.Attempt, now?.Gate, now?.Cost, statuses);
+            // A text that looks like it holds a secret never leaves the machine, in the event as in the comment.
+            var reason = string.IsNullOrWhiteSpace(evt.Reason) || !WriteBackTemplate.HoldsSecret(evt.Reason) ? evt.Reason : null;
+            var gate = now?.Gate is { Summary: { } summary } g && WriteBackTemplate.HoldsSecret(summary) ? g with { Summary = null } : now?.Gate;
+            var body = new SourceEventBody(evt.Id, evt.Event, evt.At, client.Runner, evt.Branch, evt.PullRequest, reason,
+                now?.Attempt, gate, now?.Cost, statuses);
             Add(evt.Id, evt.At, new SourceDelivery("event", id, JsonSerializer.Serialize(body, Json)));
             if (evt.Event == TaskEventNames.Failed && !string.IsNullOrWhiteSpace(evt.Reason) && !WriteBackTemplate.HoldsSecret(evt.Reason))
             {
@@ -133,18 +137,23 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
 
             try
             {
-                var accepted = delivery.Kind switch
+                var accepted = await SendAsync(item, delivery, ct).ConfigureAwait(false);
+                if (!accepted && claims is not null && !claims.Get(delivery.SourceId).Lost
+                    && (await claims.ClaimAsync(client, delivery.SourceId, _clock, ct).ConfigureAwait(false)).Won)
                 {
-                    "event" => await client.PostEventAsync(delivery.SourceId, JsonSerializer.Deserialize<JsonElement>(delivery.Json!, Json), ct).ConfigureAwait(false),
-                    "comment" => await client.PostCommentAsync(delivery.SourceId, item.IdempotencyKey, delivery.Text ?? string.Empty, ct).ConfigureAwait(false),
-                    _ => await ReleaseAsync(delivery, ct).ConfigureAwait(false),
-                };
+                    accepted = await SendAsync(item, delivery, ct).ConfigureAwait(false);
+                    if (!accepted)
+                    {
+                        // The claim is ours and the call is still refused: keep it for a few more runs.
+                        throw new SourceStatusException(409, "The task source answered 409 although the claim is held.");
+                    }
+                }
 
-                // A 409 is final: the claim is not ours, so the same call can never succeed. It is not retried.
+                // Not accepted here means the claim is finally lost: the same call can never succeed.
                 outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), accepted ? null : 409);
                 delivered++;
             }
-            catch (SourceStatusException ex) when (ex.IsRefusal)
+            catch (SourceStatusException ex) when (ex.IsRefusal || ex.Status == 409)
             {
                 // The source refuses this one call (404, 400 ...): only this task waits behind it, and after a few tries it is given up,
                 // so it never holds back the items of other tasks.
@@ -160,7 +169,7 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
                 }
             }
             catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
-                or TaskCanceledException && !ct.IsCancellationRequested)
+                or OperationCanceledException && !ct.IsCancellationRequested)
             {
                 // The source is down or has a server fault: the item stays, later ones wait behind it so the order is kept.
                 outbox.MarkFailed(item.IdempotencyKey, null, ex.Message);
@@ -171,7 +180,14 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
         return delivered;
     }
 
-    /// <summary>How many times the source may refuse one delivery (a 4xx other than 409) before it is given up.</summary>
+    private async Task<bool> SendAsync(OutboxItem item, SourceDelivery delivery, CancellationToken ct) => delivery.Kind switch
+    {
+        "event" => await client.PostEventAsync(delivery.SourceId, JsonSerializer.Deserialize<JsonElement>(delivery.Json!, Json), ct).ConfigureAwait(false),
+        "comment" => await client.PostCommentAsync(delivery.SourceId, item.IdempotencyKey, delivery.Text ?? string.Empty, ct).ConfigureAwait(false),
+        _ => await ReleaseAsync(delivery, ct).ConfigureAwait(false),
+    };
+
+    /// <summary>How many times the source may refuse one delivery (a 4xx) before it is given up.</summary>
     public const int MaxRefusals = 5;
 
     private async Task<bool> ReleaseAsync(SourceDelivery delivery, CancellationToken ct)
@@ -220,78 +236,99 @@ public sealed class HttpTaskSourceWriteBackConnector(Func<HttpTaskSourceClient> 
 }
 
 /// <summary>
-/// Keeps the claims of the tasks this machine took from the HTTP source (ADR 0261). Each call delivers the pending events, asks
-/// the source what this runner still holds, renews the lease of each claim it holds and closes the local copy of a task that was
-/// lost or withdrawn, leaving its branch where it is. An unreachable source changes nothing: the pool goes on with what it holds.
+/// Keeps the claims of the tasks this machine took from the HTTP source (ADR 0261). Each call renews the lease of each task it
+/// holds, then delivers the pending events. Only a 409 or <c>withdrawn</c> is a lost claim: the local copy is then closed and
+/// its branch stays. A lease that ran out while no pool ran is claimed again. An unreachable source changes nothing.
 /// It is called only while a pool runs, so a stopped pool renews no lease.
 /// </summary>
-public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient client, HttpEventRelay? relay = null, HttpClaimHooks? hooks = null)
+public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient client, HttpEventRelay? relay = null, HttpClaimHooks? hooks = null,
+    TimeProvider? clock = null)
 {
-    public const string LostReason = "The claim on this task in the task source is lost.";
-    public const string WithdrawnReason = "A person took this task back in the task source.";
+    public const string LostReason = SourceClaimGuard.LostReason;
+    public const string WithdrawnReason = SourceClaimGuard.WithdrawnReason;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     /// <summary>
     /// Renews the leases and returns the ids (task numbers) of the tasks whose claim is gone, which are closed locally now.
+    /// <paramref name="ct"/> limits the calls to the source; <paramref name="answerCt"/> (else <paramref name="ct"/>) is what the
+    /// triage of an answer runs under.
     /// </summary>
-    public async Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct, CancellationToken? answerCt = null)
     {
+        var store = SourceClaimStore.For(tasks.Workspace, tasks.ProjectKey);
         var held = tasks.List().Where(t => HttpEventRelay.SourceIdOf(t.ExternalId) is not null).ToList();
+        var lost = new List<string>();
+        var answered = new List<LocalTask>();
+
+        // One claimed list per cursor, so each task's comments are read from where that task left off.
+        foreach (var group in held.GroupBy(t => store.Get(HttpEventRelay.SourceIdOf(t.ExternalId)!).Cursor, StringComparer.Ordinal))
+        {
+            IReadOnlyList<SourceTask> claimed = [];
+            try
+            {
+                claimed = await client.ListClaimedAsync(group.Key, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
+                or OperationCanceledException && answerCt?.IsCancellationRequested != true)
+            {
+                // The leases are still renewed below.
+            }
+
+            foreach (var task in group)
+            {
+                var id = HttpEventRelay.SourceIdOf(task.ExternalId)!;
+                var entry = claimed.FirstOrDefault(c => string.Equals(c.Id?.Trim(), id, StringComparison.Ordinal));
+                string? reason = entry is { Withdrawn: true } ? WithdrawnReason : null;
+                if (reason is null)
+                {
+                    try
+                    {
+                        reason = (await store.ClaimAsync(client, id, _clock, ct).ConfigureAwait(false)).Won ? null : LostReason;
+                    }
+                    catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException
+                        or OperationCanceledException && answerCt?.IsCancellationRequested != true)
+                    {
+                        continue; // The lease is renewed on the next call.
+                    }
+                }
+
+                if (reason is not null)
+                {
+                    SourceClaimGuard.Lose(tasks, store, task, id, reason);
+                    lost.Add(task.Number.ToString(CultureInfo.InvariantCulture));
+                    continue;
+                }
+
+                if (entry is not null)
+                {
+                    var current = ApplyEdit(task, entry);
+                    if (await TakeAnswerAsync(current, id, entry, store, ct).ConfigureAwait(false))
+                    {
+                        answered.Add(current);
+                    }
+                }
+            }
+        }
+
         if (relay is not null)
         {
-            await relay.RunAsync(ct).ConfigureAwait(false); // Events need the claim: they go out before it can be lost here.
-        }
-
-        if (held.Count == 0)
-        {
-            return [];
-        }
-
-        IReadOnlyList<SourceTask> claimed;
-        try
-        {
-            claimed = await client.ListClaimedAsync(hooks?.Cursor?.Read(), ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
-            or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            return [];
-        }
-
-        var lost = new List<string>();
-        var seen = new List<SourceComment>();
-        foreach (var task in held)
-        {
-            var id = HttpEventRelay.SourceIdOf(task.ExternalId)!;
-            var entry = claimed.FirstOrDefault(c => string.Equals(c.Id?.Trim(), id, StringComparison.Ordinal));
-            string? reason = entry is null ? LostReason : entry.Withdrawn ? WithdrawnReason : null;
-            if (reason is null)
+            try
             {
-                try
-                {
-                    reason = (await client.ClaimAsync(id, ct).ConfigureAwait(false)).Won ? null : LostReason;
-                }
-                catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException
-                    or TaskCanceledException && !ct.IsCancellationRequested)
-                {
-                    continue; // The lease is renewed on the next call.
-                }
+                await relay.RunAsync(ct).ConfigureAwait(false); // After the renewal: an event needs the claim.
             }
-
-            if (reason is null)
+            catch (OperationCanceledException) when (answerCt?.IsCancellationRequested != true)
             {
-                var current = ApplyEdit(task, entry!);
-                seen.AddRange(await TakeAnswerAsync(current, entry!, ct).ConfigureAwait(false));
-                continue;
+                // What did not go out stays in the outbox.
             }
-
-            tasks.Close(task.Number, "autopilot", reason);
-            tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Closed, reason, "Work on the task stopped. The branch is left in place.");
-            lost.Add(task.Number.ToString(CultureInfo.InvariantCulture));
         }
 
-        if (hooks?.Cursor is { } cursor && NewestCursor(seen) is { } newest)
+        foreach (var task in answered)
         {
-            cursor.Write(newest);
+            if (hooks?.Answered is { } triage)
+            {
+                await triage(task, answerCt ?? ct).ConfigureAwait(false);
+            }
         }
 
         return lost;
@@ -316,37 +353,34 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
     }
 
     // A person's comment after needs-human is the answer: it is recorded as `task answer` records it (a comment on the copy; the
-    // text of the copy is the source's) and the task is triaged again. Comments of this runner itself are not answers.
-    private async Task<IReadOnlyList<SourceComment>> TakeAnswerAsync(LocalTask task, SourceTask entry, CancellationToken ct)
+    // text of the copy is the source's) and the task is triaged again. The cursor of the task moves only past comments that were
+    // taken, or skipped on purpose (this runner's own and empty ones); a person's comment on a task that does not wait stays unread.
+    private async Task<bool> TakeAnswerAsync(LocalTask task, string id, SourceTask entry, SourceClaimStore store, CancellationToken ct)
     {
-        var comments = (entry.Comments ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Body)
-            && !string.Equals(c.Author?.Trim(), client.Runner, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (comments.Count == 0 || task.Closed || hooks?.AwaitsAnswer is not { } awaits || !await awaits(task, ct).ConfigureAwait(false))
+        var all = entry.Comments ?? [];
+        bool Skipped(SourceComment c) => string.IsNullOrWhiteSpace(IssueText.Body(c.Body))
+            || string.Equals(c.Author?.Trim(), client.Runner, StringComparison.OrdinalIgnoreCase);
+        var answers = all.Where(c => !Skipped(c)).ToList();
+        var awaits = answers.Count > 0 && !task.Closed && hooks?.AwaitsAnswer is { } asks && await asks(task, ct).ConfigureAwait(false);
+        if (awaits)
         {
-            return comments;
+            var author = IssueText.Visible(answers[^1].Author ?? string.Empty).ReplaceLineEndings(" ").Trim() is { Length: > 0 and <= 100 } who ? who : "task source";
+            TriageAnswer.Record(tasks, task.Number, string.Join("\n\n", answers.Select(c => Clean(c.Body))), author, trackerCopy: true);
         }
 
-        var author = comments[^1].Author?.Trim() is { Length: > 0 } who ? who : "task source";
-        TriageAnswer.Record(tasks, task.Number, string.Join("\n\n", comments.Select(c => c.Body.Trim())), author, trackerCopy: true);
-        if (hooks.Answered is { } answered)
+        var passed = awaits ? all.ToList() : all.TakeWhile(Skipped).ToList();
+        if (passed.LastOrDefault(c => c.Cursor is not null)?.Cursor is { } cursor)
         {
-            await answered(task, ct).ConfigureAwait(false);
+            store.Update(id, s => s with { Cursor = cursor });
         }
 
-        return comments;
+        return awaits;
     }
 
-    private static string? NewestCursor(IReadOnlyList<SourceComment> comments)
+    // The answer is the person's words, so it is not quoted; hidden and invisible text goes and the length is capped.
+    private static string Clean(string body)
     {
-        var withCursor = comments.Where(c => c.Cursor is not null).ToList();
-        if (withCursor.Count == 0)
-        {
-            return null;
-        }
-
-        var dated = withCursor.Where(c => DateTimeOffset.TryParse(c.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _)).ToList();
-        return (dated.Count == withCursor.Count
-            ? dated.MaxBy(c => DateTimeOffset.Parse(c.At!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal))!
-            : withCursor[^1]).Cursor;
+        var text = IssueText.Visible(IssueText.StripHidden(body)).Trim();
+        return text.Length <= IssueText.MaxBodyLength ? text : text[..IssueText.MaxBodyLength];
     }
 }

@@ -27,18 +27,29 @@ HTTP. It is built in slices; this record covers all of them.
    With `enabled` false no HTTP call is made.
 2. **The token** is read from the environment variable named in `tokenEnvVar`, for each call. It is never stored in a
    settings file, shown in the UI or `task show`, or written to a log or an error text (as the webhook secret, ADR 0006
-   and ADR 0032). A missing variable stops the check with a message that names the variable, not its value.
+   and ADR 0032). A missing variable stops the check with a message that names the variable, not its value. The variable's
+   name must start with `AUTOPILOT_TASKSOURCE_`, so the settings can send no other secret, and no `AUTOPILOT_` variable
+   reaches an agent's process. The token goes only over https (http only for this machine itself), to the host of `url`;
+   redirects are not followed. An answer larger than 5 MiB is not read, and a call may take 30 seconds.
 3. **Calls.** Every call sends `Authorization: Bearer <token>` and JSON. The calls are those of the issue's table:
    `GET {url}/projects/{project}/tasks?state=ready&runner={runner}`, `POST {url}/tasks/{id}/claim`, the claimed list,
    `POST {url}/tasks/{id}/events`, `.../comments`, `.../release` and the optional `POST {url}/projects/{project}/tasks`.
 4. **Claim before import.** A ready task is imported only after `POST /tasks/{id}/claim` (body `runner`,
    `leaseSeconds`) returned 200. A 409 means another runner holds it: nothing is imported and no error is recorded. So
    with two machines on one source and one ready task, exactly one imports it. A task already imported is not claimed
-   again by the import; its lease is renewed by the pool's renewal (a later slice).
+   again by the import; its lease is renewed by the pool's renewal. While no pool run is alive, the built-in schedule
+   `task-source-intake` imports and queues (its shortest interval is the 5 minutes every schedule has) and starts a pool
+   run as the other intakes do; it renews no lease. A task imported with no pool to renew its claim says how long the
+   claim lasts.
 5. **Leases.** A claim is a lease of `leaseSeconds`. While the pool runs it repeats the claim for every task it holds,
    which renews the lease; a stopped pool does not, so the lease ends and the source may offer the task to another
-   runner. Before each step Autopilot checks that it still holds the claim and stops work on a task it lost or that the
-   source reports `withdrawn`, leaving its branch in place.
+   runner. A lease that ran out is not a lost task: the next renewal claims again. Only a 409 or `withdrawn` is a lost
+   claim; the local task is then closed and its branch stays. When this machine wins such a task again, the intake opens
+   it again (and queues it again when it was queued). A task a person closed stays closed. Before each step, and right
+   before a push or a pull request (draft publishing and the integration branch included), Autopilot confirms the claim.
+   When the source cannot confirm it, the work goes on while the lease of the last confirmed claim holds by this
+   machine's clock; after that it waits, and nothing leaves the machine. The pool checks claims beside its loop, one check
+   at a time, at most one minute each.
 6. **External id, number and branch.** The task's external id is `<system>:<id>` with the source's stable `id`. Its public
    number, and so its branch name, is the source's `number` (a positive integer, unique in the source), so two machines
    never create the same branch for different tasks. A task whose `number` is already used by another task of the
@@ -47,15 +58,23 @@ HTTP. It is built in slices; this record covers all of them.
    done when it is in the same ready list or when its local copy is still open. The source decides what it offers; this
    check is a second guard.
 8. **Text.** Title, body, acceptance tests (an "Acceptance tests" section built from `acceptance[]` in the order of their
-   `number`) and the link `url` come from the source. The source is the only place where a task is written; an edit
+   `number`) and the link `url` come from the source. The text is treated as tracker text: hidden and invisible parts are
+   dropped, the body is capped at 8000 characters and quoted, at most 50 acceptance tests of 500 characters are taken, so
+   no line of it reads as a task field or an answer of a person. Of the source's labels only `bug` and `idea` are taken:
+   every label that relaxes a gate or picks a model is set by a person on this machine. The source is the only place where a task is written; an edit
    there reaches a waiting or parked task before its next step, and a running step keeps the text it started with.
 9. **Events and comments** go to the source through the existing outbox, once, with an `idempotencyKey`, and are
-   retried while the source cannot be reached; the pool goes on with what it holds.
+   retried while the source cannot be reached; the pool goes on with what it holds. A 409 for an event makes the runner
+   claim again and send once more; the event is dropped only when the claim is finally lost. A reason or gate summary
+   that looks like it holds a secret is not sent. The write-back rules of this source apply to its tasks only: GitHub and
+   Azure DevOps write-back is as set in the project.
 10. **Answers.** A `needs-human` event carries the question. A comment a person writes in the source afterwards, read
-    from the claimed list with `?after=<cursor>`, is recorded as the answer, as `task answer` does.
+    from the claimed list with `?after=<cursor>`, is recorded as the answer, as `task answer` does. The cursor is kept per
+   task and moves only past comments that were taken as an answer or are the runner's own or empty.
 11. **Local task add.** In a project with this source, `task add`, the UI and follow-ups create the task through
     `POST /projects/{project}/tasks`, or are refused with a message that names the source's address when the source does
-    not offer that call. No task exists only in Autopilot.
+    not offer that call. No task exists only in Autopilot, labels are not sent (the contract has no field for them), and no
+   fix task is filed for a flaky test (its runs are still counted).
 12. **Smaller additions.** The `sync.onChange` and webhook payloads gain the attempt, the gate verdict and the cost so
     far; `task show --json` gains comments and history.
 13. **No names.** The code and the texts name no product or client.
@@ -66,7 +85,12 @@ Good: several machines share one list and never take the same task; results go b
 in the system they already use; the token has one place to live.
 
 Bad: the source must implement the contract; a task number clash between the source and tasks already in the project
-has to be solved by a person; the import trusts the source's text (it is the team's own system, behind a token).
+has to be solved by a person; the text of the source still drives what an agent builds (it is the team's own system,
+behind a token), as tracker text does; while no pool runs, a claim lasts only `leaseSeconds`.
+
+**Trusted from the source:** which tasks are ready, their ids, numbers, dependencies, title, text, acceptance tests and
+link; the answers to claims and `withdrawn`; comments of people as answers. **Not trusted:** labels beyond `bug` and
+`idea`; anything that would set a gate limit, a model, a permission or a setting; the size of an answer.
 
 ## Alternatives considered
 

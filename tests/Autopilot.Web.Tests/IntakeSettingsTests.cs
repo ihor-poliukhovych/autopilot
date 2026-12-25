@@ -75,7 +75,7 @@ public sealed class IntakeSettingsTests
     public async Task The_http_task_source_panel_shows_the_last_check_and_counts_without_the_token_and_a_create_goes_to_the_source()
     {
         const string token = "panel-token-value-1185";
-        const string variable = "AUTOPILOT_TEST_TASK_SOURCE_TOKEN_1185";
+        const string variable = "AUTOPILOT_TASKSOURCE_TEST_1185";
         var source = "http://127.0.0.1:1/api/task-source/v1"; // nothing listens: every call fails at once
         Environment.SetEnvironmentVariable(variable, token);
         try
@@ -96,6 +96,11 @@ public sealed class IntakeSettingsTests
             var writeBack = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get(Autopilot.Core.Scheduling.ScheduleKinds.SourceWriteBackId)!;
             Assert.Equal(Autopilot.Core.Scheduling.ScheduleKinds.SourceWriteBack, writeBack.Kind);
             Assert.True(writeBack.Enabled);
+            // And the intake that takes in the ready tasks while no pool runs.
+            var intake = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get(Autopilot.Core.Scheduling.ScheduleKinds.HttpIntakeId)!;
+            Assert.Equal(Autopilot.Core.Scheduling.ScheduleKinds.HttpIntake, intake.Kind);
+            Assert.True(intake.Enabled);
+            Assert.Contains(ui.Scheduler.Jobs.Values, j => j.Command.Contains("schedule run task-source-intake", StringComparison.Ordinal));
             new LocalTaskService(ui.Workspace, "demo").Import(new TaskImport("tasksource:t-1", "From the source", "", [], false, null, 7));
 
             var (checkedStatus, after) = await ui.SendAsync(HttpMethod.Post, http + "/check");

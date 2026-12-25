@@ -9,6 +9,7 @@ public sealed record IntakeConfig
 
     public AzureDevOpsIntakeConfig AzureDevOps { get; init; } = new();
 
+    /// <summary>Ready tasks of an HTTP task source (ADR 0261). Trusted from it: which tasks are ready, their number, title, text, acceptance tests and link, claims and withdrawals, and a person's comment as an answer. Not trusted: its labels except bug and idea, and its text is quoted data; no gate limit, model, permission or setting comes from it.</summary>
     public HttpIntakeConfig Http { get; init; } = new();
 }
 
@@ -28,7 +29,7 @@ public sealed partial record HttpIntakeConfig
 
     public bool Enabled { get; init; }
 
-    /// <summary>The base address of the source, such as <c>http://localhost:8080/api/task-source/v1</c>.</summary>
+    /// <summary>The base address of the source: https, or http only for this machine itself, such as <c>http://localhost:8080/api/task-source/v1</c>. The token is sent there and nowhere else; redirects are not followed.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Url { get; init; }
 
@@ -36,7 +37,7 @@ public sealed partial record HttpIntakeConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Project { get; init; }
 
-    /// <summary>The name of the environment variable that holds the bearer token.</summary>
+    /// <summary>The name of the environment variable that holds the bearer token. It starts with AUTOPILOT_TASKSOURCE_, so the settings can name no other secret.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TokenEnvVar { get; init; }
 
@@ -61,11 +62,19 @@ public sealed partial record HttpIntakeConfig
         Enabled && !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrWhiteSpace(Project)
         && !string.IsNullOrWhiteSpace(Runner) && !string.IsNullOrWhiteSpace(TokenEnvVar);
 
-    public static bool IsEnvVarName(string? text) => !string.IsNullOrWhiteSpace(text) && EnvVarPattern().IsMatch(text.Trim());
+    /// <summary>
+    /// The only variables that may hold the token. The prefix keeps the settings from sending another secret, and no
+    /// <c>AUTOPILOT_</c> variable reaches an agent's process.
+    /// </summary>
+    public const string TokenEnvVarPrefix = "AUTOPILOT_TASKSOURCE_";
 
-    /// <summary>An absolute http or https address without user info.</summary>
+    public static bool IsTokenEnvVar(string? text) =>
+        !string.IsNullOrWhiteSpace(text) && text.Trim().StartsWith(TokenEnvVarPrefix, StringComparison.Ordinal) && EnvVarPattern().IsMatch(text.Trim());
+
+    /// <summary>An absolute https address (http only for this machine itself) without user info.</summary>
     public static bool IsUrl(string? text) =>
-        Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo);
+        Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var uri) && string.IsNullOrEmpty(uri.UserInfo)
+        && Autopilot.Core.Net.OutboundHostGuard.IsAllowed(uri, uri.Host);
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,99}$")]
     private static partial Regex EnvVarPattern();

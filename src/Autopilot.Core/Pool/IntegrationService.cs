@@ -115,6 +115,9 @@ public sealed class IntegrationService(
     /// <summary>Where the CI checks of a task's pull request are read, used only when <c>gate.scope</c> is "ci" (ADR 0236). Null counts as no checks.</summary>
     public PullRequests.ICiChecksSource? CiChecks { get; init; }
 
+    /// <summary>Builds the client of the HTTP task source for the claim check before a merge. Null: the real network. A test gives a fake.</summary>
+    public Func<HttpIntakeConfig, Intake.HttpTaskSourceClient>? SourceClients { get; init; }
+
     /// <summary>
     /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
     /// branch. Its row lives in <c>pool_integration_release</c>; the project-level row of <c>pool_integration</c> is never touched.
@@ -736,6 +739,13 @@ public sealed class IntegrationService(
             {
                 throw new CiNotGreenException(taskBranch, status);
             }
+        }
+
+        // ADR 0261: the merge is pushed, so a task of the HTTP task source needs its claim first.
+        if (!await new Intake.SourceClaimGuard(new Tasks.LocalTaskService(workspace, projectKey), SourceClients)
+            .ConfirmAsync(workItemId, null, wait: true, ct).ConfigureAwait(false))
+        {
+            return new IntegrationResult(false, "The claim on this task in the task source is lost, so it is not merged.");
         }
 
         // All merges share one worktree and one branch: with two agents, the second waits for the first.

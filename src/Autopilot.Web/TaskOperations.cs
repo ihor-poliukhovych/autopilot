@@ -436,7 +436,8 @@ public sealed partial class TaskOperations(WebUiOptions options)
 
         var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http,
             Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Created in the Autopilot UI."), ct).ConfigureAwait(false);
-        return new { createdInSource = true, sourceId = made.Id, url = made.Url, source = http.Url!.Trim(), message = Autopilot.Core.Intake.SourceTaskCreator.Describe(http, made) };
+        return new { createdInSource = true, sourceId = made.Id, url = made.Url, source = http.Url!.Trim(), message = Autopilot.Core.Intake.SourceTaskCreator.Describe(http, made)
+            + (labels?.Any() == true ? " Labels were not sent: the source has no field for them." : string.Empty) };
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>

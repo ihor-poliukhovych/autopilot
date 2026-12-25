@@ -161,11 +161,17 @@ public static class ScheduleKinds
     /// <summary>The id of the one schedule of that kind in a project.</summary>
     public const string SourceWriteBackId = "source-writeback";
 
+    /// <summary>The HTTP task source intake: claim, import and queue the ready tasks while no pool run does it (ADR 0261).</summary>
+    public const string HttpIntake = "task-source-intake";
+
+    /// <summary>The id of the one schedule of that kind in a project.</summary>
+    public const string HttpIntakeId = "task-source-intake";
+
     public const int MinEveryMinutes = 5;
 
     public const int MaxEveryMinutes = 1440;
 
-    public static IReadOnlyList<string> All { get; } = [GithubIntake, SourceWriteBack, AdoIntake];
+    public static IReadOnlyList<string> All { get; } = [GithubIntake, SourceWriteBack, AdoIntake, HttpIntake];
 }
 
 /// <summary>The states of a run of a prompt schedule.</summary>

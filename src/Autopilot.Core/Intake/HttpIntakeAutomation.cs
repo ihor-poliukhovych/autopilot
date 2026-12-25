@@ -13,7 +13,8 @@ public sealed record HttpIntakeReport(
     int ClaimedByOthers,
     int WaitingOnDependencies,
     IReadOnlyList<string> Problems,
-    string? Error)
+    string? Error,
+    IReadOnlyList<int>? Reopened = null)
 {
     public bool Succeeded => Error is null;
 
@@ -32,6 +33,11 @@ public sealed record HttpIntakeReport(
             if (Imported.Count > 0)
             {
                 text.Append(CultureInfo.InvariantCulture, $" ({string.Join(", ", Imported.Select(n => "#" + n.ToString(CultureInfo.InvariantCulture)))})");
+            }
+
+            if (Reopened is { Count: > 0 })
+            {
+                text.Append(CultureInfo.InvariantCulture, $", {Reopened.Count} taken back");
             }
 
             text.Append(CultureInfo.InvariantCulture, $", {AlreadyImported} already here, {ClaimedByOthers} held by another runner, {WaitingOnDependencies} waiting for dependencies.");
@@ -59,12 +65,22 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
     public static SyncWriteBackConfig EffectiveWriteBack(AutopilotConfig config)
     {
         var effective = config.Sync.WriteBack.WithCloseOnMerge(config.Intake.Github.CloseOnMerge);
-        return config.Intake.Http.IsComplete ? effective.WithTaskSource(SystemName) : effective;
+        return config.Intake.Http.IsComplete ? effective.WithTaskSource(SystemName) : effective; // Other sources keep their own settings.
     }
 
     public const string FromSourceLabel = "from-task-source";
 
     public static string ExternalId(string id) => $"{SystemName}:{id.Trim()}";
+
+    /// <summary>What to tell a person after tasks were taken in with no pool run to renew their claims; null when none was.</summary>
+    public static string? LeaseNote(HttpIntakeConfig config, HttpIntakeReport report)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(report);
+        return report.Imported.Count + (report.Reopened?.Count ?? 0) == 0
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"Their claims last {config.LeaseSeconds / 60.0:0.#} minutes and are renewed only while a pool runs.");
+    }
 
     /// <summary>The project's <c>intake.http</c> settings, or the defaults (off) when the section is missing.</summary>
     public static HttpIntakeConfig ConfigOf(IntakeConfig? intake) => intake?.Http ?? new HttpIntakeConfig();
@@ -138,6 +154,8 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
         var ready = await client.ListReadyAsync(ct).ConfigureAwait(false);
         var readyIds = ready.Select(t => t.Id.Trim()).ToHashSet(StringComparer.Ordinal);
         var imported = new List<int>();
+        var reopened = new List<int>();
+        var claims = SourceClaimStore.For(tasks.Workspace, tasks.ProjectKey);
         var problems = new List<string>();
         int already = 0, others = 0, waiting = 0;
         foreach (var task in ready.OrderBy(t => t.Number))
@@ -151,13 +169,15 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             }
 
             var externalId = ExternalId(id);
-            if (tasks.FindByExternalId(externalId) is not null)
+            // A task the claim keeper closed is opened again when this machine wins it again.
+            var closed = tasks.FindByExternalId(externalId);
+            if (closed is not null && !(closed.Closed && claims.Get(id).Lost))
             {
                 already++;
                 continue;
             }
 
-            if (tasks.Get(task.Number) is not null)
+            if (closed is null && tasks.Get(task.Number) is not null)
             {
                 problems.Add($"Task {id} has the number {task.Number}, which another task of this project uses; it was not claimed.");
                 continue;
@@ -172,7 +192,7 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             ClaimResult claim;
             try
             {
-                claim = await client.ClaimAsync(id, ct).ConfigureAwait(false);
+                claim = await claims.ClaimAsync(client, id, clock ?? TimeProvider.System, ct).ConfigureAwait(false);
             }
             catch (IntakeReadException ex)
             {
@@ -188,7 +208,15 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
 
             try
             {
-                imported.Add(tasks.Import(ToImport(task, externalId)).Task.Number);
+                if (closed is null)
+                {
+                    imported.Add(tasks.Import(ToImport(task, externalId)).Task.Number);
+                }
+                else
+                {
+                    Reopen(closed, ToImport(task, externalId), claims, id);
+                    reopened.Add(closed.Number);
+                }
             }
             catch (Exception ex) when (ex is Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException)
             {
@@ -197,7 +225,19 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             }
         }
 
-        return new HttpIntakeReport(ready.Count, imported, already, others, waiting, problems, null);
+        return new HttpIntakeReport(ready.Count, imported, already, others, waiting, problems, null, reopened);
+    }
+
+    private void Reopen(LocalTask closed, TaskImport item, SourceClaimStore claims, string id)
+    {
+        var queued = claims.Get(id).Queued;
+        tasks.Import(item with { Labels = closed.Labels, Number = null });
+        tasks.AppendHistory(closed.Number, LocalTaskService.HistoryKind.Reopened, "This machine holds the claim again.", null);
+        claims.Update(id, s => s with { Lost = false, Queued = false });
+        if (queued)
+        {
+            new Pool.PoolService(tasks.Workspace, tasks.ProjectKey).Add(closed.Number.ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     // A dependency is not done while it is in the same ready list or while its local copy is open. The source decides what
@@ -217,12 +257,25 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
         }
     }
 
-    /// <summary>The task for a source task: its text, its acceptance tests, its link and its number.</summary>
+    /// <summary>The only labels taken from the source: they say the kind of work and relax nothing.</summary>
+    public static IReadOnlyList<string> SourceLabels { get; } = [GitHubIntakeService.BugLabel, GitHubIntakeService.IdeaLabel];
+
+    public const int MaxAcceptanceTests = 50;
+    public const int MaxAcceptanceLength = 500;
+
+    /// <summary>
+    /// The task for a source task: its text, its acceptance tests, its link and its number. The text is data, as a tracker's:
+    /// hidden and invisible parts are dropped, the length is capped and the body is quoted, so no line of it is a task field or a
+    /// person's answer. Of the labels only <see cref="SourceLabels"/> are taken.
+    /// </summary>
     public static TaskImport ToImport(SourceTask task, string externalId)
     {
         var url = Uri.TryCreate(task.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) ? uri.ToString() : null;
-        var body = new StringBuilder((task.Body ?? string.Empty).Trim());
-        var acceptance = (task.Acceptance ?? []).Where(a => !string.IsNullOrWhiteSpace(a.Text)).OrderBy(a => a.Number).ToList();
+        var body = new StringBuilder(IssueText.Body(task.Body));
+        var acceptance = (task.Acceptance ?? []).OrderBy(a => a.Number)
+            .Select(a => IssueText.Visible(IssueText.StripHidden(a.Text ?? string.Empty)).ReplaceLineEndings(" ").Trim())
+            .Where(a => a.Length > 0).Take(MaxAcceptanceTests)
+            .Select(a => a.Length <= MaxAcceptanceLength ? a : a[..MaxAcceptanceLength]).ToList();
         if (acceptance.Count > 0)
         {
             if (body.Length > 0)
@@ -233,13 +286,13 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             body.Append(AcceptanceTestsSection.Heading).Append('\n');
             foreach (var a in acceptance)
             {
-                body.Append("- ").Append(a.Text.ReplaceLineEndings(" ").Trim()).Append('\n');
+                body.Append("- ").Append(a).Append('\n');
             }
         }
 
         var labels = new List<string> { FromSourceLabel };
-        labels.AddRange((task.Labels ?? []).Where(l => !string.IsNullOrWhiteSpace(l)));
-        var title = task.Title.ReplaceLineEndings(" ").Trim();
-        return new TaskImport(externalId, title.Length == 0 ? "(untitled task)" : title, body.ToString().TrimEnd(), labels, false, url, task.Number);
+        labels.AddRange(SourceLabels.Where(known => (task.Labels ?? []).Any(l => string.Equals(l?.Trim(), known, StringComparison.OrdinalIgnoreCase))));
+        var title = string.IsNullOrWhiteSpace(task.Title) ? "(untitled task)" : IssueText.Title(task.Title);
+        return new TaskImport(externalId, title, body.ToString().TrimEnd(), labels, false, url, task.Number);
     }
 }

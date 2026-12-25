@@ -374,6 +374,11 @@ public static class TaskCommand
                 // ADR 0261: no task exists only in Autopilot. It is created in the source, or refused with the source's address.
                 var made = await SourceTaskCreator.CreateAsync(sourceHttp,
                     SourceTaskCreator.NewTask(name, text, parentNumber is { } p ? SourceTaskCreator.ParentOf(service.Get(p)) : null, "Created with task add."), ct).ConfigureAwait(false);
+                if (parse.GetValue(label) is { Length: > 0 })
+                {
+                    await context.Error.WriteLineAsync("Labels are not sent to the task source, which has no field for them.").ConfigureAwait(false);
+                }
+
                 await Print(context, parse.GetValue(json)
                     ? JsonSerializer.Serialize(new { createdInSource = true, id = made.Id, url = made.Url, source = sourceHttp.Url!.Trim() }, Json)
                     : SourceTaskCreator.Describe(sourceHttp, made)).ConfigureAwait(false);
