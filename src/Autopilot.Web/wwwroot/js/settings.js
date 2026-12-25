@@ -309,7 +309,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       if (poolModel.canReset(f.key)) {
         line.append(' ', h('button', { type: 'button', class: 'bt g', 'data-reset': `pool.${f.key}`, onclick: () => { poolModel.reset(f.key); open('pool'); } }, 'Reset to default'));
       }
-      return h('label', { class: 'field', 'data-pool-field': f.key }, h('span', { class: 'lbl' }, f.label), control, line);
+      return h('label', { class: 'field', 'data-pool-field': f.key }, h('span', { class: 'lbl' }, f.label), control, f.hint ? h('p', { class: 'hint' }, f.hint) : null, line);
     };
     const num = (f, placeholder) => {
       const input = h('input', { type: 'number', inputmode: 'numeric', min: f.min, max: f.max, step: 1, placeholder: placeholder || '' });
@@ -334,7 +334,8 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
     serial.addEventListener('input', () => { d.serialPaths = serial.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean); });
     const sched = scheduleBlock(key, s, schedule, () => open('pool'));
     const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'),
-      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))), row(f('taskSignalNoCommitHours'), num(f('taskSignalNoCommitHours'))));
+      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))), row(f('taskSignalNoCommitHours'), num(f('taskSignalNoCommitHours'))),
+      row(f('maxCpuPercent'), num(f('maxCpuPercent'))), row(f('maxMemoryPercent'), num(f('maxMemoryPercent'))));
     body.append(h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, 'A change applies to the next task. Working agents finish first.'),
       h('div', { class: 'form-grid' },
@@ -535,6 +536,15 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
   if (!rest?.[0]) { await loadChecklist(); if (checklist?.visible) current = SETUP.id; }
   else if (current !== SETUP.id) await loadChecklist();
   await open(current, { checklistIsFresh: !rest?.[0] });
+  // #/p/<key>/settings/pool/<field>: open More options when the field is there, scroll to it and focus its input.
+  if (current === 'pool' && rest?.[1] && poolField(rest[1])) {
+    const row = right.querySelector(`[data-pool-field="${rest[1]}"]`);
+    if (row) {
+      const more = row.closest('details'); if (more) more.open = true;
+      row.scrollIntoView?.({ block: 'center' });
+      row.querySelector('input, select, textarea')?.focus();
+    }
+  }
 }
 
 /** Where the project's knowledge entries are kept (kb.storage, ADR 0118). Saved with the section. */
