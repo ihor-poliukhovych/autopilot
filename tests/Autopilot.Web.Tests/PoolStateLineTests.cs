@@ -61,6 +61,19 @@ public sealed class PoolStateLineTests
     private const string Ready2 = "{ name: 'second', state: 'ready', lastUse: '2026-12-23T09:58:00Z' }, { name: 'account-1', state: 'ready', lastUse: '2026-12-23T09:59:30Z' }";
 
     [Theory]
+    [InlineData("'running', { loggedIn: true, email: 'me@example.com' }", "Claude Code: me@example.com", true)]
+    [InlineData("'idle', null", "Claude Code account", true)]
+    [InlineData("'paused', { loggedIn: false }", "Claude Code account", true)]
+    [InlineData("'signed-out', { loggedIn: true, email: 'me@example.com' }", "Claude Code: signed out", false)]
+    public void The_account_line_names_the_account_and_drops_its_button_while_signed_out(string args, string who, bool button)
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine({args})") is not { } v) return;
+        Assert.Equal(who, v.GetProperty("who").GetString());
+        Assert.Equal(button, v.GetProperty("button").GetBoolean());
+        Assert.Equal((button ? "" : "Use Sign in above. ") + "Nothing running is touched; the new sign-in joins the turn after you sign in.", v.GetProperty("note").GetString());
+    }
+
+    [Theory]
     [InlineData("'running', { loggedIn: true, email: 'me@example.com' }, null", "Claude Code: me@example.com", "quiet")]
     [InlineData("'idle', null, null", "Claude Code account", "quiet")]
     [InlineData("'paused', { loggedIn: false }, []", "Claude Code account", "quiet")]

@@ -709,7 +709,15 @@ const outText = row => row.state === 'signed-out' ? 'is signed out'
  * Quiet while every sign-in is ready; a warning when one is signed out or at its limit (again: the signed-out names that
  * get Sign in again) or when the state bar says none is usable (no button: the state bar's step is the page's one).
  */
-export function poolAccountLine(lineState, account, signIns = null, now = Date.now()) {
+export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
+  if (signIns === undefined) {
+    // Called with the account alone (the form of #913): the account's own line, with the button and note that go with it.
+    // The Pool page always passes the sign-in rows (or null) and draws neither.
+    const note = 'Nothing running is touched; the new sign-in joins the turn after you sign in.';
+    if (lineState === 'signed-out') return { who: 'Claude Code: signed out', button: false, note: `Use Sign in above. ${note}` };
+    const mail = account?.loggedIn === true ? account.email : null;
+    return { who: mail ? `Claude Code: ${mail}` : 'Claude Code account', button: true, note };
+  }
   const rows = Array.isArray(signIns) ? signIns : [];
   const unusable = lineState === 'signed-out' || lineState === 'usage-limit';
   const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
