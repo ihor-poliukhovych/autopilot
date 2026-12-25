@@ -152,12 +152,14 @@ The full test suite runs once a day (schedule 02:00 UTC, GitHub often starts it 
 and macOS, in the "Release" workflow (`release.yml`). "Run workflow" starts it by hand; on a branch other than `main` it
 only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are attached to the run for 14 days).
 
-When a job of `main` or of a version tag is red, nothing is published, and the run opens one issue labelled `bug`,
-`tests-red` and `urgent` with the failing jobs, the failing test names per system, the run link and the commit; later red
-runs add a comment to the same issue. When all three pass again on `main`, the run comments "main is green again". It
-never closes the issue: the task that fixes the tests does. The GitHub intake imports the issue like any other bug, so a
-red run becomes a task; the `urgent` label does not move that task to the front of the pool by itself, so move it by hand
-(`autopilot pool move`). The reasons are in [ADR 0266](docs/adr/0266-the-full-tests-run-once-a-day-and-only-a-green-commit-is-published.md).
+A run of `main` or of a version tag that neither published nor had nothing new to publish opens one issue labelled
+`bug`, `urgent` and one of `tests-red` (a test job failed; with the failing test names per system),
+`release-cancelled` (a job was cancelled or timed out) or `publish-failed` (the tests passed, publishing failed), with
+the run link and the commit. Later runs with the same result comment on it; when a merged pull request that references
+the issue did not help, it is closed and a new one is opened. A later good run on `main` closes it. The GitHub intake
+imports the issue like any other bug, so it becomes a task; the `urgent` label does not move that task to the front of
+the pool by itself, so move it by hand (`autopilot pool move`). The reasons and the exact rules are in
+[ADR 0266](docs/adr/0266-the-full-tests-run-once-a-day-and-only-a-green-commit-is-published.md).
 
 ## Issues
 

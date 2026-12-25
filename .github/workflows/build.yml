@@ -34,10 +34,6 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - name: Build
         run: dotnet build Autopilot.slnx --configuration Release
-      - name: Lint the jq filters of the report job in release.yml
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: .github/ci/lint-report-filters.sh
       - name: Fast tests
         # Ubuntu only: the same tests take about 30 minutes on a Windows runner and about 5 on Ubuntu. The end-to-end
         # classes (git and pool runs, three quarters of the CLI test time) stay in the daily run.

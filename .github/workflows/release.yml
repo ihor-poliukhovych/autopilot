@@ -4,7 +4,7 @@ name: Release
 # and released on GitHub (ADR 0266). Nothing is published when main has no commit since the last release. A pushed tag
 # vMAJOR.MINOR.PATCH (for example v1.2.0, or v1.1.0-rc.1) releases exactly that version after the same tests, so a minor or
 # major bump is a hand-pushed tag (ADR 0196). A push to a branch starts nothing here. A red run publishes nothing and opens
-# or updates the issue labelled `tests-red`.
+# or updates the issue labelled `tests-red`; a cancelled or timed-out job and a failed publish get their own issues.
 # "Run workflow" starts the same run by hand: on main or on a version tag it publishes, on any other branch it only tests.
 # The push to NuGet.org uses trusted publishing: a short-lived API key for this run, no stored secret. The policy on
 # nuget.org names this repository and this file name, `release.yml`; do not rename the file and do not move the push.
@@ -60,6 +60,8 @@ jobs:
       group: release # one global queue: two runs never compute the same version
       cancel-in-progress: false
     timeout-minutes: 60
+    outputs:
+      publish: ${{ steps.version.outputs.publish }} # "false" when there is nothing new; the report job reads it
     permissions:
       contents: write # the GitHub release
       id-token: write # the OIDC token that NuGet/login exchanges for a short-lived API key
@@ -169,83 +171,33 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Autopilot ${{ steps.version.outputs.version }}" \
             --generate-notes "${flags[@]}"
 
-  # Opens or updates the `tests-red` issue for a red run of main or of a version tag. The issue carries `bug`, because the
-  # GitHub intake skips an issue without a configured label, and `urgent`.
+  # Reports every run of main or of a version tag that neither published nor had nothing new to publish: failed tests,
+  # a cancelled or timed-out job and a failed publish, each in its own issue; a later good run closes it (ADR 0266).
+  # The issues carry `bug`, because the GitHub intake skips an issue without a configured label, and `urgent`.
   report:
-    needs: test
+    needs: [test, release]
     if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: read # the script, and whether the tested commit holds a merged fix
+      actions: read # the jobs and the test results of this run
       issues: write
-      actions: read
+      pull-requests: read # the merged pull requests that reference an open issue
     steps:
       - uses: actions/checkout@v5
         with:
           sparse-checkout: .github/ci
-      - name: Lint the jq filters
-        run: .github/ci/lint-report-filters.sh
       - name: Download test results
         uses: actions/download-artifact@v5
         with:
           path: results
           pattern: test-results-*
-      - name: Open or update the tests-red issue
+      - name: Report the result of the run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -u
-          jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
-          # Test job names look like "test (windows-latest)".
-          failed=$(echo "$jobs_json" | jq -r -f .github/ci/failed-test-jobs.jq)
-          passed_count=$(echo "$jobs_json" | jq -r -f .github/ci/passed-test-jobs-count.jq)
-          open_issue=$(gh issue list --label tests-red --state open --limit 1 --json number --jq '.[0].number // empty')
-
-          if [ -n "$failed" ]; then
-            gh label create bug --color d73a4a --description "Something is broken" || true
-            gh label create tests-red --color b60205 --description "The nightly test run of main is red" || true
-            gh label create urgent --color d93f0b --description "Do this before other work" || true
-
-            # Failing test names from the TRX files of the failed jobs (best effort).
-            names=""
-            for os in windows-latest ubuntu-latest macos-latest; do
-              if echo "$failed" | grep -q "($os)"; then
-                list=$(find "results/test-results-$os" -name '*.trx' -exec grep -h 'outcome="Failed"' {} + 2>/dev/null \
-                  | sed -n 's/.*testName="\([^"]*\)".*/\1/p' | sort -u | head -n 50 || true)
-                if [ -n "$list" ]; then
-                  names="$names"$'\n\n'"Failing tests on $os (up to 50):"$'\n'"$(echo "$list" | sed 's/^/- /')"
-                fi
-              fi
-            done
-
-            {
-              echo "The daily full test run failed, so nothing was published."
-              echo
-              echo "Run: $RUN_URL"
-              echo "Commit: $SHA"
-              echo
-              echo "Failed jobs:"
-              echo "$failed" | sed 's/^/- /'
-              if [ -n "$names" ]; then
-                echo "$names"
-              else
-                echo
-                echo "No failing test names could be read from the test results; see the run for the log."
-              fi
-            } > body.md
-
-            if [ -n "$open_issue" ]; then
-              gh issue edit "$open_issue" --add-label bug --add-label urgent
-              gh issue comment "$open_issue" --body-file body.md
-            else
-              gh issue create --title "Nightly tests are red on main" --label bug --label tests-red --label urgent --body-file body.md
-            fi
-          elif [ "$passed_count" = "3" ] && [ -n "$open_issue" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            gh issue comment "$open_issue" --body "main is green again: the full test run passed on Windows, Ubuntu and macOS. Run: $RUN_URL (commit $SHA)"
-          fi
+          PUBLISH: ${{ needs.release.outputs.publish }}
+        run: node .github/ci/report-release.js
