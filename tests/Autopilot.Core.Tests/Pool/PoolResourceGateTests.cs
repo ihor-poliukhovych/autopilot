@@ -44,8 +44,11 @@ public sealed class PoolResourceGateTests : IDisposable
 
         public Queue<MachineLoadReading> Readings { get; } = new();
 
+        public Action? BeforeRead { get; set; }
+
         public MachineLoadReading Read()
         {
+            BeforeRead?.Invoke();
             lock (Readings)
             {
                 return Readings.Count > 0 ? Readings.Dequeue() : Reading;
@@ -114,12 +117,29 @@ public sealed class PoolResourceGateTests : IDisposable
         _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
         var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var release = new TaskCompletionSource();
+        // Each started task runs on its own thread, so the order the callbacks enqueue in is a race between threads.
+        // The pool reads the load before it starts one more task: hold that reading until every task it already started
+        // has reported itself, so the recorded order is the order the pool started them in.
+        var unreported = false;
+        _load.BeforeRead = () => unreported |= !SpinWait.SpinUntil(
+            () => order.Count >= _state.Slots().Count(s => s.State == "running"), TimeSpan.FromMinutes(1));
         var run = RunAsync(async id => { order.Enqueue(id); await release.Task; return Published(id); });
 
-        await WaitAsync(() => order.Count == 3);
-        Assert.Equal(["1", "2", "3"], order.ToArray());
-        release.SetResult();
-        Assert.Equal(3, (await run).Done.Count);
+        try
+        {
+            await WaitAsync(() => order.Count == 3);
+            // A wait that gave up leaves the order to chance, so it must not pass.
+            Assert.False(unreported, "a started task did not report itself before the next load reading");
+            Assert.Equal(["1", "2", "3"], order.ToArray());
+            release.SetResult();
+            Assert.Equal(3, (await run).Done.Count);
+        }
+        finally
+        {
+            // The run must end before Dispose deletes the folder that holds autopilot.db, also when an assertion failed.
+            release.TrySetResult();
+            await run;
+        }
     }
 
     [Fact]
