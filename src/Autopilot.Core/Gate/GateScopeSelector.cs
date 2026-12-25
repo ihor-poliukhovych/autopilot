@@ -113,7 +113,7 @@ public sealed class ProjectGraph
 /// Picks the test projects the gate runs for a task. Anything it cannot map to a project falls back to the
 /// full suite, and so does every case where the selection would be empty.
 /// </summary>
-public static class GateScopeSelector
+public static partial class GateScopeSelector
 {
     private static readonly string[] SharedFileNames =
     [
@@ -125,8 +125,10 @@ public static class GateScopeSelector
     /// <param name="graph">The project files of the checkout.</param>
     /// <param name="carriesSlowTrait">Whether a changed test source (path relative to the root) carries the E2E trait; null means none does.</param>
     /// <param name="testSources">With scope "ci": the C# sources of one test project (path relative to the root), to find the test classes that cover the change; null runs the affected test projects unfiltered.</param>
+    /// <param name="scriptSources">With scope "ci": the .js, .mjs and .css sources of one project, null when they cannot be read (ADR 0267).
+    /// Without it a changed script or style leaves the test projects unfiltered, like any other file that is not C#.</param>
     public static TestPlan Select(string? scope, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, bool>? carriesSlowTrait = null,
-        Func<string, IReadOnlyList<TestSource>>? testSources = null)
+        Func<string, IReadOnlyList<TestSource>>? testSources = null, Func<string, IReadOnlyList<TestSource>?>? scriptSources = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(graph);
@@ -227,16 +229,19 @@ public static class GateScopeSelector
             UncoveredProjects = uncovered,
             SkippedTestProjects = skipped,
         };
-        return ci ? NarrowToClasses(plan, changes, graph, testSources) : plan;
+        return ci ? NarrowToClasses(plan, changes, graph, testSources, scriptSources) : plan;
     }
 
     /// <summary>
     /// ADR 0236: inside the affected test projects, only the test classes that cover a changed class run, and the test classes the
     /// change added or changed. A test class covers a changed type <c>Foo</c> when it is named <c>FooTests</c> or <c>FooTest</c>, or its
-    /// file names <c>Foo</c>. A change that cannot be mapped to a class (not a C# file, a test helper) leaves its test projects unfiltered.
+    /// file names <c>Foo</c>. A changed script, style or page of a site, and a script of a test project, are mapped by
+    /// <see cref="CoveringClasses"/> (ADR 0267). Another change that cannot be mapped to a class (not a C# file, a test helper) leaves
+    /// its test projects unfiltered.
     /// A test project with no covering class is not run; with none left the plan is build only.
     /// </summary>
-    private static TestPlan NarrowToClasses(TestPlan plan, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, IReadOnlyList<TestSource>>? testSources)
+    private static TestPlan NarrowToClasses(TestPlan plan, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, IReadOnlyList<TestSource>>? testSources,
+        Func<string, IReadOnlyList<TestSource>?>? scriptSources)
     {
         if (testSources is null)
         {
@@ -245,8 +250,8 @@ public static class GateScopeSelector
 
         var types = new SortedSet<string>(StringComparer.Ordinal);
         var changedTestFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var unmapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var unmappedNote = string.Empty;
+        var unmapped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // test project to why it has no filter
+        var webTargets = new List<WebTarget>();
         foreach (var change in changes)
         {
             foreach (var path in new[] { change.Path, change.OldPath })
@@ -258,7 +263,11 @@ public static class GateScopeSelector
                 }
 
                 var isCs = normalized.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
-                if (!graph.TestProjects.Contains(project))
+                if (!isCs && scriptSources is not null && WebTargetOf(normalized, project, plan, graph, scriptSources) is { } target)
+                {
+                    webTargets.Add(target);
+                }
+                else if (!graph.TestProjects.Contains(project))
                 {
                     if (isCs)
                     {
@@ -266,8 +275,10 @@ public static class GateScopeSelector
                     }
                     else
                     {
-                        unmapped.UnionWith(plan.TestProjects);
-                        unmappedNote = normalized;
+                        foreach (var test in plan.TestProjects)
+                        {
+                            unmapped.TryAdd(test, $"{normalized} is not a C# source");
+                        }
                     }
                 }
                 else if (isCs && change.Kind != FileChangeKind.Deleted)
@@ -276,7 +287,7 @@ public static class GateScopeSelector
                 }
                 else
                 {
-                    unmapped.Add(project);
+                    unmapped.TryAdd(project, $"{normalized} was changed in the test project");
                 }
             }
         }
@@ -284,18 +295,19 @@ public static class GateScopeSelector
         var filters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var kept = new List<string>();
         var dropped = new List<string>();
+        var reasons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var project in plan.TestProjects)
         {
             var sources = testSources(project);
             var classes = new SortedSet<string>(StringComparer.Ordinal);
-            var unfilteredProject = unmapped.Contains(project) || sources.Count == 0;
+            var why = unmapped.GetValueOrDefault(project) ?? (sources.Count == 0 ? "its test sources could not be read" : null);
             foreach (var source in sources)
             {
                 var declared = ChangedTests.ClassesIn(source.Content);
                 var changedHere = changedTestFiles.Contains(source.Path);
                 if (changedHere && declared.Count == 0)
                 {
-                    unfilteredProject = true; // a changed helper can affect any class
+                    why ??= $"{source.Path} is a changed test helper"; // it can affect any class
                 }
 
                 var mentions = types.Any(t => Mentions(source.Content, t));
@@ -308,8 +320,30 @@ public static class GateScopeSelector
                 }
             }
 
-            if (unfilteredProject)
+            var seen = webTargets.Where(t => t.Searched.Contains(project)).ToList();
+            if (why is null && seen.Count > 0)
             {
+                var webTypes = sources.SelectMany(ReadWebTypes).ToList();
+                foreach (var target in seen)
+                {
+                    var (covering, named) = CoveringClasses(target, webTypes);
+                    classes.UnionWith(covering);
+                    if (!named && target.Owners.Contains(project))
+                    {
+                        why ??= $"no test class names {target.Path}";
+                    }
+                }
+            }
+
+            var filter = string.Join('|', classes.Select(c => "FullyQualifiedName~" + c + "."));
+            if (why is null && seen.Count > 0 && filter.Length > MaxWebFilterLength)
+            {
+                why = $"the filter of its {classes.Count} covering test classes is too long for a command line";
+            }
+
+            if (why is not null)
+            {
+                reasons[project] = why;
                 kept.Add(project);
             }
             else if (classes.Count == 0)
@@ -319,11 +353,10 @@ public static class GateScopeSelector
             else
             {
                 kept.Add(project);
-                filters[project] = string.Join('|', classes.Select(c => "FullyQualifiedName~" + c + "."));
+                filters[project] = filter;
             }
         }
 
-        var note = unmappedNote.Length > 0 ? $"; {unmappedNote} is not a C# source, so its test projects run without a class filter" : string.Empty;
         if (kept.Count == 0)
         {
             return new TestPlan(true, [], $"gate scope: ci (tests skipped: no test class covers {string.Join(", ", types.DefaultIfEmpty("the change"))}; the build still runs and CI runs the full suite)", BuildOnly: true)
@@ -334,7 +367,7 @@ public static class GateScopeSelector
             };
         }
 
-        var described = string.Join("; ", kept.Select(p => filters.TryGetValue(p, out var f) ? $"{p}: {f}" : $"{p}: all tests"));
+        var described = string.Join("; ", kept.Select(p => filters.TryGetValue(p, out var f) ? $"{p}: {f}" : $"{p}: all tests ({reasons[p]})"));
         var skipped = plan.SkippedTestProjects.Concat(dropped).OrderBy(p => p, StringComparer.Ordinal).ToList();
         return plan with
         {
@@ -343,7 +376,7 @@ public static class GateScopeSelector
             SkippedTestProjects = skipped,
             UnfilteredTestProjects = [.. plan.UnfilteredTestProjects.Where(kept.Contains)],
             Description = $"gate scope: ci ({kept.Count} of {graph.TestProjects.Count} test projects, test filter: {described})"
-                + SkippedText(skipped, plan.ChangedProjects) + SlowText(new HashSet<string>(plan.UnfilteredTestProjects, StringComparer.OrdinalIgnoreCase), kept) + note,
+                + SkippedText(skipped, plan.ChangedProjects) + SlowText(new HashSet<string>(plan.UnfilteredTestProjects, StringComparer.OrdinalIgnoreCase), kept),
         };
     }
 

@@ -1145,7 +1145,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             var graph = ProjectGraph.Load(root);
             var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path),
-                CiScope ? project => TestSourcesOf(root, project) : null);
+                CiScope ? project => TestSourcesOf(root, project) : null, CiScope ? project => ScriptSourcesOf(root, project) : null);
             return WithAlwaysRun(plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1216,6 +1216,24 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return [];
+        }
+    }
+
+    /// <summary>The scripts and styles under the folder of a project (bin, obj and node_modules left out); null when they cannot be read (ADR 0267).</summary>
+    private static IReadOnlyList<TestSource>? ScriptSourcesOf(string root, string project)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, project)))!;
+            return [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".js" or ".mjs" or ".css")
+                .Select(f => (File: f, Relative: Path.GetRelativePath(root, f).Replace('\\', '/')))
+                .Where(f => !f.Relative.Split('/').Any(p => p is "bin" or "obj" or "node_modules"))
+                .Select(f => new TestSource(f.Relative, File.ReadAllText(f.File)))];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
