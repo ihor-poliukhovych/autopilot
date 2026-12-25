@@ -19,7 +19,7 @@ public sealed class PoolStateLineTests
         v.GetProperty("step").ValueKind == JsonValueKind.Null ? null : v.GetProperty("step").GetProperty("label").GetString() + " (" + v.GetProperty("step").GetProperty("kind").GetString() + ")";
 
     [Theory]
-    [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '1', state: 'running' }] }", "running", "Nothing to press", null)]
+    [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '1', state: 'running' }] }", "running", "", null)]
     [InlineData("{ status: 'Planned', busy: false, queue: [{ id: '1' }, { id: '2' }, { id: '3' }] }", "idle", "Not running · 3 tasks queued", "Run pool (p)")]
     [InlineData("{ status: 'Planned', busy: false, queue: [] }", "empty", "Nothing", "Pick tasks (p)")]
     [InlineData("{ status: 'NeedsPerson', busy: false, waitCounts: { you: 2, otherTask: 0, slot: 0, pool: 0 } }", "needs", "The run waits: 2 tasks need you", "Open the Inbox (2) (p)")]
