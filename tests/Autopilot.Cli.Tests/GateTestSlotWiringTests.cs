@@ -49,7 +49,15 @@ public sealed class GateTestSlotWiringTests
             return; // The fake dotnet is a cmd script.
         }
 
-        await AssertWaitsAsync("gate-base", "gate-base", new GateConfig(), headTrx: FailedTrx("Demo.Broken"));
+        using var logs = new TempFolder();
+        // It fails a run whose result names a failed test; the last line lets every other run end with 0.
+        var fake = GateFactsCollectorTests.LoggingDotnet(Path.Combine(logs.Path, "calls.log")) + "exit /b 0\n";
+
+        var (lines, _) = await AssertWaitsAsync("gate-base", "gate-base", new GateConfig(), headTrx: FailedTrx("Demo.Broken"), fakeScript: fake);
+
+        // The wait was that of the filtered run, not of a full base run that another place would have covered.
+        Assert.Single(lines, l => l.Contains("gate-base test started", StringComparison.Ordinal) && l.Contains("--filter", StringComparison.Ordinal));
+        Assert.Single(lines, l => l.Contains("gate-base test started", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -93,9 +101,9 @@ public sealed class GateTestSlotWiringTests
     /// follow it must wait: the gate writes the wait and starts no test command until the slot is released.
     /// </summary>
     private static async Task<(List<string> Lines, Task<int>? Next)> AssertWaitsAsync(
-        string buildLabel, string waitLabel, GateConfig gate, bool queueNext = false, string? headTrx = null, bool newTestFile = false)
+        string buildLabel, string waitLabel, GateConfig gate, bool queueNext = false, string? headTrx = null, bool newTestFile = false, string? fakeScript = null)
     {
-        using var fake = new GateFactsCollectorTests.FakeDotnetOnPath();
+        using var fake = new GateFactsCollectorTests.FakeDotnetOnPath(fakeScript);
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
             ["result.trx"] = GateFactsCollectorTests.Trx(1, 0),

@@ -683,7 +683,7 @@ public sealed class GateFactsCollectorTests
     }
 
     /// <summary>The fake dotnet that also fails when result.trx names a failed test, and appends each call (folder and arguments) to a log.</summary>
-    private static string LoggingDotnet(string logFile) => FakeDotnet + "\n"
+    internal static string LoggingDotnet(string logFile) => FakeDotnet + "\n"
         + $"echo %CD% %* >> \"{logFile}\"\n"
         + "findstr /c:\"Failed\" \"%CD%\\result.trx\" >nul && exit /b 1\n";
 
