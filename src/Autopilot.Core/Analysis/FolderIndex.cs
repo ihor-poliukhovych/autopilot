@@ -208,7 +208,7 @@ public sealed class FolderIndex
             start.ArgumentList.Add("show");
             start.ArgumentList.Add($"{_commit}:{relativePath}");
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-            using var process = System.Diagnostics.Process.Start(start);
+            using var process = Autopilot.Core.Process.GitExecutable.Start(start);
             if (process is null)
             {
                 return string.Empty;
