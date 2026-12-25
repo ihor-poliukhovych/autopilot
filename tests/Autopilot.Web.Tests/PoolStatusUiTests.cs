@@ -128,6 +128,22 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.False(CssSheet.Load().Where(s => s.Contains(".pool-step", StringComparison.Ordinal)).Any());
     }
 
+    // ADR 0271: an urgent task says so in words, and only it does.
+    [Fact]
+    public void An_urgent_queue_row_says_urgent_in_words_and_the_others_do_not()
+    {
+        var r = Page("""
+            out.urgent = view.querySelectorAll('.pool-q').map(r => { const b = r.querySelector('[data-part="pool-q-urgent"]'); return b ? text(b) : ''; });
+            """, $$"""
+            {
+              queue: [['11', 'First'], ['12', 'Second']],
+              status: { settings, queue: [{ id: '11', title: 'First', readiness: 'ready', urgent: true }, { id: '12', title: 'Second', readiness: 'ready' }] },
+            }
+            """);
+        if (r is null) return;
+        Assert.Equal("""["urgent",""]""", r.Value.GetProperty("urgent").GetRawText());
+    }
+
     [Fact]
     public void Strip_queue_and_events_use_the_status_fields()
     {

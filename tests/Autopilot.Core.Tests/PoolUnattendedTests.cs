@@ -413,6 +413,60 @@ public sealed class PoolUnattendedTests : IDisposable
         }
     }
 
+    private List<string> QueueIds() => [.. _pool.List().Select(e => e.WorkItemId)];
+
+    private Autopilot.Core.Tasks.LocalTaskService LocalTasks(params (string Title, string[] Labels)[] tasks)
+    {
+        var local = new Autopilot.Core.Tasks.LocalTaskService(_workspace, "demo");
+        foreach (var (title, labels) in tasks)
+        {
+            local.Add(title, null, labels);
+        }
+
+        return local;
+    }
+
+    // ---------- urgent (ADR 0271) ----------
+
+    [Fact]
+    public void An_urgent_task_goes_to_the_front_behind_earlier_urgent_ones_and_a_hand_move_stays()
+    {
+        var local = LocalTasks(("a", []), ("b", []), ("c", []), ("u1", ["urgent"]), ("u2", ["Urgent"]), ("late", []));
+        Add("1", "2", "3", "4", "5");
+        Assert.Equal(["4", "5", "1", "2", "3"], QueueIds());
+        Assert.True(_pool.List()[0].Urgent);
+        Assert.False(_pool.List()[2].Urgent);
+
+        // A person's move stays: the label is already there, so a repeat of it moves nothing.
+        Assert.True(_pool.Move("5", 4));
+        local.ChangeLabels(5, ["urgent"], null);
+        Assert.Equal(["4", "1", "2", "5", "3"], QueueIds());
+
+        // Added later to a waiting task: it moves once; removing the label does not move it back.
+        Add("6");
+        local.ChangeLabels(6, ["urgent"], null);
+        Assert.Equal(["4", "6", "1", "2", "5", "3"], QueueIds());
+        Assert.True(_pool.Move("6", 5));
+        local.ChangeLabels(6, null, ["urgent"]);
+        Assert.Equal(["4", "1", "2", "5", "6", "3"], QueueIds());
+    }
+
+    [Fact]
+    public async Task An_urgent_task_starts_first_unless_it_waits_for_a_dependency()
+    {
+        LocalTasks(("a", []), ("b", []), ("dependent", ["urgent"]), ("urgent", ["urgent"]));
+        Add("1", "2", "3", "4");
+        Assert.Equal(["3", "4", "1", "2"], QueueIds());
+        _config = new PoolConfig { Concurrency = 1 };
+        _tasks.Infos["3"] = new PoolTaskInfo("Dependent", string.Empty, ["docs/**"], ["2"]);
+        var calls = new List<string>();
+
+        var result = await RunAsync(id => { lock (calls) { calls.Add(id); } return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.Equal(4, result.Done.Count);
+        Assert.Equal(["4", "1", "2", "3"], calls);
+    }
+
     // ---------- settings ----------
 
     [Fact]
