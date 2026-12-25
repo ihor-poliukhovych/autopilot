@@ -21,7 +21,7 @@ const posts = [];
 const scenarioName = process.argv[2];
 const dashData = scenarioName === 'dash' || scenarioName === 'dashOk';
 const problem = scenarioName === 'dash' || scenarioName === 'dashWarn'
-  ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: scenarioName === 'dash' ? 'problem' : 'warning', reason: '3 of 4 slots idle', action: 'start the pool', at: new Date(Date.now() - 600000).toISOString() } } }
+  ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: scenarioName === 'dash' ? 'problem' : 'warning', reason: '3 of 4 slots idle', action: 'start the pool', target: 'pipeline', at: new Date(Date.now() - 600000).toISOString() } } }
   : {};
 let failMoves = false;
 // #664: a run in a paused sub-status with or without a pause record.
