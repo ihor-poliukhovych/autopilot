@@ -150,7 +150,16 @@ public sealed class PoolSelfCheckWebTests
         const sc = (verdict, extra = {}) => ({ intervalMinutes: 20, stale: false, nextAt: '2026-11-29T12:15:00Z',
           last: { verdict, at: '2026-11-29T11:55:00Z', summary: 'pool running; idle slots 0 of 4', reason: verdict === 'ok' ? null : 'no merge for 2 h 5 min', action: verdict === 'ok' ? null : 'open the Pipeline page' }, ...extra });
         const st = selfCheck => ({ selfCheck });
+        const withTarget = (verdict, target) => { const c = sc(verdict); return { ...c, last: { ...c.last, target } }; };
         console.log(JSON.stringify({
+          warnTask: s.selfCheckWarning(st(withTarget('warning', 'task:412')), 'demo', now),
+          warnNoTarget: s.selfCheckWarning(st(withTarget('warning', null)), 'demo', now),
+          warnUnknownTarget: s.selfCheckWarning(st(withTarget('warning', 'nowhere')), 'demo', now),
+          warnOk: s.selfCheckWarning(st(withTarget('ok', 'pipeline')), 'demo', now),
+          warnOld: s.selfCheckWarning(st(withTarget('warning', 'pipeline')), 'demo', new Date('2026-11-29T23:00:00Z')),
+          actions: ['task:412', 'pipeline', 'pipeline:running', 'settings:pool', 'settings:pool:maxCpuPercent', 'settings:pool:maxMemoryPercent', 'bogus', null]
+            .map(t => s.selfCheckAction('demo', t)),
+          problemTarget: s.selfCheckBanner(st(withTarget('problem', 'pipeline')), now, 'demo').target,
           off: s.selfCheckLine(st(null), now),
           none: s.selfCheckLine(st({ intervalMinutes: 20, stale: true, nextAt: null, last: null }), now),
           ok: s.selfCheckLine(st(sc('ok')), now),
@@ -184,6 +193,7 @@ public sealed class PoolSelfCheckWebTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "harness.mjs"), Harness);
             File.WriteAllText(Path.Combine(work, "poolselfcheck.js"), WwwrootFiles.Read("js/poolselfcheck.js"));
+            File.WriteAllText(Path.Combine(work, "pipelinelink.js"), WwwrootFiles.Read("js/pipelinelink.js"));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "harness.mjs"));
             Process process;
@@ -252,6 +262,56 @@ public sealed class PoolSelfCheckWebTests
         var problem = r.GetProperty("bannerProblem");
         Assert.Equal("No merge for 2 h 5 min.", problem.GetProperty("reason").GetString());
         Assert.Equal("Open the Pipeline page.", problem.GetProperty("action").GetString());
+    }
+
+    [Fact]
+    public void A_warning_strip_has_the_reason_and_an_action_link_and_a_warning_without_a_known_target_stays_quiet()
+    {
+        if (RunHarness() is not { } r) return;
+        var warn = r.GetProperty("warnTask");
+        Assert.Equal("No merge for 2 h 5 min.", warn.GetProperty("reason").GetString());
+        Assert.Equal("#/p/demo/pipeline/412", warn.GetProperty("action").GetProperty("href").GetString());
+        Assert.Equal("Open #412", warn.GetProperty("action").GetProperty("label").GetString());
+        // A paused pool or an old line has no target: no strip, its line stays in the meta row.
+        foreach (var quiet in new[] { "warnNoTarget", "warnUnknownTarget", "warnOk", "warnOld" })
+        {
+            Assert.Equal(JsonValueKind.Null, r.GetProperty(quiet).ValueKind);
+        }
+
+        string[] expected =
+        [
+            "#/p/demo/pipeline/412|Open #412", "#/p/demo/pipeline|Open Pipeline", "#/p/demo/pipeline/running|Open running tasks",
+            "#/p/demo/settings/pool|Open Settings, Pool", "#/p/demo/settings/pool/maxCpuPercent|Open Settings, CPU limit",
+            "#/p/demo/settings/pool/maxMemoryPercent|Open Settings, memory limit",
+        ];
+        var actions = r.GetProperty("actions").EnumerateArray().ToList();
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(expected[i], actions[i].GetProperty("href").GetString() + "|" + actions[i].GetProperty("label").GetString());
+        }
+
+        Assert.Equal(JsonValueKind.Null, actions[6].ValueKind);
+        Assert.Equal(JsonValueKind.Null, actions[7].ValueKind);
+        Assert.Equal("Open Pipeline", r.GetProperty("problemTarget").GetProperty("label").GetString());
+    }
+
+    [Fact]
+    public async Task The_machine_limits_are_saved_in_the_pool_settings_and_a_value_outside_1_to_100_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { maxCpuPercent = 60, maxMemoryPercent = 90 });
+        var (low, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { maxCpuPercent = 0 });
+        var (high, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { maxMemoryPercent = 101 });
+
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(60, saved.GetProperty("maxCpuPercent").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, low);
+        Assert.Equal(HttpStatusCode.BadRequest, high);
+        var settings = (await ui.GetAsync(Status)).Body.GetProperty("settings");
+        Assert.Equal(60, settings.GetProperty("maxCpuPercent").GetInt32());
+        Assert.Equal(90, settings.GetProperty("maxMemoryPercent").GetInt32());
     }
 
     [Fact]
@@ -326,7 +386,7 @@ public sealed class PoolSelfCheckWebTests
     public void Both_self_check_strips_have_a_hide_button_and_a_hidden_check_shows_no_line()
     {
         var pool = WwwrootFiles.Read("js/pool.js");
-        Assert.Contains("const problem = hidden ? null : selfCheckBanner(status);", pool);
+        Assert.Contains("const problem = hidden ? null : selfCheckBanner(status, new Date(), key);", pool);
         Assert.Contains("const check = warning || hidden ? null : checkLine;", pool);
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(pool, @"hideButton\(\)\)").Count);
     }
