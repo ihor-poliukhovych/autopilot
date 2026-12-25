@@ -159,7 +159,7 @@ public sealed class PoolSelfCheckWebTests
           warnOld: s.selfCheckWarning(st(withTarget('warning', 'pipeline')), 'demo', new Date('2026-11-29T23:00:00Z')),
           actions: ['task:412', 'pipeline', 'pipeline:running', 'settings:pool', 'settings:pool:maxCpuPercent', 'settings:pool:maxMemoryPercent', 'bogus', null]
             .map(t => s.selfCheckAction('demo', t)),
-          problemTarget: s.selfCheckBanner(st(withTarget('problem', 'pipeline')), now, 'demo').target,
+          problemTarget: s.selfCheckAction('demo', s.selfCheckBanner(st(withTarget('problem', 'pipeline')), now).target),
           off: s.selfCheckLine(st(null), now),
           none: s.selfCheckLine(st({ intervalMinutes: 20, stale: true, nextAt: null, last: null }), now),
           ok: s.selfCheckLine(st(sc('ok')), now),
@@ -386,7 +386,7 @@ public sealed class PoolSelfCheckWebTests
     public void Both_self_check_strips_have_a_hide_button_and_a_hidden_check_shows_no_line()
     {
         var pool = WwwrootFiles.Read("js/pool.js");
-        Assert.Contains("const problem = hidden ? null : selfCheckBanner(status, new Date(), key);", pool);
+        Assert.Contains("const problem = hidden ? null : selfCheckBanner(status);", pool);
         Assert.Contains("const check = warning || hidden ? null : checkLine;", pool);
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(pool, @"hideButton\(\)\)").Count);
     }

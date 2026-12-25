@@ -35,10 +35,10 @@ export function outdated(sc, now = new Date()) {
 }
 
 /** The banner of a problem: { reason, action }. Null for ok, a warning, an outdated check, no check yet or the mode off. */
-export function selfCheckBanner(status, now = new Date(), key = '') {
+export function selfCheckBanner(status, now = new Date()) {
   const last = status?.selfCheck?.last;
   if (!last || status.selfCheck.idle || last.verdict !== 'problem' || outdated(status.selfCheck, now)) return null;
-  return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), target: selfCheckAction(key, last.target), at: last.at };
+  return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), target: last.target ?? null, at: last.at };
 }
 
 /**

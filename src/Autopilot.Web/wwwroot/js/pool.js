@@ -8,7 +8,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckWarning, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckWarning, selfCheckAction, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide, cachedAccount } from './claudeaccount.js';
 import { btn } from './buttons.js';
@@ -370,7 +370,7 @@ export async function render({ view, key, rest = [] }) {
     const started = startedAt(status);
     // A person can hide the strip of the latest check; the next check shows again.
     const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
-    const problem = hidden ? null : selfCheckBanner(status, new Date(), key);
+    const problem = hidden ? null : selfCheckBanner(status);
     const done = doneCounts(status);
     const percent = seg.total ? Math.round((seg.done / seg.total) * 100) : 0;
     const left = est ? est.main : (minutesLeft(status) ? `about ${duration(minutesLeft(status))} left` : '');
@@ -448,7 +448,7 @@ export async function render({ view, key, rest = [] }) {
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
-        actionLink(problem.target),
+        actionLink(selfCheckAction(key, problem.target)),
         problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
         hideButton()) : null,
       warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' },
