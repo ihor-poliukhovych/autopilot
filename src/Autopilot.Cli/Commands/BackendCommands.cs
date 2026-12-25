@@ -137,7 +137,8 @@ public static class BackendCommands
                     continue;
                 }
 
-                await context.Out.WriteLineAsync(pool.Add(id) ? $"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
+                new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key).ClearRemoved(id);
+                await context.Out.WriteLineAsync(pool.Add(id) ?$"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
             }
 
             return skipped == given.Length ? ExitCodes.Failure : ExitCodes.Ok;
@@ -151,6 +152,12 @@ public static class BackendCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var id = parse.GetRequiredValue(removeId);
             var removed = new PoolService(workspace, project.Key).Remove(id);
+            if (removed)
+            {
+                // ADR 0269: the conflict look does not put the task back until a person adds it again.
+                new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key).MarkRemovedByPerson(id);
+            }
+
             await context.Out.WriteLineAsync(removed ? $"Removed {id}." : $"{id} is not in the pool.").ConfigureAwait(false);
             return removed ? ExitCodes.Ok : ExitCodes.Failure;
         });

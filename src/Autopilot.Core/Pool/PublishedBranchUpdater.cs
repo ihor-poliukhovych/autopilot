@@ -27,7 +27,7 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 /// </summary>
 public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
-    PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null)
+    PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
@@ -108,6 +108,16 @@ public sealed class PublishedBranchUpdater(
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
+            if (push.Succeeded && pushed is not null)
+            {
+                // ADR 0269: the pushed head is the pool's own, so the next conflict look can tell it from a person's commit.
+                var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                if (pushedHead.Succeeded)
+                {
+                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), DateTimeOffset.UtcNow);
+                }
+            }
+
             return push.Succeeded
                 ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan)
                 : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan);

@@ -297,7 +297,8 @@ public static class ProjectServices
             var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
                 config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun,
                 new AutoMergeOptions(config.Publisher.AutoMerge, config.RiskPaths, config.Publisher.LeakPatterns,
-                    id => tasks is not null && new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Pending(id) is not null));
+                    id => tasks is not null && new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Pending(id) is not null),
+                tasks is null ? null : new Autopilot.Core.Pool.PushedHeadStore(tasks.Workspace, tasks.ProjectKey));
             publisher = new LocalThenRemotePublisher(publisher, github);
             if (tasks is not null)
             {

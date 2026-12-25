@@ -33,8 +33,18 @@ public sealed class PoolConflictRequeueTests : IDisposable
         var runs = new RunStore(_workspace, "shop");
         _task = _tasks.Add("Add the thing");
         runs.Record(new ImplementResult(_task.Id, ImplementOutcome.Published, "ok", $"autopilot/{_task.Number}", null, new GateDecision(GateOutcome.Passed, [])), DateTimeOffset.UtcNow);
+        _pushed = new PushedHeadStore(_workspace, "shop");
         _requeue = new PoolConflictRequeue(_tasks, runs, new PoolStateStore(_workspace, "shop"), _pool, _events,
-            new ConflictRequeueStore(_workspace, "shop"), _source, "main", null, null, RunFolder);
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", null, null, RunFolder, _pushed);
+    }
+
+    private readonly PushedHeadStore _pushed;
+
+    /// <summary>The pull request's head is a commit the pool pushed (ADR 0269).</summary>
+    private void PoolHead(string sha)
+    {
+        _source.HeadSha = sha;
+        _pushed.Record(_task.Id, "autopilot/1", sha, DateTimeOffset.UtcNow);
     }
 
     private readonly CancellationTokenSource _stop = new();
@@ -309,6 +319,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
     public async Task A_conflicting_pull_request_puts_the_task_back_once_per_main_head()
     {
         _source.Mergeable = "CONFLICTING";
+        PoolHead("p001");
         var now = DateTimeOffset.UtcNow;
 
         Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, now));
@@ -324,6 +335,45 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         // A new main head queues it once more.
         Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadB, now));
+    }
+
+    // ADR 0269: a head the pool did not push, or no record at all (a pull request from before the record), is a person's commits.
+    [Theory]
+    [InlineData("f0e1d2c3")]
+    [InlineData(null)]
+    public async Task A_head_the_pool_did_not_push_is_left_alone_and_the_inbox_gets_a_signal_once_per_main_head(string? head)
+    {
+        _source.Mergeable = "CONFLICTING";
+        _source.HeadSha = head;
+        if (head is not null)
+        {
+            _pushed.Record(_task.Id, "autopilot/1", "p001", DateTimeOffset.UtcNow);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, now));
+
+        Assert.Empty(_pool.List());
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Equal(TaskSignalKinds.PrConflict, signal.Kind);
+        Assert.Contains("conflicts with main", string.Join(' ', signal.Facts), StringComparison.Ordinal);
+        Assert.Contains("did not push", string.Join(' ', signal.Facts), StringComparison.Ordinal);
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, now));
+        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+    }
+
+    [Fact]
+    public async Task A_task_a_person_took_out_of_the_pool_is_not_put_back_until_a_person_adds_it_again()
+    {
+        _source.Mergeable = "CONFLICTING";
+        PoolHead("p001");
+        _pushed.MarkRemovedByPerson(_task.Id);
+
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        Assert.Empty(_pool.List());
+
+        _pushed.ClearRemoved(_task.Id);
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadB, DateTimeOffset.UtcNow));
     }
 
     // ADR 0241: a fake remote (a bare repository), a clone with the task branch pushed, and a main that moved after it.
@@ -396,9 +446,9 @@ public sealed class PoolConflictRequeueTests : IDisposable
             {
                 File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
                 return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
-            });
+            }, _pushed);
         return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
-            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder);
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
     }
 
     private static async Task<string> RemoteGitAsync(string remote, params string[] args)
@@ -414,6 +464,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
     {
         _source.Mergeable = "CONFLICTING";
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict);
+        PoolHead(taskHead);
         var agent = 0;
         var gates = 0;
         var requeue = RequeueWith(git, () => { gates++; return null; }, () => { agent++; return true; });
@@ -427,6 +478,8 @@ public sealed class PoolConflictRequeueTests : IDisposable
         // A fast-forward of the same branch (no force), holding main's head and the resolved files.
         Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", mainHead, "autopilot/1"], remote)).ExitCode);
         Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", taskHead, "autopilot/1"], remote)).ExitCode);
+        // The pushed commit is recorded as the pool's own, so the next look still counts the branch as the pool's.
+        Assert.True(_pushed.WasPushed(_task.Id, "autopilot/1", await RemoteGitAsync(remote, "rev-parse", "autopilot/1")));
         Assert.Equal("regenerated", await RemoteGitAsync(remote, "show", "autopilot/1:gen/index.txt"));
         Assert.Equal(codeConflict ? sourceText : "base", await RemoteGitAsync(remote, "show", "autopilot/1:src/a.txt"));
     }
@@ -436,10 +489,14 @@ public sealed class PoolConflictRequeueTests : IDisposable
     {
         _source.Mergeable = "CONFLICTING";
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
         var requeue = RequeueWith(git, () => "the tests failed", () => true);
 
         Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
 
+        // The reason the update in place failed is in the task history before the rebuild.
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("the gate failed after the merge: the tests failed", StringComparison.Ordinal));
+        Assert.False(_pushed.WasPushed(_task.Id, "autopilot/1", mainHead));
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
     }
 
@@ -490,6 +547,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         _source.Mergeable = "CONFLICTING";
         RedCheck("c0ffee1");
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        _pushed.Record(_task.Id, "autopilot/1", "c0ffee1", DateTimeOffset.UtcNow);
         var requeue = RequeueWith(git, () => null, () => true);
 
         Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));

@@ -305,11 +305,13 @@ internal static class PoolUnattendedCommands
                                 return null;
                             },
                             async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
-                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false));
+                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
+                            pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
-                            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder))
+                            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
+                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key))
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,

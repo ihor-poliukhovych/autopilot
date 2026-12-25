@@ -38,13 +38,15 @@ public sealed partial class GitHubPublisher : IPublisher
     private readonly Func<string, string?>? _externalIdOf;
     private readonly GhProcessRun _run;
     private readonly AutoMergeOptions _autoMerge;
+    private readonly Autopilot.Core.Pool.PushedHeadStore? _pushed;
 
     /// <param name="autoMerge">The opt-in auto-merge rules (ADR 0235). Null: off, and no <c>gh pr ready</c> or <c>gh pr merge</c> is ever run.</param>
     /// <param name="externalIdOf">The external id of a task (<c>github:owner/name#N</c>) by work item id. Null: only the link of the work item is read.</param>
     /// <param name="run">The process runner. Null: the real one (tests give a fake, so no test starts git or gh).</param>
     public GitHubPublisher(string projectRoot, string remote, string baseBranch, string branchPrefix, bool draft,
-        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null, AutoMergeOptions? autoMerge = null)
+        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null, AutoMergeOptions? autoMerge = null, Autopilot.Core.Pool.PushedHeadStore? pushed = null)
     {
+        _pushed = pushed;
         _autoMerge = autoMerge ?? AutoMergeOptions.Off;
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(remote);
@@ -79,7 +81,7 @@ public sealed partial class GitHubPublisher : IPublisher
             EnsureAgentBranch(request.BranchName);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
-            await PushAsync(branch, ct).ConfigureAwait(false);
+            await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
 
             var title = Title(request);
             var body = Body(request, repository);
@@ -147,7 +149,7 @@ public sealed partial class GitHubPublisher : IPublisher
             EnsureAgentBranch(branch);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
-            await PushAsync(resolved, ct).ConfigureAwait(false);
+            await PushAsync(resolved, item.Id, ct).ConfigureAwait(false);
             var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
             string? closeError = opened ? await CloseSupersededAsync(repository, resolved, url, ct).ConfigureAwait(false) : null;
             return new PublishResult(true, url, closeError,string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
@@ -326,13 +328,15 @@ public sealed partial class GitHubPublisher : IPublisher
         return heads;
     }
 
-    private async Task PushAsync(string branch, CancellationToken ct)
+    private async Task PushAsync(string branch, string workItemId, CancellationToken ct)
     {
         var exists = await GitAsync(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], ct).ConfigureAwait(false);
         if (!exists.Succeeded)
         {
             throw new GitHubPublishException($"The branch '{branch}' does not exist in {_projectRoot}, so there is nothing to push.");
         }
+
+        var pushedHead = exists.StandardOutput.Trim();
 
         var push = await GitAsync(["push", "--no-verify", "--porcelain", _remote, $"refs/heads/{branch}:refs/heads/{branch}"], ct).ConfigureAwait(false);
         if (!push.Succeeded)
@@ -341,6 +345,12 @@ public sealed partial class GitHubPublisher : IPublisher
                 $"git push of '{branch}' to '{_remote}' failed (exit code {push.ExitCode.ToString(CultureInfo.InvariantCulture)}). "
                 + "Check that you can push to the repository (gh auth setup-git sets git up with your gh sign-in) and that the branch does not already exist with other commits."
                 + (FirstLine(push.StandardError) is { Length: > 0 } said ? " git said: " + said : string.Empty));
+        }
+
+        // ADR 0269: the pushed commit is the pool's own; a later head on the branch that is not recorded is a person's.
+        if (_pushed is not null && pushedHead.Length > 0)
+        {
+            _pushed.Record(workItemId, branch, pushedHead, DateTimeOffset.UtcNow);
         }
     }
 
