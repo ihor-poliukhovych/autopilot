@@ -17,6 +17,11 @@ public static class PoolSlotText
             return null;
         }
 
+        if (slot.Step is { LimitMinutes: <= 0 } wait)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{slot.Stage}: {wait.Name}, {Minutes(now - wait.Since)} min");
+        }
+
         if (slot.Step is { } step)
         {
             return string.Create(CultureInfo.InvariantCulture, $"{slot.Stage}: {step.Name}, {Minutes(now - step.Since)} min (timeout {step.LimitMinutes} min)");

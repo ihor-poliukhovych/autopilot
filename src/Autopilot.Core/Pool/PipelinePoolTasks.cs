@@ -398,21 +398,43 @@ public sealed class PipelinePoolTasks(
         }
     }
 
-    public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
+    public async Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
     {
         if (tasks is null)
         {
-            return Task.FromResult("(not created: this project's tasks live in a tracker)");
+            return "(not created: this project's tasks live in a tracker)";
+        }
+
+        // ADR 0261: with the HTTP task source the bug is raised in the source; a source without that call refuses, and the pool goes on.
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
+        {
+            try
+            {
+                var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Raised by the pool master."), ct).ConfigureAwait(false);
+                return "(created in the task source" + (string.IsNullOrWhiteSpace(made.Url) ? string.Empty : ": " + made.Url) + ")";
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                return "(not created: " + ex.Message + ")";
+            }
         }
 
         var bug = tasks.Add(title, body, ["bug", "from-pool"], "pool master");
-        return Task.FromResult("#" + bug.Id);
+        return "#" + bug.Id;
     }
 
     public Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
     {
         if (WorkspaceTask(workItemId) is not { } parent)
         {
+            return Task.FromResult<IReadOnlyList<string>?>(null);
+        }
+
+        // ADR 0261: no task exists only in Autopilot. The pool needs the local ids of the subtasks to queue them, which a task made in
+        // the source does not have yet, so with the HTTP source the split is refused (the task is left to a person) and the comment names the source.
+        if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks!) is { } http)
+        {
+            tasks!.Comment(parent.Number, $"Not split: the tasks of this project live in the task source at {http.Url!.Trim()}, and a task made only in Autopilot would not exist there. Split it in the source.", "pool master");
             return Task.FromResult<IReadOnlyList<string>?>(null);
         }
 
@@ -491,7 +513,7 @@ public sealed class PipelinePoolTasks(
                 merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
                     Path.Combine(runFolder, "post-merge-check.log"), merging, verifying).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IntegrationBranchBusyException or CiNotGreenException)
+            catch (Exception ex) when (ex is IntegrationBranchBusyException or CiNotGreenException or MergeClaimUnconfirmedException)
             {
                 // ADR 0051: the gated head stays, marked so that the next pass only merges it.
                 var waiting = result.BranchName;

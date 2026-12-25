@@ -30,6 +30,12 @@ public sealed record AutopilotPipelineOptions
     public required IWorkItemSource WorkItems { get; init; }
     public required IAgentRunner Runner { get; init; }
     public required IPublisher Publisher { get; init; }
+
+    /// <summary>
+    /// Asked before each step of a task and right before it is published (ADR 0261). False: this machine lost the claim on the
+    /// task, so the work stops. Null: no task source with claims.
+    /// </summary>
+    public Func<string, CancellationToken, Task<bool>>? ConfirmClaim { get; init; }
     public required GitClient Git { get; init; }
     public required IGateFactsCollector Facts { get; init; }
 

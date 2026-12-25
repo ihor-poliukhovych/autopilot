@@ -20,7 +20,7 @@ public sealed partial class PoolOperations
     {
         var view = scope.Settings.Read();
         var pool = view.Config.Pool;
-        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key) { ProcessStartedAt = scope.Options.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
 
         // A run that was killed leaves its slots 'working': a run with no sign of life for a few minutes is dead.
         state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
@@ -51,6 +51,7 @@ public sealed partial class PoolOperations
 
         // #575: running slots left behind by a pool that died are not running; the page says they were left over.
         var alive = TaskOperations.PoolAlive(scope, state);
+        var oldBeat = alive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) : null;
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
@@ -62,18 +63,11 @@ public sealed partial class PoolOperations
         // #523: whom each task waits for. Merged and running tasks do not wait.
         var releases = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
             .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info())).ToList();
-        var merged = integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId)
-            .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
-            .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
-            .ToHashSet(StringComparer.Ordinal);
+        var merged = MergedOf(integration, releases, events, runEvents);
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
-        var masterAnswers = pool.Unattended && pool.Master.Enabled;
-        var agentFailures = state.AgentFailures();
-        // Task 747: a question the master answers waits for its decision window while the limit is reached.
-        var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
-            ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
-            : null;
-        var waiting = PoolWaiting.ClassifyQueue(left.Select(q => (q.Id, (string?)q.Readiness)), parked, slotList, currentPause, masterAnswers, agentFailures, decisionWindow);
+        var waiting = WaitingOf(pool, state, left, parked, slotList, currentPause, now);
+        var closed = ClosedIds(scope);
+        var integrated = integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var waitCounts = PoolWaiting.Count(waiting);
 
         // #525: percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
@@ -121,11 +115,10 @@ public sealed partial class PoolOperations
             ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
-            Publisher = PoolPublisherView.For(view.Config, scope.Runs.LastRuns().Values,
-                integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).ToHashSet(StringComparer.Ordinal), titles),
+            Publisher = PoolPublisherView.For(view.Config, scope.Runs.LastRuns().Values, integrated.Concat(closed).ToHashSet(StringComparer.Ordinal), titles),
             AutoMerge = PoolAutoMergeView.For(new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)), titles),
             Ratings = PoolRatingView.For(new Autopilot.Core.PullRequests.ChangeRatingStore(scope.Workspace.ProjectFolder(scope.Project.Key)),
-                integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).Concat(events.MergedTaskIds()).ToHashSet(StringComparer.Ordinal), titles),
+                integrated.Concat(events.MergedTaskIds()).Concat(closed).ToHashSet(StringComparer.Ordinal), titles),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
@@ -134,9 +127,38 @@ public sealed partial class PoolOperations
             Estimate = estimate,
             PoolAlive = alive,
             LeftOver = leftOver,
-            NoRunLine = alive ? null : NoRunLineOf(left, parked, scope),
+            HeartbeatOld = oldBeat is not null,
+            NoRunLine = oldBeat is { } old ? $"Pool run: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}." : alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
+
+    /// <summary>The tasks that are merged, so they wait for nothing. The Pool page and the home page both use it.</summary>
+    internal static HashSet<string> MergedOf(IntegrationInfo integration, IReadOnlyList<ReleaseIntegrationView> releases, PoolRunEventStore events, IReadOnlyList<PoolRunEventRecord> runEvents) =>
+        integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId)
+            .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
+            .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
+            .ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Whom each queued task waits for (#523). The Pool page and the home page both use it, so their numbers agree.</summary>
+    internal static List<PoolWaitReason> WaitingOf(Autopilot.Core.Config.PoolConfig pool, PoolStateStore state, IReadOnlyList<PoolQueueTaskView> left, IReadOnlyList<ParkedTask> parked,
+        IReadOnlyList<PoolSlot> slots, PoolPause? pause, DateTimeOffset now)
+    {
+        var masterAnswers = pool.Unattended && pool.Master.Enabled;
+        // Task 747: a question the master answers waits for its decision window while the limit is reached.
+        var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
+            ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
+            : null;
+        return PoolWaiting.ClassifyQueue(left.Select(q => (q.Id, (string?)q.Readiness)), parked, slots, pause, masterAnswers, state.AgentFailures(), decisionWindow);
+    }
+
+    /// <summary>The closed tasks of the project by the id the pool knows them by: the task number, or the tracker's id for a tracker project.</summary>
+    internal static HashSet<string> ClosedIds(ProjectScope scope) =>
+        new LocalTaskService(scope.Workspace, scope.Project.Key).Refs().Where(t => t.Closed).Select(t => PoolIdOf(scope, t)).ToHashSet(StringComparer.Ordinal);
+
+    internal static string PoolIdOf(ProjectScope scope, LocalTaskRef task) =>
+        scope.Project.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource && task.ExternalId is { } external
+            ? external
+            : task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The state of the task's current run as the pages say it: a run that has not ended and has no live worker reads "Stopped".</summary>
     private static string? RunText(IReadOnlyDictionary<string, Autopilot.Core.Runs.TaskRunView> runs, string id) =>
@@ -150,7 +172,7 @@ public sealed partial class PoolOperations
     /// The queue in the pool's planned order (pool entries in run order, started tasks first as ADR 0075 says, then parked
     /// tasks no longer in it), each with one readiness word.
     /// </summary>
-    private static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries)
+    internal static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries, IReadOnlySet<string>? closedTasks = null)
     {
         var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var started = state.StartedTasks();
@@ -168,6 +190,17 @@ public sealed partial class PoolOperations
                 continue;
             }
 
+            // A caller that knows the closed tasks only counts: it looks nothing up one by one and changes nothing.
+            if (closedTasks is not null)
+            {
+                if (closedTasks.Contains(id))
+                {
+                    dropped.Add(id);
+                }
+
+                continue;
+            }
+
             if (scope.LocalTasks.Get(number) is not { } task)
             {
                 titles[id] = $"Task #{id} not found";
@@ -182,7 +215,7 @@ public sealed partial class PoolOperations
             }
         }
 
-        if (dropped.Count > 0)
+        if (dropped.Count > 0 && closedTasks is null)
         {
             var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
             var runId = events.LatestRunId();
@@ -636,7 +669,7 @@ public sealed partial class PoolOperations
         }
     }
 
-    private static IntegrationService Integration(ProjectScope scope, Autopilot.Core.Config.AutopilotConfig config, string? release = null)
+    internal static IntegrationService Integration(ProjectScope scope, Autopilot.Core.Config.AutopilotConfig config, string? release = null)
     {
         var repo = scope.Project.RepositoryFolder;
         return IntegrationService.ForRelease(scope.Workspace, scope.Project.Key, new Autopilot.Core.Git.GitClient(repo, config.Identity is { } id ? new Autopilot.Core.Git.GitIdentity(id.Name, id.Email) : null),

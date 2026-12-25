@@ -412,6 +412,7 @@ internal static class PromptScheduleCommands
             {
                 ScheduleKinds.GithubIntake => GithubIntakeAutomationHost.RunAsync(context, target, token),
                 ScheduleKinds.AdoIntake => AdoIntakeAutomationHost.RunAsync(context, target, token),
+                ScheduleKinds.HttpIntake => HttpIntakeAutomationHost.RunAsync(context, target, token),
                 ScheduleKinds.SourceWriteBack =>SourceWriteBackAutomationHost.RunAsync(context, target, token),
                 _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
             },

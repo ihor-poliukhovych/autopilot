@@ -157,10 +157,11 @@ function poolLineOf(status) {
   }
 }
 
-export async function render({ view, key }) {
+export async function render({ view, key, rest = [] }) {
   let items = [];
   let answered = [];
-  let openId = null;          // the question that is expanded; the oldest one unless a person opened another
+  const asked = rest[0] ? decodeURIComponent(rest[0]) : null; // #/p/<key>/inbox/<id> opens that question
+  let openId = asked;         // the question that is expanded; the oldest one unless a link or a person opened another
   let stopped = false;
   let showAllAnswered = false;
   const expandedAnswers = new Set();
@@ -1040,6 +1041,8 @@ export async function render({ view, key }) {
 
   const weeklyBody = h('div', { 'data-part': 'master-weekly', hidden: true });
   await load();
+  // A link to one question brings it into sight once; later refreshes leave the scroll where the person has it.
+  if (asked) view.querySelector(`[data-kind="question"][data-id="${CSS.escape(asked)}"]`)?.scrollIntoView({ block: 'center' });
   live.beat(true);
   mountLive(live);
   live.start();

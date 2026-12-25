@@ -180,6 +180,7 @@ public sealed class UiFixture : IAsyncDisposable
             Killer = Killer,
             Scheduler = Scheduler,
             IsProcessAlive = pid => AliveProcesses.Contains(pid),
+            ProcessStartedAt = pid => ProcessStarts.TryGetValue(pid, out var at) ? at : null,
             Environment = name => name == "AUTOPILOT_ADO_PAT" ? "x" : null,
             SessionKey = Key,
             RequireKey = requireKey,
@@ -226,6 +227,9 @@ public sealed class UiFixture : IAsyncDisposable
     public FakeScheduler Scheduler { get; } = new();
 
     public HashSet<int> AliveProcesses { get; } = [];
+
+    /// <summary>When a fake process of <see cref="AliveProcesses"/> started; unknown when not listed.</summary>
+    public Dictionary<int, DateTimeOffset> ProcessStarts { get; } = [];
 
     public TestServer Server { get; }
 

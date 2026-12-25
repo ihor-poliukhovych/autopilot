@@ -410,6 +410,7 @@ public sealed partial class PoolRunner
                     await StopByPersonAsync().ConfigureAwait(false);
                     await StopGoneRunningAsync().ConfigureAwait(false);
                     await StopMergedRunningAsync().ConfigureAwait(false);
+                    await StopLostClaimsAsync().ConfigureAwait(false);
 
                     var waiting = new List<Task>(running.Keys);
                     waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));

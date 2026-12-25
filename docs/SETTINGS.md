@@ -47,6 +47,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |
 | `gate.docPaths` | list | `["docs/**","**/*.md","*.md"]` | acts | Glob patterns that mark a file as documentation. |
 | `gate.generatedPaths` | list | `["**/Migrations/*.Designer.cs","**/Migrations/*ModelSnaps...` | acts | Glob patterns that mark a file as generated (EF Core migration designers and model snapshots by default). |
+| `gate.maxConcurrentTestSteps` | number | `1` | acts | How many gate test steps may run at once on this machine, counted over the pools of one workspace (ADR 0262). |
 | `gate.maxSliceMultiplier` | number | `4` | acts | The most a slice plan multiplies the two size limits by: a task with N slices may change N times the files and lines of one task, but never more than this many times. |
 | `gate.maxTestLinesAdded` | number | `400` | acts | Added lines in test files above which the gate warns (never rejects). |
 | `gate.preset` | string | `null` | acts | Name of a preset in Presets. |
@@ -75,6 +76,15 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `intake.github.intervalMinutes` | number | `30` | acts | How often the pool loop looks, while the pool runs. |
 | `intake.github.labels` | list | `["bug","enhancement"]` | acts | An issue is taken in when it carries at least one of these labels. |
 | `intake.github.repository` | string | `null` | acts | The repository as owner/name. |
+| `intake.http` | object |  | acts | Ready tasks of an HTTP task source (ADR 0261). |
+| `intake.http.autoQueue` | string | `null` | acts | As AutoQueue (ADR 0116): null behaves as master. |
+| `intake.http.enabled` | bool | `false` | acts |  |
+| `intake.http.intervalSeconds` | number | `60` | acts |  |
+| `intake.http.leaseSeconds` | number | `900` | acts |  |
+| `intake.http.project` | string | `null` | acts | The project's name in the source. |
+| `intake.http.runner` | string | `null` | acts | This machine's name in the source's claims. |
+| `intake.http.tokenEnvVar` | string | `null` | acts | The name of the environment variable that holds the bearer token. |
+| `intake.http.url` | string | `null` | acts | The base address of the source: https, or http only for this machine itself, such as http://localhost:8080/api/task-source/v1. |
 | `investigate` | object |  | acts | Investigate tasks: a question is investigated read-only before anything is decided (ADR 0133). |
 | `investigate.enabled` | bool | `true` | acts | On by default: the agent can only read. |
 | `investigate.maxCostUsd` | number | `null` | acts | The most money one investigation may cost, in US dollars. |

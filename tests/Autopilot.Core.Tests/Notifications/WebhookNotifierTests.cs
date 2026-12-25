@@ -50,6 +50,23 @@ public class WebhookNotifierTests
     }
 
     [Fact]
+    public async Task The_body_carries_the_attempt_the_gate_verdict_and_the_cost_so_far()
+    {
+        var recorder = new Recorder();
+        var progress = new Autopilot.Core.Sync.TaskProgress(3, new Autopilot.Core.Sync.TaskGateProgress("passed", "The gate passed."),
+            new Autopilot.Core.Sync.TaskCostProgress(0.5m, "USD", Autopilot.Core.Sync.TaskProgress.CostMark));
+        var notifier = new WebhookNotifier(new HttpClient(recorder), () => new WebhookConfig { Url = "https://hooks.example/x" },
+            (_, _) => Task.FromResult<string?>("Add the thing"), new FixedClock(), progress: _ => progress);
+
+        await notifier.NotifyAsync("602", "done", null, CancellationToken.None);
+
+        using var json = JsonDocument.Parse(Assert.Single(recorder.Requests).Body);
+        Assert.Equal(3, json.RootElement.GetProperty("attempt").GetInt32());
+        Assert.Equal("passed", json.RootElement.GetProperty("gate").GetProperty("verdict").GetString());
+        Assert.Equal(0.5m, json.RootElement.GetProperty("cost").GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
     public async Task Blank_url_sends_no_request()
     {
         var recorder = new Recorder();
@@ -225,6 +242,21 @@ public class WebhookNotifierTests
 
         Assert.Equal(3, handler.Calls);
         Assert.Equal("The webhook timed out.", result.Error);
+    }
+
+    [Fact]
+    public async Task A_gate_summary_that_looks_like_it_holds_a_secret_is_left_out_of_the_webhook()
+    {
+        var recorder = new Recorder();
+        var progress = new Autopilot.Core.Sync.TaskProgress(1, new Autopilot.Core.Sync.TaskGateProgress("rejected", "Failed with ghp_0123456789abcdefghijklmnopqrstuvwxyz"), null);
+        var notifier = new WebhookNotifier(new HttpClient(recorder), () => new WebhookConfig { Url = "https://hooks.example/x" },
+            (_, _) => Task.FromResult<string?>("Add the thing"), new FixedClock(), progress: _ => progress);
+
+        await notifier.NotifyAsync("602", "done", null, CancellationToken.None);
+
+        var body = Assert.Single(recorder.Requests).Body;
+        Assert.Contains("rejected", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_", body, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -3,8 +3,10 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Core.Pool;
 
 /// <summary>Another run of the same project holds the lock; the message names the process.</summary>
-public sealed class RunLockHeldException(string projectKey, int pid, string owner)
-    : Exception($"Another run is active for project \"{projectKey}\" ({owner}, process {pid}). Wait for it to finish, or cancel it.")
+public sealed class RunLockHeldException(string projectKey, int pid, string owner, DateTimeOffset? oldBeat = null)
+    : Exception(oldBeat is { } at
+        ? $"Another run is active for project \"{projectKey}\" ({owner}, process {pid}): {PoolStateStore.LiveWithOldBeatText(pid, at)}. It is not started a second time; stop that process if it is hung, or wait for it."
+        : $"Another run is active for project \"{projectKey}\" ({owner}, process {pid}). Wait for it to finish, or cancel it.")
 {
     public int Pid { get; } = pid;
 }
@@ -36,7 +38,8 @@ public sealed class ProjectRunLock(Workspace.Workspace workspace, Func<int, bool
                 if (held.Count > 0 && held[0].Pid != _pid()
                     && LockLease.IsLive(connection, projectKey, held[0].Pid, held[0].Expires, now, _isAlive, _staleAfter))
                 {
-                    throw new RunLockHeldException(projectKey, held[0].Pid, held[0].Owner);
+                    var beat = Db.Query(connection, r => Db.ParseStamp(r.GetString(0)), "SELECT beat_at FROM pool_heartbeats WHERE project_key = $k AND pid = $p", ("$k", projectKey), ("$p", held[0].Pid));
+                    throw new RunLockHeldException(projectKey, held[0].Pid, held[0].Owner, beat.Count > 0 && now - beat[0] > _staleAfter ? beat[0] : null);
                 }
 
                 Db.Execute(connection, "DELETE FROM project_locks WHERE project_key = $k", ("$k", projectKey));

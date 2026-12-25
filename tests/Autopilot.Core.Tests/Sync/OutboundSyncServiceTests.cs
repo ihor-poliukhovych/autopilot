@@ -63,6 +63,39 @@ public sealed class OutboundSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_payload_carries_the_attempt_the_gate_verdict_and_the_cost_so_far()
+    {
+        var task = Task(7, "jira:ABC-12");
+        var progress = new TaskProgress(2, new TaskGateProgress("rejected", "Tests failed."), new TaskCostProgress(1.25m, "USD", TaskProgress.CostMark));
+        var service = new OutboundSyncService("shop", _temp, () => new SyncOnChangeConfig { Command = CopyStdin, Events = [SyncEvents.Failed] }, () => [],
+            _ => task, _clock, TimeSpan.FromSeconds(20), progress: _ => progress);
+
+        var attempt = await service.DeliverAsync(new TaskSyncEvent("7", SyncEvents.Failed, "failed"), CancellationToken.None);
+
+        Assert.True(attempt.Succeeded, attempt.Error);
+        using var json = JsonDocument.Parse(File.ReadAllText(Out).Trim());
+        var root = json.RootElement;
+        Assert.Equal(2, root.GetProperty("attempt").GetInt32());
+        Assert.Equal("rejected", root.GetProperty("gate").GetProperty("verdict").GetString());
+        Assert.Equal("Tests failed.", root.GetProperty("gate").GetProperty("summary").GetString());
+        Assert.Equal(1.25m, root.GetProperty("cost").GetProperty("amount").GetDecimal());
+        Assert.Equal("USD", root.GetProperty("cost").GetProperty("currency").GetString());
+    }
+
+    [Fact]
+    public void The_gate_verdict_is_read_from_the_run_folders_gate_json()
+    {
+        File.WriteAllText(Path.Combine(_temp, "gate.json"),
+            """{"outcome":"rejected","findings":[{"ruleId":"tests.fail","message":"Two tests failed."}]}""");
+
+        var gate = TaskProgress.ReadGate(_temp);
+
+        Assert.Equal("rejected", gate?.Verdict);
+        Assert.Equal("Two tests failed.", gate?.Summary);
+        Assert.Null(TaskProgress.ReadGate(Path.Combine(_temp, "missing")));
+    }
+
+    [Fact]
     public void The_idempotency_key_differs_by_event_and_is_stable_for_the_same_one()
     {
         Assert.Equal(
@@ -93,6 +126,21 @@ public sealed class OutboundSyncServiceTests : IDisposable
 
         Assert.False(attempt.Sent);
         Assert.False(File.Exists(Out));
+    }
+
+    [Fact]
+    public async Task A_gate_summary_that_looks_like_it_holds_a_secret_is_left_out_of_the_payload()
+    {
+        var progress = new TaskProgress(1, new TaskGateProgress("rejected", "Failed with ghp_0123456789abcdefghijklmnopqrstuvwxyz"), null);
+        var service = new OutboundSyncService("shop", _temp, () => new SyncOnChangeConfig { Command = CopyStdin, Events = [SyncEvents.Failed] }, () => [],
+            _ => Task(7, "jira:ABC-12"), _clock, TimeSpan.FromSeconds(20), progress: _ => progress);
+
+        var attempt = await service.DeliverAsync(new TaskSyncEvent("7", SyncEvents.Failed, "failed"), CancellationToken.None);
+
+        Assert.True(attempt.Succeeded, attempt.Error);
+        var sent = File.ReadAllText(Out);
+        Assert.Contains("rejected", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_", sent, StringComparison.Ordinal);
     }
 
     [Fact]

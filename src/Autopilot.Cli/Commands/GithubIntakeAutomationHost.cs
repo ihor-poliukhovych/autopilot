@@ -76,7 +76,7 @@ internal static class GithubIntakeAutomationHost
     /// <c>autoQueue agent-ready</c>: the task joins the end of the pool and an <c>intake-entry</c> decision is recorded, so Undo
     /// works and a task a person took out is not put back. Null on success, else why it was not queued.
     /// </summary>
-    private static string? QueueAsAgentReady(PoolStateStore state, PoolService pool, TimeProvider clock, string id)
+    internal static string? QueueAsAgentReady(PoolStateStore state, PoolService pool, TimeProvider clock, string id)
     {
         if (state.Parked().Any(p => p.WorkItemId == id))
         {

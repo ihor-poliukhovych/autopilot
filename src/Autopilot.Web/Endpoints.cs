@@ -85,6 +85,9 @@ internal static class Endpoints
             return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(SummaryWith(o)) };
         });
 
+        // ----- the home page: one card per project in one read (task 1221) -----
+        api.MapGet("/overview", (OverviewOperations o, CancellationToken ct) => o.GetAsync(ct));
+
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
         api.MapGet("/autopilot-mode", (AutopilotModeOperations o) => o.Get());
         api.MapPut("/autopilot-mode", (AutopilotModeBody b, AutopilotModeOperations o) => o.Set(b));
@@ -245,6 +248,9 @@ internal static class Endpoints
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
         project.MapGet("/publisher/status", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
         project.MapPost("/publisher/github-check", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.CheckAsync(p.Get(key), ct));
+        project.MapGet("/intake-http", (string key, ProjectScopes p, HttpIntakeOperations i) => i.Get(p.Get(key)));
+        project.MapPut("/intake-http", (string key, HttpIntakeChangeBody b, ProjectScopes p, HttpIntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
+        project.MapPost("/intake-http/check", (string key, ProjectScopes p, HttpIntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
         project.MapGet("/intake-ado", (string key, ProjectScopes p, AdoIntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-ado", (string key, AdoIntakeChangeBody b, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-ado/check", (string key, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
@@ -286,8 +292,8 @@ internal static class Endpoints
         var tasks = project.MapGroup("/tasks");
         tasks.MapGet("/", (string key, string? state, string? q, int? page, int? pageSize, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             t.ListAsync(p.Get(key), ct, new TaskQuery(state, q, page ?? 1, pageSize, release)));
-        tasks.MapPost("/", (string key, TaskBody b, ProjectScopes p, TaskOperations t) =>
-            t.Add(p.Get(key), b.Title ?? string.Empty, b.Body, b.Labels));
+        tasks.MapPost("/", (string key, TaskBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            t.AddAsync(p.Get(key), b.Title ?? string.Empty, b.Body, b.Labels, ct));
         tasks.MapGet("/tree", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.TreeAsync(p.Get(key), ct, release));
         tasks.MapGet("/grouping", (string key, ProjectScopes p, TaskOperations t) => t.GroupPreview(p.Get(key)));
         tasks.MapPost("/grouping", (string key, GroupingBody b, ProjectScopes p, TaskOperations t) => t.GroupApply(p.Get(key), b.Groups ?? []));

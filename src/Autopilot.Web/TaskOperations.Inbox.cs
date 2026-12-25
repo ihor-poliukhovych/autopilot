@@ -21,9 +21,9 @@ public sealed partial class TaskOperations
     }
 
     /// <summary>Everything that waits for a person: needs-human questions and parked tasks, oldest first.</summary>
-    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null, bool withoutWaiting = false)
+    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null, bool withoutWaiting = false, WorkItemListService? list = null)
     {
-        var items = await (withoutWaiting ? scope.CreateCachedList() : scope.CreateList()).ListAsync(ct).ConfigureAwait(false);
+        var items = await (list ?? (withoutWaiting ? scope.CreateCachedList() : scope.CreateList())).ListAsync(ct).ConfigureAwait(false);
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
         var urls = items.ToDictionary(i => i.Id, i => i.Url, StringComparer.Ordinal);
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);

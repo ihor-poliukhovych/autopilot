@@ -88,6 +88,31 @@ public sealed class ProjectScope
     public WorkItemListService CreateList() => CreateList(withoutWaiting: false);
 
     /// <summary>
+    /// A list from what the workspace holds: a tracker project gives its kept copies and no read of the tracker is started,
+    /// so a page that stays open all day asks the tracker nothing.
+    /// </summary>
+    public WorkItemListService CreateStoredList()
+    {
+        if (Project.TaskSource == ProjectRegistry.LocalSource)
+        {
+            return CreateList();
+        }
+
+        var config = ConfigLoader.Load(Project.RepositoryFolder, DataFolder);
+        return new WorkItemListService(new StoredSource(StoredCopies(new LocalTaskService(Workspace, Project.Key))), Triage, Pool, Runs,
+            ReleaseCatalog.For(config.Releases, Project.RepositoryFolder, Options.RemoteBranches));
+    }
+
+    private sealed class StoredSource(IReadOnlyList<WorkItem> items) : IWorkItemSource
+    {
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => Task.FromResult(items);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult(items.FirstOrDefault(i => i.Id == id));
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => throw new NotSupportedException("The kept copies are only read.");
+    }
+
+    /// <summary>
     /// The list for a page read (a GET that changes nothing by the list). Right after a start it does not wait for the
     /// tracker: the kept copies are shown and the next refresh of the page shows the live list. Otherwise as <see cref="CreateList()"/>.
     /// </summary>

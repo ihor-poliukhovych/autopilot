@@ -39,6 +39,10 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
 /// With <c>gate.scope</c> "ci" the pull request of the task is not green (red, still running, or no checks): the pool does not merge it
 /// (ADR 0236). It says nothing against the task; the gated head is kept and the merge is tried again later, like a busy branch.
 /// </summary>
+public sealed class MergeClaimUnconfirmedException(string workItemId)
+    : Exception($"The claim on task {workItemId} in the task source cannot be confirmed after the merge was checked, so it is not merged yet.");
+
+/// <summary>ADR 0236: the pull request's CI is not green, so the merge waits.</summary>
 public sealed class CiNotGreenException(string taskBranch, PullRequests.CiStatus status)
     : GitException($"Task branch {taskBranch} is not merged: {status.Detail}. With gate.scope \"ci\" the full test suite runs in CI on the pull request, and the pool merges only when it is green.")
 {
@@ -114,6 +118,9 @@ public sealed class IntegrationService(
 
     /// <summary>Where the CI checks of a task's pull request are read, used only when <c>gate.scope</c> is "ci" (ADR 0236). Null counts as no checks.</summary>
     public PullRequests.ICiChecksSource? CiChecks { get; init; }
+
+    /// <summary>Builds the client of the HTTP task source for the claim check before a merge. Null: the real network. A test gives a fake.</summary>
+    public Func<HttpIntakeConfig, Intake.HttpTaskSourceClient>? SourceClients { get; init; }
 
     /// <summary>
     /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
@@ -560,7 +567,7 @@ public sealed class IntegrationService(
                 {
                     result = await MergeAsync(id, taskBranch, ct).ConfigureAwait(false);
                 }
-                catch (GitException ex)
+                catch (Exception ex) when (ex is GitException or MergeClaimUnconfirmedException)
                 {
                     result = new IntegrationResult(false, ex.Message);
                 }
@@ -738,6 +745,12 @@ public sealed class IntegrationService(
             }
         }
 
+        // ADR 0261: the merge is pushed, so a task of the HTTP task source needs its claim first.
+        if (!await ConfirmClaimAsync(workItemId, wait: true, ct).ConfigureAwait(false))
+        {
+            return new IntegrationResult(false, "The claim on this task in the task source is lost, so it is not merged.");
+        }
+
         // All merges share one worktree and one branch: with two agents, the second waits for the first.
         await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -750,6 +763,9 @@ public sealed class IntegrationService(
             _mergeGate.Release();
         }
     }
+
+    private Task<bool> ConfirmClaimAsync(string workItemId, bool wait, CancellationToken ct) =>
+        new Intake.SourceClaimGuard(new Tasks.LocalTaskService(workspace, projectKey), SourceClients).ConfirmAsync(workItemId, null, wait, ct);
 
     private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, string? checkLogPath, Action? verifying, CancellationToken ct)
     {
@@ -822,6 +838,18 @@ public sealed class IntegrationService(
                     var errors = FirstErrorLines(message);
                     return new IntegrationResult(false, $"{VerifyFailedPrefix} {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
                 }
+            }
+
+            // ADR 0261: again right before the branch moves and is pushed, because the check of the merge can take longer than a lease.
+            // The merge lock is held here, so nothing waits: a claim that cannot be confirmed leaves this merge for the next round.
+            if (!await ConfirmClaimAsync(workItemId, wait: false, ct).ConfigureAwait(false))
+            {
+                if (!Tasks.LocalTaskService.TryParseNumber(workItemId, out var number) || new Tasks.LocalTaskService(workspace, projectKey).Get(number) is not { Closed: true })
+                {
+                    throw new MergeClaimUnconfirmedException(workItemId);
+                }
+
+                return new IntegrationResult(false, "The claim on this task in the task source was lost while the merge was checked, so it is not merged.");
             }
 
             // Moves only from the commit the merge was made on: a branch that moved meanwhile is not overwritten.
