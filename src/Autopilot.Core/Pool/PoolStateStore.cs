@@ -893,33 +893,40 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public static bool IsSilent(Microsoft.Data.Sqlite.SqliteConnection connection, string projectKey, int pid, DateTimeOffset now, TimeSpan staleAfter)
     {
         var beats = Db.Query(connection, r => r.GetString(0), "SELECT beat_at FROM pool_heartbeats WHERE project_key = $k AND pid = $p", ("$k", projectKey), ("$p", pid));
-        // Task 1206 (ADR 0260): a live process that started before its beat is not silent, it only beats late.
+        // ADR 0263: a live process that started before its beat is not silent, it only beats late or hangs.
         return beats.Count > 0 && now - Db.ParseStamp(beats[0]) > staleAfter && !StartedBefore(pid, Db.ParseStamp(beats[0]));
     }
 
-    /// <summary>True when the process <paramref name="pid"/> started before <paramref name="at"/>: it is the process that beat then, not a new one with a reused id. False when its start cannot be read.</summary>
-    public static bool StartedBefore(int pid, DateTimeOffset at)
+    /// <summary>When the process <paramref name="pid"/> started; null when it is gone or its start cannot be read (another user's process).</summary>
+    public static DateTimeOffset? ReadProcessStart(int pid)
     {
         try
         {
             using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return !process.HasExited && new DateTimeOffset(process.StartTime.ToUniversalTime()) <= at;
+            return process.HasExited ? null : new DateTimeOffset(process.StartTime.ToUniversalTime());
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {
-            return false;
+            return null;
         }
     }
 
+    /// <summary>When a process started; <see cref="ReadProcessStart"/> unless a test replaces it.</summary>
+    public Func<int, DateTimeOffset?> ProcessStartedAt { get; init; } = ReadProcessStart;
+
+    // True when the process that has the id now started before the beat: it is the one that beat, not a new one with a reused id.
+    // A start that cannot be read is false, so such a run is recovered by the age of its beat, as before.
+    internal static bool StartedBefore(int pid, DateTimeOffset at) => ReadProcessStart(pid) <= at;
+
     /// <summary>
-    /// Task 1206 (ADR 0260): the run whose process is alive and started before its beat, while that beat is older than
+    /// ADR 0263: the run whose process is alive and started before its beat, while that beat is older than
     /// <paramref name="staleAfter"/>. Such a run counts as alive (it may be hung, and a person stops it), never as dead. Null when there is none.
     /// </summary>
     public (int Pid, DateTimeOffset At)? LiveWithOldBeat(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
     {
         foreach (var (pid, at) in Beats().OrderByDescending(b => b.At))
         {
-            if (pid != ownPid && now - at > staleAfter && isAlive(pid) && StartedBefore(pid, at))
+            if (pid != ownPid && now - at > staleAfter && isAlive(pid) && ProcessStartedAt(pid) <= at)
             {
                 return (pid, at);
             }
@@ -960,7 +967,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
         var holder = Db.Query(connection, r => (Pid: r.GetInt32(0), Expires: Db.StringOrNull(r, 1)), "SELECT pid, expires_at FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid))
+        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid, ProcessStartedAt))
         {
             return []; // a live run beats, or someone holds the project without beating (an older build, a job): leave it alone
         }
@@ -1029,13 +1036,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
         var holder = Db.Query(connection, r => (Pid: r.GetInt32(0), Expires: Db.StringOrNull(r, 1)), "SELECT pid, expires_at FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        return Alive(beats, holder, now, staleAfter, isAlive, ownPid);
+        return Alive(beats, holder, now, staleAfter, isAlive, ownPid, ProcessStartedAt);
     }
 
-    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<(int Pid, string? Expires)> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<(int Pid, string? Expires)> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid, Func<int, DateTimeOffset?> startedAt)
     {
-        // ADR 0260: an old beat of a live process that started before it does not make the run dead.
-        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (!isAlive(b.Pid) || (now - b.At > staleAfter && !StartedBefore(b.Pid, b.At)));
+        // ADR 0263: an old beat of a live process that started before it does not make the run dead.
+        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (!isAlive(b.Pid) || (now - b.At > staleAfter && !(startedAt(b.Pid) <= b.At)));
         if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
         {
             return true;

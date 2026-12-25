@@ -569,7 +569,7 @@ internal static class PoolUnattendedCommands
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var state = new PoolStateStore(workspace, project.Key);
+            var state = new PoolStateStore(workspace, project.Key) { ProcessStartedAt = context.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
             var slots = state.Slots().ToList();
             // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.

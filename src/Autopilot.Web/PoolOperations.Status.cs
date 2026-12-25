@@ -20,7 +20,7 @@ public sealed partial class PoolOperations
     {
         var view = scope.Settings.Read();
         var pool = view.Config.Pool;
-        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key) { ProcessStartedAt = scope.Options.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
 
         // A run that was killed leaves its slots 'working': a run with no sign of life for a few minutes is dead.
         state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);

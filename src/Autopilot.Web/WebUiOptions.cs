@@ -64,6 +64,9 @@ public sealed class WebUiOptions
 
     public Func<int, bool>? IsProcessAlive { get; init; }
 
+    /// <summary>When a process started, for the pool status; the operating system when null (tests replace it).</summary>
+    public Func<int, DateTimeOffset?>? ProcessStartedAt { get; init; }
+
     /// <summary>Looks up an environment variable (the wizard only reports whether a named variable is set).</summary>
     public Func<string, string?> Environment { get; init; } = System.Environment.GetEnvironmentVariable;
 

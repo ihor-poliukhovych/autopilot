@@ -29,7 +29,7 @@ internal static class LockLease
             return !PoolStateStore.IsSilent(connection, projectKey, pid, now, staleAfter);
         }
 
-        // Task 1206 (ADR 0260): an expired lease with an old beat of a live process that started before that beat is a hung run, not a dead one.
+        // ADR 0263: the process that beat for this lock still lives, so the lease that ran out does not make its run dead.
         var beats = Db.Query(connection, r => r.GetString(0), "SELECT beat_at FROM pool_heartbeats WHERE project_key = $k AND pid = $p", ("$k", projectKey), ("$p", pid));
         return beats.Count > 0 && PoolStateStore.StartedBefore(pid, Db.ParseStamp(beats[0]));
     }

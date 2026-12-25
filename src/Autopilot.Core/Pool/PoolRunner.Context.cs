@@ -277,7 +277,7 @@ public sealed partial class PoolRunner
                 SyncTask(back, Autopilot.Core.Config.SyncEvents.Queued, "queued");
             }
 
-            beat = new Heartbeat(state, pid, clock, _options.HeartbeatInterval);
+            beat = new Heartbeat(state, pid, clock, _options.HeartbeatInterval, _options.StaleAfter, _options.ChildProcessAlive ?? Process.ChildProcesses.AnyAlive);
             // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
             selfCheck = state is not null && _options.Events is { } checkEvents
                 ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)

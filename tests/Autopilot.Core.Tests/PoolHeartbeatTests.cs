@@ -1,8 +1,10 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
+using Autopilot.Core.Jobs;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Scheduling;
 using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
@@ -178,7 +180,7 @@ public sealed class PoolHeartbeatTests : IDisposable
 
     // The run's loop waits the shorter of the two intervals in real time, ten minutes here, so it does not turn during
     // these tests, however slow the machine: only the timer on the fake clock can keep the beat fresh.
-    private async Task<(PoolRunner Runner, Task Run, TaskCompletionSource Release)> StartSilentRunAsync(Func<bool> childAlive)
+    private async Task<(PoolRunner Runner, Task Run, TaskCompletionSource Release)> StartSilentRunAsync(Func<bool> childAlive, TimeSpan? loopInterval = null)
     {
         const int pid = 5;
         var pool = new PoolService(_workspace, "demo");
@@ -193,7 +195,7 @@ public sealed class PoolHeartbeatTests : IDisposable
                 Clock = _clock,
                 IsProcessAlive = _ => true,
                 CurrentPid = () => pid,
-                PollInterval = TimeSpan.FromHours(1),
+                PollInterval = loopInterval ?? TimeSpan.FromHours(1),
                 HeartbeatInterval = TimeSpan.FromMinutes(10),
                 ChildProcessAlive = childAlive,
             });
@@ -229,19 +231,22 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Empty(_state.Beats());
     }
 
-    // Task 1206 (ADR 0260) replaces the rule of ADR 0160 that this test used to pin ("a silent loop with no child process stops
-    // the timer, so the slot is interrupted"): the timer now beats for the whole run, so such a run is not found dead.
+    // ADR 0263: the timer still stops for a hung loop, but the run is not recovered while its process lives.
     [Fact]
-    public async Task A_silent_loop_with_no_live_child_process_keeps_the_timer_beating_so_the_slot_stays_running()
+    public async Task A_silent_loop_with_no_live_child_process_stops_the_timer_and_the_live_run_keeps_its_slot()
     {
         var (_, run, release) = await StartSilentRunAsync(() => false);
+        var processStart = _clock.GetUtcNow().AddMinutes(-1);
 
         SilentForThirtyMinutes();
-        var released = new PoolStateStore(_workspace, "demo").ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
+        var other = new PoolStateStore(_workspace, "demo") { ProcessStartedAt = _ => processStart };
+        var released = other.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
 
         Assert.Empty(released);
         Assert.Equal("running", Assert.Single(_state.Slots()).State);
-        Assert.Equal(_clock.GetUtcNow(), _state.LastHeartbeat()!.Value.At);
+        // The last beat is from the start of the run plus the stale window of the loop, not from the last timer tick.
+        Assert.True(_state.LastHeartbeat()!.Value.At <= new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.Zero) + PoolStateStore.DefaultStaleAfter);
+        Assert.Equal(5, other.LiveWithOldBeat(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999)!.Value.Pid);
 
         release.SetResult();
         await run;
@@ -250,7 +255,7 @@ public sealed class PoolHeartbeatTests : IDisposable
     [Fact]
     public async Task A_failed_heartbeat_write_is_logged_once_and_the_next_tick_beats_again()
     {
-        var (_, run, release) = await StartSilentRunAsync(() => false);
+        var (_, run, release) = await StartSilentRunAsync(() => true);
         var first = _state.LastHeartbeat()!.Value.At;
         var failed = false;
         _state.FaultInBeat = () =>
@@ -277,6 +282,104 @@ public sealed class PoolHeartbeatTests : IDisposable
         await run;
     }
 
+    [Fact]
+    public async Task Failed_writes_of_a_turning_loop_write_one_line_until_the_next_tick()
+    {
+        var (_, run, release) = await StartSilentRunAsync(() => false, TimeSpan.FromMilliseconds(10));
+        var attempts = 0;
+        _state.FaultInBeat = () =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new IOException("disk is full");
+        };
+
+        await Wait.UntilAsync(() => Volatile.Read(ref attempts) >= 5, "the loop to try five beats");
+
+        Assert.Contains("heartbeat write failed", Assert.Single(File.ReadAllLines(_state.PoolLogPath)));
+        _state.FaultInBeat = null;
+        release.SetResult();
+        await run;
+    }
+
+    // A real process other than the test's own, which lives until its input is closed.
+    private static System.Diagnostics.Process StartWaitingProcess() => System.Diagnostics.Process.Start(
+        new System.Diagnostics.ProcessStartInfo("git", "hash-object --stdin") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+
+    private sealed class NoScheduler : IScheduler
+    {
+        public string Description => "no scheduler";
+
+        public Task InstallAsync(ScheduledJob job, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<bool> RemoveAsync(string name, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> ExistsAsync(string name, CancellationToken ct) => Task.FromResult(false);
+    }
+
+    private sealed class CountingLauncher : IJobLauncher
+    {
+        public int Launched { get; private set; }
+
+        public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory) => ++Launched;
+    }
+
+    [Fact]
+    public async Task The_watchdog_and_the_auto_start_leave_a_live_process_with_an_old_heartbeat_alone_and_say_so()
+    {
+        using var other = StartWaitingProcess();
+        try
+        {
+            var pool = new PoolService(_workspace, "demo");
+            pool.Add("7");
+            var beat = DateTimeOffset.UtcNow.AddSeconds(5);
+            _state.Beat(other.Id, beat);
+            var now = beat.AddMinutes(10);
+            var booted = beat.AddDays(-3);
+            var starts = 0;
+            var watchdog = new PoolWatchdog(_state, pool, ProjectRunLock.IsAlive, () => ++starts, TimeSpan.FromMinutes(5));
+
+            Assert.False(watchdog.Check(now, booted));
+            Assert.False(watchdog.Check(now.AddMinutes(20), booted));
+
+            Assert.Equal(0, starts);
+            var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+            Assert.Contains("the process is alive but its heartbeat is old", line, StringComparison.Ordinal);
+            Assert.Contains($"process {other.Id}", line, StringComparison.Ordinal);
+
+            new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(true);
+            var launcher = new CountingLauncher();
+            var auto = PoolAutoStart.TryStart(_state, pool, new PoolConfig(), new ScheduleService(_workspace, "demo", new NoScheduler()), launcher,
+                "autopilot", [], "demo", _workspace.Root, _temp, "7", ProjectRunLock.IsAlive, now);
+            Assert.False(auto.Started);
+            Assert.Contains("the process is alive but its heartbeat is old", auto.Message, StringComparison.Ordinal);
+            Assert.Equal(0, launcher.Launched);
+
+            // The process really dies: the run is recovered as before.
+            other.StandardInput.Close();
+            await other.WaitForExitAsync();
+            Assert.True(watchdog.Check(now.AddMinutes(40), booted));
+            Assert.Equal(1, starts);
+        }
+        finally
+        {
+            if (!other.HasExited)
+            {
+                other.Kill();
+            }
+        }
+    }
+
+    [Fact]
+    public void A_live_process_whose_start_cannot_be_read_is_recovered_by_the_age_of_its_beat()
+    {
+        var state = new PoolStateStore(_workspace, "demo") { ProcessStartedAt = _ => null };
+        TwoSlotsInTheGateTest();
+        _clock.Advance(TimeSpan.FromMinutes(40));
+
+        Assert.False(state.IsRunAlive(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Equal(["970", "997"], state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999).Order());
+    }
+
     private static DateTimeOffset StartOfThisProcess()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
@@ -301,7 +404,9 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.False(File.Exists(_state.PoolLogPath));
         Assert.Equal(pid, _state.LiveWithOldBeat(now, PoolStateStore.DefaultStaleAfter, _ => true, 999)!.Value.Pid);
 
-        var refused = Assert.Throws<RunLockHeldException>(() => new ProjectRunLock(_workspace, _ => true, () => 999, lockClock).Acquire("demo", "pool"));
+        // The beats stopped an hour ago, so the lease of the lock ran out on the second run's clock.
+        var later = new FakeTimeProvider(now + TimeSpan.FromHours(1));
+        var refused = Assert.Throws<RunLockHeldException>(() => new ProjectRunLock(_workspace, _ => true, () => 999, later).Acquire("demo", "pool"));
         Assert.Contains("the process is alive but its heartbeat is old", refused.Message);
         Assert.Contains("last heartbeat", refused.Message);
     }
