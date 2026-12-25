@@ -230,6 +230,27 @@ public sealed class PoolRunStatusWebTests
     }
 
     [Fact]
+    public async Task A_live_process_with_an_old_heartbeat_is_named_and_its_slot_stays_running()
+    {
+        await using var ui = await WithProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-30);
+        state.Beat(4242, at);
+        state.SetSlot("7", "running", "slot 1", at);
+        ui.AliveProcesses.Add(4242);
+        ui.ProcessStarts[4242] = at.AddHours(-1);
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.True(body.GetProperty("poolAlive").GetBoolean());
+        Assert.True(body.GetProperty("heartbeatOld").GetBoolean());
+        var line = body.GetProperty("noRunLine").GetString()!;
+        Assert.Contains("the process is alive but its heartbeat is old", line, StringComparison.Ordinal);
+        Assert.Contains("process 4242, last heartbeat ", line, StringComparison.Ordinal);
+        Assert.Equal("running", Assert.Single(state.Slots()).State);
+    }
+
+    [Fact]
     public async Task A_normal_run_has_no_warning_in_the_status()
     {
         await using var ui = await WithProjectAsync();
