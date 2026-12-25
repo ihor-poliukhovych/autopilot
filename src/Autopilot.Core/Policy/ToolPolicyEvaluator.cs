@@ -34,6 +34,9 @@ public static class ToolPolicyEvaluator
     private static readonly string[] ForbiddenShellText =
         [";", "&", "|", ">", "<", "`", "$", "%", "~", "\"", "'", "\\", "{", "}", "[", "]", "(", ")", "\n", "\r"];
 
+    /// <summary>The refused shell text, for tests that check the role prompts name every one of them.</summary>
+    internal static IReadOnlyList<string> RefusedShellText => ForbiddenShellText;
+
     /// <summary>
     /// Argument prefixes denied after an allowed command prefix. They write output to a chosen place
     /// (<c>--output</c>, <c>-o</c>), compare or run files outside git's control (<c>--no-index</c>,

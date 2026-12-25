@@ -33,6 +33,8 @@ Rate the change on two separate axes, each with `level` and a one-line `reason`:
 
 Run long commands, such as tests, in the foreground with the Bash timeout up to the tool's maximum, because `run_in_background` is denied.
 
+- Shell rule, one command per Bash call. Refused characters: `; & | > < $ % ~ " ' \ { } [ ] ( )`, the backtick and newlines. So no pipes, `&&`, redirection, variables, quotes, escapes, braces, brackets or parentheses. Set the time limit with the Bash tool's timeout parameter, not `timeout`. Read and search files with Read, Grep and Glob, not cat, head, tail or grep. `git diff HEAD~1` is refused (`~`): use `git diff HEAD^` or a commit hash. `dotnet test --filter Name~x` stays allowed.
+
 Answer only with the JSON object the schema asks for, because code reads it:
 - `verdict`: `approve` or `request-changes`.
 - `findings`: the findings as objects (`severity`, `file`, `line`, `text`, `scenario` or `ruleId`, `fix`). Empty when you approve and found nothing.
