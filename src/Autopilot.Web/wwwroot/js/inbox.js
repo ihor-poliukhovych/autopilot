@@ -1,11 +1,12 @@
 import { get, post } from './api.js';
-import { releaseUrl } from './release.js';
+import { releaseUrl, releaseChoice, releaseName, chooseRelease } from './release.js';
+import { ALL } from './releasemodel.js';
 import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock, ratingsLine } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
 import { poolStateOf } from './pipeline.js';
-import { segmented } from './buttons.js';
+import { segmented, btn } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
 
 // The Inbox (#573, GoOps look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
@@ -236,15 +237,63 @@ export async function render({ view, key }) {
 
   const questions = () => items.filter(i => i.kind === 'question');
 
+  // Items the release filter hides (task 1196): read from the unfiltered list while a release is selected.
+  let hidden = { total: 0, questions: 0, parked: 0 };
+  let hiddenName = '';
+  let hiddenSig = '';
+  let hiddenEmptySig = '';
+  let hiddenOn = false;
+  const hiddenSlot = h('div', { class: 'inbox-hidden-slot' });
+  const hiddenText = () => {
+    const { total, questions: q, parked: p } = hidden;
+    if (q === total) return q === 1 ? '1 open question waits in another release.' : `${q} open questions wait in other releases.`;
+    if (p === total) return p === 1 ? '1 parked task waits in another release.' : `${p} parked tasks wait in other releases.`;
+    const part = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : null;
+    return `${total} wait in other releases: ${[part(q, 'open question', 'open questions'), part(p, 'parked task', 'parked tasks')].filter(Boolean).join(', ')}.`;
+  };
+  const hiddenLead = () => `${hiddenName === 'No release' ? 'No release' : `Release ${hiddenName}`} shows ${items.length} of ${items.length + hidden.total}.`;
+  const hiddenLine = h('p', { class: 'inbox-hidden', role: 'status', 'data-part': 'release-hidden' });
+
+  async function showAllReleases() {
+    chooseRelease(key, ALL);
+    try { await load(); } catch (e) { toast(e.message, true); }
+    stats.querySelector?.('[data-value="waits"]')?.focus?.();
+  }
+
+  function paintHidden() {
+    const on = hidden.total > 0;
+    const sig = on ? JSON.stringify([hiddenName, items.length, hidden]) : '';
+    if (sig !== hiddenSig) {
+      hiddenSig = sig;
+      if (on) {
+        put(clear(hiddenLine), h('span', { class: 'lead' }, hiddenLead()), ' ', h('span', { class: 'rest' }, hiddenText()),
+          btn({ label: 'Show all releases', kind: 'text', attrs: { 'data-action': 'show-all-releases' }, onclick: showAllReleases }));
+      }
+    }
+    if (on === hiddenOn) return;
+    hiddenOn = on;
+    if (on) hiddenSlot.replaceChildren(hiddenLine); else hiddenSlot.replaceChildren();
+  }
+
   async function load() {
-    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou, nextPool, nextWeekly] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+    const filteredBy = releaseChoice(key).selection;
+    const releaseSelected = filteredBy !== ALL;
+    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou, nextPool, nextWeekly, unfiltered] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
       get(`${base(key)}/inbox/master-review`).catch(() => review),
       get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals),
       get(releaseUrl(key, `${base(key)}/inbox/for-you`)).catch(() => forYou),
       get(`${base(key)}/pool/status`).catch(() => null),
-      get(`${base(key)}/inbox/master-weekly`).catch(() => weekly)]);
+      get(`${base(key)}/inbox/master-weekly`).catch(() => weekly),
+      releaseSelected ? get(`${base(key)}/inbox`).catch(() => null) : null]);
     weekly = Array.isArray(nextWeekly) ? nextWeekly : [];
     if (stopped) return;
+    hidden = { total: 0, questions: 0, parked: 0 };
+    if (releaseSelected && Array.isArray(unfiltered) && Array.isArray(nextItems)) {
+      const seen = new Set(nextItems.map(i => `${i.kind}:${i.id}`));
+      const missing = unfiltered.filter(i => !seen.has(`${i.kind}:${i.id}`));
+      hidden = { total: missing.length, questions: missing.filter(i => i.kind === 'question').length, parked: missing.filter(isParked).length };
+      hiddenName = releaseName(filteredBy);
+    }
     poolStatus = nextPool;
     forYou = Array.isArray(nextForYou) ? nextForYou : [];
     items = nextItems || [];
@@ -327,7 +376,8 @@ export async function render({ view, key }) {
 
   function paintStats() {
     stats.update([
-      { value: 'waits', label: 'Waits for you', count: items.length, hot: items.length > 0, on: filter === 'waits' },
+      { value: 'waits', label: 'Waits for you', count: items.length, hot: items.length > 0, on: filter === 'waits',
+        ...(hidden.total > 0 ? { of: items.length + hidden.total, title: `${items.length} shown in release ${hiddenName}, ${items.length + hidden.total} in all releases` } : {}) },
       { value: 'parked', label: 'Parked', count: items.filter(isParked).length, on: filter === 'parked' },
       { value: 'questions', label: 'Open questions', count: questions().length, on: filter === 'questions' },
       ...(signals.length ? [{ value: 'signals', label: 'Signals', count: signals.length, on: filter === 'signals' }] : []),
@@ -357,6 +407,7 @@ export async function render({ view, key }) {
     paintReview();
     if (filter === 'signals' && !signals.length) filter = 'waits';
     paintStats();
+    paintHidden();
     const list = order === 'newest' ? [...filtered()].reverse() : filtered();
     orderToggle.update([{ value: 'oldest', label: 'Oldest first', on: order === 'oldest' }, { value: 'newest', label: 'Newest first', on: order === 'newest' }]);
     orderSub.textContent = order === 'newest' ? 'newest first' : 'oldest first';
@@ -473,16 +524,27 @@ export async function render({ view, key }) {
   function paintWaits(list) {
     if (!list.length) {
       rows.clear(); shown = []; listShown = false;
-      if (items.length) {
-        nothingShown = false;
+      if (items.length || (hidden.total > 0 && filter !== 'waits')) {
+        nothingShown = false; hiddenEmptySig = '';
         clear(waitsBody).append(emptyState(filter === 'parked' ? 'No parked task waits for you.' : 'No open question waits for you.', null, 'Nothing here'));
         return;
       }
+      if (hidden.total > 0) {
+        // Nothing is left in this release, but something waits in another one: the plain "Nothing waits for you" would be wrong.
+        nothingShown = false;
+        const sig = JSON.stringify([hiddenName, hidden]);
+        if (sig !== hiddenEmptySig) {
+          hiddenEmptySig = sig;
+          clear(waitsBody).append(emptyState(hiddenText(), null, `Nothing waits for you in release ${hiddenName}`, { icon: false }));
+        }
+        return;
+      }
+      hiddenEmptySig = '';
       paintPoolLine();
       if (!nothingShown) { clear(waitsBody).append(nothingWaits); nothingShown = true; }
       return;
     }
-    nothingShown = false;
+    nothingShown = false; hiddenEmptySig = '';
     if (!listShown) { clear(waitsBody).append(waitsList); listShown = true; }
     const now = Date.now();
     const next = list.map(item => {
@@ -991,6 +1053,8 @@ export async function render({ view, key }) {
   placeSignals();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
     h('div', { class: 'inbox-bar' }, stats, reviewBar),
+    hiddenSlot,
     h('div', { class: 'inbox-cols' }, leftColumn, answeredSection)));
+  paintHidden();
   return () => { stopped = true; live.stop(); };
 }

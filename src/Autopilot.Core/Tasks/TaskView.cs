@@ -18,7 +18,9 @@ public sealed record TaskView(
     IReadOnlyList<string> Labels,
     string PoolState,
     string? Branch,
-    string? PullRequest)
+    string? PullRequest,
+    decimal? CostUsd,
+    int CallsWithoutCost)
 {
     private static readonly Regex Url = new(@"https?://[^\s)>\]""']+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
@@ -30,8 +32,29 @@ public sealed record TaskView(
         var parked = pool.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var queued = new PoolService(workspace, projectKey).List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var runs = new RunStore(workspace, projectKey).LastRuns();
+        var calls = new AgentRunStore(workspace, projectKey).All()
+            .Where(r => !AgentRunRoles.IsHarnessStep(r.Role) && !r.Skipped)
+            .GroupBy(r => r.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         return tasks.Select(t =>
         {
+            decimal? cost = null;
+            var without = 0;
+            if (calls.TryGetValue(t.Id, out var taskCalls))
+            {
+                foreach (var call in taskCalls)
+                {
+                    if (call.CostUsd is { } c)
+                    {
+                        cost = (cost ?? 0m) + c;
+                    }
+                    else
+                    {
+                        without++;
+                    }
+                }
+            }
+
             runs.TryGetValue(t.Id, out var run);
             var poolState = slots.TryGetValue(t.Id, out var slot) ? slot
                 : parked.Contains(t.Id) ? "parked"
@@ -43,7 +66,7 @@ public sealed record TaskView(
                 pullRequest = match.Success ? match.Value.TrimEnd('.', ',') : null;
             }
 
-            return new TaskView(t.Number, t.Title, t.Body, t.ExternalId is null ? [] : [t.ExternalId], t.ExternalUrl, t.State, t.Labels, poolState, run?.Branch, pullRequest);
+            return new TaskView(t.Number, t.Title, t.Body, t.ExternalId is null ? [] : [t.ExternalId], t.ExternalUrl, t.State, t.Labels, poolState, run?.Branch, pullRequest, cost, without);
         }).ToList();
     }
 }

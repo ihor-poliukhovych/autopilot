@@ -102,6 +102,53 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Contains("reason: host restart", File.ReadAllText(_state.PoolLogPath), StringComparison.Ordinal);
     }
 
+    private sealed class FakeHostEvents(int pid, string text) : IHostEventLog
+    {
+        public string? Find(int asked, DateTimeOffset from, DateTimeOffset to) => asked == pid ? text : null;
+    }
+
+    // Task 1199: the machine stayed up, so the host's event log may say how the pool process ended.
+    [Fact]
+    public void A_stale_heartbeat_without_a_host_restart_takes_the_reason_from_the_event_log_for_the_old_pid()
+    {
+        TwoSlotsInTheGateTest();
+        _clock.Advance(TimeSpan.FromMinutes(40));
+        _state.HostEvents = new FakeHostEvents(100, "Resource-Exhaustion-Detector event for pid 100: out of memory");
+        var booted = _clock.GetUtcNow().AddDays(-3);
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1, booted);
+
+        var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+        Assert.EndsWith("reason: Resource-Exhaustion-Detector event for pid 100: out of memory", line, StringComparison.Ordinal);
+        Assert.All(_state.Slots(), s => Assert.Contains("out of memory", s.Detail, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_watchdog_starts_the_pool_once_when_the_heartbeat_is_stale_and_the_host_did_not_restart_and_logs_it()
+    {
+        var pool = new PoolService(_workspace, "demo");
+        pool.Add("7");
+        var starts = 0;
+        var watchdog = new PoolWatchdog(_state, pool, _ => false, () => ++starts, TimeSpan.FromMinutes(5));
+        TwoSlotsInTheGateTest();
+        var longAgo = _clock.GetUtcNow().AddDays(-3);
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.False(watchdog.Check(_clock.GetUtcNow(), longAgo)); // a fresh heartbeat: nothing happens
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.False(watchdog.Check(_clock.GetUtcNow(), _clock.GetUtcNow().AddMinutes(-1))); // the host restarted: not the watchdog's case
+        Assert.Equal(0, starts);
+
+        Assert.True(watchdog.Check(_clock.GetUtcNow(), longAgo));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.False(watchdog.Check(_clock.GetUtcNow(), longAgo)); // the new run has not beaten yet: no second start
+
+        Assert.Equal(1, starts);
+        var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+        Assert.Contains("restarted by watchdog", line, StringComparison.Ordinal);
+        Assert.Contains("last heartbeat 2026-12-10 18:00:00Z", line, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_usage_limit_pause_is_named_as_the_reason()
     {
@@ -129,7 +176,8 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Equal(100, last.Value.Pid);
     }
 
-    // The run's loop does not turn during these tests (it waits an hour): only the timer can keep the beat fresh.
+    // The run's loop waits the shorter of the two intervals in real time, ten minutes here, so it does not turn during
+    // these tests, however slow the machine: only the timer on the fake clock can keep the beat fresh.
     private async Task<(PoolRunner Runner, Task Run, TaskCompletionSource Release)> StartSilentRunAsync(Func<bool> childAlive)
     {
         const int pid = 5;
@@ -146,7 +194,7 @@ public sealed class PoolHeartbeatTests : IDisposable
                 IsProcessAlive = _ => true,
                 CurrentPid = () => pid,
                 PollInterval = TimeSpan.FromHours(1),
-                HeartbeatInterval = TimeSpan.FromSeconds(30),
+                HeartbeatInterval = TimeSpan.FromMinutes(10),
                 ChildProcessAlive = childAlive,
             });
         var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);

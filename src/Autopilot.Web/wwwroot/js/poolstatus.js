@@ -651,11 +651,8 @@ export function poolStateLine(status, ctx = {}) {
     return m;
   }
   if (live) {
-    const est = estimateLines(status);
-    const fromPace = minutesLeft(status, now);
-    const left = est?.main?.startsWith('about') ? est.main.replace(/, around .*$/, '') : fromPace ? `about ${duration(fromPace)} left` : null;
     m.state = 'running';
-    m.text = join('Nothing to press', left, 'you get a notice in the Inbox when a task needs you');
+    m.text = '';
     m.pause = true;
     m.menu.push(pauseNow);
     if (canOpenPr) m.menu.push(openPr);
@@ -687,20 +684,52 @@ export function poolStateLine(status, ctx = {}) {
   return m;
 }
 
-// The account line's one control (#913). Task 850 (ADR 0074) changes the label and the note here, not adds a control.
-export const SIGN_IN_ANOTHER = 'Add a sign-in';
 /** The Settings page opened on its "Claude sign-in" section (settings.js reads the section from the address). */
 export const signInSettingsHref = key => `#/p/${encodeURIComponent(key)}/settings/signin`;
-const ACCOUNT_NOTE = 'Nothing running is touched; the new sign-in joins the turn after you sign in.';
+
+const two = n => String(n).padStart(2, '0');
+const clockOf = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+// The words of signins.js lastUseText ("2 min ago", "just now", "never used"), measured against the given now.
+function lastUseOf(row, now) {
+  if (!row.lastUse) return 'never used';
+  const seconds = Math.round((now - new Date(row.lastUse).getTime()) / 1000);
+  if (seconds < 60) return 'just now';
+  for (const [size, name] of [[86400, 'd'], [3600, 'h'], [60, 'min']]) if (seconds >= size) return `${Math.floor(seconds / size)} ${name} ago`;
+  return 'just now';
+}
+const outText = row => row.state === 'signed-out' ? 'is signed out'
+  : row.state === 'limit' ? (row.until ? `is at its usage limit until ${clockOf(row.until)}` : 'is at its usage limit') : 'is ready';
 
 /**
- * The account line under the state bar (#913). Pure: lineState is poolStateLine(...).state, account the answer of
- * GET /claude/account or null. While signed out the state bar's Sign in is the page's one button.
+ * The account line under the state bar (#913, task 1192). Pure: lineState is poolStateLine(...).state, account the answer of
+ * GET /claude/account or null, signIns the rows of GET /claude/sign-ins in turn order (null before the first read).
+ * Quiet while no sign-in needs anything; a warning when one is signed out or at its limit, or the single default one failed
+ * the account check. again: the signed-out names that get Sign in again; none while the state bar says signed-out, its Sign
+ * in is then the page's one.
  */
-export function poolAccountLine(lineState, account) {
-  if (lineState === 'signed-out') return { who: 'Claude Code: signed out', button: false, note: `Use Sign in above. ${ACCOUNT_NOTE}` };
-  const email = account?.loggedIn === true ? account.email : null;
-  return { who: email ? `Claude Code: ${email}` : 'Claude Code account', button: true, note: ACCOUNT_NOTE };
+export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
+  const rows = Array.isArray(signIns) ? signIns : [];
+  const offer = names => (lineState === 'signed-out' ? [] : names);
+  const signedOut = list => list.filter(r => r.state === 'signed-out').map(r => r.name);
+  const warn = (who, out = [], ready = [], again = []) => ({ tone: 'warn', who, out, ready, again });
+  const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
+  if (single) {
+    const row = rows[0];
+    if (lineState === 'signed-out') return warn('Claude Code: signed out');
+    if (row && row.state !== 'ready') return warn('Sign-ins:', [{ name: row.name, text: outText(row) }], [], signedOut(rows));
+    // The account check is a real call: it can fail while the pool still counts the sign-in as ready.
+    if (account?.loggedIn === false) {
+      return row ? warn('Sign-ins:', [{ name: row.name, text: 'is signed out' }], [], [row.name]) : warn('Claude Code: signed out');
+    }
+    if (!row && lineState === 'usage-limit') return warn('Claude Code: at its usage limit');
+    const email = account?.loggedIn === true ? account.email : null;
+    const base = email ? `Claude Code: ${email}` : 'Claude Code account';
+    return { tone: 'quiet', who: row?.lastUse ? `${base} (${lastUseOf(row, now)})` : base, out: [], ready: [], again: [] };
+  }
+  const ready = rows.filter(r => r.state === 'ready').map(r => ({ name: r.name, lastUse: lastUseOf(r, now) }));
+  const bad = rows.filter(r => r.state !== 'ready');
+  if (!bad.length) return { tone: 'quiet', who: 'Sign-ins:', out: [], ready, again: [] };
+  return warn('Sign-ins:', bad.map(r => ({ name: r.name, text: outText(r) })), ready, offer(signedOut(bad)));
 }
 
 /**

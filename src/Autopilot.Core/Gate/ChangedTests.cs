@@ -68,6 +68,30 @@ public static partial class ChangedTests
         return false;
     }
 
+    /// <summary>The types of one source that are not nested in another, each with the text from its keyword to its closing brace (ADR 0267).</summary>
+    internal static IReadOnlyList<(string Name, string Text)> TopTypes(string source)
+    {
+        var text = Blank(source);
+        var found = new List<(string, string)>();
+        var end = 0;
+        foreach (Match m in TypeRegex().Matches(text))
+        {
+            if (m.Index < end) continue;
+            var open = BodyOpen(text, m.Index + m.Length);
+            if (open < 0) continue;
+            var depth = 0;
+            for (end = open; end < text.Length; end++)
+            {
+                if (text[end] == '{') depth++;
+                else if (text[end] == '}' && --depth == 0) break;
+            }
+
+            found.Add((m.Groups[1].Value, source[m.Index..Math.Min(end + 1, source.Length)]));
+        }
+
+        return found;
+    }
+
     private sealed record TypeScope(string Name, int BodyStart, int BodyEnd);
 
     private sealed record NamespaceScope(string Name, int BodyStart, int BodyEnd);

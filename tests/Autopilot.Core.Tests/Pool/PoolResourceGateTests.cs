@@ -44,8 +44,11 @@ public sealed class PoolResourceGateTests : IDisposable
 
         public Queue<MachineLoadReading> Readings { get; } = new();
 
+        public Action? BeforeRead { get; set; }
+
         public MachineLoadReading Read()
         {
+            BeforeRead?.Invoke();
             lock (Readings)
             {
                 return Readings.Count > 0 ? Readings.Dequeue() : Reading;
@@ -112,29 +115,31 @@ public sealed class PoolResourceGateTests : IDisposable
         // The first reading (for task 2) is over the limit; every later one is under it.
         _load.Readings.Enqueue(new MachineLoadReading(CpuPercent: 90, MemoryPercent: 10));
         _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
-        // Tasks start on separate threads, so the arrival order of their bodies is not fixed. What must hold is that
-        // when a task's body runs, no earlier task is still held in the "waiting" state.
-        var passed = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        var started = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var release = new TaskCompletionSource();
-        var run = RunAsync(async id =>
-        {
-            foreach (var slot in _state.Slots())
-            {
-                if (string.CompareOrdinal(slot.WorkItemId, id) < 0 && slot.State == "waiting")
-                {
-                    passed.Enqueue(id + " passed " + slot.WorkItemId);
-                }
-            }
-            started.Enqueue(id);
-            await release.Task;
-            return Published(id);
-        });
+        // Each started task runs on its own thread, so the order the callbacks enqueue in is a race between threads.
+        // The pool reads the load before it starts one more task: hold that reading until every task it already started
+        // has reported itself, so the recorded order is the order the pool started them in.
+        var unreported = false;
+        _load.BeforeRead = () => unreported |= !SpinWait.SpinUntil(
+            () => order.Count >= _state.Slots().Count(s => s.State == "running"), TimeSpan.FromMinutes(1));
+        var run = RunAsync(async id => { order.Enqueue(id); await release.Task; return Published(id); });
 
-        await WaitAsync(() => started.Count == 3);
-        Assert.Empty(passed);
-        release.SetResult();
-        Assert.Equal(3, (await run).Done.Count);
+        try
+        {
+            await WaitAsync(() => order.Count == 3);
+            // A wait that gave up leaves the order to chance, so it must not pass.
+            Assert.False(unreported, "a started task did not report itself before the next load reading");
+            Assert.Equal(["1", "2", "3"], order.ToArray());
+            release.SetResult();
+            Assert.Equal(3, (await run).Done.Count);
+        }
+        finally
+        {
+            // The run must end before Dispose deletes the folder that holds autopilot.db, also when an assertion failed.
+            release.TrySetResult();
+            await run;
+        }
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Impact;
 using Autopilot.Core.Paths;
 using Autopilot.Core.Process;
 
@@ -202,8 +203,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// (<c>@gate-basetests-&lt;id&gt;</c>): only those test files are copied in from the head, built, and run with a filter
     /// limited to their classes. The result decides <c>evidence.test-change</c> (ADR 0191). Returns an empty list for a .NET
     /// stack when the changed test files declare no test class (so the gate can reject), and null when the base run was not
-    /// possible: another stack, a file that could not be read, no worktree, a failed setup, a timeout, a crash or a run
-    /// without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase. Never throws except for a
+    /// possible: another stack, only web code files among the changed tests (ADR 0264), a file that could not be read, no
+    /// worktree, a failed setup, a timeout, a crash or a run without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase. Never throws except for a
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
@@ -236,9 +237,11 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         if (files.Count == 0)
         {
             // The test files were read and none declares a test class (a helper, a data file, a comment). For a .NET stack that is
-            // a fact the gate judges, so the list is empty; for another stack, or with no changed test file at all, the run is not possible.
+            // a fact the gate judges, so the list is empty. The run is not possible (null) for another stack, when no file under
+            // gate.testPaths gained a line, or when all that did are web code (*.test.tsx), which the .NET run does not judge.
+            var added = changes.Where(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0 && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths));
             return IsDotnetTest(config.Commands.Test)
-                && changes.Any(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0 && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths))
+                && added.Any(c => !ReferenceGraph.Extensions.Contains(Path.GetExtension(c.Path), StringComparer.OrdinalIgnoreCase))
                 ? []
                 : null;
         }
@@ -1142,7 +1145,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             var graph = ProjectGraph.Load(root);
             var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path),
-                CiScope ? project => TestSourcesOf(root, project) : null);
+                CiScope ? project => TestSourcesOf(root, project) : null, CiScope ? project => ScriptSourcesOf(root, project) : null);
             return WithAlwaysRun(plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1188,32 +1191,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TestFilters = filters,
             Description = plan.Description + (added.Count > 0 ? $"; always-run tests (gate.alwaysRunTests): {string.Join(", ", added)}" : string.Empty),
         };
-    }
-
-    /// <summary>The C# sources under the folder of a test project (bin and obj left out); empty when they cannot be read (ADR 0236).</summary>
-    private static IReadOnlyList<TestSource> TestSourcesOf(string root, string project)
-    {
-        try
-        {
-            var folder = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, project)))!;
-            var result = new List<TestSource>();
-            foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories))
-            {
-                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                if (relative.Split('/').Any(p => p is "bin" or "obj"))
-                {
-                    continue;
-                }
-
-                result.Add(new TestSource(relative, File.ReadAllText(file)));
-            }
-
-            return result;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
     }
 
     private static readonly System.Text.RegularExpressions.Regex SlowTrait =

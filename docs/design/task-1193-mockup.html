@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1193 · Pool heading of a running pool: title and controls only</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --unlit: #c8c6c4; --shadow: 0 1px 2px rgba(0,0,0,.06); color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --unlit: #605e5c; --shadow: 0 1px 0 rgba(0,0,0,.25); color-scheme: dark;
+}
+.light, .dark {
+  --green-soft: color-mix(in srgb, var(--green) 14%, transparent); --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px; --fs-sm: 12px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif;
+}
+body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; background: #8886; }
+.doc { padding: 16px 24px; background: #fff; color: #201f1e; }
+.doc h1 { font-size: 18px; margin: 0 0 4px; }
+.doc p { margin: 4px 0; max-width: 900px; color: #444; }
+.theme { background: var(--page); color: var(--text); font-family: var(--sans); padding: 20px 24px; }
+.theme > h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.case { margin: 0 0 18px; }
+.case-label { font-size: 12px; color: var(--faint); margin: 0 0 6px; }
+.case-label b { color: var(--muted); }
+.frame { background: var(--page); border: 1px dashed var(--line); border-radius: var(--radius-panel); padding: 14px 16px; }
+.row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.phone { width: 375px; box-sizing: border-box; }
+
+/* Pool page classes, as in app.css */
+.pool-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+.pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
+.pool-state .chip { min-height: 24px; font-size: 12px; }
+.pool-say { color: var(--muted); font-size: 13px; min-width: 0; flex: 1 1 260px; }
+.pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.pool-actions > a:not(.bt) { font-weight: 600; white-space: nowrap; color: var(--link); text-decoration: none; }
+.chip { min-height: 26px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+.chip.run { background: var(--green-soft); color: var(--text); }
+.chip.run .dot { background: var(--green); }
+.chip.warn { background: var(--amber-soft); color: var(--amber-text); }
+.chip.bad { background: var(--red-soft); color: var(--red); }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: var(--radius-control); display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt:hover { background: var(--raised); }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.i { width: 28px; padding: 0; }
+.pool-top .nb-more { background: transparent; border-color: transparent; color: var(--muted); }
+.pool-top .nb-more:hover { background: var(--raised); color: var(--text); }
+.focus-demo { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* the board with the pool's figures (abridged) */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 14px 16px; box-shadow: var(--shadow); margin-top: 12px; }
+.prog { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.prog i { display: block; height: 100%; width: 40%; background: var(--green); }
+.prog-line { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.prog-line b { color: var(--text); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+.tile { border: 1px solid var(--line-soft); border-radius: var(--radius-control); padding: 8px 10px; }
+.tile .n { font-size: 20px; font-weight: 800; }
+.tile .l { font-size: 11.5px; color: var(--muted); }
+.mark { outline: 2px dashed var(--green); outline-offset: 2px; border-radius: 3px; }
+.strike { text-decoration: line-through; opacity: .6; }
+
+/* phone width: the touch rules of app.css raise .bt to 44px */
+.phone .bt { height: 44px; min-height: 44px; }
+.phone .bt.i { width: 44px; }
+.phone .pool-top { align-items: flex-start; }
+.phone .pool-actions { width: 100%; justify-content: flex-start; }
+.phone .pool-top.quiet { align-items: center; flex-wrap: nowrap; }
+.phone .pool-top.quiet .pool-actions { width: auto; }
+.phone .tiles { grid-template-columns: repeat(2, 1fr); }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Task 1193 · The heading of a running pool is only "Pool" and its controls</h1>
+  <p>While the pool runs and nothing waits on a person (state <code>running</code> of <code>poolStateLine</code>), the heading has no state chip and no sentence: only <b>Pool</b>, Pause and ⋯. The time left stays on the board (marked with a green dashed outline). Every other state keeps its chip, sentence and the one button, unchanged.</p>
+</div>
+
+<!-- ================= LIGHT ================= -->
+<section class="theme light">
+  <h2>Light</h2>
+
+  <div class="case">
+    <p class="case-label"><b>Before</b> (today, for comparison): chip and a sentence that repeats the page</p>
+    <div class="frame">
+      <div class="pool-top">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run"><span class="dot" aria-hidden="true"></span>Running · 2 working</span>
+          <span class="pool-say strike">Nothing to press · about 1 h 40 min left · you get a notice in the Inbox when a task needs you</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button" class="bt">Pause</button>
+          <span class="nb-more-wrap"><button type="button" class="bt i nb-more" aria-label="More">⋯</button></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="case">
+    <p class="case-label"><b>After · running, nothing waits on a person</b>: title, Pause, ⋯. Time left once, on the board.</p>
+    <div class="frame">
+      <div class="pool-top quiet" data-part="pool-status">
+        <div class="pool-state" data-state="running">
+          <h1>Pool</h1>
+        </div>
+        <div class="pool-actions" data-part="pool-actions">
+          <button type="button" class="bt focus-demo" title="Started tasks finish; no new ones start">Pause</button>
+          <span class="nb-more-wrap"><button type="button" class="bt i nb-more" aria-label="More" aria-haspopup="menu" aria-expanded="false">⋯</button></span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="prog"><i></i></div>
+        <div class="prog-line"><span><b>4 of 10</b> done</span><span class="mark">about 1 h 40 min left, around 14:20</span></div>
+        <div class="tiles">
+          <div class="tile"><div class="n">2</div><div class="l">working</div></div>
+          <div class="tile"><div class="n">4</div><div class="l">queued</div></div>
+          <div class="tile"><div class="n">4</div><div class="l">merged</div></div>
+          <div class="tile"><div class="n">0</div><div class="l">wait on you</div></div>
+        </div>
+      </div>
+    </div>
+    <p class="case-label">Focus ring shown on Pause: the first control after the heading.</p>
+  </div>
+
+  <div class="row">
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · paused</b>: chip, sentence, Resume</p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused by you at 11:05 · 6 tasks queued · started work is saved</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt p">Resume</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · not running, tasks queued</b>: chip, sentence, Run pool</p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip"><span class="dot" aria-hidden="true"></span>Not running</span>
+            <span class="pool-say">Not running · 3 tasks queued · 1 task was interrupted; Run pool puts them back first</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt p">Run pool</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · signed out</b></p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused · Claude is signed out · sign in and the pool goes on</span>
+          </div>
+          <div class="pool-actions"><a href="#settings">Settings → account</a><button type="button" class="bt p">Sign in</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · usage limit</b></p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused until 16:00 · usage limit · nothing to press · it resumes by itself in 2 h 10 min</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt">Resume now</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="case">
+      <p class="case-label"><b>375px · running</b>: one line, nothing pushes the controls</p>
+      <div class="frame phone">
+        <div class="pool-top quiet">
+          <div class="pool-state"><h1>Pool</h1></div>
+          <div class="pool-actions">
+            <button type="button" class="bt">Pause</button>
+            <span class="nb-more-wrap"><button type="button" class="bt i nb-more" aria-label="More">⋯</button></span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="prog"><i></i></div>
+          <div class="prog-line"><span><b>4 of 10</b> done</span><span class="mark">about 1 h 40 min left</span></div>
+          <div class="tiles">
+            <div class="tile"><div class="n">2</div><div class="l">working</div></div>
+            <div class="tile"><div class="n">4</div><div class="l">queued</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="case">
+      <p class="case-label"><b>375px · paused</b> (unchanged)</p>
+      <div class="frame phone">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused by you at 11:05 · 6 tasks queued · started work is saved</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt p">Resume</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DARK ================= -->
+<section class="theme dark">
+  <h2>Dark</h2>
+
+  <div class="case">
+    <p class="case-label"><b>After · running, nothing waits on a person</b></p>
+    <div class="frame">
+      <div class="pool-top quiet">
+        <div class="pool-state" data-state="running"><h1>Pool</h1></div>
+        <div class="pool-actions">
+          <button type="button" class="bt" title="Started tasks finish; no new ones start">Pause</button>
+          <span class="nb-more-wrap"><button type="button" class="bt i nb-more" aria-label="More" aria-haspopup="menu" aria-expanded="false">⋯</button></span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="prog"><i></i></div>
+        <div class="prog-line"><span><b>4 of 10</b> done</span><span class="mark">about 1 h 40 min left, around 14:20</span></div>
+        <div class="tiles">
+          <div class="tile"><div class="n">2</div><div class="l">working</div></div>
+          <div class="tile"><div class="n">4</div><div class="l">queued</div></div>
+          <div class="tile"><div class="n">4</div><div class="l">merged</div></div>
+          <div class="tile"><div class="n">0</div><div class="l">wait on you</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · paused</b></p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused by you at 11:05 · 6 tasks queued · started work is saved</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt p">Resume</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="case" style="flex:1 1 420px">
+      <p class="case-label"><b>Unchanged · not running, tasks queued</b></p>
+      <div class="frame">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip"><span class="dot" aria-hidden="true"></span>Not running</span>
+            <span class="pool-say">Not running · 3 tasks queued · runs them in 2 slots</span>
+          </div>
+          <div class="pool-actions"><button type="button" class="bt p">Run pool</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="case">
+      <p class="case-label"><b>375px · running</b></p>
+      <div class="frame phone">
+        <div class="pool-top quiet">
+          <div class="pool-state"><h1>Pool</h1></div>
+          <div class="pool-actions">
+            <button type="button" class="bt">Pause</button>
+            <span class="nb-more-wrap"><button type="button" class="bt i nb-more" aria-label="More">⋯</button></span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="prog"><i></i></div>
+          <div class="prog-line"><span><b>4 of 10</b> done</span><span class="mark">about 1 h 40 min left</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="case">
+      <p class="case-label"><b>375px · signed out</b> (unchanged)</p>
+      <div class="frame phone">
+        <div class="pool-top">
+          <div class="pool-state">
+            <h1>Pool</h1>
+            <span class="chip warn"><span class="dot" aria-hidden="true"></span>Paused</span>
+            <span class="pool-say">Paused · Claude is signed out · sign in and the pool goes on</span>
+          </div>
+          <div class="pool-actions"><a href="#settings">Settings → account</a><button type="button" class="bt p">Sign in</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

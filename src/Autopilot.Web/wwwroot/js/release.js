@@ -21,6 +21,17 @@ export async function loadReleases(key) {
 /** The address with the project's release selection added. */
 export function releaseUrl(key, url) { return withRelease(url, state.get(key)?.selection); }
 
+/** Sets the selection of the project (state, storage and the header select), as the selector's change does. Returns false for an unknown project. */
+export function chooseRelease(key, value) {
+  const entry = state.get(key);
+  if (!entry) return false;
+  entry.selection = value;
+  if (store()) rememberRelease(store(), key, value);
+  const select = globalThis.document?.getElementById?.('release-select');
+  if (select) select.value = value;
+  return true;
+}
+
 /** The project's releases and the selection in the header, as read for this route. */
 export function releaseChoice(key) { return state.get(key) ?? { info: null, selection: ALL }; }
 
@@ -53,8 +64,7 @@ export function releaseSelect(key, onChange) {
     ...releaseOptions(entry.info).map(o => h('option', { value: o.value }, o.count == null ? o.label : `${o.label} (${o.count})`)));
   select.value = entry.selection;
   select.addEventListener('change', () => {
-    entry.selection = select.value;
-    if (store()) rememberRelease(store(), key, select.value);
+    chooseRelease(key, select.value);
     onChange();
   });
   return h('label', { class: 'release-pick', for: 'release-select' }, h('span', {}, 'Release'), select);

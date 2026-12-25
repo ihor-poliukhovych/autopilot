@@ -226,7 +226,8 @@ public sealed partial class AutopilotPipeline
         }
         else if (approvedHold is not null)
         {
-            Write($"{id}: the held assertion changes were approved: back to the gate on the same head {Short(approvedHold.AssertionHold!)}, on the existing branch {branch}");
+            Write($"{id}: " + (approvedHold.AssertionHold is null ? "the gate was cut off" : "the held assertion changes were approved")
+                + $": back to the gate on the same head {Short((approvedHold.AssertionHold ?? approvedHold.GateStartedHead)!)}, on the existing branch {branch}");
             await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
             created = new CreatedWorktree(null, approvedHold);
         }
@@ -285,7 +286,9 @@ public sealed partial class AutopilotPipeline
             // The finished change and its approved review are the ones the gate gets; no implementer, no reviewer.
             checkpoint = checkpoint with
             {
-                ImplementedHead = approvedHold.AssertionHold,
+                ImplementedHead = approvedHold.AssertionHold ?? approvedHold.GateStartedHead,
+                GateStartedHead = approvedHold.GateStartedHead,
+                GateResumes = approvedHold.GateResumes + (approvedHold.AssertionHold is null ? 1 : 0),
                 SelfReview = approvedHold.SelfReview,
                 ReviewRound = approvedHold.ReviewRound,
                 Review = approvedHold.Review,
@@ -375,10 +378,13 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private async Task<RunCheckpoint?> ApprovedHoldOnBranchAsync(string id, WorkItem item, string branch, CancellationToken ct)
     {
-        if (!RunCheckpoint.HoldApproved(options.AssertionApprovals, id)
-            || await RunCheckpoint.LoadAsync(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder), ct).ConfigureAwait(false)
-                is not { AssertionHold: { } held, Review.Verdict: ReviewVerdict.Approve } stored
-            || stored.TextHash != TriageStore.TextHash(item))
+        // A held head waits for a person's approval; a head whose gate was cut off (task 1199) needs none: its review approved it already.
+        if (await RunCheckpoint.LoadAsync(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder), ct).ConfigureAwait(false)
+                is not { Review.Verdict: ReviewVerdict.Approve } stored
+            || stored.TextHash != TriageStore.TextHash(item)
+            || stored.GatedHead is not null || stored.MergeWaiting is not null
+            || (stored.AssertionHold is not null && !RunCheckpoint.HoldApproved(options.AssertionApprovals, id))
+            || (stored.AssertionHold ?? stored.GateStartedHead) is not { } held)
         {
             return null;
         }

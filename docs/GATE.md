@@ -158,7 +158,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too. For a .NET change with a base run (ADR 0191) a test class must also fail on the base or not build there; a class that passes on the base, or a comment-only test change, is rejected and the classes are named. Without a base run the added-line check stays and the gate warns. A task with the label `refactor`, set by a person (never by triage), needs no failing test; the gate names the label in a warning. `RedTestGuard.CheckExisting` (weakened, skipped or deleted assertions in existing tests) also runs in the default pipeline's gate. A changed assertion (`existingtest.loosened`) that is the gate's only finding is held for a person, not rejected: the task is parked (`AssertionChanges`) with each changed line listed, and the Inbox offers "Approve these assertion changes". A line `Allowed assertion changes: <test file path>` in the task text approves a file up front (paths are repository-relative, comma or semicolon separated, not patterns). Approval covers the lines the person saw; further changes in a new head need a new approval (ADR 0203) | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too. For a .NET change with a base run (ADR 0191) a test class must also fail on the base or not build there; a class that passes on the base, or a comment-only test change, is rejected and the classes are named. A .NET change whose only test files with added lines are web code (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`) has no base run (ADR 0264); a data file, a snapshot or a `.csproj` among them is still rejected. Without a base run the added-line check stays and the gate warns. A task with the label `refactor`, set by a person (never by triage), needs no failing test; the gate names the label in a warning. `RedTestGuard.CheckExisting` (weakened, skipped or deleted assertions in existing tests) also runs in the default pipeline's gate. A changed assertion (`existingtest.loosened`) that is the gate's only finding is held for a person, not rejected: the task is parked (`AssertionChanges`) with each changed line listed, and the Inbox offers "Approve these assertion changes". A line `Allowed assertion changes: <test file path>` in the task text approves a file up front (paths are repository-relative, comma or semicolon separated, not patterns). Approval covers the lines the person saw; further changes in a new head need a new approval (ADR 0203) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
@@ -246,7 +246,7 @@ as in a run one after another. When one project times out, the others are stoppe
 An affected run leaves out the end-to-end test classes (`[Trait("Category", "E2E")]`, docs/TESTING.md): each per-project
 command carries `--filter "Category!=E2E"`, joined with a `--filter` the configured command already has (ADR 0165). The
 base and the branch run the same filter, so the counts compare. A test project with a changed source file that carries the E2E trait runs unfiltered, and the gate log line says so. A full run (`gate.scope: full`, a fallback to the full
-suite, the post-merge check, the pool's final check and the nightly run) has no such filter and runs every test.
+suite, the post-merge check, the pool's final check and the daily run) has no such filter and runs every test.
 
 ## A red base and the skipped test projects
 
@@ -266,6 +266,11 @@ picks the affected test projects as for `affected`, and runs in each only the te
 named `<Class>Tests` or `<Class>Test`, or whose file names it) and the test classes the change added or changed. A change that
 maps to no class (a file that is not C#, a changed test helper) leaves its test projects unfiltered; a docs-only change builds and
 runs no tests. The full suite is left to CI on the pull request, which must be green before the pool merges (docs/POOL.md).
+
+A changed `.js`, `.mjs`, `.css` or `.html` file under `wwwroot/`, and a changed `.js` or `.mjs` file of a test project, is mapped
+too (ADR 0267): only the test projects that depend on its project are searched, and they run the classes that name the file, a
+harness that loads it or a script that imports it. The test project of the site (`<Project>.Tests`) runs whole when none of its
+classes names the file.
 
 - The gate log lists the filter (`== gate-ci: test filter: <project>: FullyQualifiedName~Ns.Class.|...`) and the source of the
   base result (`== gate-ci: base result from a fresh run of this gate | the cache for base tree <id> | the run of another task for

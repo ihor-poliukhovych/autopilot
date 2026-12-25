@@ -18,8 +18,9 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
 
 - **State bar** (#858, `poolStateLine` in `poolstatus.js`, drawn in `docs/design/button-design/page-pool.html`):
   "Pool", the state chip ("Running · 4 working", its tooltip is the one-sentence summary) and one sentence that says
-  whether to press anything, with at most one step on the right: running (nothing to press; "Pause" outlined, ⋯ with
-  the red "Pause now", which asks first), pausing and paused by you ("Resume"), usage limit ("Resume now", outlined
+  whether to press anything, with at most one step on the right: running (task 1193: the heading is only "Pool",
+  "Pause" outlined and ⋯ with the red "Pause now", which asks first; no chip, no sentence, the time left is only on the
+  dashboard card; `.pool-state` still carries `data-state="running"`), pausing and paused by you ("Resume"), usage limit ("Resume now", outlined
   while a start is scheduled), signed out ("Sign in" with the guide, and "Settings → account"), another pause
   ("Resume"), not running ("Run pool"), queue empty ("Pick tasks"), ready for you ("Open the final PR (draft)", or the
   "Final PR ↗" link once it is open), needs you ("Open the Inbox (N)"), done (the final PR link, "Run pool" outlined).

@@ -416,7 +416,33 @@ internal static class PoolUnattendedCommands
 
         await PoolLinkPlanCommand.LinkGroupAsync(target, config, state, master, linkTasks, context, ct).ConfigureAwait(false);
         await InboxCommand.QueueAutoRetriageAsync(target, config, items, context, ct).ConfigureAwait(false);
-        var result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);
+        if (OperatingSystem.IsWindows())
+        {
+            PoolStateStore.DefaultHostEvents ??= new WindowsHostEventLog();
+        }
+
+        // Task 1199: an exception nobody handles ends the process; the pool log keeps its type, message and stack first.
+        UnhandledExceptionEventHandler onUnhandled = (_, e) =>
+        {
+            if (e.ExceptionObject is Exception crash)
+            {
+                state.LogCrash(DateTimeOffset.UtcNow, Environment.ProcessId, null, crash);
+            }
+        };
+        EventHandler<UnobservedTaskExceptionEventArgs> onUnobserved = (_, e) => state.LogCrash(DateTimeOffset.UtcNow, Environment.ProcessId, null, e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += onUnhandled;
+        TaskScheduler.UnobservedTaskException += onUnobserved;
+        PoolRunResult result;
+        try
+        {
+            result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.UnhandledException -= onUnhandled;
+            TaskScheduler.UnobservedTaskException -= onUnobserved;
+        }
+
         await context.Out.WriteLineAsync(
             $"Done {result.Done.Count}, rejected {result.Rejected.Count}, needs a person {result.NeedsHuman.Count}, parked {result.Parked.Count}, not reached {result.NotReached.Count}.").ConfigureAwait(false);
         if (result.StoppedBecause is not null)

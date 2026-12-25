@@ -51,35 +51,57 @@ public sealed partial class AutopilotPipeline
             p.ReportStage(id, Pool.PoolStages.Spec);
             p.Write($"{id}: spec");
             var prompt = SpecPrompt.Build(run.Item, plan.IsUi, path, run.Context);
-            var result = await p.RunAgentAsync(id, AgentRole.Spec, run.Worktree, prompt, writable, ct, Runs.AgentRunRoles.Spec,
-                images: run.Item.Images, postCheck: () => OutsideCheckAsync(run, writable, ct)).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The Spec step failed: {result.Error}").ConfigureAwait(false);
-            }
-
             SpecContent spec;
-            try
+            // The agent is rerun at most once, and only when its Write of the mockup was refused (task 1208).
+            for (var attempt = 0; ; attempt++)
             {
-                if (result.StructuredOutput is not { ValueKind: System.Text.Json.JsonValueKind.Object } json)
+                var result = await p.RunAgentAsync(id, AgentRole.Spec, run.Worktree, prompt, writable, ct, Runs.AgentRunRoles.Spec,
+                    images: run.Item.Images, postCheck: () => OutsideCheckAsync(run, writable, ct)).ConfigureAwait(false);
+                if (!result.Succeeded)
                 {
-                    throw new InvalidOperationException("The Spec step returned no structured output.");
+                    return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The Spec step failed: {result.Error}").ConfigureAwait(false);
                 }
 
-                spec = SpecResult.Parse(json, plan.IsUi, path, out var written);
-                if (written)
+                string? refused = null;
+                try
                 {
-                    var file = Path.Combine(run.Worktree, path.Replace('/', Path.DirectorySeparatorChar));
-                    var problem = SpecMockup.Check(File.Exists(file) ? await File.ReadAllTextAsync(file, ct).ConfigureAwait(false) : null);
-                    if (problem is not null)
+                    if (result.StructuredOutput is not { ValueKind: System.Text.Json.JsonValueKind.Object } json)
                     {
-                        throw new InvalidOperationException($"The Spec step's mockup {path} is not usable: {problem}.");
+                        throw new InvalidOperationException("The Spec step returned no structured output.");
                     }
+
+                    spec = SpecResult.Parse(json, plan.IsUi, path, out var written);
+                    if (written)
+                    {
+                        var file = Path.Combine(run.Worktree, path.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(file))
+                        {
+                            refused = SpecHookLog.RefusedWrite(run.RunFolder);
+                            throw new InvalidOperationException(refused is null
+                                ? $"The Spec step's mockup {path} is not usable: the mockup file does not exist (the agent said it wrote it)."
+                                : $"The Spec step's mockup {path} was not written: its Write was refused ({refused}).");
+                        }
+
+                        var problem = SpecMockup.Check(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false));
+                        if (problem is not null)
+                        {
+                            throw new InvalidOperationException($"The Spec step's mockup {path} is not usable: {problem}.");
+                        }
+                    }
+
+                    break;
                 }
-            }
-            catch (InvalidOperationException ex)
-            {
-                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, ex.Message).ConfigureAwait(false);
+                catch (InvalidOperationException ex)
+                {
+                    if (refused is not null && attempt == 0)
+                    {
+                        p.Write($"{id}: the Write of the mockup was refused ({refused}); the Spec step runs again once");
+                        prompt = SpecPrompt.Build(run.Item, plan.IsUi, path, run.Context, refused);
+                        continue;
+                    }
+
+                    return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, ex.Message).ConfigureAwait(false);
+                }
             }
 
             // The mockup is the first commit of the branch, before any test or code.
