@@ -413,6 +413,16 @@ auto-merge is recorded as "Merged by auto-merge (#N)" in the task history; a mer
 path with the merged pull request URL. No agent runs. An open pull request or a failed lookup leaves the task queued, and
 it starts as before.
 
+## Sending a task back with a note (ADR 0268)
+
+To make a parked task do something different, tell the agent in a comment and put the task back: in the Inbox write the note and
+press "Send back with a note", or run `autopilot pool unpark <id> --note "what is wrong and what to change"`, or first
+`autopilot task comment <id> ...` and then `pool unpark <id>`. The next implementer run and every review get the comments
+written on the task since its last implementer run in a section "A person sent this back" (oldest first, above the findings of
+earlier reviews). They are binding: the reviewer says for each point whether it is done, and a point that is not done is a
+blocking finding. Only comments of a person or the pool master count; comments of Autopilot itself and comments synced from a
+tracker do not (they stay untrusted text, ADR 0123).
+
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list

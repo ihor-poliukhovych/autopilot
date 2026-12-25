@@ -118,6 +118,7 @@ public static class ProjectServices
                 : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(answerTasks, id)
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
+            PersonNotes = tasks is not null && workItems is LocalTaskWorkItemSource ? id => PersonNotesOf(tasks, id) : null,
         });
     }
 
@@ -245,6 +246,23 @@ public static class ProjectServices
         return answer.CreatedAt >= record.TriagedAt || offered
             ? [new TaskQuestion(stored.Reason.Trim(), record.TriagedAt, text, answer.CreatedAt)]
             : [];
+    }
+
+    /// <summary>
+    /// The comments a person or the pool master wrote on a local task after its last implementer run, oldest first (ADR 0268).
+    /// A tracker copy never gets here: its comments stay untrusted data.
+    /// </summary>
+    public static IReadOnlyList<string> PersonNotesOf(LocalTaskService tasks, string id)
+    {
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Show(number) is not { } detail)
+        {
+            return [];
+        }
+
+        var last = new Autopilot.Core.Runs.AgentRunStore(tasks.Workspace, tasks.ProjectKey).ForTask(id)
+            .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder)
+            .Select(r => (DateTimeOffset?)r.StartedAt).DefaultIfEmpty().Max();
+        return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
     }
 
     /// <summary>

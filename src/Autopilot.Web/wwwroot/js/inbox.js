@@ -648,11 +648,11 @@ export async function render({ view, key }) {
               onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself'),
             item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt p', 'data-action': 'approve-assertions', title: 'Record these changes as approved; the task goes back to the gate',
               onclick: end('approve-assertions', undefined, `The assertion changes of #${item.id} are approved: the task is back at the gate.`) }, 'Approve these assertion changes') : null,
-            h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', onclick: () => {
+            h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', title: 'Puts the task back in the pool. The comments written on it since its last implementer run, and this note, are given to the agent and the reviewer.', onclick: () => {
               const text = (note.value || '').trim();
               if (!text) { toast('Write the note first.', true); return undefined; }
               return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
-            } }, 'Retry with a note'),
+            } }, 'Send back with a note'),
             moreMenu(item.id, [
               { label: 'Close as done', action: 'close-done', danger: true, run: end('close-done', undefined, `#${item.id} is closed as done.`, true) },
               { label: 'Close (not needed)', action: 'close-not-needed', danger: true, run: end('close-not-needed', undefined, `#${item.id} is closed.`, true) },

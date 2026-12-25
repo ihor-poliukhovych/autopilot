@@ -25,6 +25,12 @@ public static class ParkedEndings
     private const string ReviewerHeading = "The reviewer asked for:";
     private const int LeftoverMax = 200;
 
+    /// <summary>The comment a retry note is stored as; the agent reads it as a person's binding point (ADR 0268).</summary>
+    public static string RetryComment(string note) => "Note for the retry:\n\n" + note.Trim();
+
+    /// <summary>The sentence "pool unpark" and the Inbox show: what a send-back does with the task's comments.</summary>
+    public const string CommentsGivenToAgent = "The comments written on the task since its last implementer run will be given to the agent and the reviewer.";
+
     /// <summary>The comment, fresh retries, and the task is back in the pool.</summary>
     public static void RetryWithNote(LocalTaskService tasks, PoolStateStore state, PoolService pool, int number, string note, string author, EndingActor actor = EndingActor.Person, string? reason = null)
     {
@@ -35,7 +41,7 @@ public static class ParkedEndings
 
         var id = Id(number);
         Exists(tasks, number);
-        tasks.Comment(number, "Note for the retry:\n\n" + note.Trim(), author);
+        tasks.Comment(number, RetryComment(note), author);
         state.Unpark(id); // also gives the task its retries again
         pool.Add(id);
         Decide(state, actor, id, RetryKind, "Retry with a note: " + note.Trim(), reason);
