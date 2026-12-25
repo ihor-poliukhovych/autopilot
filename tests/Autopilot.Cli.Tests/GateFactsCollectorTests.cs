@@ -1754,6 +1754,38 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task A_web_test_file_alone_gives_null_and_next_to_a_dotnet_helper_without_a_class_gives_an_empty_list()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("web/src/App.test.tsx", "import { test } from 'vitest';\ntest('renders', () => {});\n");
+        var webHead = (await repo.Git.CommitAllAsync(repo.Root, "web test"))!;
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" },
+            Gate = new GateConfig { TestPaths = ["tests/**", "web/src/**/*.test.tsx"] },
+        };
+
+        var webOnly = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, webHead, NoEvidence, CancellationToken.None);
+
+        Assert.Null(webOnly.Tests.NewTestsOnBase);
+
+        repo.Write("tests/Demo.Tests/Helpers.cs", "namespace Demo.Tests; public static class Helpers { // a comment\n }\n");
+        var mixedHead = (await repo.Git.CommitAllAsync(repo.Root, "helper"))!;
+
+        var mixed = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, mixedHead, NoEvidence, CancellationToken.None);
+
+        Assert.NotNull(mixed.Tests.NewTestsOnBase);
+        Assert.Empty(mixed.Tests.NewTestsOnBase);
+    }
+
+    [Fact]
     public async Task An_error_making_the_base_worktree_skips_the_step_without_throwing()
     {
         if (!OperatingSystem.IsWindows())

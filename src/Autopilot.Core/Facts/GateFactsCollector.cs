@@ -238,7 +238,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             // The test files were read and none declares a test class (a helper, a data file, a comment). For a .NET stack that is
             // a fact the gate judges, so the list is empty; for another stack, or with no changed test file at all, the run is not possible.
             return IsDotnetTest(config.Commands.Test)
-                && changes.Any(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0 && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths))
+                && changes.Any(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0
+                    && c.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) // a test file of another stack (*.test.tsx) is not judged by the .NET run
+                    && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths))
                 ? []
                 : null;
         }
