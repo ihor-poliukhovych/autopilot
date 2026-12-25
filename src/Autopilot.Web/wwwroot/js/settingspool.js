@@ -14,6 +14,10 @@ export const POOL_FIELDS = [
   { key: 'serialPaths', label: 'Hot files', def: [], more: true },
   { key: 'selfCheckMinutes', label: 'Self-check every (minutes)', def: 20, min: 5, max: 1440, more: true },
   { key: 'taskSignalNoCommitHours', label: 'Task signal after hours without a commit', def: 3, min: 1, max: 168, more: true },
+  { key: 'maxCpuPercent', label: 'Most CPU before a new agent', def: 75, min: 1, max: 100, unit: '%', more: true,
+    hint: "No new agent starts while the machine's CPU is above this. 100 turns the check off." },
+  { key: 'maxMemoryPercent', label: 'Most memory before a new agent', def: 80, min: 1, max: 100, unit: '%', more: true,
+    hint: "No new agent starts while the machine's memory is above this. 100 turns the check off." },
 ];
 
 export const poolField = key => POOL_FIELDS.find(f => f.key === key);

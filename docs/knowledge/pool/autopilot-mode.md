@@ -70,6 +70,15 @@ slots and why, time since the last merge, tasks parked in a row since the last m
 last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
 the live block, and a banner only for a problem. The pool-wide check never changes anything (D-039).
 
+**Expected idle reasons are facts, not warnings (task 1194).** Idle slots held only by dependencies, machine busy,
+file overlap, all slots busy, the decision limit, a stopping run or a reached task limit stay in the report
+("idle slots 1 of 4 (dependencies, machine busy; 38 waiting)") and raise nothing. The warning stays for "reason not
+known", a task with no slot row at two checks in a row, and a run that takes no new tasks while not paused or stopping.
+A slot held only by machine busy for an hour or more warns once per stretch, names the CPU or memory limit and links to
+`pool.resources.maxCpuPercent` / `maxMemoryPercent` (Settings, Pool, More options). Every warning and problem carries
+a target (`Open: task:<id>`, `pipeline`, `pipeline:running`, `settings:pool[:field]`) that the Pool page draws as an
+"Open ..." link; the paused-pool warning has none, because the Pool header already has its action.
+
 The same check also looks at every running task and writes task signals, and in this mode the pool master
 decides once about a task signal with the verdict problem: see [task signals](task-signals.md).
 Automatic re-queue and pause of the whole pool are not built.

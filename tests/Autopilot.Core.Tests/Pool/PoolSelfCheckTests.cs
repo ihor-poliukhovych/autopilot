@@ -144,7 +144,142 @@ public sealed class PoolSelfCheckTests : IDisposable
         var result = FirstCheck();
 
         Assert.Contains("idle slots 1 of 2 (file overlap, dependencies; 2 waiting)", result.Line, StringComparison.Ordinal);
-        Assert.Equal(SelfCheckVerdicts.Warning, result.Verdict);
+        Assert.Equal(SelfCheckVerdicts.Ok, result.Verdict);
+    }
+
+    /// <summary>Appends a merge (so "no merge" stays quiet), moves the clock and runs the next check.</summary>
+    private SelfCheckResult Later(int minutes)
+    {
+        _clock.Advance(TimeSpan.FromMinutes(minutes));
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        return _check.Tick(Run)!;
+    }
+
+    [Fact]
+    public void Idle_slots_held_only_for_expected_reasons_are_a_fact_and_raise_nothing()
+    {
+        _config = _config with { Concurrency = 4 };
+        foreach (var id in new[] { "r1", "r2", "r3" })
+        {
+            _pool.Add(id);
+            _state.SetSlot(id, "running", null, _clock.GetUtcNow());
+        }
+
+        for (var i = 1; i <= 38; i++)
+        {
+            _pool.Add($"w{i}");
+            _state.SetSlot($"w{i}", "waiting", i == 1 ? "machine busy: CPU is over 75%" : "waits for task r1 (depends-on)", _clock.GetUtcNow());
+        }
+
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        var result = FirstCheck();
+
+        Assert.Equal(SelfCheckVerdicts.Ok, result.Verdict);
+        Assert.Contains("idle slots 1 of 4 (dependencies, machine busy; 38 waiting)", result.Facts);
+        Assert.Null(result.Reason);
+        Assert.Null(result.Action);
+        Assert.Null(result.Target);
+
+        // The other expected reasons never warn either.
+        _state.SetSlot("w1", "waiting", "shares files with task r1 (src/A.cs)", _clock.GetUtcNow());
+        _state.SetSlot("w2", "waiting", "waits for the pool master's decision limit", _clock.GetUtcNow());
+        _state.SetSlot("w3", "waiting", "3 slot(s) are busy", _clock.GetUtcNow());
+        _state.SetSlot("w4", "waiting", "starts after the current tasks: the run takes no new tasks (stopping)", _clock.GetUtcNow());
+        _state.SetSlot("w5", "waiting", "starts after the current tasks: the run's limit of 5 task(s) is reached", _clock.GetUtcNow());
+        Assert.Equal(SelfCheckVerdicts.Ok, Later(20).Verdict);
+    }
+
+    [Fact]
+    public void A_task_without_a_slot_row_warns_only_when_it_was_unseen_at_the_previous_check_too()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var first = FirstCheck();
+        Assert.Equal(SelfCheckVerdicts.Ok, first.Verdict);
+        Assert.Contains("not yet seen by the run", first.Line, StringComparison.Ordinal);
+
+        _state.SetSlot("3", "waiting", "waits for task 1 (depends-on)", _clock.GetUtcNow());
+        var second = Later(20);
+
+        Assert.Equal(SelfCheckVerdicts.Warning, second.Verdict);
+        Assert.Equal("task:2", second.Target);
+        Assert.Contains("task #2 has waited 20 min without the run looking at it", second.Reason, StringComparison.Ordinal);
+        Assert.Contains(" Open: task:2.", second.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_unknown_reason_and_a_run_that_takes_no_new_tasks_warn_with_a_task_to_open()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _state.SetSlot("2", "waiting", "something nobody expected", _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var unknown = FirstCheck();
+        Assert.Equal(SelfCheckVerdicts.Warning, unknown.Verdict);
+        Assert.Equal("task:2", unknown.Target);
+        Assert.Contains("the run gives no reason why task #2 waits", unknown.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pool page", unknown.Action, StringComparison.Ordinal);
+
+        _state.SetSlot("2", "waiting", "the run stopped: it takes no new tasks", _clock.GetUtcNow());
+        var stopped = Later(20);
+        Assert.Equal(SelfCheckVerdicts.Warning, stopped.Verdict);
+        Assert.Equal("task:2", stopped.Target);
+        Assert.Contains("the run takes no new tasks though it is not paused or stopping", stopped.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_slot_held_by_machine_busy_for_an_hour_warns_once_per_stretch_and_names_the_limit()
+    {
+        _config = _config with { SelfCheckMinutes = 61 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _state.SetSlot("2", "waiting", "machine busy: CPU is over 75%", _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        Assert.Null(_check.Tick(Run));
+        Assert.Equal(SelfCheckVerdicts.Ok, Later(61).Verdict);
+        var warned = Later(61);
+        Assert.Equal(SelfCheckVerdicts.Warning, warned.Verdict);
+        Assert.Equal("1 of 2 slots has stayed free for 1 h 1 min because CPU is over its 75% limit (pool.resources.maxCpuPercent)", warned.Reason);
+        Assert.Equal("settings:pool:maxCpuPercent", warned.Target);
+
+        var again = Later(61);
+        Assert.Equal(SelfCheckVerdicts.Ok, again.Verdict);
+        Assert.Contains("machine busy 2 h 2 min (CPU over 75%), said at 03:02", again.Facts);
+
+        // A check that sees no hold ends the stretch; a memory stretch warns again after an hour.
+        _state.SetSlot("2", "waiting", "waits for task 1 (depends-on)", _clock.GetUtcNow());
+        Assert.Equal(SelfCheckVerdicts.Ok, Later(61).Verdict);
+        _state.SetSlot("2", "waiting", "machine busy: memory is over 80%", _clock.GetUtcNow());
+        Assert.Equal(SelfCheckVerdicts.Ok, Later(61).Verdict);
+        var memory = Later(61);
+        Assert.Equal(SelfCheckVerdicts.Warning, memory.Verdict);
+        Assert.Equal("settings:pool:maxMemoryPercent", memory.Target);
+        Assert.Contains("memory is over its 80% limit (pool.resources.maxMemoryPercent)", memory.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_reads_the_target_back_and_a_line_without_one_has_none()
+    {
+        var at = _clock.GetUtcNow();
+        var result = new SelfCheckResult(SelfCheckVerdicts.Warning, ["pool running", "failures in a row 0"], "a reason (pool.resources.maxCpuPercent)", "an action", at, "settings:pool:maxCpuPercent");
+
+        var parsed = PoolSelfCheck.Parse(result.Line, at)!;
+
+        Assert.Equal(result, parsed with { Facts = result.Facts });
+        Assert.Equal("settings:pool:maxCpuPercent", parsed.Target);
+        Assert.Equal("an action", parsed.Action);
+
+        var old = PoolSelfCheck.Parse("Self-check: warning. pool running. Why: no merge. Action: open the Pipeline page.", at)!;
+        Assert.Null(old.Target);
+        Assert.Equal("open the Pipeline page", old.Action);
     }
 
     [Fact]
@@ -254,6 +389,7 @@ public sealed class PoolSelfCheckTests : IDisposable
         Assert.Equal(SelfCheckVerdicts.Warning, result.Verdict);
         Assert.Contains("pool paused (the agent service is down)", result.Line, StringComparison.Ordinal);
         Assert.Contains("parked since the last check 1", result.Line, StringComparison.Ordinal);
+        Assert.Null(result.Target);
     }
 
     [Fact]

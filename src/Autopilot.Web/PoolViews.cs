@@ -69,6 +69,12 @@ public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? 
 
     /// <summary>The hot files of the serial-list mode. Null leaves them as they are; an empty list clears them.</summary>
     public IReadOnlyList<string>? SerialPaths { get; init; }
+
+    /// <summary>pool.resources.maxCpuPercent, 1 to 100. Null leaves it as it is.</summary>
+    public int? MaxCpuPercent { get; init; }
+
+    /// <summary>pool.resources.maxMemoryPercent, 1 to 100. Null leaves it as it is.</summary>
+    public int? MaxMemoryPercent { get; init; }
 }
 
 public sealed record PoolSettingsView(
@@ -87,6 +93,12 @@ public sealed record PoolSettingsView(
 
     /// <summary>pool.maxWaitingForYou: no new task starts while this many tasks wait for a person; 0 is off.</summary>
     public int MaxWaitingForYou { get; init; }
+
+    /// <summary>pool.resources.maxCpuPercent: no new agent starts while the machine's CPU is above this.</summary>
+    public int MaxCpuPercent { get; init; } = Autopilot.Core.Config.PoolResourceConfig.DefaultMaxCpuPercent;
+
+    /// <summary>pool.resources.maxMemoryPercent: no new agent starts while the machine's memory is above this.</summary>
+    public int MaxMemoryPercent { get; init; } = Autopilot.Core.Config.PoolResourceConfig.DefaultMaxMemoryPercent;
 
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
@@ -120,7 +132,7 @@ public sealed record PoolTaskSignalView(string TaskId, string Kind, string Verdi
 
 public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale, bool Idle = false);
 
-public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action);
+public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action, string? Target = null);
 
 /// <summary>The pool-level override to store. A null field clears that field's override.</summary>
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
