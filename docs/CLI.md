@@ -373,4 +373,6 @@ autopilot task list --json --project demo
 
 `find` prints the task number and state, and exits non-zero with a message when no task matches. `--json` on
 `task show` (under `task`), `task list` and `task find` prints, per task: `number`, `externalIds`, `state`,
-`labels`, `poolState`, `branch` and `pullRequest` (null when absent).
+`labels`, `poolState`, `branch`, `pullRequest` (null when absent), `costUsd` and `callsWithoutCost`. `costUsd` is the
+sum of the task's agent calls with a known cost (harness and skipped steps excluded), null when no call has one;
+`callsWithoutCost` counts the agent calls not in that sum (running calls included), 0 for a task with no calls.

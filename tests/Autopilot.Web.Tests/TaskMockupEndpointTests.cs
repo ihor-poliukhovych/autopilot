@@ -59,7 +59,7 @@ public sealed class TaskMockupEndpointTests
         {
             var info = new ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var a in args) info.ArgumentList.Add(a);
-            using var p = Process.Start(info)!;
+            using var p = Autopilot.Core.Process.GitExecutable.Start(info)!;
             p.StandardOutput.ReadToEnd();
             p.StandardError.ReadToEnd();
             p.WaitForExit();
