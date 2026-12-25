@@ -42,7 +42,15 @@ public sealed class PoolResourceGateTests : IDisposable
     {
         public MachineLoadReading Reading { get; set; }
 
-        public MachineLoadReading Read() => Reading;
+        public Queue<MachineLoadReading> Readings { get; } = new();
+
+        public MachineLoadReading Read()
+        {
+            lock (Readings)
+            {
+                return Readings.Count > 0 ? Readings.Dequeue() : Reading;
+            }
+        }
     }
 
     private sealed class FakeProbe : IProcessProbe
@@ -92,6 +100,26 @@ public sealed class PoolResourceGateTests : IDisposable
         gates["1"].SetResult();
         gates["2"].SetResult();
         Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task A_task_held_by_the_load_is_not_passed_by_a_later_task_when_the_next_reading_is_lower()
+    {
+        _config = new PoolConfig { Unattended = true, Concurrency = 3 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        // The first reading (for task 2) is over the limit; every later one is under it.
+        _load.Readings.Enqueue(new MachineLoadReading(CpuPercent: 90, MemoryPercent: 10));
+        _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
+        var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { order.Enqueue(id); await release.Task; return Published(id); });
+
+        await WaitAsync(() => order.Count == 3);
+        Assert.Equal(["1", "2", "3"], order.ToArray());
+        release.SetResult();
+        Assert.Equal(3, (await run).Done.Count);
     }
 
     [Fact]
