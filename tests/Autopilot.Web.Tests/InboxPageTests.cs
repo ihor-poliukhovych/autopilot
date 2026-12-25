@@ -1093,4 +1093,102 @@ public sealed class InboxPageTests
         Assert.True(body.GetProperty("postToTracker").GetBoolean());
         Assert.Equal("Option A: Header menu", body.GetProperty("text").GetString());
     }
+
+    private const string ReleaseApi = """
+        export const calls = [];
+        const q = id => ({ kind: 'question', id, title: 'Q' + id, createdAt: '2026-11-29T10:00:00Z', parkReason: null,
+          question: { id, title: 'Q' + id, question: 'Why?', stale: false, canAnswer: true, options: ['A', 'B'], recommended: 0, inPool: false } });
+        const parked = id => ({ kind: 'parked', id, title: 'P' + id, createdAt: '2026-11-29T09:00:00Z', parkReason: 'x', question: null });
+        // The 2.4 release holds q1, q2 and a parked task; q3 belongs to 2.5. With the script's `hideAll` flag it holds nothing.
+        globalThis.hideAll = false;
+        globalThis.hiddenKinds = ['q3'];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.endsWith('/releases')) return { releases: [{ name: '2.4', state: 'current', openTasks: 3 }, { name: '2.5', state: 'upcoming', openTasks: 1 }], current: '2.4', withoutRelease: 0 };
+          if (url.includes('/inbox/answered')) return [];
+          if (url.includes('/inbox/master-review') || url.includes('/inbox/master-weekly') || url.includes('/inbox/signals') || url.includes('/inbox/for-you') || url.includes('/pool/status')) return {};
+          if (url.includes('/inbox')) {
+            const hidden = globalThis.hiddenKinds.map(q);
+            const inRelease = globalThis.hideAll ? [] : [q('q1'), q('q2'), parked('p1')];
+            return url.includes('release=') ? inRelease : [...inRelease, ...hidden];
+          }
+          return {};
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    private const string ReleaseSetup = """
+        const mem = new Map();
+        globalThis.localStorage = { getItem: k => mem.has(k) ? mem.get(k) : null, setItem: (k, v) => mem.set(k, String(v)) };
+        globalThis.setInterval = () => ({}); globalThis.clearInterval = () => {};
+        globalThis.requestAnimationFrame = f => { f(); return 0; };
+        globalThis.document.hidden = false;
+        const api = await import('./api.js');
+        const rel = await import('./release.js');
+        const inbox = await import('./inbox.js');
+        const flush = () => new Promise(r => setTimeout(r, 0));
+        const mount = async () => { await rel.loadReleases('k'); const view = document.createElement('div'); const stop = await inbox.render({ view, key: 'k' }); return { view, stop }; };
+        const waitsText = view => text(find(view, e => e.tag === 'button' && e.attrs['data-value'] === 'waits')[0]);
+        const lineOf = view => find(view, e => e.attrs['data-part'] === 'release-hidden');
+        const plainInbox = () => api.calls.filter(c => c.url.endsWith('/inbox'));
+
+        """;
+
+    [Fact]
+    public void Task_1196_a_release_that_hides_a_question_says_so_and_Show_all_releases_stores_all_and_draws_it()
+    {
+        var r = PipelineLiveStepsTests.RunNode(ReleaseSetup + """
+            const { view, stop } = await mount();
+            const before = { waits: waitsText(view), lines: lineOf(view).map(text), button: find(view, e => e.attrs['data-action'] === 'show-all-releases').length,
+              role: lineOf(view)[0]?.attrs.role, title: find(view, e => e.tag === 'button' && e.attrs['data-value'] === 'waits')[0].attrs.title, plain: plainInbox().length };
+            await find(view, e => e.attrs['data-action'] === 'show-all-releases')[0].listeners.click();
+            await flush();
+            const after = { waits: waitsText(view), lines: lineOf(view).length, stored: [...mem.values()], plain: plainInbox().length, selection: rel.releaseChoice('k').selection,
+              ids: find(view, e => e.tag === 'li' && e.attrs['data-kind']).map(e => e.attrs['data-id']) };
+            stop();
+            // Selection "all": no second /inbox request and no line.
+            const callsBefore = plainInbox().length;
+            const third = await mount();
+            const all = { lines: lineOf(third.view).length, waits: waitsText(third.view), extra: plainInbox().length - callsBefore };
+            third.stop();
+            console.log(JSON.stringify({ before, after, all }));
+            """, ReleaseApi);
+        if (r is not { } v) return;
+        var before = v.GetProperty("before");
+        Assert.Contains("3of4", before.GetProperty("waits").GetString()!.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Equal(["Release 2.4 shows 3 of 4. 1 open question waits in another release.Show all releases"], before.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, before.GetProperty("button").GetInt32());
+        Assert.Equal("status", before.GetProperty("role").GetString());
+        Assert.Equal("3 shown in release 2.4, 4 in all releases", before.GetProperty("title").GetString());
+        Assert.Equal(1, before.GetProperty("plain").GetInt32());
+        var after = v.GetProperty("after");
+        Assert.Equal(0, after.GetProperty("lines").GetInt32());
+        Assert.Equal("all", after.GetProperty("selection").GetString());
+        Assert.Contains(after.GetProperty("stored").EnumerateArray(), x => x.GetString() == "all");
+        Assert.Equal(2, after.GetProperty("plain").GetInt32());
+        Assert.Contains("q3", after.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("of", after.GetProperty("waits").GetString()!.Replace("Waits for you", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        var all = v.GetProperty("all");
+        Assert.Equal(0, all.GetProperty("lines").GetInt32());
+        Assert.Equal(1, all.GetProperty("extra").GetInt32());
+    }
+
+    [Fact]
+    public void Task_1196_an_empty_release_with_hidden_questions_does_not_say_nothing_waits()
+    {
+        var r = PipelineLiveStepsTests.RunNode(ReleaseSetup + """
+            globalThis.hideAll = true; globalThis.hiddenKinds = ['q3', 'q4'];
+            const { view, stop } = await mount();
+            const empty = find(view, e => e.tag === 'h3' || e.tag === 'h4' || has(e, 'empty')).map(text).join('|');
+            const out = { empty, line: lineOf(view).map(text), pool: find(view, e => e.attrs['data-part'] === 'pool-state').length };
+            stop();
+            console.log(JSON.stringify(out));
+            """, ReleaseApi);
+        if (r is not { } v) return;
+        var empty = v.GetProperty("empty").GetString()!;
+        Assert.Contains("Nothing waits for you in release 2.4", empty, StringComparison.Ordinal);
+        Assert.Contains("2 open questions wait in other releases.", empty, StringComparison.Ordinal);
+        Assert.Contains("Release 2.4 shows 0 of 2.", Assert.Single(v.GetProperty("line").EnumerateArray()).GetString(), StringComparison.Ordinal);
+    }
 }
