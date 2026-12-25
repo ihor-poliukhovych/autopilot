@@ -10,7 +10,8 @@ import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
 import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
-import { signInButton, signInGuide, cachedAccount, startAddSignIn } from './claudeaccount.js';
+import { signInButton, signInGuide, cachedAccount } from './claudeaccount.js';
+import { btn } from './buttons.js';
 import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import { insightsPanel } from './poolinsights.js';
@@ -19,7 +20,7 @@ import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
-  poolStateLine, poolAccountLine, SIGN_IN_ANOTHER, signInSettingsHref,
+  poolStateLine, poolAccountLine, signInSettingsHref,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -159,31 +160,112 @@ export async function render({ view, key, rest = [] }) {
   let account = null;
   let lineState = '';
   const accountLine = h('div', { class: 'pool-account', 'data-part': 'pool-account' });
-  const accountButton = signInButton('bt', SIGN_IN_ANOTHER, start => {
-    openGuide(start);
-    // A disabled button loses the focus; give it back once it is enabled again.
-    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) accountButton.focus(); }, 0);
-  }, 'sign-in-another', startAddSignIn);
-  cachedAccount().then(a => { account = a; if (status) accountView(); }, () => { /* the line names no account; the button works */ });
+  cachedAccount().then(a => { account = a; if (status) accountView(); }, () => { /* the line names no account */ });
 
-  function accountView() {
-    const a = poolAccountLine(lineState, account);
-    const focused = document.activeElement === accountButton;
-    const at = a.button ? a.who.indexOf(': ') : -1;
-    clear(accountLine);
-    put(accountLine,
-      h('span', { class: 'pool-account-who' }, at < 0 ? a.who : [a.who.slice(0, at + 2), h('b', {}, a.who.slice(at + 2))]),
-      a.button ? accountButton : null,
-      a.button ? h('a', { href: signInSettingsHref(key), 'data-action': 'sign-in-again' }, 'Sign in again') : null,
-      h('span', { class: 'pool-account-note' }, a.note));
-    if (focused) accountButton.focus();
+  // Task 1192: the sign-ins in turn (GET /claude/sign-ins). Read on open, when the state bar's state changes, at most once
+  // per minute while status updates come in (also the ones that change nothing else), and after a check. A failed read
+  // keeps the last list. The line is rebuilt only when what it says changed, so a quiet page keeps focus.
+  const SIGN_INS_EVERY_MS = 60000;
+  let signIns = null;
+  let signInsAt = 0;
+  let signInsReading = null;
+  const pendingAgain = new Set();
+  let accountDrawn = null;
+  function readSignIns() {
+    signInsAt = Date.now();
+    signInsReading ??= (async () => {
+      try { const rows = await get('/claude/sign-ins'); if (Array.isArray(rows)) signIns = rows; }
+      catch { /* the last list stays */ }
+      finally { signInsReading = null; }
+      if (!stopped && status) accountView();
+    })();
+    return signInsReading;
   }
 
-  function openGuide(start) {
+  /** The selector of the control of the account line that has the focus, or null. */
+  function accountFocus() {
+    const el = document.activeElement;
+    if (!el || !accountLine.contains(el)) return null;
+    const name = el.getAttribute('data-sign-in');
+    return name ? `[data-sign-in="${name}"]` : `[data-action="${el.getAttribute('data-action')}"]`;
+  }
+
+  /** At most one read of the sign-ins a minute; the relative times are redrawn on every status update. */
+  function accountTick(changed = false) {
+    if (changed || Date.now() - signInsAt >= SIGN_INS_EVERY_MS) readSignIns();
+    accountView();
+  }
+
+  function accountView(focused = accountFocus()) {
+    const a = poolAccountLine(lineState, account, signIns, Date.now());
+    const next = JSON.stringify([a, [...pendingAgain]]);
+    if (next !== accountDrawn) { accountDrawn = next; drawAccount(a); }
+    if (focused) accountLine.querySelector(focused)?.focus();
+  }
+
+  function drawAccount(a) {
+    const warn = a.tone === 'warn';
+    accountLine.setAttribute('class', warn ? 'pool-account warn' : 'pool-account');
+    if (warn) accountLine.setAttribute('role', 'status'); else if (accountLine.getAttribute('role')) accountLine.removeAttribute('role');
+    const names = list => list.map((n, i) => [i > 0 ? ', ' : null, n]);
+    const readyOf = x => [h('b', {}, x.name), ` (${x.lastUse})`];
+    const at = a.who.indexOf(': ');
+    const lead = a.who === 'Sign-ins:' ? 'Sign-ins: ' : null;
+    const who = lead
+      ? [lead,
+        names(a.out.map(x => h('span', { class: 'pool-account-out' }, h('b', {}, x.name), ' ', x.text))),
+        a.out.length && a.ready.length ? ' · ready: ' : null,
+        names(a.ready.map(readyOf))]
+      : at < 0 ? a.who
+      : [a.who.slice(0, at + 2), warn ? h('span', { class: 'pool-account-out' }, h('b', {}, a.who.slice(at + 2))) : h('b', {}, a.who.slice(at + 2))];
+    const buttons = a.again.map(name => {
+      const b = btn({ label: a.again.length > 1 ? `Sign in again: ${name}` : 'Sign in again',
+        attrs: { 'data-action': 'sign-in-again', 'data-sign-in': name, ...(a.again.length > 1 ? {} : { 'aria-label': `Sign in again: ${name}` }) },
+        onclick: ev => signInAgain(name, ev.currentTarget) });
+      if (pendingAgain.has(name)) b.disabled = true;
+      return b;
+    });
+    clear(accountLine);
+    put(accountLine,
+      warn ? h('span', { class: 'pool-account-dot', 'aria-hidden': 'true' }) : null,
+      h('span', { class: 'pool-account-who' }, who),
+      buttons,
+      h('a', { href: signInSettingsHref(key), 'data-action': 'open-sign-in-settings' }, 'Open sign-in settings'));
+  }
+
+  const signInPath = (name, tail) => `/claude/sign-ins/${encodeURIComponent(name)}${tail}`;
+  async function signInAgain(name, button) {
+    pendingAgain.add(name);
+    try {
+      await busy(button, async () => {
+        try { openGuide(await post(signInPath(name, '/login')), name); }
+        catch (e) { toast(e.message, true); }
+      });
+    } finally { pendingAgain.delete(name); }
+    accountView();
+    // A disabled button loses the focus; give it back once it is enabled again.
+    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) accountLine.querySelector(`[data-sign-in="${name}"]`)?.focus(); }, 0);
+  }
+
+  function openGuide(start, name = null) {
     const check = h('button', { type: 'button', class: 'bt', 'data-action': 'check-again' }, 'Check again');
     check.addEventListener('click', () => busy(check, async () => {
+      if (name) {
+        let checked;
+        try { checked = await post(signInPath(name, '/check')); }
+        catch (e) { toast(e.message, true); return; }
+        await readSignIns();
+        const row = signIns?.find(r => r.name === name);
+        // The default sign-in is the account of this computer: the check just made a newer answer about it.
+        if (row?.isDefault && checked?.account) { account = checked.account; accountView(); }
+        if (row?.state !== 'ready') { toast(`"${name}" is not signed in yet.`, true); return; }
+        toast(`The sign-in "${name}" is signed in.`);
+        closeGuide();
+        return;
+      }
       try { account = await cachedAccount({ force: true }); }
       catch (e) { toast(e.message, true); return; }
+      readSignIns();
       accountView();
       if (account?.loggedIn !== true) { toast(account?.problem || 'Claude Code is not signed in yet.', true); return; }
       toast(`Signed in as ${account.email || 'unknown email'}.`);
@@ -200,7 +282,7 @@ export async function render({ view, key, rest = [] }) {
     guide.hidden = true;
     clear(guide);
     noticesView();
-    (lineState === 'signed-out' ? top.querySelector('[data-action="sign-in"]') : accountButton)?.focus();
+    (top.querySelector('[data-action="sign-in"]') ?? accountLine.querySelector('[data-action="sign-in-again"]') ?? accountLine.querySelector('a'))?.focus();
   }
 
   function noticesView() {
@@ -234,6 +316,8 @@ export async function render({ view, key, rest = [] }) {
   }
 
   function topView() {
+    // Read before clear(top): it takes the account line out of the page, and the focus with it.
+    const focused = accountFocus();
     clear(top);
     const p = statePill(status, status?.busy);
     const { chips } = subChips(status);
@@ -249,11 +333,13 @@ export async function render({ view, key, rest = [] }) {
       if (x.action === 'sign-in') return signInButton(cls, x.label, openGuide, x.action);
       return h('button', { type: 'button', class: cls, 'data-action': x.action, onclick: ev => busyRun(ev.currentTarget, () => headAction(x.action)) }, x.label);
     };
+    const quiet = line.state === 'running';
+    top.classList.toggle('quiet', quiet);
     put(top,
-      h('div', { class: 'pool-state' },
+      h('div', { class: 'pool-state', 'data-state': line.state },
         h('h1', {}, 'Pool'),
-        h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
-        h('span', { class: 'pool-say', 'data-part': 'pool-say', 'data-state': line.state }, line.text)),
+        quiet ? null : h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
+        quiet ? null : h('span', { class: 'pool-say', 'data-part': 'pool-say', 'data-state': line.state }, line.text)),
       h('div', { class: 'pool-actions', 'data-part': 'pool-actions' },
         line.links.map(linkOf),
         line.pause ? h('button', { type: 'button', class: 'bt', 'data-action': 'pause', title: 'Started tasks finish; no new ones start',
@@ -261,8 +347,10 @@ export async function render({ view, key, rest = [] }) {
         line.step ? stepOf(line.step) : null,
         line.menu.length ? moreMenu(line.menu, a => headAction(a), { open: headMenuOpen, onToggle: on => { headMenuOpen = on; }, part: 'pool-head-menu' }) : null),
       accountLine);
+    const changed = line.state !== lineState;
     lineState = line.state;
-    accountView();
+    accountTick(changed);
+    if (focused) accountLine.querySelector(focused)?.focus();
     noticesView();
   }
 
@@ -665,7 +753,7 @@ export async function render({ view, key, rest = [] }) {
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = signatureOf(next, nextStatus, nextTasks?.counts);
-      if (signature === drawn) { if (!stopped) slotsView(); return; }
+      if (signature === drawn) { if (!stopped) { slotsView(); accountTick(); } return; }
       drawn = signature;
       items = next;
       status = nextStatus;

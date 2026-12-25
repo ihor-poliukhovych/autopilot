@@ -32,7 +32,7 @@ public sealed class DiffScopesTests : IDisposable
     {
         var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = _repo, RedirectStandardOutput = true };
         foreach (var a in args) { psi.ArgumentList.Add(a); }
-        using var p = System.Diagnostics.Process.Start(psi)!;
+        using var p = Autopilot.Core.Process.GitExecutable.Start(psi)!;
         var o = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         return o.Trim();

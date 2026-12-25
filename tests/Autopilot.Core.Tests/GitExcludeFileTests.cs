@@ -72,7 +72,7 @@ public sealed class GitExcludeFileTests : IDisposable
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = _repo, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) start.ArgumentList.Add(a);
-        using var p = System.Diagnostics.Process.Start(start)!;
+        using var p = Autopilot.Core.Process.GitExecutable.Start(start)!;
         p.WaitForExit();
         Assert.Equal(0, p.ExitCode);
     }

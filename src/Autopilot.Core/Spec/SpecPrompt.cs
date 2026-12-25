@@ -6,7 +6,7 @@ namespace Autopilot.Core.Spec;
 /// <summary>The user prompt of the Spec step.</summary>
 public static class SpecPrompt
 {
-    public static string Build(WorkItem item, bool isUi, string mockupPath, ProjectContext? context = null)
+    public static string Build(WorkItem item, bool isUi, string mockupPath, ProjectContext? context = null, string? refusedWrite = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Write the Spec of this task. Do not implement it.");
@@ -40,6 +40,12 @@ public static class SpecPrompt
             text.AppendLine("This is a UI task. Add UX and UI requirements and make the mockup.");
             text.AppendLine();
             text.AppendLine($"Write the mockup to `{mockupPath}` with the Write tool. It is the only file you may write; every other write is denied and fails the step.");
+            text.AppendLine("Write the mockup early, before you read widely: tool calls past the tool-call ceiling of this run are refused, and a refused Write loses the whole step. Write a first version of the mockup with the Write tool in your first few calls, then read and improve it with further Write calls.");
+            if (refusedWrite is not null)
+            {
+                text.AppendLine($"The earlier run of this step failed: its Write of the mockup was refused ({refusedWrite}), so no file exists. Write the mockup first this time.");
+            }
+
             text.AppendLine("Read `docs/ui-tokens.md` and `src/Autopilot.Web/wwwroot/app.css` first and use their tokens and classes. Show light and dark and the 375px phone width. One self-contained HTML file: no script, stylesheet or image loaded from another address. Sample data is neutral.");
         }
         else

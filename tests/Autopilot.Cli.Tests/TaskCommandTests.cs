@@ -288,6 +288,36 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Show_and_list_json_carry_the_cost_of_the_agent_calls()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Costly", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Free", "--project", "demo")).Exit);
+        var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        var at = DateTimeOffset.UtcNow;
+        var usage = new Autopilot.Core.TokenUsage(1, 1, 0, 0);
+        store.Finish(store.Start("1", "implementer", 1, 1, null, at), at, true, usage, 1.25m, "m", null);
+        store.Finish(store.Start("1", "reviewer", 1, 1, null, at), at, true, usage, 0.5m, "m", null);
+        store.Finish(store.Start("1", "implementer", 2, 1, null, at), at, true, usage, null, "m", null);
+        store.Start("1", "implementer", 3, 1, null, at);
+        store.Finish(store.Start("1", Autopilot.Core.Runs.AgentRunRoles.Approve, null, 1, null, at), at, true, usage, 9m, null, null);
+
+        using var list = JsonDocument.Parse((await RunAsync("task", "list", "--json", "--project", "demo")).Out);
+        Assert.Equal(2, list.RootElement.GetArrayLength());
+        using var show = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        foreach (var element in new[] { list.RootElement[0], show.RootElement.GetProperty("task") })
+        {
+            Assert.Equal(1.75m, element.GetProperty("costUsd").GetDecimal());
+            Assert.Equal(2, element.GetProperty("callsWithoutCost").GetInt32());
+        }
+
+        var free = list.RootElement[1];
+        Assert.Equal(2, free.GetProperty("number").GetInt32());
+        Assert.Equal(JsonValueKind.Null, free.GetProperty("costUsd").ValueKind);
+        Assert.Equal(0, free.GetProperty("callsWithoutCost").GetInt32());
+    }
+
+    [Fact]
     public async Task Check_set_stores_an_allowed_command_refuses_a_chained_one_and_clear_removes_it()
     {
         using var repo = await AddProjectAsync();

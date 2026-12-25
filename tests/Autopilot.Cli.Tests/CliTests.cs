@@ -291,7 +291,7 @@ public sealed class ShellRunnerTests
     [Fact]
     public void Kill_never_throws_for_an_exited_process()
     {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", "--version")
+        using var process = GitExecutable.Start(new System.Diagnostics.ProcessStartInfo("git", "--version")
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
