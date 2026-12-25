@@ -229,20 +229,95 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Empty(_state.Beats());
     }
 
+    // Task 1206 (ADR 0260) replaces the rule of ADR 0160 that this test used to pin ("a silent loop with no child process stops
+    // the timer, so the slot is interrupted"): the timer now beats for the whole run, so such a run is not found dead.
     [Fact]
-    public async Task A_silent_loop_with_no_live_child_process_stops_the_timer_so_the_slot_is_interrupted()
+    public async Task A_silent_loop_with_no_live_child_process_keeps_the_timer_beating_so_the_slot_stays_running()
     {
         var (_, run, release) = await StartSilentRunAsync(() => false);
 
         SilentForThirtyMinutes();
         var released = new PoolStateStore(_workspace, "demo").ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
 
-        Assert.Equal(["7"], released);
-        Assert.Equal("interrupted", Assert.Single(_state.Slots()).State);
-        // The last beat is from the start of the run plus the stale window of the loop, not from the last timer tick.
-        Assert.True(_state.LastHeartbeat()!.Value.At <= new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.Zero) + PoolStateStore.DefaultStaleAfter);
+        Assert.Empty(released);
+        Assert.Equal("running", Assert.Single(_state.Slots()).State);
+        Assert.Equal(_clock.GetUtcNow(), _state.LastHeartbeat()!.Value.At);
 
         release.SetResult();
         await run;
+    }
+
+    [Fact]
+    public async Task A_failed_heartbeat_write_is_logged_once_and_the_next_tick_beats_again()
+    {
+        var (_, run, release) = await StartSilentRunAsync(() => false);
+        var first = _state.LastHeartbeat()!.Value.At;
+        var failed = false;
+        _state.FaultInBeat = () =>
+        {
+            if (!failed)
+            {
+                failed = true;
+                throw new SqliteException("database is locked", 5);
+            }
+        };
+
+        _clock.Advance(TimeSpan.FromMinutes(10)); // the tick whose write fails
+        Assert.Equal(first, _state.LastHeartbeat()!.Value.At);
+        var log = File.ReadAllLines(_state.PoolLogPath);
+        Assert.Single(log);
+        Assert.Contains("heartbeat write failed", log[0]);
+        Assert.Contains("SqliteException", log[0]);
+
+        _clock.Advance(TimeSpan.FromMinutes(10)); // the next tick writes
+        Assert.Equal(_clock.GetUtcNow(), _state.LastHeartbeat()!.Value.At);
+        Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+
+        release.SetResult();
+        await run;
+    }
+
+    private static DateTimeOffset StartOfThisProcess()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return new DateTimeOffset(self.StartTime.ToUniversalTime());
+    }
+
+    [Fact]
+    public void A_live_process_that_started_before_its_old_beat_counts_as_alive_and_its_work_is_left_alone()
+    {
+        var pid = Environment.ProcessId;
+        var beat = StartOfThisProcess() + TimeSpan.FromSeconds(1);
+        var now = beat + TimeSpan.FromHours(1);
+        _state.SetSlot("7", "running", "slot 1", beat);
+        _state.Beat(pid, beat);
+        var lockClock = new FakeTimeProvider(now);
+        using var held = new ProjectRunLock(_workspace, _ => true, () => pid, lockClock).Acquire("demo", "pool");
+
+        Assert.True(_state.IsRunAlive(now, PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Empty(_state.ReleaseDead(now, PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Equal("running", Assert.Single(_state.Slots()).State);
+        Assert.Single(_state.Beats());
+        Assert.False(File.Exists(_state.PoolLogPath));
+        Assert.Equal(pid, _state.LiveWithOldBeat(now, PoolStateStore.DefaultStaleAfter, _ => true, 999)!.Value.Pid);
+
+        var refused = Assert.Throws<RunLockHeldException>(() => new ProjectRunLock(_workspace, _ => true, () => 999, lockClock).Acquire("demo", "pool"));
+        Assert.Contains("the process is alive but its heartbeat is old", refused.Message);
+        Assert.Contains("last heartbeat", refused.Message);
+    }
+
+    [Fact]
+    public void A_live_pid_that_started_after_the_first_beat_is_a_reused_pid_and_counts_as_dead()
+    {
+        var pid = Environment.ProcessId;
+        var beat = StartOfThisProcess() - TimeSpan.FromDays(1);
+        var now = beat + TimeSpan.FromHours(1);
+        _state.SetSlot("7", "running", "slot 1", beat);
+        _state.Beat(pid, beat);
+
+        Assert.False(_state.IsRunAlive(now, PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Null(_state.LiveWithOldBeat(now, PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Equal(["7"], _state.ReleaseDead(now, PoolStateStore.DefaultStaleAfter, _ => true, 999));
+        Assert.Equal("interrupted", Assert.Single(_state.Slots()).State);
     }
 }
