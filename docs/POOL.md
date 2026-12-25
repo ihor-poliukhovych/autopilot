@@ -439,6 +439,19 @@ still waits, and the next task takes the slot. `autopilot pool list` and the Poo
 order and mark the started tasks; the number `pool list` prints is the place in the pool list that
 `autopilot pool move` changes.
 
+## The label `urgent` puts a task first (ADR 0271)
+
+A task with the label `urgent` goes to the front of the waiting tasks when it enters the pool (`pool add`, the intake, an answer
+that puts it back), behind the urgent tasks already at the front, so two urgent tasks keep the order they came in. When the label is
+added to a task that already waits (`autopilot task label <id> urgent`, the site, or an intake sync), the task moves there once;
+removing the label moves nothing back. Running tasks are not stopped, started tasks still run first (ADR 0075) and `depends-on`
+still holds: an urgent task waits for its dependency like any other. A person can move it with `autopilot pool move`, and the pool
+does not move it again.
+
+The GitHub intake copies `urgent` only from an issue opened by the GitHub Actions bot account (the issue that `release.yml` opens
+for a red daily run has `bug`, `tests-red` and `urgent`). For every other author it is dropped; set it yourself with `task label`.
+`pool list`, `pool status` and the Pool page show an urgent task with the word "urgent".
+
 ## Restarting the pool or the site
 
 Where a restarted task continues is stored in its run (ADR 0202, the run model in `Runs/`): the next pick of a stopped run

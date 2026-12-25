@@ -708,6 +708,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        // ADR 0270: urgent added to a task that waits moves it to the front once; removing it moves nothing.
+        if (labels.Contains(PoolService.UrgentLabel, StringComparer.OrdinalIgnoreCase) && !task.Labels.Contains(PoolService.UrgentLabel, StringComparer.OrdinalIgnoreCase))
+        {
+            new PoolService(workspace, projectKey).PrioritiseUrgent(number.ToString(CultureInfo.InvariantCulture));
+        }
+
         foreach (var label in labels.Where(l => !task.Labels.Contains(l, StringComparer.OrdinalIgnoreCase)))
         {
             Events.Record(Autopilot.Core.Sync.TaskEventNames.Labelled, number, label.ToLowerInvariant() + "@" + Db.Stamp(labelsAt), e => e with { Label = label });

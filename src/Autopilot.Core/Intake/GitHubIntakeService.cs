@@ -1,5 +1,6 @@
 using System.Globalization;
 using Autopilot.Core.Config;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Intake;
@@ -91,8 +92,16 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
             }
 
             var externalId = ExternalId(repository!, issue.Number);
-            if (tasks.FindByExternalId(externalId) is not null || tasks.FindByIssueLink(repository!, issue.Number) is not null)
+            var known = tasks.FindByExternalId(externalId);
+            if (known is not null || tasks.FindByIssueLink(repository!, issue.Number) is not null)
             {
+                // The label can arrive after the first import; adding it moves a waiting task to the front once.
+                if (known is not null && CarriesUrgent(issue)
+                    && !known.Labels.Contains(PoolService.UrgentLabel, StringComparer.OrdinalIgnoreCase))
+                {
+                    tasks.ChangeLabels(known.Number, [PoolService.UrgentLabel], null);
+                }
+
                 already++;
                 continue;
             }
@@ -133,8 +142,18 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
         var source = $"From GitHub issue {name}: {url}";
         var body = text.Length == 0 ? source : source + "\n\n" + text;
         var isBug = issue.Labels.Contains("bug", StringComparer.OrdinalIgnoreCase);
-        return new TaskImport(externalId, IssueText.Title(issue.Title), body, [FromGithubLabel, isBug ? BugLabel : IdeaLabel], false, url);
+        List<string> labels = [FromGithubLabel, isBug ? BugLabel : IdeaLabel];
+        if (CarriesUrgent(issue))
+        {
+            labels.Add(PoolService.UrgentLabel);
+        }
+
+        return new TaskImport(externalId, IssueText.Title(issue.Title), body, labels, false, url);
     }
+
+    /// <summary>ADR 0270: urgent is copied only from an issue the GitHub Actions bot opened; for every other author it is dropped.</summary>
+    public static bool CarriesUrgent(GitHubIssue issue) =>
+        issue.FromActionsBot && issue.Labels.Contains(PoolService.UrgentLabel, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The link only when it is a plain https link to github.com.</summary>
     private static string? SafeUrl(string? url) =>

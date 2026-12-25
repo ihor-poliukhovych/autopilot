@@ -184,7 +184,7 @@ public static class BackendCommands
             // The number is the place in the pool list (what 'pool move' takes); a started task goes first whatever its place.
             foreach (var entry in entries)
             {
-                await context.Out.WriteLineAsync($"{entry.Position,3}. {entry.WorkItemId}{(entry.Started ? "  (started: runs first)" : string.Empty)}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{entry.Position,3}. {entry.WorkItemId}{(entry.Started ? "  (started: runs first)" : string.Empty)}{(entry.Urgent ? "  (urgent)" : string.Empty)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
