@@ -35,6 +35,9 @@ public sealed record DraftPublishOutcome(string TaskId, DraftPublishStatus Statu
 /// </summary>
 public sealed class DraftPublishing(string projectRoot, string? dataFolder, AutopilotConfig config, RunStore runs, Workspace.Workspace workspace, string projectKey, LocalTaskService? tasks, GhProcessRun? run = null, IReadOnlySet<string>? integrated = null)
 {
+    /// <summary>Builds the client of the HTTP task source for the claim check. Null: the real network. A test gives a fake.</summary>
+    public Func<HttpIntakeConfig, Intake.HttpTaskSourceClient>? SourceClients { get; init; }
+
     // Stores the pull request address on the run (the run row is the proof that a repeat changes nothing).
     private void StorePullRequest(long runId, string? address)
     {
@@ -109,6 +112,12 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
         if (item is null || IsClosed(taskId))
         {
             return Refused(taskId, $"Task {taskId} is closed or unknown, so its draft is not published.");
+        }
+
+        // ADR 0261: a task of the HTTP task source is published only while this machine holds its claim.
+        if (tasks is not null && !await new Intake.SourceClaimGuard(tasks, SourceClients).ConfirmAsync(taskId, null, wait: false, ct).ConfigureAwait(false))
+        {
+            return Refused(taskId, $"Task {taskId}: its claim in the task source is lost or cannot be confirmed, so nothing is published.");
         }
 
         var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, NamingTemplates.TaskBranchPrefix(config), config.Publisher.Draft,

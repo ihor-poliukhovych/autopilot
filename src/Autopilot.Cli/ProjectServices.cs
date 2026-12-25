@@ -80,6 +80,9 @@ public static class ProjectServices
             RerunUnchangedFix = true,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
+            // ADR 0261: a task of the HTTP task source goes on only while this machine holds its claim.
+            ConfirmClaim = tasks is null ? null : (id, token) => new Autopilot.Core.Intake.SourceClaimGuard(tasks, context.TaskSourceClient)
+                .ConfirmAsync(id, context.Out.WriteLine, wait: true, token),
             Runner = CreateRunner(context, config, projectRoot, dataFolder, tasks?.Workspace),
             SignIns = tasks is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(tasks.Workspace),
             ModelSelection = context.ModelSelection,
@@ -127,12 +130,14 @@ public static class ProjectServices
     /// </summary>
     public static IReadOnlyList<string> RecordFlaky(LocalTaskService tasks, IReadOnlyList<string> names, string taskId)
     {
+        // ADR 0261: with the HTTP task source no task is made only in Autopilot, so the runs are counted and no fix task is filed.
+        var fromSource = Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is not null;
         try
         {
             var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
             return store.Record(names, taskId, DateTimeOffset.UtcNow,
                 id => int.TryParse(id, out var number) && tasks.Get(number) is { Closed: false },
-                test => tasks.Add(
+                test => fromSource ? null : tasks.Add(
                     $"fix(tests): make the flaky test {test} stable",
                     $"The gate saw `{test}` fail and pass only when it was run again alone in {FlakyTestStore.Threshold} runs (ADR 0161, ADR 0189). "
                     + "Find why it is not stable (a race, a shared file or port, a time limit) and fix the test or the code it runs. Do not skip it.",
@@ -370,7 +375,12 @@ public static class ProjectServices
         // ADR 0110: the GitHub issue goes through gh, an Azure DevOps work item through the project's module; the settings read again
         // for every event, with closeOnMerge: true of an old config read as the default GitHub rule on released.
         var gitHub = new Autopilot.Core.Sync.GitHubWriteBackConnector(() => config().Intake.Github, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser());
-        var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector);
+        // ADR 0261: the triage and final comments of a task of the HTTP task source go to its comments call.
+        Autopilot.Core.Sync.ITrackerWriteBackConnector? TaskSource() =>
+            HttpIntakeAutomationHost.IsComplete(config().Intake.Http)
+                ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
+                : null;
+        var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
         return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => EffectiveWriteBack(config()),
             number => target.LocalTasks?.Get(number), () => routed,
             new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
@@ -380,7 +390,7 @@ public static class ProjectServices
 
     /// <summary>The write-back settings in effect: <c>sync.writeBack</c> plus the legacy <c>intake.github.closeOnMerge</c> rule (ADR 0110, section 6).</summary>
     public static SyncWriteBackConfig EffectiveWriteBack(AutopilotConfig config) =>
-        config.Sync.WriteBack.WithCloseOnMerge(config.Intake.Github.CloseOnMerge);
+        Autopilot.Core.Intake.HttpIntakeAutomation.EffectiveWriteBack(config);
 
     /// <summary>
     /// The local source and publisher. With <paramref name="tasks"/> (a registered project whose tasks are local) the

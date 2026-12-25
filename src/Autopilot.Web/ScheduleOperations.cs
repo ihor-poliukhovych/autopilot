@@ -224,6 +224,15 @@ public sealed class ScheduleOperations(WebUiOptions options)
             return saved.Enabled ? Get(scope, id) : new { id, removed = true };
         }
 
+        if (schedule.Kind == ScheduleKinds.HttpIntake)
+        {
+            // The automation exists while intake.http.enabled is true: its switch and the setting are one.
+            scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["intake"] = new System.Text.Json.Nodes.JsonObject { ["http"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = enabled } } });
+            var http = scope.Settings.Read().Config.Intake.Http;
+            await SyncHttpIntakeAsync(scope, http.IsComplete, http.IntervalSeconds, ct).ConfigureAwait(false);
+            return http.IsComplete ? Get(scope, id) : new { id, removed = true };
+        }
+
         if (schedule.Kind == ScheduleKinds.SourceWriteBack)
         {
             // The automation exists while sync.writeBack is on or in preview: its switch and the setting are one. Off by default;
@@ -278,6 +287,47 @@ public sealed class ScheduleOperations(WebUiOptions options)
             await Jobs(scope).SetEnabledAsync(current.Id, false, ct).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Keeps the built-in intake of the HTTP task source in step with <c>intake.http</c> (ADR 0261), as the other intakes are
+    /// kept: it takes in the ready tasks while no pool run is alive to do it.
+    /// </summary>
+    public async Task SyncHttpIntakeAsync(ProjectScope scope, bool enabled, int intervalSeconds, CancellationToken ct)
+    {
+        var current = Store(scope).Get(ScheduleKinds.HttpIntakeId);
+        if (current is not null && current.Kind != ScheduleKinds.HttpIntake)
+        {
+            return; // a schedule of the person's own that uses the id
+        }
+
+        var every = Math.Clamp((int)Math.Ceiling(intervalSeconds / 60d), ScheduleKinds.MinEveryMinutes, ScheduleKinds.MaxEveryMinutes);
+        if (current is null)
+        {
+            if (enabled)
+            {
+                await Jobs(scope).AddAsync(new PromptSchedule(ScheduleKinds.HttpIntakeId, "Task source intake", HttpIntakeText, ScheduleRepeats.Daily, "00:00")
+                {
+                    Kind = ScheduleKinds.HttpIntake,
+                    EveryMinutes = every,
+                    TimeLimitMinutes = 10,
+                    Enabled = true,
+                }, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (enabled)
+        {
+            await Jobs(scope).UpdateAsync(current with { EveryMinutes = every, Enabled = true }, ct).ConfigureAwait(false);
+        }
+        else if (current.Enabled)
+        {
+            await Jobs(scope).SetEnabledAsync(current.Id, false, ct).ConfigureAwait(false);
+        }
+    }
+
+    private const string HttpIntakeText = "Built-in automation, no agent run. While no pool run is alive, each run claims the ready tasks of the HTTP task source, takes them in and queues them as intake.http.autoQueue says; a running pool does this itself. Settings, section Tasks and tracker, holds the switch and the source.";
 
     public const int SourceWriteBackEveryMinutes = 15;
 

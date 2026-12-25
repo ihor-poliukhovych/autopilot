@@ -37,7 +37,10 @@ public sealed record SyncPayload(
     string? PullRequest,
     string? Reason,
     string IdempotencyKey,
-    DateTimeOffset Time)
+    DateTimeOffset Time,
+    int? Attempt = null,
+    TaskGateProgress? Gate = null,
+    TaskCostProgress? Cost = null)
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -68,7 +71,8 @@ public sealed class OutboundSyncService(
     SyncOutbox? outbox = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     IReadOnlyList<TimeSpan>? backoff = null,
-    SyncWarningStore? warnings = null) : ITaskSyncPublisher
+    SyncWarningStore? warnings = null,
+    Func<int, TaskProgress?>? progress = null) : ITaskSyncPublisher
 {
     /// <summary>One run's limit.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
@@ -238,8 +242,19 @@ public sealed class OutboundSyncService(
 
         var detail = string.Join('|', syncEvent.State, syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason);
         var key = IdempotencyKey(projectKey, number, externalId, syncEvent.Event, detail);
+        TaskProgress? known = null;
+        try
+        {
+            known = progress?.Invoke(number);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Progress is extra: the event still goes out without it.
+        }
+
         return new SyncPayload(number, externalId, syncEvent.Event, syncEvent.State, task.Title,
-            syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason, key, _clock.GetUtcNow());
+            syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason, key, _clock.GetUtcNow(),
+            known?.Attempt, known?.Gate?.WithoutSecrets(), known?.Cost);
     }
 
     private async Task<SyncAttempt> RunAsync(SyncOnChangeConfig settings, string payloadJson, string key, CancellationToken ct)

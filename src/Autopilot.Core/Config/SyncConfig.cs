@@ -68,7 +68,7 @@ public sealed record SyncWriteBackConfig
     public bool RulesEnabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);
 
     /// <summary>True when something is written: the rules are on, or the final comment is on or in preview.</summary>
-    public bool Enabled => RulesEnabled || FinalComment.Active;
+    public bool Enabled => RulesEnabled || FinalComment.Active || TaskSource is { Enabled: true };
 
     public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
 
@@ -107,6 +107,45 @@ public sealed record SyncWriteBackConfig
         return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
     }
 
+    /// <summary>
+    /// ADR 0261: the rules for the tasks of the HTTP task source, kept apart so that write-back of every other source stays
+    /// exactly as the project set it. Null: the project has no such source.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SyncWriteBackConfig? TaskSource { get; init; }
+
+    // True only in the settings WithTaskSource made: elsewhere the marker is a text a person wrote, as before ADR 0261.
+    internal bool ForTaskSource { get; init; }
+
+    /// <summary>The settings that apply to a task of <paramref name="source"/>.</summary>
+    public SyncWriteBackConfig For(string? source) =>
+        TaskSource is { } own && string.Equals(source, Autopilot.Core.Intake.HttpIntakeAutomation.SystemName, StringComparison.Ordinal) ? own : this;
+
+    /// <summary>
+    /// ADR 0261: adds <see cref="TaskSource"/>: the triage comment and the built-in final comment without any <c>sync.writeBack</c>
+    /// setting. A rule the project has for the event wins unless it names another source. When write-back is off the two rules are
+    /// all that is on; in preview they are only previewed.
+    /// </summary>
+    public SyncWriteBackConfig WithTaskSource(string source)
+    {
+        var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
+        var events = new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase);
+        if (!off)
+        {
+            foreach (var (name, rule) in Events)
+            {
+                if (string.IsNullOrWhiteSpace(rule.Source) || string.Equals(rule.Source, source, StringComparison.OrdinalIgnoreCase))
+                {
+                    events[name] = rule;
+                }
+            }
+        }
+
+        events.TryAdd(SyncEvents.Triaged, new WriteBackRule { Source = source });
+        events.TryAdd(SyncEvents.Released, new WriteBackRule { Comment = FinalCommentConfig.Marker, Source = source });
+        return this with { TaskSource = this with { Mode = off ? WriteBackModes.On : Mode, Events = events, States = new WriteBackStates(), TaskSource = null, ForTaskSource = true } };
+    }
+
     /// <summary>The fixed comment <c>intake.github.closeOnMerge</c> posts on the issue when the task's pull request opens.</summary>
     public const string PullRequestComment = "Work started: {pullRequest}.";
 
@@ -124,6 +163,11 @@ public sealed record SyncWriteBackConfig
         if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && FinalComment.Active && string.IsNullOrWhiteSpace(rule?.Comment))
         {
             return new ResolvedWriteBack((rule ?? new WriteBackRule()) with { Comment = FinalCommentConfig.Marker }, FinalComment.Mode, true);
+        }
+
+        if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && ForTaskSource && rule?.Comment == FinalCommentConfig.Marker)
+        {
+            return new ResolvedWriteBack(rule, Mode, true); // A built-in rule (WithTaskSource): the final comment under the write-back mode.
         }
 
         return rule is null ? null : new ResolvedWriteBack(rule, Mode, false);

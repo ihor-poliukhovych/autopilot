@@ -62,7 +62,7 @@ public sealed record TaskHistoryEntry(long Id, int TaskNumber, string Kind, stri
 public sealed record LocalTaskDetail(LocalTask Task, IReadOnlyList<TaskComment> Comments, IReadOnlyList<TaskHistoryEntry> History);
 
 /// <summary>An item to create or update from outside (a tracker or a task file).</summary>
-public sealed record TaskImport(string ExternalId, string Title, string Body, IReadOnlyList<string> Labels, bool Closed, string? Url = null);
+public sealed record TaskImport(string ExternalId, string Title, string Body, IReadOnlyList<string> Labels, bool Closed, string? Url = null, int? Number = null);
 
 public enum ImportOutcome
 {
@@ -727,7 +727,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         if (existing is null)
         {
-            var created = Create(title, item.Body, labels, "import", item.ExternalId, item.Url, item.Closed, HistoryKind.Imported, $"Imported from {item.ExternalId}.");
+            var created = Create(title, item.Body, labels, "import", item.ExternalId, item.Url, item.Closed, HistoryKind.Imported, $"Imported from {item.ExternalId}.", fixedNumber: item.Number);
             // Only the GitHub intake is grouped on create; a tracker's items get their groups from the tracker.
             return (item.ExternalId.StartsWith("github:", StringComparison.Ordinal) ? AutoGroup(created) : created, ImportOutcome.Created);
         }
@@ -858,12 +858,23 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     private LocalTask RequireTask(SqliteConnection connection, int number) =>
         GetCore(connection, number) ?? throw new WorkspaceException($"There is no task {number} in project {projectKey}.");
 
-    private LocalTask Create(string title, string body, List<string> labels, string author, string? externalId, string? url, bool closed, string kind, string summary, int? parentNumber = null)
+    private LocalTask Create(string title, string body, List<string> labels, string author, string? externalId, string? url, bool closed, string kind, string summary, int? parentNumber = null, int? fixedNumber = null)
     {
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         using var max = Db.Command(connection, "SELECT COALESCE(MAX(number), 0) + 1 FROM tasks WHERE project_key = $k", ("$k", projectKey));
         var number = Convert.ToInt32(max.ExecuteScalar(), CultureInfo.InvariantCulture);
+        if (fixedNumber is { } wanted)
+        {
+            // A number the source gave (ADR 0261) is the task's public number; a taken one is never reused.
+            if (GetCore(connection, wanted) is not null)
+            {
+                throw new WorkspaceException($"Task number {wanted} is already used in project {projectKey}.");
+            }
+
+            number = wanted;
+        }
+
         var now = DateTimeOffset.UtcNow;
         Db.Execute(connection,
             "INSERT INTO tasks (project_key, number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at, parent_number) "
@@ -922,6 +933,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
+        if (close)
+        {
+            Autopilot.Core.Intake.SourceClaimStore.ClosedByPerson(workspace, projectKey, number, task.ExternalId, reason);
+        }
+
         if (task.Closed == close)
         {
             return false;

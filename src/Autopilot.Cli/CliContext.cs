@@ -115,6 +115,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Starts git and gh for the github publisher check of doctor. Null: the real process runner. A test gives a fake.</summary>
     public Core.Intake.GhProcessRun? GitHubRun { get; init; }
 
+    /// <summary>Builds the client of the HTTP task source. Null: the real network. A test gives a fake source.</summary>
+    public Func<Core.Config.HttpIntakeConfig, Core.Intake.HttpTaskSourceClient>? TaskSourceClient { get; init; }
+
     /// <summary>Replaces the gh-backed gateway of <c>pool integration feedback</c> (tests).</summary>
     public Core.PullRequests.IPrFeedbackGateway? PrFeedbackGateway { get; init; }
 
