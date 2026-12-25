@@ -295,10 +295,11 @@ public sealed class PoolHeartbeatTests : IDisposable
 
         await Wait.UntilAsync(() => Volatile.Read(ref attempts) >= 5, "the loop to try five beats");
 
-        Assert.Contains("heartbeat write failed", Assert.Single(File.ReadAllLines(_state.PoolLogPath)));
+        var log = File.ReadAllLines(_state.PoolLogPath);
         _state.FaultInBeat = null;
         release.SetResult();
         await run;
+        Assert.Contains("heartbeat write failed", Assert.Single(log));
     }
 
     // A real process other than the test's own, which lives until its input is closed.
