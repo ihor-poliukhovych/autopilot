@@ -1145,7 +1145,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             var graph = ProjectGraph.Load(root);
             var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path),
-                CiScope ? project => TestSourcesOf(root, project) : null);
+                CiScope ? project => TestSourcesOf(root, project) : null, CiScope ? project => ScriptSourcesOf(root, project) : null);
             return WithAlwaysRun(plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1191,32 +1191,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TestFilters = filters,
             Description = plan.Description + (added.Count > 0 ? $"; always-run tests (gate.alwaysRunTests): {string.Join(", ", added)}" : string.Empty),
         };
-    }
-
-    /// <summary>The C# sources under the folder of a test project (bin and obj left out); empty when they cannot be read (ADR 0236).</summary>
-    private static IReadOnlyList<TestSource> TestSourcesOf(string root, string project)
-    {
-        try
-        {
-            var folder = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, project)))!;
-            var result = new List<TestSource>();
-            foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories))
-            {
-                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                if (relative.Split('/').Any(p => p is "bin" or "obj"))
-                {
-                    continue;
-                }
-
-                result.Add(new TestSource(relative, File.ReadAllText(file)));
-            }
-
-            return result;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
     }
 
     private static readonly System.Text.RegularExpressions.Regex SlowTrait =
