@@ -651,11 +651,8 @@ export function poolStateLine(status, ctx = {}) {
     return m;
   }
   if (live) {
-    const est = estimateLines(status);
-    const fromPace = minutesLeft(status, now);
-    const left = est?.main?.startsWith('about') ? est.main.replace(/, around .*$/, '') : fromPace ? `about ${duration(fromPace)} left` : null;
     m.state = 'running';
-    m.text = join('Nothing to press', left, 'you get a notice in the Inbox when a task needs you');
+    m.text = '';
     m.pause = true;
     m.menu.push(pauseNow);
     if (canOpenPr) m.menu.push(openPr);

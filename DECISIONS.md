@@ -1856,3 +1856,17 @@ Consequences: with the Pipeline page open, a draft completed in Azure DevOps sho
 page closed nothing is read and the merge is noticed the next time the page is open. A GitHub draft of a single task
 does not exist today (no single-task GitHub publisher), so there is no reader for one; the pool's final pull request
 keeps its own path.
+
+## D-126 On Windows, git starts the real git.exe, not the Git\cmd wrapper (accepted, 2026-12-25)
+
+Context: `Git\cmd\git.exe` is a wrapper that starts `Git\mingw64\bin\git.exe`, so every git start by name made two
+processes. Under full gate load (issue 907) `git --version` took 384 and 334 ms through the wrapper and 150 and 129 ms
+directly, and most of about 400 `git.exe` processes in 30 seconds had the wrapper as parent.
+
+Decision: `GitExecutable` finds the real file once per process (the first `git.exe` in a fully qualified PATH folder,
+a `Git\cmd` one, then `..\mingw64\bin\git.exe`) and checks before each start that it is still there. A start named `git`
+uses it with what the wrapper set: `MSYSTEM=MINGW64` and `mingw64\bin`, `usr\bin` and `%HOME%\bin` first on the PATH.
+Without this a hook does not start when the parent has `MSYSTEM` set. Not found, Linux and macOS: `git` from the
+PATH as before. `ShellRunner` command lines are left as they are. Callers and fakes keep saying `git`. See ADR 0265.
+
+Consequences: one process per git call on Windows; a person checks once that fetch and push with a credential helper work.

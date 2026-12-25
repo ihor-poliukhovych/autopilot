@@ -86,7 +86,7 @@ public sealed class RepositorySetupEndpointTests
         {
             var info = new ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
             foreach (var arg in args) info.ArgumentList.Add(arg);
-            using var process = Process.Start(info)!;
+            using var process = Autopilot.Core.Process.GitExecutable.Start(info)!;
             var error = process.StandardError.ReadToEnd();
             process.WaitForExit();
             Assert.True(process.ExitCode == 0, error);

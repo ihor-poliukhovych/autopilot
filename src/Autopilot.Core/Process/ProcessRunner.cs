@@ -77,6 +77,8 @@ public static class ProcessRunner
             }
         }
 
+        GitExecutable.Apply(startInfo);
+
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         var combined = new StringBuilder();

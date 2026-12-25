@@ -246,7 +246,7 @@ as in a run one after another. When one project times out, the others are stoppe
 An affected run leaves out the end-to-end test classes (`[Trait("Category", "E2E")]`, docs/TESTING.md): each per-project
 command carries `--filter "Category!=E2E"`, joined with a `--filter` the configured command already has (ADR 0165). The
 base and the branch run the same filter, so the counts compare. A test project with a changed source file that carries the E2E trait runs unfiltered, and the gate log line says so. A full run (`gate.scope: full`, a fallback to the full
-suite, the post-merge check, the pool's final check and the nightly run) has no such filter and runs every test.
+suite, the post-merge check, the pool's final check and the daily run) has no such filter and runs every test.
 
 ## A red base and the skipped test projects
 
@@ -266,6 +266,11 @@ picks the affected test projects as for `affected`, and runs in each only the te
 named `<Class>Tests` or `<Class>Test`, or whose file names it) and the test classes the change added or changed. A change that
 maps to no class (a file that is not C#, a changed test helper) leaves its test projects unfiltered; a docs-only change builds and
 runs no tests. The full suite is left to CI on the pull request, which must be green before the pool merges (docs/POOL.md).
+
+A changed `.js`, `.mjs`, `.css` or `.html` file under `wwwroot/`, and a changed `.js` or `.mjs` file of a test project, is mapped
+too (ADR 0267): only the test projects that depend on its project are searched, and they run the classes that name the file, a
+harness that loads it or a script that imports it. The test project of the site (`<Project>.Tests`) runs whole when none of its
+classes names the file.
 
 - The gate log lists the filter (`== gate-ci: test filter: <project>: FullyQualifiedName~Ns.Class.|...`) and the source of the
   base result (`== gate-ci: base result from a fresh run of this gate | the cache for base tree <id> | the run of another task for

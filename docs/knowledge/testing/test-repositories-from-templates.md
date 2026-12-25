@@ -47,8 +47,8 @@ computer was saturated by the pool during the runs.
 
 The 19 classes that run the whole pipeline, a pool run or an eval run have `[Trait("Category", "E2E")]`. A local run
 while working may use `dotnet test --filter "Category!=E2E"`; the run before a push takes every test
-(`docs/TESTING.md`, "End-to-end tests"), because pull request checks on GitHub only build and the full suite runs nightly
-(D-124).
+(`docs/TESTING.md`, "End-to-end tests"), because pull request checks on GitHub run only the fast tests and the full suite runs once a day
+(ADR 0164, 0266).
 
 Measured at the same time on the same computer: `main` with every test took 16 m 19 s (778 tests); this branch
 without the end-to-end classes took 6 m 11 s (583 tests).
@@ -57,8 +57,10 @@ without the end-to-end classes took 6 m 11 s (583 tests).
 
 - **More test threads.** Eight threads instead of four were not faster on a saturated computer (286 s against 175 to
   222 s on a 60-test subset), and four were set on purpose in #139 so pool tests do not starve.
-- **Calling `mingw64\bin\git.exe` instead of the `cmd\git.exe` launcher.** Saves one process per call when measured
-  alone, but no clear gain in a test run.
+- **Calling `mingw64\bin\git.exe` instead of the `cmd\git.exe` launcher: now done (ADR 0265, D-126).** It was first
+  rejected as "no clear gain in a test run". Issue #907 measured it under full gate load: about 400 `git.exe` processes
+  in 30 seconds, most with the wrapper as parent, and `git --version` at 384 and 334 ms through the wrapper against
+  150 and 129 ms directly. `GitExecutable` now starts the real file with the environment the wrapper set up.
 - **A fake git for pipeline tests.** A large rewrite that loses the real worktrees those tests exist to check.
 - **Merging tests to run fewer pipelines.** It lowers the test count.
 
