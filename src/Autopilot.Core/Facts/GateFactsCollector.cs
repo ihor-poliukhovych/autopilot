@@ -932,7 +932,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     log.AppendLine($"== {label}: {plan.Description}");
                 }
 
-                if (label == "gate-head" && await RunAlwaysRunFirstAsync(path, build, plan, results, log, baseFailed, ct).ConfigureAwait(false) is { } early)
+                using var slot = new TestSlotHold(this, ct);
+                if (label == "gate-head" && await RunAlwaysRunFirstAsync(path, build, plan, results, log, baseFailed, slot, ct).ConfigureAwait(false) is { } early)
                 {
                     return early;
                 }
@@ -940,7 +941,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 if (plan is { IsAffected: true })
                 {
                     // Only reached for dotnet test with the default report setting (checked above): the harness' TRX files are counted.
-                    return await RunAffectedAsync(path, label, plan, results, build, log, ct).ConfigureAwait(false);
+                    return await RunAffectedAsync(path, label, plan, results, build, log, slot, ct).ConfigureAwait(false);
                 }
 
                 var testCommand = TrxTestCounts.WithTrxLogger(config.Commands.Test, results) ?? config.Commands.Test;
@@ -948,7 +949,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 var started = DateTime.UtcNow.AddSeconds(-2);
                 // Report files already in the checkout (committed to the repo) are not this run's result.
                 var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
-                using var slot = await TestSlotAsync(label, ct).ConfigureAwait(false);
+                await slot.TakeAsync(label).ConfigureAwait(false);
                 var test = await Tracked(label, "test", testCommand, () => Shell(testCommand, path, ct), Outcome).ConfigureAwait(false);
                 AppendLog(log, test);
                 if (test.TimedOut)
@@ -1265,7 +1266,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         return $"dotnet test \"{project}\" {string.Join(' ', kept)} --no-build".Replace("  ", " ", StringComparison.Ordinal);
     }
 
-    private async Task<CheckoutRun> RunAffectedAsync(string path, string label, TestPlan plan, string results, ProcessResult build, StringBuilder log, CancellationToken ct)
+    private async Task<CheckoutRun> RunAffectedAsync(string path, string label, TestPlan plan, string results, ProcessResult build, StringBuilder log, TestSlotHold slot, CancellationToken ct)
     {
         int files = 0, total = 0, skipped = 0, failed = 0;
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -1296,7 +1297,11 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"== {label}: the {ran} test projects run at the same time, at most {MaxParallelTestProjects} at once; their output follows in plan order");
         }
 
-        using var slot = ran == 0 ? null : await TestSlotAsync(label, ct).ConfigureAwait(false);
+        if (ran > 0)
+        {
+            await slot.TakeAsync(label).ConfigureAwait(false);
+        }
+
         var runs = await RunProjectsAsync(path, label, projects.Select(p => p.Command).ToList(), ct).ConfigureAwait(false);
         for (var i = 0; i < projects.Count; i++)
         {

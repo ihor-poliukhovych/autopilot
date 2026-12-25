@@ -457,8 +457,8 @@ public sealed record GateConfig
     public TestReportConfig TestReport { get; init; } = new();
 
     /// <summary>
-    /// How many gate test steps may run at once on this machine (ADR 0262). Each gate's test projects run in parallel inside its
-    /// slot; the other gates wait. At least 1.
+    /// How many gate test steps may run at once on this machine, counted over the pools of one workspace (ADR 0262). Each gate's
+    /// test projects run in parallel inside its slot; the other gates wait. At least 1.
     /// </summary>
     public int MaxConcurrentTestSteps { get; init; } = 1;
 
