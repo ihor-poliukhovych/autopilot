@@ -683,7 +683,7 @@ public sealed class GateFactsCollectorTests
     }
 
     /// <summary>The fake dotnet that also fails when result.trx names a failed test, and appends each call (folder and arguments) to a log.</summary>
-    private static string LoggingDotnet(string logFile) => FakeDotnet + "\n"
+    internal static string LoggingDotnet(string logFile) => FakeDotnet + "\n"
         + $"echo %CD% %* >> \"{logFile}\"\n"
         + "findstr /c:\"Failed\" \"%CD%\\result.trx\" >nul && exit /b 1\n";
 
@@ -966,6 +966,18 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(TimeSpan.FromMinutes(30), defaults.CommandTimeout);
         Assert.Equal(TimeSpan.FromMinutes(75), configured.CommandTimeout);
         Assert.Equal(TimeSpan.FromMinutes(5), overridden.CommandTimeout);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(-1, true)]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    public void Gate_max_concurrent_test_steps_must_be_at_least_1(int steps, bool invalid)
+    {
+        var problems = ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { MaxConcurrentTestSteps = steps } });
+
+        Assert.Equal(invalid, problems.Any(p => p.StartsWith($"gate.maxConcurrentTestSteps is {steps}.", StringComparison.Ordinal)));
     }
 
     [Theory]

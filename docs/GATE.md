@@ -44,6 +44,11 @@ that the branch grew.
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
   "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
   branch, to the slice commands and to the named-test rerun of a parked task.
+- At most `gate.maxConcurrentTestSteps` gate test steps run at once (default 1, at least 1; ADR 0262), counted over every pool
+  that uses the same workspace folder. A gate that has to wait writes `waiting for another gate's tests` to `gate-progress.txt`,
+  `pool status` shows `waits for a test slot` with the minutes, and the wait does not count against the task's hours or a
+  command's time limit. Its own test projects still run in parallel once it has the slot, and a cancelled, failed or timed-out
+  gate releases it. A test project that takes over twice its median writes a slow-step line with the CPU and memory readings.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Jest (`jest-junit`) and Vitest (`--reporter=junit`) can write the JUnit XML; its test names are read too, so a removed test is named.
   Summary text in the output is ignored, so a test that prints a fake summary changes

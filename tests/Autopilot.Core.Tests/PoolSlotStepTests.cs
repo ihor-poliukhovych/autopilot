@@ -22,6 +22,49 @@ public sealed class PoolSlotStepTests : IDisposable
     }
 
     [Fact]
+    public async Task With_a_limit_of_1_the_second_gate_logs_the_wait_and_starts_only_after_the_first_ends()
+    {
+        var slots = new GateTestSlots();
+        var lines = new List<string>();
+        var first = await slots.AcquireAsync(1, () => lines.Add("first " + GateTestSlots.WaitingText), CancellationToken.None);
+
+        var second = slots.AcquireAsync(1, () => lines.Add("second " + GateTestSlots.WaitingText), CancellationToken.None);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(["second waiting for another gate's tests"], lines);
+
+        first.Dispose();
+        using var lease = await second.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(lines);
+    }
+
+    [Fact]
+    public async Task With_a_limit_of_2_two_gates_run_their_tests_together_without_a_wait_line()
+    {
+        var slots = new GateTestSlots();
+        var lines = new List<string>();
+        using var first = await slots.AcquireAsync(2, () => lines.Add("wait"), CancellationToken.None);
+        using var second = await slots.AcquireAsync(2, () => lines.Add("wait"), CancellationToken.None);
+
+        Assert.Empty(lines);
+    }
+
+    [Fact]
+    public async Task A_cancelled_waiting_gate_leaves_the_queue_and_its_slot_goes_to_the_next()
+    {
+        var slots = new GateTestSlots();
+        var first = await slots.AcquireAsync(1, null, CancellationToken.None);
+        using var cancel = new CancellationTokenSource();
+        var cancelled = slots.AcquireAsync(1, null, cancel.Token);
+        var next = slots.AcquireAsync(1, null, CancellationToken.None);
+
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        first.Dispose();
+
+        using var lease = await next.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public void A_gate_slot_with_a_step_reads_the_command_its_minutes_and_the_timeout()
     {
         var slot = new PoolSlot("1", "running", "slot 1", T0, PoolStages.Approve, 1, T0.AddMinutes(5), new GateStepNote("test", T0.AddMinutes(8), 120));

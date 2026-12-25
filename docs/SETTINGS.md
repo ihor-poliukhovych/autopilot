@@ -47,6 +47,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |
 | `gate.docPaths` | list | `["docs/**","**/*.md","*.md"]` | acts | Glob patterns that mark a file as documentation. |
 | `gate.generatedPaths` | list | `["**/Migrations/*.Designer.cs","**/Migrations/*ModelSnaps...` | acts | Glob patterns that mark a file as generated (EF Core migration designers and model snapshots by default). |
+| `gate.maxConcurrentTestSteps` | number | `1` | acts | How many gate test steps may run at once on this machine, counted over the pools of one workspace (ADR 0262). |
 | `gate.maxSliceMultiplier` | number | `4` | acts | The most a slice plan multiplies the two size limits by: a task with N slices may change N times the files and lines of one task, but never more than this many times. |
 | `gate.maxTestLinesAdded` | number | `400` | acts | Added lines in test files above which the gate warns (never rejects). |
 | `gate.preset` | string | `null` | acts | Name of a preset in Presets. |

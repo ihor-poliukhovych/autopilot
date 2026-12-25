@@ -204,21 +204,30 @@ public sealed partial class AutopilotPipeline
     }
 
     /// <summary>
-    /// Says in the run log, and stores as a step of its own, how long the gate waited for another task's build and test of
-    /// the same base (ADR 0052). That time is not the gate's work and does not count against the task's hours.
+    /// How long the gate waited for another task's build and test of the same base (ADR 0052). That time is not the gate's work
+    /// and does not count against the task's hours.
     /// </summary>
     private void RecordGateWait(string id, TestFacts tests)
     {
-        if (tests.Waited <= TimeSpan.Zero || tests.WaitStarted is not { } started)
+        if (tests.WaitStarted is { } started)
+        {
+            RecordWait(id, started, tests.Waited, "another task's build and test of the same base");
+        }
+    }
+
+    /// <summary>Says in the run log, and stores as a step of its own, time the gate waited for something outside the task.</summary>
+    private void RecordWait(string id, DateTimeOffset started, TimeSpan waited, string what)
+    {
+        if (waited <= TimeSpan.Zero)
         {
             return;
         }
 
-        Write($"{id}: the gate waited {GateFactsCollector.WaitText(tests.Waited)} for another task's build and test of the same base; that is waiting, not the gate's own time");
-        AgentRunRecorder?.RecordWait(id, Runs.AgentRunRoles.ApproveWait, started, started + tests.Waited);
+        Write($"{id}: the gate waited {GateFactsCollector.WaitText(waited)} for {what}; that is waiting, not the gate's own time");
+        AgentRunRecorder?.RecordWait(id, Runs.AgentRunRoles.ApproveWait, started, started + waited);
         try
         {
-            GateWaited?.Invoke(id, started, tests.Waited);
+            GateWaited?.Invoke(id, started, waited);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -780,7 +789,8 @@ public sealed partial class AutopilotPipeline
                             reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok),
                             reportCheckStart: check => Facts.GateCheckLog.Start(run.RunFolder, check),
                             slowSteps: p.Options.GateStepTimesFile is { Length: > 0 } timesFile ? new Facts.SlowStepWatch(timesFile, run.RunFolder) : null,
-                            reportSlow: line => p.Write($"{id}: {line}"));
+                            reportSlow: line => p.Write($"{id}: {line}"),
+                            reportWait: (started, waited) => p.RecordWait(id, started, waited, "a test slot"));
                         progress.Note($"gate started on {headCommit[..Math.Min(12, headCommit.Length)]}");
                         try
                         {
