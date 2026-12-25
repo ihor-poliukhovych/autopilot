@@ -39,8 +39,9 @@ export function segmented({ items, onPick, label = 'Filter', attrs = {} }) {
   const draw = list => {
     root.replaceChildren();
     for (const it of list) {
-      root.append(h('button', { type: 'button', class: `bt-seg-item${it.hot ? ' hot' : ''}`, 'aria-pressed': String(!!it.on), 'data-value': it.value, onclick: () => onPick(it.value) },
-        it.label, it.count === undefined || it.count === null ? null : h('span', { class: 'bt-c' }, String(it.count))));
+      root.append(h('button', { type: 'button', class: `bt-seg-item${it.hot ? ' hot' : ''}`, 'aria-pressed': String(!!it.on), 'data-value': it.value, title: it.title ?? null, onclick: () => onPick(it.value) },
+        it.label, it.count === undefined || it.count === null ? null
+          : h('span', { class: 'bt-c' }, String(it.count), it.of === undefined || it.of === null ? null : h('span', { class: 'bt-of' }, ` of ${it.of}`))));
     }
   };
   draw(items);

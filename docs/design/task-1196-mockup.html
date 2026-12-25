@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1196: Inbox says what the release filter hides</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --q-bg: #fdf3e1; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --q-bg: #3a3226; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+.light, .dark { --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, ui-monospace, monospace; --radius-panel: 8px; --h-touch: 44px;
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); }
+body { margin: 0; padding: 24px; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; background: #e9e7e5; color: #201f1e; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+.note { margin: 0 0 18px; color: #605e5c; font-size: 13px; max-width: 60rem; }
+.frame-title { font: 600 12px/1 "Segoe UI", system-ui, sans-serif; color: #605e5c; margin: 24px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+.frame { background: var(--page); color: var(--text); font-family: var(--sans); font-size: 13px; padding: 16px; border-radius: 8px; border: 1px solid #c8c6c4; }
+.phone { width: 375px; box-sizing: border-box; }
+.row-frames { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+
+/* project header (only the part this task touches) */
+.tabsbar { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); margin: 0 0 12px; padding-bottom: 4px; flex-wrap: wrap; }
+.tabsbar a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 13px; padding: 6px 0; }
+.tabsbar a.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
+.release-pick { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.release-pick select { font: 400 12.5px var(--sans); height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); padding: 0 6px; }
+
+/* .bt family (app.css) */
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt:focus-visible, .bt.focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 28px; background: var(--surface); }
+.bt-seg-item { font: 600 12px/1 var(--sans); height: 100%; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--text); white-space: nowrap; }
+.bt-seg-item:last-child { border-right: 0; }
+.bt-seg-item[aria-pressed="true"] { background: var(--sel); color: var(--link); }
+.bt-c { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.bt-c .of { color: var(--muted); font-weight: 400; }
+.bt-seg-item.hot .bt-c b { color: var(--red); font-weight: 600; }
+
+/* Inbox (app.css "inbox" block) */
+.inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.inbox .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
+.inbox .w-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.inbox .w-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.inbox .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.inbox .w-head .sub { margin-left: auto; font-size: 12px; color: var(--muted); }
+.inbox .w-list { list-style: none; margin: 0; padding: 0; }
+.inbox .w-row { padding: 10px 16px; border-top: 1px solid var(--line-soft); }
+.inbox .w-row:first-child { border-top: 0; }
+.inbox .w-line { display: flex; gap: 8px; align-items: baseline; font-size: 13px; min-width: 0; }
+.inbox .ring { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid var(--red); flex: none; align-self: center; box-sizing: border-box; }
+.inbox .ring.q { border-color: var(--amber); }
+.inbox .kind { display: inline-block; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.inbox .kind.act { color: var(--red); border-color: var(--red); }
+.inbox .kind.q { color: var(--amber-text); border-color: var(--amber); }
+.inbox .w-id { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; color: var(--link); }
+.inbox .w-title { font-weight: 600; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox .w-end { margin-left: auto; display: flex; gap: 12px; align-items: center; flex: none; }
+.inbox .w-end a { color: var(--link); text-decoration: none; font-weight: 600; font-size: 12.5px; }
+.inbox .age { font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
+.inbox .age.amber { color: var(--amber-text); }
+.inbox .age.red { color: var(--red); }
+.inbox .dec-empty { margin: 0; padding: 12px 16px; font-size: 12.5px; color: var(--muted); }
+.inbox .empty { text-align: center; padding: 24px 16px; color: var(--muted); display: grid; gap: 12px; justify-items: center; }
+.inbox .empty h2 { margin: 0; color: var(--text); font-size: 15px; }
+.inbox .empty p { margin: 0; }
+
+/* NEW (task 1196): the line that says what the release filter hides. One line under the bar, above the columns. */
+.inbox-hidden { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin: -4px 0 12px; padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 6px; background: var(--surface); font-size: 12.5px; color: var(--text); }
+.inbox-hidden .why { color: var(--muted); }
+.inbox-hidden .bt.g { margin-left: auto; }
+
+/* phone and touch (app.css: @media (pointer: coarse), (max-width: 640px)) */
+.phone .bt, .phone .bt-seg-item { min-height: var(--h-touch); }
+.phone .bt-seg { height: auto; }
+.phone .inbox-cols { grid-template-columns: minmax(0, 1fr); }
+.phone .inbox .w-line { flex-wrap: wrap; }
+.phone .inbox .w-title { flex-basis: 100%; order: 5; white-space: normal; }
+.phone .inbox .w-end { margin-left: 0; order: 6; flex-basis: 100%; justify-content: flex-start; }
+.phone .inbox .w-end a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+.phone .inbox-hidden .bt.g { margin-left: 0; }
+.phone .release-pick { margin-left: 0; }
+.phone .release-pick select { height: 44px; }
+</style>
+</head>
+<body>
+<h1>Task 1196 · Inbox: say what the release filter hides</h1>
+<p class="note">Release 2.4 (current) is picked in the header. The unfiltered Inbox has 4 waiting items; 1 belongs to another release.
+The "Waits for you" count reads "3 of 4" and one line under the bar says what is hidden, with "Show all releases" (one click).
+Under "All releases", or when nothing is hidden, the line and the "of N" are not drawn: the page looks as today.
+Sample data is made up.</p>
+
+<!-- 1. Desktop, light -->
+<div class="frame-title">1 · Desktop, light · release 2.4 hides 1 item</div>
+<div class="frame light">
+  <div class="tabsbar">
+    <a href="#">Tasks</a><a href="#">Pipeline</a><a href="#" class="on">Inbox</a><a href="#">Pool</a>
+    <label class="release-pick"><span>Release</span><select aria-label="Release"><option>2.4 (current) (12)</option></select></label>
+  </div>
+  <div class="inbox" data-page="inbox">
+    <div class="inbox-bar">
+      <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+        <button class="bt-seg-item hot" aria-pressed="true" title="3 shown in release 2.4, 4 in all releases">Waits for you <span class="bt-c"><b>3</b><span class="of"> of 4</span></span></button>
+        <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">1</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">2</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">5</span></button>
+      </div>
+    </div>
+    <p class="inbox-hidden" role="status" data-part="release-hidden">
+      <span><b>Release 2.4</b> shows 3 of 4.</span>
+      <span class="why">1 open question waits in another release.</span>
+      <button type="button" class="bt g" data-action="show-all-releases">Show all releases</button>
+    </p>
+    <div class="inbox-cols">
+      <section class="panel" aria-label="Waits for you">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">3</span><span class="sub">oldest first</span></div>
+        <ul class="w-list">
+          <li class="w-row"><div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id" href="#">#412</a><span class="w-title">Export the report as CSV</span><span class="w-end"><span class="age red">2d</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#418</a><span class="w-title">Which date format should the list use?</span><span class="w-end"><span class="age amber">5h</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#421</a><span class="w-title">Keep the old settings page or remove it?</span><span class="w-end"><span class="age amber">1h</span><a href="#">Open task</a></span></div></li>
+        </ul>
+      </section>
+      <section class="panel" aria-label="Answered by the master">
+        <div class="w-head"><h3>Answered by the master</h3><span class="n">5</span><span class="sub">newest first</span></div>
+        <p class="dec-empty">Five answers today.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 2. Desktop, dark, keyboard focus on the button -->
+<div class="frame-title">2 · Desktop, dark · focus on "Show all releases" (Tab reaches it after the filter)</div>
+<div class="frame dark">
+  <div class="tabsbar">
+    <a href="#">Tasks</a><a href="#">Pipeline</a><a href="#" class="on">Inbox</a><a href="#">Pool</a>
+    <label class="release-pick"><span>Release</span><select aria-label="Release"><option>2.4 (current) (12)</option></select></label>
+  </div>
+  <div class="inbox">
+    <div class="inbox-bar">
+      <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+        <button class="bt-seg-item hot" aria-pressed="true">Waits for you <span class="bt-c"><b>3</b><span class="of"> of 5</span></span></button>
+        <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">1</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">2</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">5</span></button>
+      </div>
+    </div>
+    <p class="inbox-hidden" role="status">
+      <span><b>Release 2.4</b> shows 3 of 5.</span>
+      <span class="why">2 wait in other releases: 1 open question, 1 parked task.</span>
+      <button type="button" class="bt g focus">Show all releases</button>
+    </p>
+    <div class="inbox-cols">
+      <section class="panel">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">3</span><span class="sub">oldest first</span></div>
+        <ul class="w-list">
+          <li class="w-row"><div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id" href="#">#412</a><span class="w-title">Export the report as CSV</span><span class="w-end"><span class="age red">2d</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#418</a><span class="w-title">Which date format should the list use?</span><span class="w-end"><span class="age amber">5h</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#421</a><span class="w-title">Keep the old settings page or remove it?</span><span class="w-end"><span class="age amber">1h</span><a href="#">Open task</a></span></div></li>
+        </ul>
+      </section>
+      <section class="panel">
+        <div class="w-head"><h3>Answered by the master</h3><span class="n">5</span><span class="sub">newest first</span></div>
+        <p class="dec-empty">Five answers today.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 3. Everything hidden: empty state of the filtered list -->
+<div class="frame-title">3 · Light and dark · the release has nothing, another release has 2</div>
+<div class="row-frames">
+  <div class="frame light" style="flex:1 1 420px">
+    <div class="inbox">
+      <div class="inbox-bar">
+        <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+          <button class="bt-seg-item" aria-pressed="true">Waits for you <span class="bt-c">0<span class="of"> of 2</span></span></button>
+          <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">0</span></button>
+          <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">0</span></button>
+        </div>
+      </div>
+      <p class="inbox-hidden" role="status">
+        <span><b>Release 2.4</b> shows 0 of 2.</span>
+        <span class="why">2 open questions wait in other releases.</span>
+        <button type="button" class="bt g">Show all releases</button>
+      </p>
+      <section class="panel">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+        <div class="empty"><h2>Nothing waits for you in release 2.4</h2><p>2 open questions wait in other releases.</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="frame dark" style="flex:1 1 420px">
+    <div class="inbox">
+      <div class="inbox-bar">
+        <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+          <button class="bt-seg-item" aria-pressed="true">Waits for you <span class="bt-c">0<span class="of"> of 2</span></span></button>
+          <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">0</span></button>
+          <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">0</span></button>
+        </div>
+      </div>
+      <p class="inbox-hidden" role="status">
+        <span><b>Release 2.4</b> shows 0 of 2.</span>
+        <span class="why">2 open questions wait in other releases.</span>
+        <button type="button" class="bt g">Show all releases</button>
+      </p>
+      <section class="panel">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+        <div class="empty"><h2>Nothing waits for you in release 2.4</h2><p>2 open questions wait in other releases.</p></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 4. After one click: All releases, no line -->
+<div class="frame-title">4 · After "Show all releases" · header says All releases, no line, no "of N"</div>
+<div class="frame light">
+  <div class="tabsbar">
+    <a href="#">Tasks</a><a href="#">Pipeline</a><a href="#" class="on">Inbox</a><a href="#">Pool</a>
+    <label class="release-pick"><span>Release</span><select aria-label="Release"><option>All releases</option></select></label>
+  </div>
+  <div class="inbox">
+    <div class="inbox-bar">
+      <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+        <button class="bt-seg-item hot focus" aria-pressed="true" style="outline:2px solid var(--blue);outline-offset:-2px">Waits for you <span class="bt-c"><b>4</b></span></button>
+        <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">1</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">3</span></button>
+        <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">5</span></button>
+      </div>
+    </div>
+    <section class="panel">
+      <div class="w-head"><h3>Waits for you</h3><span class="n">4</span><span class="sub">oldest first</span></div>
+      <ul class="w-list">
+        <li class="w-row"><div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id" href="#">#412</a><span class="w-title">Export the report as CSV</span><span class="w-end"><span class="age red">2d</span><a href="#">Open task</a></span></div></li>
+        <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#390</a><span class="w-title">Should old drafts be kept for a year?</span><span class="w-end"><span class="age amber">1d</span><a href="#">Open task</a></span></div></li>
+        <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#418</a><span class="w-title">Which date format should the list use?</span><span class="w-end"><span class="age amber">5h</span><a href="#">Open task</a></span></div></li>
+        <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#421</a><span class="w-title">Keep the old settings page or remove it?</span><span class="w-end"><span class="age amber">1h</span><a href="#">Open task</a></span></div></li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<!-- 5. Phone 375px, light and dark -->
+<div class="frame-title">5 · Phone, 375px · light and dark · the line wraps, the button is 44px high</div>
+<div class="row-frames">
+  <div class="frame light phone">
+    <div class="tabsbar">
+      <a href="#">Tasks</a><a href="#" class="on">Inbox</a><a href="#">Pool</a>
+      <label class="release-pick"><span>Release</span><select aria-label="Release"><option>2.4 (current)</option></select></label>
+    </div>
+    <div class="inbox">
+      <div class="inbox-bar">
+        <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+          <button class="bt-seg-item hot" aria-pressed="true">Waits for you <span class="bt-c"><b>3</b><span class="of"> of 4</span></span></button>
+          <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">1</span></button>
+          <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">2</span></button>
+        </div>
+      </div>
+      <p class="inbox-hidden" role="status">
+        <span><b>Release 2.4</b> shows 3 of 4.</span>
+        <span class="why">1 open question waits in another release.</span>
+        <button type="button" class="bt g">Show all releases</button>
+      </p>
+      <section class="panel">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">3</span></div>
+        <ul class="w-list">
+          <li class="w-row"><div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id" href="#">#412</a><span class="w-title">Export the report as CSV</span><span class="w-end"><span class="age red">2d</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#418</a><span class="w-title">Which date format should the list use?</span><span class="w-end"><span class="age amber">5h</span><a href="#">Open task</a></span></div></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <div class="frame dark phone">
+    <div class="tabsbar">
+      <a href="#">Tasks</a><a href="#" class="on">Inbox</a><a href="#">Pool</a>
+      <label class="release-pick"><span>Release</span><select aria-label="Release"><option>2.4 (current)</option></select></label>
+    </div>
+    <div class="inbox">
+      <div class="inbox-bar">
+        <div class="bt-seg inbox-stats" role="group" aria-label="Show">
+          <button class="bt-seg-item hot" aria-pressed="true">Waits for you <span class="bt-c"><b>3</b><span class="of"> of 4</span></span></button>
+          <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">1</span></button>
+          <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">2</span></button>
+        </div>
+      </div>
+      <p class="inbox-hidden" role="status">
+        <span><b>Release 2.4</b> shows 3 of 4.</span>
+        <span class="why">1 open question waits in another release.</span>
+        <button type="button" class="bt g">Show all releases</button>
+      </p>
+      <section class="panel">
+        <div class="w-head"><h3>Waits for you</h3><span class="n">3</span></div>
+        <ul class="w-list">
+          <li class="w-row"><div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id" href="#">#412</a><span class="w-title">Export the report as CSV</span><span class="w-end"><span class="age red">2d</span><a href="#">Open task</a></span></div></li>
+          <li class="w-row"><div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><a class="w-id" href="#">#418</a><span class="w-title">Which date format should the list use?</span><span class="w-end"><span class="age amber">5h</span><a href="#">Open task</a></span></div></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>
