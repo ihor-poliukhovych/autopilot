@@ -182,6 +182,9 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
         return await ListAsync(path, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The name (never the value) of the variable the token is read from.</summary>
+    public string TokenEnvVar => config.TokenEnvVar?.Trim() ?? string.Empty;
+
     /// <summary>The lease length in seconds this client asks for; leases are renewed several times within it.</summary>
     public int LeaseSeconds => config.LeaseSeconds;
 

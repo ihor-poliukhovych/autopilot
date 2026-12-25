@@ -245,6 +245,21 @@ public class WebhookNotifierTests
     }
 
     [Fact]
+    public async Task A_gate_summary_that_looks_like_it_holds_a_secret_is_left_out_of_the_webhook()
+    {
+        var recorder = new Recorder();
+        var progress = new Autopilot.Core.Sync.TaskProgress(1, new Autopilot.Core.Sync.TaskGateProgress("rejected", "Failed with ghp_0123456789abcdefghijklmnopqrstuvwxyz"), null);
+        var notifier = new WebhookNotifier(new HttpClient(recorder), () => new WebhookConfig { Url = "https://hooks.example/x" },
+            (_, _) => Task.FromResult<string?>("Add the thing"), new FixedClock(), progress: _ => progress);
+
+        await notifier.NotifyAsync("602", "done", null, CancellationToken.None);
+
+        var body = Assert.Single(recorder.Requests).Body;
+        Assert.Contains("rejected", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_throwing_failure_callback_does_not_fail_the_caller()
     {
         var notifier = new WebhookNotifier(new HttpClient(new Failing()), () => new WebhookConfig { Url = "https://hooks.example/x" },

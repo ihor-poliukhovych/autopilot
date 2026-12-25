@@ -935,7 +935,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         var task = RequireTask(connection, number);
         if (close)
         {
-            Autopilot.Core.Intake.SourceClaimStore.ClosedByPerson(workspace, projectKey, task.ExternalId, reason);
+            Autopilot.Core.Intake.SourceClaimStore.ClosedByPerson(workspace, projectKey, number, task.ExternalId, reason);
         }
 
         if (task.Closed == close)

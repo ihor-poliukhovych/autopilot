@@ -42,10 +42,11 @@ public sealed class SourceClaimStore(string path)
 
     /// <summary>
     /// Called on every close of a task. A close by a person (not the merge into a release, not a lost claim) of a task of the
-    /// source ends what the source may do to it here: it is no longer "lost", so it is never opened again, and its claim is
-    /// given back with the next delivery. A claim file that cannot be read does not stop the close.
+    /// source ends what the source may do to it here: it is no longer "lost", so it is never opened again. Its claim is
+    /// given back with the next delivery only when the task never published anything; with a published branch or a pull request
+    /// the claim is kept, so the source does not offer finished work again, and a later merge or release is still sent. A claim file that cannot be read does not stop the close.
     /// </summary>
-    internal static void ClosedByPerson(Workspace.Workspace workspace, string projectKey, string? externalId, string? reason)
+    internal static void ClosedByPerson(Workspace.Workspace workspace, string projectKey, int number, string? externalId, string? reason)
     {
         if (HttpEventRelay.SourceIdOf(externalId) is not { } id
             || reason is Sync.TaskEventNames.CloseReasons.Released or SourceClaimGuard.LostReason or SourceClaimGuard.WithdrawnReason)
@@ -59,7 +60,8 @@ public sealed class SourceClaimStore(string path)
             var state = store.Get(id);
             if (state.Lost || state.Claimed)
             {
-                store.Update(id, s => s with { Lost = false, Queued = false, ReleaseDue = s.Claimed });
+                var published = HasPublished(workspace, projectKey, number);
+                store.Update(id, s => s with { Lost = false, Queued = false, ReleaseDue = !published && s.Claimed });
             }
         }
         catch (SourceClaimsUnreadableException)
@@ -67,6 +69,12 @@ public sealed class SourceClaimStore(string path)
             // The source is stopped until the file is repaired; it says so itself.
         }
     }
+
+    private static bool HasPublished(Workspace.Workspace workspace, string projectKey, int number) =>
+        new Runs.RunStore(workspace, projectKey).List(number.ToString(CultureInfo.InvariantCulture))
+            .Any(r => r.PullRequest is not null || string.Equals(r.Outcome, nameof(Pipeline.ImplementOutcome.Published), StringComparison.OrdinalIgnoreCase))
+        || Sync.TaskEventLog.For(workspace, projectKey).Since(DateTimeOffset.MinValue).Any(e => e.TaskNumber == number
+            && e.Event is Sync.TaskEventNames.PullRequest or Sync.TaskEventNames.Merged or Sync.TaskEventNames.Released);
 
     public SourceClaimState Get(string id) => All().GetValueOrDefault(id) ?? new SourceClaimState();
 

@@ -93,6 +93,19 @@ public sealed class MergeBusyBranchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merge_whose_claim_cannot_be_confirmed_waits_for_the_next_round()
+    {
+        _pool.Add(Id);
+        _tasks.Integrate = result => throw new MergeClaimUnconfirmedException(result.WorkItemId);
+
+        var result = await RunAsync();
+
+        Assert.Empty(result.Rejected);
+        Assert.Equal(ParkCodes.Name(ParkCode.MergeWaiting), Assert.Single(_state.Parked()).Code);
+        Assert.Equal(0, _state.Failures(Id));
+    }
+
+    [Fact]
     public async Task Once_the_branch_is_free_the_next_pass_only_merges_and_uses_no_run_of_the_budget()
     {
         _pool.Add(Id);

@@ -114,6 +114,9 @@ public sealed record SyncWriteBackConfig
     [System.Text.Json.Serialization.JsonIgnore]
     public SyncWriteBackConfig? TaskSource { get; init; }
 
+    // True only in the settings WithTaskSource made: elsewhere the marker is a text a person wrote, as before ADR 0261.
+    internal bool ForTaskSource { get; init; }
+
     /// <summary>The settings that apply to a task of <paramref name="source"/>.</summary>
     public SyncWriteBackConfig For(string? source) =>
         TaskSource is { } own && string.Equals(source, Autopilot.Core.Intake.HttpIntakeAutomation.SystemName, StringComparison.Ordinal) ? own : this;
@@ -140,7 +143,7 @@ public sealed record SyncWriteBackConfig
 
         events.TryAdd(SyncEvents.Triaged, new WriteBackRule { Source = source });
         events.TryAdd(SyncEvents.Released, new WriteBackRule { Comment = FinalCommentConfig.Marker, Source = source });
-        return this with { TaskSource = this with { Mode = off ? WriteBackModes.On : Mode, Events = events, States = new WriteBackStates(), TaskSource = null } };
+        return this with { TaskSource = this with { Mode = off ? WriteBackModes.On : Mode, Events = events, States = new WriteBackStates(), TaskSource = null, ForTaskSource = true } };
     }
 
     /// <summary>The fixed comment <c>intake.github.closeOnMerge</c> posts on the issue when the task's pull request opens.</summary>
@@ -162,7 +165,7 @@ public sealed record SyncWriteBackConfig
             return new ResolvedWriteBack((rule ?? new WriteBackRule()) with { Comment = FinalCommentConfig.Marker }, FinalComment.Mode, true);
         }
 
-        if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && rule?.Comment == FinalCommentConfig.Marker)
+        if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && ForTaskSource && rule?.Comment == FinalCommentConfig.Marker)
         {
             return new ResolvedWriteBack(rule, Mode, true); // A built-in rule (WithTaskSource): the final comment under the write-back mode.
         }

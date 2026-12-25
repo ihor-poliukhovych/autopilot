@@ -91,7 +91,7 @@ public sealed class WebhookNotifier(
                 // Progress is extra: the notification still goes out without it.
             }
 
-            body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow(), known?.Attempt, known?.Gate, known?.Cost).ToJson();
+            body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow(), known?.Attempt, known?.Gate?.WithoutSecrets(), known?.Cost).ToJson();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -5,7 +5,11 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Core.Sync;
 
 /// <summary>The gate's verdict for a task (<c>passed</c> or <c>rejected</c>) and a short summary of why.</summary>
-public sealed record TaskGateProgress(string Verdict, string? Summary);
+public sealed record TaskGateProgress(string Verdict, string? Summary)
+{
+    /// <summary>The same, without a summary that looks like it holds a secret: that text never leaves the machine.</summary>
+    public TaskGateProgress WithoutSecrets() => Summary is { } text && WriteBackTemplate.HoldsSecret(text) ? this with { Summary = null } : this;
+}
 
 /// <summary>The cost of a task so far: <see cref="Amount"/> in <see cref="Currency"/>; <see cref="Mark"/> says what the number is.</summary>
 public sealed record TaskCostProgress(decimal Amount, string Currency, string Mark);

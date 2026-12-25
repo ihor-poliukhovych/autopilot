@@ -129,6 +129,21 @@ public sealed class OutboundSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_gate_summary_that_looks_like_it_holds_a_secret_is_left_out_of_the_payload()
+    {
+        var progress = new TaskProgress(1, new TaskGateProgress("rejected", "Failed with ghp_0123456789abcdefghijklmnopqrstuvwxyz"), null);
+        var service = new OutboundSyncService("shop", _temp, () => new SyncOnChangeConfig { Command = CopyStdin, Events = [SyncEvents.Failed] }, () => [],
+            _ => Task(7, "jira:ABC-12"), _clock, TimeSpan.FromSeconds(20), progress: _ => progress);
+
+        var attempt = await service.DeliverAsync(new TaskSyncEvent("7", SyncEvents.Failed, "failed"), CancellationToken.None);
+
+        Assert.True(attempt.Succeeded, attempt.Error);
+        var sent = File.ReadAllText(Out);
+        Assert.Contains("rejected", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_a_command_nothing_runs()
     {
         var service = new OutboundSyncService("shop", _temp, () => new SyncOnChangeConfig(), () => [], _ => Task(7, "jira:ABC-12"), _clock);

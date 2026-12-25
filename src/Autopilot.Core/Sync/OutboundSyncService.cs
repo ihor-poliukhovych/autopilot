@@ -254,7 +254,7 @@ public sealed class OutboundSyncService(
 
         return new SyncPayload(number, externalId, syncEvent.Event, syncEvent.State, task.Title,
             syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason, key, _clock.GetUtcNow(),
-            known?.Attempt, known?.Gate, known?.Cost);
+            known?.Attempt, known?.Gate?.WithoutSecrets(), known?.Cost);
     }
 
     private async Task<SyncAttempt> RunAsync(SyncOnChangeConfig settings, string payloadJson, string key, CancellationToken ct)

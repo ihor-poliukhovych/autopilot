@@ -87,6 +87,9 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
 
         public List<string> Posted { get; } = [];
 
+        /// <summary>401 or 403: what the source answers events, comments and release with, as for a token that stopped working.</summary>
+        public int? TokenRefused { get; set; }
+
         /// <summary>What the source now says a claimed task looks like (a person edited it there).</summary>
         public Dictionary<string, SourceTask> Edits { get; } = [];
 
@@ -142,12 +145,22 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
                         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
                     }
 
+                    if (TokenRefused is { } status)
+                    {
+                        return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+                    }
+
                     if (!_claims.TryGetValue(id, out var owner) || owner != "desk-1")
                     {
                         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict));
                     }
 
                     Posted.Add(path[(path.LastIndexOf('/') + 1)..] + " " + id + " " + request.Content!.ReadAsStringAsync(cancellationToken).Result);
+                    if (path.EndsWith("/release", StringComparison.Ordinal))
+                    {
+                        _claims.Remove(id); // As a real source does: a released task is free again.
+                    }
+
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
                 }
 

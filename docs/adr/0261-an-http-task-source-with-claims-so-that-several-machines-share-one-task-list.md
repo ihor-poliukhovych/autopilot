@@ -55,10 +55,14 @@ HTTP. It is built in slices; this record covers all of them.
    A lease that ran out is not a lost task: the next renewal claims again. Only a 409 or `withdrawn` is a lost claim; the
    local task is then closed and its branch stays. When this machine wins such a task again, the intake opens it again,
    takes it off the parked list and queues it when it was queued or parked.
-   **A person who closes a task here** gives its claim back (`/release`, after the events that were waiting, retried as
-   they are). The task stays closed and is never imported on this machine again, also when the claim had been lost
-   before. The contract has no call that keeps a released task from being offered, so the source can give it to another
-   runner; a person who wants it gone closes or withdraws it in the source.
+   **A person who closes a task here** that never published anything gives its claim back (`/release`, after the events
+   that were waiting, retried as they are). A close of a task with a published branch or a pull request, however it is
+   closed (the UI, the Inbox, `task close`, the pool master), sends no `/release`, so finished work is not handed out
+   again; a later `merged` or `released` event is still delivered, claiming again when the source answers 409, and
+   `released` gives the claim back as usual. Nothing renews the lease of a closed task, so the claim holds in the source
+   only until the lease runs out. The closed task is never imported on this machine again, also when the claim had been
+   lost before. The contract has no call that keeps a released task from being offered, so the source can give it to
+   another runner; a person who wants it gone closes or withdraws it in the source.
    Before each step, right before the pipeline publishes, before a draft is published, before a published task branch is
    pushed again, and before a task branch is merged into the integration branch and again before that branch moves and is
    pushed, Autopilot confirms the claim. The integration branch's own later pushes and its final pull request are not
@@ -84,7 +88,9 @@ HTTP. It is built in slices; this record covers all of them.
    by a person or the pool master): an edit replaces only the source's part. When that part itself was rewritten here,
    the new text goes first and the whole earlier body stays below it.
 9. **Events and comments** go to the source through the existing outbox, once, with an `idempotencyKey`, and are
-   retried while the source cannot be reached; the pool goes on with what it holds. A 409 for an event makes the runner
+   retried while the source cannot be reached; the pool goes on with what it holds. A 401 or 403 is treated the same
+   way and uses up no try of an event: the delivery stops with a message that names the environment variable of the
+   token, never its value. A 409 for an event makes the runner
    claim again and send once more; the event is dropped only when the claim is finally lost. A reason or gate summary
    that looks like it holds a secret is not sent. The write-back rules of this source apply to its tasks only: GitHub and
    Azure DevOps write-back is as set in the project.
@@ -115,8 +121,9 @@ behind a token), as tracker text does; while no pool runs, a claim lasts only `l
 person and the schedule runs.
 
 **Known limits:** every machine needs its own `runner` name: two with the same name hold the same claims and can work
-on the same task, and neither can tell. A released task can be offered again. The final pull request of an integration
-branch is not checked against the claims. A merged task whose claim was given back gets no later event.
+on the same task, and neither can tell. A released task can be offered again, and so can a closed task with a pull
+request once its lease runs out before the source hears `released`. The final pull request of an integration branch is
+not checked against the claims.
 
 **Trusted from the source:** which tasks are ready, their ids, numbers, dependencies, title, text, acceptance tests and
 link; the answers to claims, `leaseUntil` (never beyond what was asked) and `withdrawn`; comments of people, written after the

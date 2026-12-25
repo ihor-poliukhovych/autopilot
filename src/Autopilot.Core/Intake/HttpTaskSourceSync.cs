@@ -43,6 +43,12 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>Why the last delivery stopped when the source refused the token, else null.</summary>
+    public string? Problem { get; private set; }
+
+    /// <summary>Gets <see cref="Problem"/> when a delivery stops on it.</summary>
+    public Action<string>? Say { get; init; }
+
     /// <summary>The pool recorded the event in the log just before this publisher runs; it is sent now.</summary>
     public async Task PublishAsync(TaskSyncEvent syncEvent, CancellationToken ct) => await RunAsync(ct).ConfigureAwait(false);
 
@@ -90,7 +96,7 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
 
             // A text that looks like it holds a secret never leaves the machine, in the event as in the comment.
             var reason = string.IsNullOrWhiteSpace(evt.Reason) || !WriteBackTemplate.HoldsSecret(evt.Reason) ? evt.Reason : null;
-            var gate = now?.Gate is { Summary: { } summary } g && WriteBackTemplate.HoldsSecret(summary) ? g with { Summary = null } : now?.Gate;
+            var gate = now?.Gate?.WithoutSecrets();
             var body = new SourceEventBody(evt.Id, evt.Event, evt.At, client.Runner, evt.Branch, evt.PullRequest, reason,
                 now?.Attempt, gate, now?.Cost, statuses);
             Add(evt.Id, evt.At, new SourceDelivery("event", id, JsonSerializer.Serialize(body, Json), Question: evt.Event == TaskEventNames.NeedsHuman));
@@ -138,6 +144,7 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
 
     private async Task<int> DeliverAsync(CancellationToken ct)
     {
+        Problem = null;
         var delivered = 0;
         var blocked = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in outbox.Pending())
@@ -188,6 +195,14 @@ public sealed class HttpEventRelay(TaskEventLog log, SyncOutbox outbox, HttpTask
                 // Only this task's claim is in doubt: it waits, the others go on.
                 outbox.MarkFailed(item.IdempotencyKey, null, ex.Message);
                 blocked.Add(delivery.SourceId);
+            }
+            catch (SourceStatusException ex) when (ex.Status is 401 or 403)
+            {
+                // The token is the trouble, not this item: everything waits, in order, and no try is used up.
+                Problem = string.Create(CultureInfo.InvariantCulture,
+                    $"The task source answered {ex.Status}: check the token in the environment variable {client.TokenEnvVar}. The events wait in the outbox.");
+                Say?.Invoke(Problem);
+                break;
             }
             catch (SourceStatusException ex) when (ex.IsRefusal || ex.Status == 409)
             {

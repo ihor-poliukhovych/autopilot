@@ -50,7 +50,7 @@ internal static class HttpIntakeAutomationHost
         var pool = new PoolService(workspace, project.Key);
         var before = IntakePoolAutoStart.Snapshot(pool);
         var client = ClientFor(context, http);
-        var relay = new RelayHolder(workspace, project.Key, () => http, clock, target.RepoRoot, target.DataFolder, config => ClientFor(context, config)).Current();
+        var relay = new RelayHolder(workspace, project.Key, () => http, clock, target.RepoRoot, target.DataFolder, config => ClientFor(context, config), context.Out.WriteLine).Current();
         var hooks = Hooks(target, workspace, project.Key, state, pool, context, http, onlyWaiting: true);
         var keeper = new HttpClaimKeeper(local, client, relay, hooks, clock);
         var gone = new List<string>();
@@ -69,7 +69,7 @@ internal static class HttpIntakeAutomationHost
 
         var queueNote = HttpIntakeAutomation.QueueImported(http, config.AutoQueue, report.Imported, id => GithubIntakeAutomationHost.QueueAsAgentReady(state, pool, clock, id));
         var goneNote = gone.Count == 0 ? null : $"The claim is gone for {string.Join(", ", gone.Select(id => "#" + id))}; closed here.";
-        var text = string.Join(' ', new[] { report.Summary, queueNote, HttpIntakeAutomation.LeaseNote(http, report), goneNote }.Where(t => t is not null))
+        var text = string.Join(' ', new[] { report.Summary, queueNote, HttpIntakeAutomation.LeaseNote(http, report), goneNote, relay?.Problem }.Where(t => t is not null))
             + IntakePoolAutoStart.AfterIntake(context, target, state, pool, before, clock);
         var nothing = report.Succeeded && gone.Count == 0 && report.Imported.Count == 0 && (report.Reopened?.Count ?? 0) == 0 && report.Problems.Count == 0;
         return new BuiltInResult(report.Succeeded, nothing ? $"{GithubIntakeAutomationReport.NothingNew} {text}" : text);
@@ -185,7 +185,7 @@ internal static class HttpIntakeAutomationHost
     /// incomplete nothing is sent. One instance serves the pool and the lease tick, so an event is never sent twice at once.
     /// </summary>
     internal sealed class RelayHolder(Autopilot.Core.Workspace.Workspace workspace, string projectKey, Func<HttpIntakeConfig> config, TimeProvider clock, string repoRoot, string? dataFolder,
-        Func<HttpIntakeConfig, HttpTaskSourceClient>? clients = null) : Autopilot.Core.Sync.ITaskSyncPublisher
+        Func<HttpIntakeConfig, HttpTaskSourceClient>? clients = null, Action<string>? say = null) : Autopilot.Core.Sync.ITaskSyncPublisher
     {
         private readonly object _lock = new();
         private HttpIntakeConfig? _built;
@@ -207,7 +207,8 @@ internal static class HttpIntakeAutomationHost
                     _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, (clients ?? HttpTaskSourceClient.Create)(http), clock,
                         number => Autopilot.Core.Sync.TaskProgress.Read(workspace, projectKey, repoRoot, dataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                         number => Autopilot.Core.Tasks.AtResultReader.Read(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder),
-                        SourceClaimStore.For(workspace, projectKey), new LocalTaskService(workspace, projectKey));
+                        SourceClaimStore.For(workspace, projectKey), new LocalTaskService(workspace, projectKey))
+                    { Say = say };
                     _built = http;
                 }
 

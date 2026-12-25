@@ -206,6 +206,47 @@ public sealed class HttpTaskSourceCliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merge_whose_claim_cannot_be_confirmed_lets_go_of_the_merge_lock_at_once()
+    {
+        using var repo = await ProjectAsync();
+        var tasks = new LocalTaskService(Workspace, "demo");
+        tasks.Import(new TaskImport("tasksource:t-1", "From the source", "> Add a file.", [], false, null, 7));
+        var config = new AutopilotConfig { Pool = new PoolConfig { Integration = new IntegrationConfig { Branch = "integration/night", Verify = IntegrationVerifyModes.Always } } };
+        var integration = new IntegrationService(Workspace, "demo", repo.Git, config, repo.WorktreeRoot, (_, _) =>
+        {
+            // The source stops answering while the merge is checked, and the lease has run out.
+            _source.Claim = HttpStatusCode.ServiceUnavailable;
+            SourceClaimStore.For(Workspace, "demo").Update("t-1", s => s with { Until = DateTimeOffset.UtcNow.AddMinutes(-1) });
+            return Task.FromResult((true, string.Empty));
+        })
+        {
+            SourceClients = http => new HttpTaskSourceClient(new HttpClient(_source), http, _ => "test-token"),
+        };
+        await integration.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        async Task<string> Git(params string[] args) => (await Autopilot.Core.Git.GitClient.RunAsync(repo.Root, args, default)).StandardOutput.Trim();
+        var start = await Git("rev-parse", "--abbrev-ref", "HEAD");
+        foreach (var number in new[] { 7, 8 })
+        {
+            var file = $"src/b{number}.cs";
+            await Git("checkout", "--quiet", "-b", $"autopilot/{number}", start);
+            File.WriteAllText(Path.Combine(repo.Root, file), $"class B{number} {{}}");
+            await Git("add", file);
+            await Git("commit", "--quiet", "-m", "task");
+        }
+
+        await Git("checkout", "--quiet", start);
+        var before = await Git("rev-parse", "integration/night");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        await Assert.ThrowsAsync<MergeClaimUnconfirmedException>(() => integration.MergeAsync("7", "autopilot/7", limit.Token));
+        Assert.Equal(before, await Git("rev-parse", "integration/night"));
+
+        var other = await integration.MergeAsync("8", "autopilot/8", limit.Token); // not from the source
+        Assert.True(other.Merged, other.Message);
+        Assert.False(tasks.FindByExternalId("tasksource:t-1")!.Closed);
+    }
+
+    [Fact]
     public async Task Implement_starts_no_agent_for_a_task_another_runner_holds()
     {
         using var repo = await ProjectAsync();
