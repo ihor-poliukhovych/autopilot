@@ -72,8 +72,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             // The branch runs first: its project files decide which test projects the base runs too, so the
             // test counts of both sides cover the same projects.
-            after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
-                planner: root => PlanFor(root, changes), changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
+            // A passing result of the same head commit and the same plan is reused, as in the full scope (issue 913).
+            after = await ReusedNarrowHeadAsync(workItemId, headCommit, changes, log, ct).ConfigureAwait(false)
+                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
+                    planner: root => PlanFor(root, changes), changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
             before = await FailedOnlyBaseAsync(workItemId, baseCommit, after, log, ct, after.Plan).ConfigureAwait(false)
                 ?? await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
@@ -691,7 +693,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// Only a result stored for this commit counts (a base result of an equal tree does not), and only a passing one: a failed
     /// head is run again, as the reruns of flaky tests expect. Null when there is none.
     /// </summary>
-    private async Task<CheckoutRun?> ReusedHeadAsync(string headCommit, StringBuilder log, CancellationToken ct)
+    private async Task<CheckoutRun?> ReusedHeadAsync(string headCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
     {
         if (BaseCacheFolder is null || DiffDependent)
         {
@@ -699,7 +701,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         var tree = await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false);
-        var testKey = TestKey(null);
+        var testKey = TestKey(plan);
         var file = CacheFile(tree, testKey);
         if (ReadCache(file) is not { BuildSucceeded: true, TestsSucceeded: true } cached || cached.HeadCommit != headCommit)
         {
@@ -712,6 +714,28 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             GateProgress.Current?.Note($"gate-head ({Short(headCommit)}) reused the cached build and test result of the same head commit; the tests were not run again");
         }
 
+        return hit is null ? null : hit with { Plan = plan };
+    }
+
+    /// <summary>
+    /// Narrow scope: makes the test plan of the head checkout (a worktree used only to read the project files), then looks for
+    /// the cached passing result stored under the key of that plan. Null when the cache is off or has no usable result.
+    /// </summary>
+    private async Task<CheckoutRun?> ReusedNarrowHeadAsync(string workItemId, string headCommit, IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct)
+    {
+        if (BaseCacheFolder is null || DiffDependent)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-head-plan"));
+        if (Directory.Exists(path)) { await git.RemoveWorktreeAsync(path, ct).ConfigureAwait(false); }
+        await git.AddDetachedWorktreeAsync(path, headCommit, ct).ConfigureAwait(false);
+        TestPlan plan;
+        try { plan = PlanForCheck(path, changes); }
+        finally { await git.RemoveWorktreeAsync(path, ct).ConfigureAwait(false); }
+        var hit = await ReusedHeadAsync(headCommit, log, ct, plan).ConfigureAwait(false);
+        if (hit is not null) { log.AppendLine($"== gate-head: {plan.Description}"); }
         return hit;
     }
 
@@ -730,7 +754,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
         log.AppendLine($"== {label} ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
-        return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
+        return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true, FlakyTests: cached.FlakyTests ?? []);
     }
 
     /// <summary>Base runs in progress in this process, by cache file, so tasks with the same base share one.</summary>
@@ -761,7 +785,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var file = CacheFile(tree, testKey);
         var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
             run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
-        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit };
+        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit, FlakyTests = run.FlakyTests is { Count: > 0 } ? run.FlakyTests : null };
         if (WriteCache(file, entry))
         {
             log.AppendLine($"-> {what} result cached in {file}");
@@ -833,6 +857,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         /// <summary>The head commit whose own gate run made this entry (task 1001); null for a base result and for an older entry.</summary>
         public string? HeadCommit { get; init; }
+
+        /// <summary>The tests that passed only on a rerun in this run; null for none and for an older entry.</summary>
+        public IReadOnlyList<string>? FlakyTests { get; init; }
     }
 
     /// <summary>

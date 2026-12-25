@@ -917,6 +917,67 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(input.Tests.RemovedTests!);
     }
 
+    // Issue 913: the narrow scope reuses the passing head result of the same commit, under the key of the head's plan.
+    [Fact]
+    public async Task Scope_affected_reuses_the_passing_head_result_of_the_same_commit_but_not_after_a_failure_or_a_changed_plan_or_tool_version()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        var files = TwoProjectFiles();
+        files["result.trx"] = NamedTrx("A.One", "A.Two");
+        using var repo = await TestRepo.CreateAsync(files);
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "change lib"))!;
+        var builds = cache.Combine("builds.txt");
+        AutopilotConfig Config(params AlwaysRunTest[] always) => new()
+        {
+            Gate = new GateConfig { Scope = "affected", AlwaysRunTests = always },
+            Commands = new CommandsConfig { Build = $"echo x>> \"{builds}\"", Test = "dotnet test" },
+        };
+        GateFactsCollector Collector(AutopilotConfig c, string version = "1") =>
+            new(repo.Git, c, repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base"), ToolVersion = version };
+        int Builds() => File.ReadAllLines(builds).Length;
+        bool HeadReused(GateInput i) => i.Tests.Log.Split('\n').Any(l => l.StartsWith("== gate-head", StringComparison.Ordinal) && l.Contains("reused the cached result", StringComparison.Ordinal));
+
+        var first = await Collector(Config()).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        var afterFirst = Builds();
+        var headFile = Directory.GetFiles(cache.Combine("gate-base"), "*.json").Single(f => File.ReadAllText(f).Contains(head, StringComparison.Ordinal));
+        File.WriteAllText(headFile, File.ReadAllText(headFile).Replace("\"flakyTests\": null", "\"flakyTests\": [\"A.Flaky\"]", StringComparison.Ordinal));
+        Assert.Contains("A.Flaky", File.ReadAllText(headFile), StringComparison.Ordinal);
+        Assert.False(HeadReused(first));
+
+        // Same head, same plan: no build, no test; names, counts and the plan's information are those of the first run, the flaky test is restored.
+        var second = await Collector(Config()).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        Assert.True(HeadReused(second), second.Tests.Log);
+        Assert.Equal(afterFirst, Builds());
+        Assert.Equal(first.Tests.TestNamesAfter, second.Tests.TestNamesAfter);
+        Assert.Equal(first.Tests.TestCountAfter, second.Tests.TestCountAfter);
+        Assert.Equal(["A.Flaky"], second.Tests.FlakyTests);
+        Assert.Contains("gate scope: affected", second.Tests.Log, StringComparison.Ordinal);
+
+        // A different tool version or a different plan is another key: the head is run again.
+        await Collector(Config(), "2").CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        Assert.True(Builds() > afterFirst);
+        var afterVersion = Builds();
+        var otherPlan = await Collector(Config(new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~X" }))
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        Assert.False(HeadReused(otherPlan));
+        Assert.True(Builds() > afterVersion);
+
+        // A failed head result is run again.
+        File.WriteAllText(headFile, File.ReadAllText(headFile).Replace("\"testsSucceeded\": true", "\"testsSucceeded\": false", StringComparison.Ordinal));
+        var beforeFailed = Builds();
+        var rerun = await Collector(Config()).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        Assert.False(HeadReused(rerun));
+        Assert.True(Builds() > beforeFailed);
+    }
+
     private static string Slow => OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
 
     [Theory]
