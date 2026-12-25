@@ -64,6 +64,7 @@ public static class WebUi
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<OverviewOperations>();
         builder.Services.AddSingleton<ScheduleOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
@@ -90,6 +91,15 @@ public static class WebUi
         // An old project key (ADR 0087) is rewritten to the new one before routing, so every handler sees the real key.
         app.Use(ProjectAliasRewrite(options));
         app.UseRouting();
+        // A change made on this site shows on the home page at its next read, not after the home page's cache is old.
+        app.Use(async (context, next) =>
+        {
+            await next(context).ConfigureAwait(false);
+            if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+            {
+                context.RequestServices.GetRequiredService<OverviewOperations>().Changed();
+            }
+        });
         Endpoints.Map(app);
         return app;
     }

@@ -7,6 +7,9 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Tasks;
 
+/// <summary>A task without its text (see <see cref="LocalTaskService.Refs"/>).</summary>
+public sealed record LocalTaskRef(int Number, string Title, bool Closed, IReadOnlyList<string> Labels, string? ExternalId);
+
 public sealed record LocalTask(
     int Number,
     string Title,
@@ -403,6 +406,17 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return label is null
             ? tasks
             : tasks.Where(t => t.Labels.Contains(label, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>
+    /// Every task without its text: what a page that only counts and names tasks needs, so it does not load all bodies.
+    /// </summary>
+    public IReadOnlyList<LocalTaskRef> Refs()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => new LocalTaskRef(r.GetInt32(0), r.GetString(1), r.GetString(2) != OpenState,
+                System.Text.Json.JsonSerializer.Deserialize<List<string>>(r.GetString(3)) ?? [], Db.StringOrNull(r, 4)),
+            "SELECT number, title, state, labels_json, external_id FROM tasks WHERE project_key = $k ORDER BY number", ("$k", projectKey));
     }
 
     /// <summary>The tasks created as children of a task (see <see cref="AddChild"/>), in number order.</summary>
