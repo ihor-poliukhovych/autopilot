@@ -171,6 +171,75 @@ public sealed class SpecStepTests
         Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.Implementer);
     }
 
+    private const string CeilingReason = "hard ceiling of 40 tool calls in one run reached";
+
+    private static void LogRefusedWrite(AgentRunRequest request) =>
+        File.WriteAllText(Path.Combine(request.RunDirectory, "hook-log.jsonl"),
+            "{\"time\":\"t\",\"tool\":\"Grep\",\"call\":41,\"decision\":\"deny\",\"reason\":\"" + CeilingReason + "\"}\n"
+            + "{\"time\":\"t\",\"tool\":\"Write\",\"call\":42,\"decision\":\"deny\",\"reason\":\"" + CeilingReason + "\"}\n");
+
+    [Fact]
+    public async Task A_refused_write_of_the_mockup_reruns_the_spec_once_and_a_written_mockup_goes_on()
+    {
+        using var repo = await ProjectAsync("Redesign the update banner");
+        var specRuns = 0;
+        var runner = Runner(request =>
+        {
+            if (++specRuns == 1)
+            {
+                LogRefusedWrite(request);
+                return Answer(true);
+            }
+
+            return WriteMockup(request, Mockup);
+        });
+
+        var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
+        var specs = runner.Requests.Where(r => r.Role == AgentRole.Spec).ToList();
+        Assert.Equal(2, specs.Count);
+        Assert.DoesNotContain("was refused", specs[0].Prompt, StringComparison.Ordinal);
+        Assert.Contains("its Write of the mockup was refused (" + CeilingReason + ")", specs[1].Prompt, StringComparison.Ordinal);
+        var commits = (await repo.GitAsync("log", "--reverse", "--format=%s", "main..autopilot/001")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal("docs(design): add the mockup for task 001", commits[0]);
+    }
+
+    [Fact]
+    public async Task A_mockup_still_missing_after_the_one_rerun_fails_with_the_refused_write_named()
+    {
+        using var repo = await ProjectAsync("Redesign the update banner");
+        var runner = Runner(request =>
+        {
+            LogRefusedWrite(request);
+            return Answer(true);
+        });
+
+        var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);
+
+        var result = Assert.Single(summary.Implemented);
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Equal(2, runner.Requests.Count(r => r.Role == AgentRole.Spec));
+        Assert.Contains(CeilingReason, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("is empty", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.Implementer);
+    }
+
+    [Fact]
+    public async Task A_missing_mockup_with_no_refused_write_says_it_does_not_exist_and_an_empty_one_says_empty()
+    {
+        using var repo = await ProjectAsync("Redesign the update banner");
+        var missing = Runner(_ => Answer(true));
+        var summary = await Pipeline(repo, missing).RunAsync(limit: null, CancellationToken.None);
+        Assert.Contains("does not exist", Assert.Single(summary.Implemented).Message, StringComparison.Ordinal);
+        Assert.Equal(1, missing.Requests.Count(r => r.Role == AgentRole.Spec));
+
+        using var repo2 = await ProjectAsync("Redesign the update banner");
+        var empty = Runner(request => WriteMockup(request, "  \n"));
+        var summary2 = await Pipeline(repo2, empty).RunAsync(limit: null, CancellationToken.None);
+        Assert.Contains("the mockup file is empty", Assert.Single(summary2.Implemented).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_mockup_that_loads_from_another_address_is_refused()
     {
