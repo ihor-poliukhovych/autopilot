@@ -87,7 +87,7 @@ public static class ProjectServices
             SignIns = tasks is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(tasks.Workspace),
             ModelSelection = context.ModelSelection,
             Git = git,
-            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
+            Facts = context.FactsCollectorFactory?.Invoke(config) ?? CreateFacts(git, config, worktreeRoot, projectRoot, dataFolder, tasks?.Workspace),
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
             GateStepTimesFile = (tasks is null ? dataFolder : tasks.Workspace.ProjectFolder(tasks.ProjectKey)) is { } timesFolder ? Path.Combine(timesFolder, "gate-step-times.json") : null,
@@ -409,6 +409,18 @@ public static class ProjectServices
     /// The diagnostics MCP server for agent runs when modules.diagnostics.type is "jsonl", else null.
     /// The path setting is checked here so a bad path stops the run before any agent starts.
     /// </summary>
+    /// <summary>
+    /// The gate's facts collector of a project. A registered project shares the test slots of its workspace folder with every
+    /// pool of that workspace (ADR 0262); without a workspace the limit holds inside this process.
+    /// </summary>
+    internal static GateFactsCollector CreateFacts(GitClient git, AutopilotConfig config, string worktreeRoot, string projectRoot, string? dataFolder, Autopilot.Core.Workspace.Workspace? workspace) =>
+        new(git, config, worktreeRoot)
+        {
+            BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder),
+            SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder),
+            TestSlots = workspace is null ? GateTestSlots.Shared : GateTestSlots.For(Path.Combine(workspace.Root, GateTestSlots.FolderName)),
+        };
+
     public static McpServerSpec? DiagnosticsServerFor(string projectRoot, AutopilotConfig config, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(config);

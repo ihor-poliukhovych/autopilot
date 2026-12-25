@@ -46,10 +46,11 @@ A pool that is stopped (Ctrl+C, a killed process, a reboot) goes on with its tas
 them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#restarting-the-pool-or-the-site).
 
 - **The pool process dies or the machine restarts.** A running pool writes a heartbeat every 30 seconds. A
-  run with no heartbeat for 3 minutes (or whose process is gone) is dead: the next pool run, `autopilot pool
+  run whose process is gone, or with no heartbeat for 3 minutes and no live process, is dead: the next pool run, `autopilot pool
   status` or the Pool page frees its slots and locks, commits the edits the agent had not committed, removes
   the worktree and keeps the branch as `<branch>-attempt-N` (`RunLeftovers`)
-  ([POOL.md](POOL.md#a-run-that-died), [D-059](../DECISIONS.md)). With `pool.retry.continue` (on by
+  ([POOL.md](POOL.md#a-run-that-died), [D-059](../DECISIONS.md)). A live process with an old heartbeat is shown,
+  not recovered: a person stops it ([ADR 0263](adr/0263-a-live-process-with-an-old-heartbeat-counts-as-alive.md)). With `pool.retry.continue` (on by
   default) the next attempt continues from the checkpoint (`checkpoint.json` in the task's run folder): finished
   steps are skipped when the kept branch is at the head they finished on, and an interrupted implementer run is
   resumed in its conversation ([D-059](../DECISIONS.md), [D-065](../DECISIONS.md)). A restart uses no retry.

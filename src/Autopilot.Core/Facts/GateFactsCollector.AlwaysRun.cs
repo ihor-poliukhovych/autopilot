@@ -14,7 +14,7 @@ public sealed partial class GateFactsCollector
     /// stop the round (the merge gate warns about those, ADR 0130). The branch runs before the base, so the base is usually
     /// unknown here and the failure stops the round; the base run then covers the failed tests.
     /// </summary>
-    private async Task<CheckoutRun?> RunAlwaysRunFirstAsync(string path, ProcessResult build, TestPlan? plan, string results, StringBuilder log, IReadOnlyList<string>? baseFailed, CancellationToken ct)
+    private async Task<CheckoutRun?> RunAlwaysRunFirstAsync(string path, ProcessResult build, TestPlan? plan, string results, StringBuilder log, IReadOnlyList<string>? baseFailed, TestSlotHold slot, CancellationToken ct)
     {
         var entries = (config.Gate.AlwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
         if (entries.Count == 0 || !IsDotnetTest(config.Commands.Test) || !UsesHarnessTrx())
@@ -46,7 +46,7 @@ public sealed partial class GateFactsCollector
         CheckoutRun run;
         try
         {
-            run = await RunAffectedAsync(path, stage, early, alwaysResults, build, log, ct).ConfigureAwait(false);
+            run = await RunAffectedAsync(path, stage, early, alwaysResults, build, log, slot, ct).ConfigureAwait(false);
         }
         finally
         {

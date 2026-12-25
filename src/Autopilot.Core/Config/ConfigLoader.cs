@@ -440,6 +440,11 @@ public static class ConfigLoader
                 problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");
             }
 
+            if (config.Gate.MaxConcurrentTestSteps < 1)
+            {
+                problems.Add($"gate.maxConcurrentTestSteps is {config.Gate.MaxConcurrentTestSteps}. It must be 1 or more. Remove it to use the default of 1.");
+            }
+
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");

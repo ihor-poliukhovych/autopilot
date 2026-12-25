@@ -47,7 +47,9 @@ public static class PoolAutoStart
         state.ReleaseDead(now, PoolStateStore.DefaultStaleAfter, isProcessAlive, Environment.ProcessId);
         if (state.IsRunAlive(now, PoolStateStore.DefaultStaleAfter, isProcessAlive, Environment.ProcessId))
         {
-            return new PoolAutoStartResult(false, "A pool run is alive; it takes the task.");
+            return new PoolAutoStartResult(false, state.LiveWithOldBeat(now, PoolStateStore.DefaultStaleAfter, isProcessAlive, Environment.ProcessId) is { } old
+                ? $"No pool run is started: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}."
+                : "A pool run is alive; it takes the task.");
         }
 
         if (state.CurrentPause() is { } pause && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is not { } until || until > now))

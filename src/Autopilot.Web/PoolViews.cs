@@ -237,6 +237,9 @@ public sealed record PoolStatusView(
     /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
     public bool PoolAlive { get; init; } = true;
 
+    /// <summary>True when the run is alive but its heartbeat is old (task 1206); <see cref="NoRunLine"/> then says so with the last heartbeat time.</summary>
+    public bool HeartbeatOld { get; init; }
+
     /// <summary>Tasks a pool that is not alive left behind in its slots (running or interrupted); 0 while the pool is alive.</summary>
     public int LeftOver { get; init; }
 

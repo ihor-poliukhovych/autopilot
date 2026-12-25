@@ -580,7 +580,7 @@ internal static class PoolUnattendedCommands
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var state = new PoolStateStore(workspace, project.Key);
+            var state = new PoolStateStore(workspace, project.Key) { ProcessStartedAt = context.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
             var slots = state.Slots().ToList();
             // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
@@ -602,7 +602,8 @@ internal static class PoolUnattendedCommands
             var lastBeat = state.LastHeartbeat();
             var waiting = runAlive ? [] : new PoolService(workspace, project.Key).List().Select(e => e.AddedAt).ToList();
             var noRunLine = PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : waiting.Min());
-            var run = new { alive = runAlive, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
+            var oldBeat = runAlive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
+            var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, run, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
@@ -610,7 +611,9 @@ internal static class PoolUnattendedCommands
             }
 
             var beatText = lastBeat is { } beat ? $"last heartbeat {beat.At.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : "no heartbeat recorded";
-            await context.Out.WriteLineAsync(runAlive
+            await context.Out.WriteLineAsync(oldBeat is { } old
+                ? $"Pool run: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}. Its tasks are left alone; stop the process to start a new run."
+                : runAlive
                 ? slots.Any(s => s.State == "running")
                     ? $"Pool run: running, {beatText}."
                     : $"Pool run: running with no work in a slot, {beatText}."

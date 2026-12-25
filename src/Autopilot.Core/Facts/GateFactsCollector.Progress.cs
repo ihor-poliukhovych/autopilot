@@ -6,6 +6,47 @@ namespace Autopilot.Core.Facts;
 
 public sealed partial class GateFactsCollector
 {
+    /// <summary>The slots that cap the gate test steps (<c>gate.maxConcurrentTestSteps</c>): those of the workspace folder for a registered project.</summary>
+    public GateTestSlots TestSlots { get; init; } = GateTestSlots.Shared;
+
+    /// <summary>
+    /// Takes a test-step slot. A gate that has to wait writes it to the gate progress, which shows the wait on the pool slot and
+    /// reports how long it took. The slot is released when the result is disposed.
+    /// </summary>
+    private async Task<IDisposable> TestSlotAsync(string label, CancellationToken ct)
+    {
+        var progress = GateProgress.Current;
+        IDisposable? wait = null;
+        try
+        {
+            return await TestSlots.AcquireAsync(config.Gate.MaxConcurrentTestSteps,
+                () =>
+                {
+                    progress?.Note($"{label} test {GateTestSlots.WaitingText}");
+                    wait = progress?.SlotWait(label);
+                },
+                ct,
+                reason => progress?.Note($"the test slot folder cannot be used, so only this process's limit holds: {reason}")).ConfigureAwait(false);
+        }
+        finally
+        {
+            wait?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The test slot of one build-and-test run: taken before its first test step and kept until the run ends, so the always-run
+    /// tests and the full test step that follows them at once do not queue twice.
+    /// </summary>
+    private sealed class TestSlotHold(GateFactsCollector owner, CancellationToken ct) : IDisposable
+    {
+        private IDisposable? _slot;
+
+        public async Task TakeAsync(string label) => _slot ??= await owner.TestSlotAsync(label, ct).ConfigureAwait(false);
+
+        public void Dispose() => _slot?.Dispose();
+    }
+
     /// <summary>Reports a check of the branch's checkout; the base's build and tests judge nothing of the change.</summary>
     private static void ReportHead(string label, string check, bool passed)
     {
