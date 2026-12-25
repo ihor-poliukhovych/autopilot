@@ -460,8 +460,108 @@ public sealed class GitClient
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
-        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", "-b", newBranch, path, baseRevision], ct).ConfigureAwait(false);
+        await AddWorktreeSerialisedAsync(path, ["-b", newBranch, path, baseRevision], newBranch, ct).ConfigureAwait(false);
         await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
+    }
+
+    // Git writes shared metadata (.git/worktrees/<name>/commondir, config, locks) while it adds a worktree, and two adds
+    // at the same time on one repository can fail on it (issue #1126). One add at a time in this process; when another
+    // process still wins that race, the half-made worktree is removed and the add runs once more.
+    private static readonly SemaphoreSlim WorktreeAddLock = new(1, 1);
+
+    /// <summary>Test seam: answers a <c>worktree add</c> attempt (arguments, attempt number) instead of git. Null runs git.</summary>
+    internal Func<IReadOnlyList<string>, int, ProcessResult?>? WorktreeAddIntercept { get; init; }
+
+    private async Task AddWorktreeSerialisedAsync(string path, IReadOnlyList<string> addArguments, string? newBranch, CancellationToken ct)
+    {
+        IReadOnlyList<string> arguments = ["-c", "core.longpaths=true", "worktree", "add", .. addArguments];
+        await WorktreeAddLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var branchExisted = newBranch is not null && await BranchExistsAsync(newBranch, ct).ConfigureAwait(false);
+            for (var attempt = 1; ; attempt++)
+            {
+                var result = WorktreeAddIntercept?.Invoke(arguments, attempt)
+                    ?? await RunGitAsync(RepositoryPath, arguments, ct).ConfigureAwait(false);
+                if (result.Succeeded)
+                {
+                    return;
+                }
+
+                if (attempt == 1 && IsWorktreeAddRace(result.StandardError))
+                {
+                    await CleanHalfMadeWorktreeAsync(path, newBranch is not null && !branchExisted ? newBranch : null, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                throw new GitException(
+                    $"git {string.Join(' ', arguments)} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+            }
+        }
+        finally
+        {
+            WorktreeAddLock.Release();
+        }
+    }
+
+    private static bool IsWorktreeAddRace(string error) =>
+        error.Contains("commondir", StringComparison.OrdinalIgnoreCase)
+        || (error.Contains(".lock", StringComparison.OrdinalIgnoreCase)
+            && (error.Contains("Unable to create", StringComparison.OrdinalIgnoreCase) || error.Contains("could not lock", StringComparison.OrdinalIgnoreCase)));
+
+    private async Task CleanHalfMadeWorktreeAsync(string path, string? createdBranch, CancellationToken ct)
+    {
+        var full = Path.GetFullPath(path);
+        var common = await RunGitAsync(RepositoryPath, ["rev-parse", "--git-common-dir"], ct).ConfigureAwait(false);
+        if (common.Succeeded && common.StandardOutput.Trim() is { Length: > 0 } commonDir)
+        {
+            var entries = Path.Combine(Path.GetFullPath(commonDir, Path.GetFullPath(RepositoryPath)), "worktrees");
+            if (Directory.Exists(entries))
+            {
+                var name = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                foreach (var entry in Directory.GetDirectories(entries))
+                {
+                    var gitdir = Path.Combine(entry, "gitdir");
+                    var points = File.Exists(gitdir) && SamePath(File.ReadAllText(gitdir).Trim(), Path.Combine(full, ".git"));
+                    if (points || string.Equals(Path.GetFileName(entry), name, StringComparison.Ordinal))
+                    {
+                        TryDelete(entry);
+                    }
+                }
+            }
+        }
+
+        TryDelete(full);
+        await RunGitAsync(RepositoryPath, ["worktree", "prune"], ct).ConfigureAwait(false);
+        if (createdBranch is not null && await BranchExistsAsync(createdBranch, ct).ConfigureAwait(false))
+        {
+            await RunGitAsync(RepositoryPath, ["branch", "-D", createdBranch], ct).ConfigureAwait(false);
+        }
+
+        static bool SamePath(string a, string b) =>
+            string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+        static void TryDelete(string folder)
+        {
+            try
+            {
+                if (Directory.Exists(folder))
+                {
+                    foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                    {
+                        File.SetAttributes(file, FileAttributes.Normal);
+                    }
+
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     /// <summary>
@@ -536,7 +636,7 @@ public sealed class GitClient
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
-        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", path, branch], ct).ConfigureAwait(false);
+        await AddWorktreeSerialisedAsync(path, [path, branch], null, ct).ConfigureAwait(false);
     }
 
     /// <summary>Creates a local branch at a revision without checking it out.</summary>
@@ -635,7 +735,7 @@ public sealed class GitClient
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
-        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", path, branch], ct).ConfigureAwait(false);
+        await AddWorktreeSerialisedAsync(path, [path, branch], null, ct).ConfigureAwait(false);
         await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
     }
 
@@ -757,7 +857,7 @@ public sealed class GitClient
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
-        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", "--detach", path, revision], ct).ConfigureAwait(false);
+        await AddWorktreeSerialisedAsync(path, ["--detach", path, revision], null, ct).ConfigureAwait(false);
     }
 
     /// <summary>Removes a worktree (even with local changes), deletes its folder and prunes git's records.</summary>
