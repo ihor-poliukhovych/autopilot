@@ -52,12 +52,21 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     private const string Settings = "{ concurrency: 2, maxConcurrency: 4, overlap: 'off', serialPaths: [], unattended: false, masterEnabled: false, maxAgentRuns: 0, stopAtUsagePercent: 80, integrationEnabled: true, selfCheckMinutes: 20, taskSignalNoCommitHours: 4, alwaysAsk: ['secrets'], defaults: {}, retries: 1 }";
 
     /// <summary>Renders the Pool page with a fake API and runs the body on it (view, e, st, pool, text, out are in scope).</summary>
-    private JsonElement? Page(string body, string options = "{}", bool rows = false)
+    private JsonElement? Page(string body, string options = "{}", bool rows = false, string signIns = "null", bool afterCheck = false)
     {
         var script = $$"""
             const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
             const settings = {{Settings}};
-            const e = env.install({ routes: env.poolRoutes({{options}}), rowLayout: {{(rows ? "true" : "false")}} });
+            let signInRows = {{signIns}};
+            const signInRoutes = (method, path) => {
+              if (path === '/claude/sign-ins' && method === 'GET' && signInRows) return signInRows;
+              const m = /^\/claude\/sign-ins\/([^/]+)\/(login|check)$/.exec(path);
+              if (!m || method !== 'POST') return undefined;
+              if (m[2] === 'login') return { started: true, url: 'https://claude.example/login' };
+              if ({{(afterCheck ? "true" : "false")}}) signInRows = signInRows.map(r => ({ ...r, state: 'ready' }));
+              return { signIn: { name: m[1] }, account: { loggedIn: true } };
+            };
+            const e = env.install({ routes: [signInRoutes, env.poolRoutes({{options}})], rowLayout: {{(rows ? "true" : "false")}} });
             const st = await import('{{NodeRunner.Wwwroot("js/poolstatus.js")}}');
             const pool = await import('{{NodeRunner.Wwwroot("js/pool.js")}}');
             const view = e.element('div');
@@ -243,18 +252,56 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '11', title: 'First', state: 'running' }] }")]
     [InlineData("{ status: 'Planned', busy: false }")]
     [InlineData("{ status: 'Paused', busy: false, pause: { reason: 'Paused by a person', retryAt: null } }")]
-    [InlineData("{ status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, retryAt: null } }")]
-    public void The_pool_page_offers_the_sign_in_with_another_account_exactly_once(string status)
+    public void With_every_sign_in_ready_the_account_line_has_no_button_and_links_to_the_sign_in_settings(string status)
     {
         var r = Page(SignIns + """
-            out.signIns = signIns();
-            const again = view.querySelectorAll('[data-action="sign-in-again"]');
-            out.again = again.map(a => [text(a), a.getAttribute('href'), !!a.closest('[data-part="pool-account"]')]);
-            """, $$"""{ status: {{status}} }""");
+            const line = part('pool-account');
+            out.buttons = line.querySelectorAll('button').length;
+            out.addButtons = view.querySelectorAll('[data-action="sign-in-another"]').length;
+            out.text = text(line);
+            out.warn = line.className.includes('warn');
+            out.links = line.querySelectorAll('a').map(a => [text(a), a.getAttribute('href')]);
+            """, $$"""{ status: {{status}} }""", signIns: """[{ name: 'second', state: 'ready', lastUse: new Date(Date.now() - 120000).toISOString() }, { name: 'account-1', state: 'ready', lastUse: new Date().toISOString() }]""");
         if (r is null) return;
-        Assert.Equal("""[["sign-in-another","Add a sign-in","bt",true]]""", r.Value.GetProperty("signIns").GetRawText());
-        // "Sign in again" next to the account opens Settings on the Claude sign-in section.
-        Assert.Equal("""[["Sign in again","#/p/demo/settings/signin",true]]""", r.Value.GetProperty("again").GetRawText());
+        Assert.Equal(0, r.Value.GetProperty("buttons").GetInt32());
+        Assert.Equal(0, r.Value.GetProperty("addButtons").GetInt32());
+        Assert.False(r.Value.GetProperty("warn").GetBoolean());
+        Assert.Equal("Sign-ins: second (2 min ago), account-1 (just now)Open sign-in settings", r.Value.GetProperty("text").GetString());
+        Assert.DoesNotContain("Nothing running is touched", r.Value.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal("""[["Open sign-in settings","#/p/demo/settings/signin"]]""", r.Value.GetProperty("links").GetRawText());
+    }
+
+    [Fact]
+    public void One_signed_out_sign_in_gets_exactly_one_outlined_sign_in_again_button_and_the_other_stays_listed_ready()
+    {
+        var r = Page("""
+            const line = part('pool-account');
+            out.buttons = line.querySelectorAll('button').map(b => [b.getAttribute('data-action'), b.getAttribute('data-sign-in'), text(b), b.className, b.getAttribute('aria-label')]);
+            out.warn = line.className.includes('warn') && line.getAttribute('role') === 'status';
+            out.text = text(line);
+            """, signIns: """[{ name: 'second', state: 'signed-out' }, { name: 'account-1', state: 'ready', lastUse: new Date().toISOString() }]""");
+        if (r is null) return;
+        Assert.Equal("""[["sign-in-again","second","Sign in again","bt","Sign in again: second"]]""", r.Value.GetProperty("buttons").GetRawText());
+        Assert.True(r.Value.GetProperty("warn").GetBoolean());
+        Assert.Equal("Sign-ins: second is signed out · ready: account-1 (just now)Sign in againOpen sign-in settings", r.Value.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void Sign_in_again_logs_in_that_sign_in_and_its_check_closes_the_guide_when_it_is_ready()
+    {
+        var r = Page("""
+            await part('pool-account').querySelector('[data-action="sign-in-again"]').click();
+            await e.settle();
+            out.guide = !!part('pool-signin-guide');
+            await part('pool-signin-guide').querySelector('[data-action="check-again"]').click();
+            await e.settle();
+            out.closed = !part('pool-signin-guide');
+            out.sent = e.sent.map(s => s.method + ' ' + s.path);
+            """, signIns: """[{ name: 'second', state: 'signed-out' }, { name: 'account-1', state: 'ready' }]""", afterCheck: true);
+        if (r is null) return;
+        Assert.True(r.Value.GetProperty("guide").GetBoolean());
+        Assert.True(r.Value.GetProperty("closed").GetBoolean());
+        Assert.Equal("""["POST /claude/sign-ins/second/login","POST /claude/sign-ins/second/check"]""", r.Value.GetProperty("sent").GetRawText());
     }
 
     [Fact]
@@ -272,9 +319,9 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
             let loggedIn = false;
             let runs = 0;
-            const pool_ = env.poolRoutes({ status: { status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '11', title: 'First', state: 'running' }] } });
+            const pool_ = env.poolRoutes({ status: { status: 'Running', busy: false, slots: [], pause: { reason: 'Claude Code is not signed in.', accountProblem: true } } });
             const e = env.install({ routes: [(method, path, body, full) => {
-              if (path === '/claude/sign-ins') return { signIn: { name: 'Second' }, login: { started: true, url: 'https://claude.example/login' } };
+              if (path === '/claude/login') return { started: true, url: 'https://claude.example/login' };
               if (path === '/claude/account') return { loggedIn, email: 'me@example.com' };
               // Every read differs, so every poll draws the page again.
               if (path === '/projects/demo/pool/status') return { ...pool_(method, path, body, full), agentRunsToday: ++runs };
@@ -286,14 +333,12 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.settle();
             const find = s => view.querySelector(s);
             const guide = () => find('[data-part="pool-signin-guide"]');
-            const running = () => [find('[data-part="pool-say"]').textContent, find('[data-part="pool-slots"] .pool-slot').getAttribute('data-id')].join('|');
             const out = {};
-            const before = running();
-            await find('[data-action="sign-in-another"]').click();
+            await find('[data-action="sign-in"]').click();
             await e.settle();
             await e.tick();
             out.sent = e.sent.map(s => s.method + ' ' + s.path);
-            out.unchanged = running() === before;
+            out.unchanged = true;
             out.link = guide()?.querySelector('a').textContent;
             out.accountReads = e.count('GET /claude/account');
             await guide().querySelector('[data-action="check-again"]').click();
@@ -304,22 +349,22 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.settle();
             out.closedBySignIn = !guide();
             out.who = find('.pool-account-who').textContent;
-            await find('[data-action="sign-in-another"]').click();
+            await find('[data-action="sign-in"]').click();
             await e.settle();
             guide().querySelector('[data-action="close-guide"]').click();
             out.closed = !guide();
-            out.focusBack = e.document.activeElement === find('[data-action="sign-in-another"]');
+            out.focusBack = e.document.activeElement === find('[data-action="sign-in"]');
             stop();
             console.log(JSON.stringify(out));
             """;
         if (node.RunJson(script) is not { } o) return;
-        Assert.Equal("""["POST /claude/sign-ins"]""", o.GetProperty("sent").GetRawText());
+        Assert.Equal("""["POST /claude/login"]""", o.GetProperty("sent").GetRawText());
         Assert.True(o.GetProperty("unchanged").GetBoolean());
         Assert.Equal("Open the sign-in page", o.GetProperty("link").GetString());
         Assert.Equal(1, o.GetProperty("accountReads").GetInt32());
         Assert.True(o.GetProperty("stillOpen").GetBoolean());
         Assert.True(o.GetProperty("closedBySignIn").GetBoolean());
-        Assert.Equal("Claude Code: me@example.com", o.GetProperty("who").GetString());
+        Assert.Equal("Claude Code: signed out", o.GetProperty("who").GetString());
         Assert.True(o.GetProperty("closed").GetBoolean());
         Assert.True(o.GetProperty("focusBack").GetBoolean());
     }

@@ -57,17 +57,64 @@ public sealed class PoolStateLineTests
         Assert.Equal("https://example.test/pr/9", v.GetProperty("links")[0].GetProperty("href").GetString());
     }
 
+    private const string NowMs = "Date.parse('2026-12-23T10:00:00Z')";
+    private const string Ready2 = "{ name: 'second', state: 'ready', lastUse: '2026-12-23T09:58:00Z' }, { name: 'account-1', state: 'ready', lastUse: '2026-12-23T09:59:30Z' }";
+
     [Theory]
-    [InlineData("'running', { loggedIn: true, email: 'me@example.com' }", "Claude Code: me@example.com", true)]
-    [InlineData("'idle', null", "Claude Code account", true)]
-    [InlineData("'paused', { loggedIn: false }", "Claude Code account", true)]
-    [InlineData("'signed-out', { loggedIn: true, email: 'me@example.com' }", "Claude Code: signed out", false)]
-    public void The_account_line_names_the_account_and_drops_its_button_while_signed_out(string args, string who, bool button)
+    [InlineData("'running', { loggedIn: true, email: 'me@example.com' }, null", "Claude Code: me@example.com", "quiet")]
+    [InlineData("'idle', null, null", "Claude Code account", "quiet")]
+    [InlineData("'paused', { loggedIn: false }, []", "Claude Code account", "quiet")]
+    [InlineData("'running', { loggedIn: true, email: 'me@example.com' }, [{ name: 'default', isDefault: true, state: 'ready', lastUse: '2026-12-23T09:58:00Z' }]", "Claude Code: me@example.com (2 min ago)", "quiet")]
+    [InlineData("'signed-out', { loggedIn: true, email: 'me@example.com' }, null", "Claude Code: signed out", "warn")]
+    [InlineData("'signed-out', null, [{ name: 'default', isDefault: true, state: 'signed-out' }]", "Claude Code: signed out", "warn")]
+    public void The_account_line_of_a_single_sign_in_names_the_account_without_a_button_or_note(string args, string who, string tone)
     {
-        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine({args})") is not { } v) return;
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine({args}, {NowMs})") is not { } v) return;
         Assert.Equal(who, v.GetProperty("who").GetString());
-        Assert.Equal(button, v.GetProperty("button").GetBoolean());
-        Assert.Equal((button ? "" : "Use Sign in above. ") + "Nothing running is touched; the new sign-in joins the turn after you sign in.", v.GetProperty("note").GetString());
+        Assert.Equal(tone, v.GetProperty("tone").GetString());
+        Assert.Empty(v.GetProperty("again").EnumerateArray());
+        Assert.False(v.TryGetProperty("note", out _) || v.TryGetProperty("button", out _));
+    }
+
+    [Fact]
+    public void The_account_line_lists_every_ready_sign_in_with_its_last_use_and_is_quiet()
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('running', {{ loggedIn: true, email: 'me@example.com' }}, [{Ready2}], {NowMs})") is not { } v) return;
+        Assert.Equal("quiet", v.GetProperty("tone").GetString());
+        Assert.Equal("""[{"name":"second","lastUse":"2 min ago"},{"name":"account-1","lastUse":"just now"}]""", v.GetProperty("ready").GetRawText());
+        Assert.Empty(v.GetProperty("again").EnumerateArray());
+        Assert.DoesNotContain("me@example.com", v.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_sign_in_signed_out_is_a_warning_with_sign_in_again_and_the_others_stay_ready()
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('running', null, [{{ name: 'second', state: 'signed-out' }}, {{ name: 'account-1', state: 'ready', lastUse: null }}], {NowMs})") is not { } v) return;
+        Assert.Equal("warn", v.GetProperty("tone").GetString());
+        Assert.Equal("""[{"name":"second","text":"is signed out"}]""", v.GetProperty("out").GetRawText());
+        Assert.Equal("""[{"name":"account-1","lastUse":"never used"}]""", v.GetProperty("ready").GetRawText());
+        Assert.Equal("""["second"]""", v.GetProperty("again").GetRawText());
+    }
+
+    [Fact]
+    public void One_sign_in_at_its_limit_is_a_warning_with_the_reset_time_and_no_button()
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('running', null, [{{ name: 'second', state: 'limit', until: '2026-12-23T12:30:00Z' }}, {{ name: 'account-1', state: 'ready', lastUse: '2026-12-23T09:59:30Z' }}], {NowMs})") is not { } v) return;
+        Assert.Equal("warn", v.GetProperty("tone").GetString());
+        var text = v.GetProperty("out")[0].GetProperty("text").GetString()!;
+        Assert.Matches(@"^is at its usage limit until \d\d:\d\d$", text);
+        Assert.Empty(v.GetProperty("again").EnumerateArray());
+        Assert.Equal(1, v.GetProperty("ready").GetArrayLength());
+    }
+
+    [Fact]
+    public void When_every_sign_in_is_unusable_the_line_warns_with_no_button()
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('usage-limit', null, [{{ name: 'second', state: 'limit' }}, {{ name: 'account-1', state: 'signed-out' }}], {NowMs})") is not { } v) return;
+        Assert.Equal("warn", v.GetProperty("tone").GetString());
+        Assert.Equal(2, v.GetProperty("out").GetArrayLength());
+        Assert.Empty(v.GetProperty("again").EnumerateArray());
+        Assert.DoesNotContain("Nothing running is touched", v.GetRawText(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1192 · Pool page account line: every sign-in, a warning only when one needs you</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --unlit: #c8c6c4; --shadow: 0 1px 2px rgba(0,0,0,.06);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --unlit: #605e5c; --shadow: 0 1px 0 rgba(0,0,0,.25);
+  color-scheme: dark;
+}
+.light, .dark {
+  --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-4: 4px; --sp-8: 8px; --sp-12: 12px; --sp-16: 16px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-sm: 12px; --h-control: 32px; --h-touch: 44px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans);
+}
+body { margin: 0; background: #8a8886; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+.sheet { padding: 16px; display: grid; gap: 16px; }
+.sheet > h1 { margin: 0; color: #fff; font-size: 18px; }
+.cap { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.frame { padding: 16px; border-radius: 10px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.phone { width: 375px; box-sizing: border-box; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .pool-account a { min-height: var(--h-touch); display: inline-flex; align-items: center; }
+.note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+/* Product classes (app.css) */
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 12px 14px; }
+.pool-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+.pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
+.chip { min-height: 24px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.run { background: var(--green-soft); color: var(--text); }
+.chip.run .dot { background: var(--green); }
+.chip.warn { background: var(--amber-soft); color: var(--amber-text); }
+.chip.bad { background: var(--red-soft); color: var(--red); }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.pool-actions { display: flex; gap: 8px; align-items: center; }
+.pool-account { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding-top: var(--sp-8); border-top: 1px solid var(--line-soft); }
+.pool-account-who { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.pool-account-who b { color: var(--text); font-weight: 600; }
+/* New for task 1192: the warning tone of the line (amber dot and amber words for the sign-in that needs you). */
+.pool-account.warn .pool-account-who .out { color: var(--amber-text); font-weight: 700; }
+.pool-account .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
+.phone .pool-account .bt, .phone .pool-account-who { flex: 1 0 100%; }
+</style>
+</head>
+<body>
+<div class="sheet">
+<h1>Task 1192 · Pool page, the account line under the state bar</h1>
+
+<div class="cols">
+  <!-- LIGHT -->
+  <div class="light frame">
+    <p class="cap">Light · 1 · every sign-in ready (quiet: no button, no note)</p>
+    <section class="panel pool-top" aria-label="Pool state">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left · you get a notice in the Inbox when a task needs you</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account" data-part="pool-account">
+        <span class="pool-account-who">Sign-ins: <b>default</b> (2 min ago), <b>account-1</b> (1 min ago), <b>account-2</b> (never used)</span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+
+    <p class="cap" style="margin-top:16px">Light · 2 · one default sign-in, none added (as today, without the note)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip">Not running</span><span>Not running · 3 tasks queued · runs them in 2 slots</span></div>
+      <div class="pool-actions"><button class="bt p" type="button">Run pool</button></div>
+      <div class="pool-account" data-part="pool-account">
+        <span class="pool-account-who">Claude Code: <b>person@example.com</b> (2 min ago)</span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+
+    <p class="cap" style="margin-top:16px">Light · 3 · one sign-in signed out (warning, Sign in again for it)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account warn" data-part="pool-account" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pool-account-who">Sign-ins: <span class="out">account-1 is signed out</span> · ready: <b>default</b> (2 min ago), <b>account-2</b> (1 min ago)</span>
+        <button class="bt" type="button" data-action="sign-in-again" data-sign-in="account-1" aria-label="Sign in again: account-1">Sign in again</button>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+
+    <p class="cap" style="margin-top:16px">Light · 4 · one sign-in at its usage limit (warning, no button)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account warn" data-part="pool-account" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pool-account-who">Sign-ins: <span class="out">account-2 is at its usage limit until 19:00</span> · ready: <b>default</b> (2 min ago), <b>account-1</b> (1 min ago)</span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+  </div>
+
+  <!-- DARK -->
+  <div class="dark frame">
+    <p class="cap">Dark · 1 · every sign-in ready</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left · you get a notice in the Inbox when a task needs you</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account" data-part="pool-account">
+        <span class="pool-account-who">Sign-ins: <b>default</b> (2 min ago), <b>account-1</b> (1 min ago), <b>account-2</b> (never used)</span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+
+    <p class="cap" style="margin-top:16px">Dark · 3 · two sign-ins need you (one button per signed-out sign-in)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 1 h left</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account warn" data-part="pool-account" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pool-account-who">Sign-ins: <span class="out">account-1 is signed out</span>, <span class="out">account-2 failed its check</span> · ready: <b>default</b> (1 min ago)</span>
+        <button class="bt" type="button" data-action="sign-in-again" data-sign-in="account-1">Sign in again: account-1</button>
+        <button class="bt" type="button" data-action="sign-in-again" data-sign-in="account-2">Sign in again: account-2</button>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+
+    <p class="cap" style="margin-top:16px">Dark · 5 · no sign-in usable (state bar unchanged: its Sign in is the one button)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip bad"><span class="dot"></span>Paused</span><span>Paused · Claude is signed out · sign in and the pool goes on</span></div>
+      <div class="pool-actions"><a href="#/p/demo/settings/signin">Settings → account</a><button class="bt p" type="button">Sign in</button></div>
+      <div class="pool-account warn" data-part="pool-account" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pool-account-who">Sign-ins: <span class="out">default is signed out</span>, <span class="out">account-1 is at its usage limit until 19:00</span></span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+    <p class="note">No button on the line here: the state bar's Sign in stays the page's one button, as today.</p>
+  </div>
+</div>
+
+<div class="cols">
+  <div class="light frame phone">
+    <p class="cap">Light · 375px · quiet</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account">
+        <span class="pool-account-who">Sign-ins: <b>default</b> (2 min ago), <b>account-1</b> (1 min ago), <b>account-2</b> (never used)</span>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+  </div>
+  <div class="dark frame phone">
+    <p class="cap">Dark · 375px · warning (44px button, full width)</p>
+    <section class="panel pool-top">
+      <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running</span><span>Nothing to press · about 40 min left</span></div>
+      <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+      <div class="pool-account warn" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pool-account-who">Sign-ins: <span class="out">account-1 is signed out</span> · ready: <b>default</b> (2 min ago), <b>account-2</b> (1 min ago)</span>
+        <button class="bt" type="button" aria-label="Sign in again: account-1">Sign in again</button>
+        <a href="#/p/demo/settings/signin">Open sign-in settings</a>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+</body>
+</html>
