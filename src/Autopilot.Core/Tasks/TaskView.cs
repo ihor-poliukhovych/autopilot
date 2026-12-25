@@ -30,6 +30,7 @@ public sealed record TaskView(
         var pool = new PoolStateStore(workspace, projectKey);
         var slots = pool.Slots().GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().State, StringComparer.Ordinal);
         var parked = pool.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var queued = new PoolService(workspace, projectKey).List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var runs = new RunStore(workspace, projectKey).LastRuns();
         var calls = new AgentRunStore(workspace, projectKey).All()
             .Where(r => !AgentRunRoles.IsHarnessStep(r.Role) && !r.Skipped)
@@ -55,7 +56,9 @@ public sealed record TaskView(
             }
 
             runs.TryGetValue(t.Id, out var run);
-            var poolState = slots.TryGetValue(t.Id, out var slot) ? slot : parked.Contains(t.Id) ? "parked" : "none";
+            var poolState = slots.TryGetValue(t.Id, out var slot) ? slot
+                : parked.Contains(t.Id) ? "parked"
+                : queued.Contains(t.Id) ? "queued" : "none";
             string? pullRequest = null;
             if (run?.Message is { Length: > 0 } message)
             {
