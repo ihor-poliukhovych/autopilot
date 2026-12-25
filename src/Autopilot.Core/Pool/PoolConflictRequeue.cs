@@ -36,7 +36,7 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
     ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null,
-    Func<string, string>? runFolder = null)
+    Func<string, string>? runFolder = null, PushedHeadStore? pushed = null)
 {
     /// <summary>The tasks put back in the pool by this look.</summary>
     /// <param name="mainHead">The commit the base branch is at now; null (not known) puts nothing back.</param>
@@ -67,6 +67,12 @@ public sealed class PoolConflictRequeue(
         var back = new List<string>();
         foreach (var task in candidates)
         {
+            if (pushed?.IsRemovedByPerson(task.Id) == true)
+            {
+                // A person took the task out of the pool: only a person adds it again (`pool add`).
+                continue;
+            }
+
             var branches = NamingTemplates.TaskBranchNames(naming ?? new AutopilotConfig(), task.Id).Append(lastRuns[task.Id].Branch!).ToHashSet(StringComparer.Ordinal);
             var open = listing.PullRequests.Where(pr => pr.IsOpen && (pr.IsFor(task.Number) || (!pr.FromFork && pr.Head is { Length: > 0 } head && branches.Contains(head)))).ToList();
             if (open.Count == 0)
@@ -88,6 +94,17 @@ public sealed class PoolConflictRequeue(
             {
                 var url = open[0].Url;
                 store.Record(task.Id, mainHead!, url, now);
+                if (!PoolOnly(task.Id, open))
+                {
+                    // ADR 0269: the head is not one the pool pushed (or nothing is recorded), so a person's commits may be on it.
+                    // No rebuild, no update, nothing written to GitHub; the Inbox gets the signal once per main head.
+                    var person = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
+                        [$"the pull request {url} conflicts with {baseBranch} and was not updated because the branch has commits the pool did not push",
+                            "the task is not rebuilt; update the branch by hand or take the pull request over"], [], now);
+                    events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, person.ToDetail());
+                    continue;
+                }
+
                 if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
                 {
                     // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
@@ -100,6 +117,10 @@ public sealed class PoolConflictRequeue(
                     }
 
                     updated = update.Updated;
+                    if (!updated)
+                    {
+                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}", "autopilot");
+                    }
                 }
 
                 if (!updated)
@@ -128,6 +149,10 @@ public sealed class PoolConflictRequeue(
 
         return back;
     }
+
+    /// <summary>True when the one open pull request's head is a commit the pool pushed. Anything else (no record, several pull requests, a fork) is a person's.</summary>
+    private bool PoolOnly(string taskId, IReadOnlyList<TaskPullRequest> open) =>
+        pushed is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } branch && pushed.WasPushed(taskId, branch, open[0].HeadSha);
 
     /// <summary>The open pull request of the task whose head has a red check not sent back yet, or null.</summary>
     private TaskPullRequest? RedPullRequest(string taskId, IReadOnlyList<TaskPullRequest> open)

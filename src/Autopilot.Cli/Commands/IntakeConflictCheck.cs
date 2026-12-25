@@ -41,7 +41,8 @@ internal static class IntakeConflictCheck
             var now = clock.GetUtcNow();
             await new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, pool, new PoolRunEventStore(workspace, project.Key),
                 new ConflictRequeueStore(workspace, project.Key), source, config.BaseBranch, config, null,
-                id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder))
+                id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
+                new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key))
                 .RunAsync($"intake-{now:yyyyMMddHHmmss}", head, now, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

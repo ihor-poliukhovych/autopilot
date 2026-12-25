@@ -56,7 +56,7 @@ public sealed class GitHubPublisherTests
                 "cat-file -e" => Ok(string.Empty),
                 "merge-base --is-ancestor" => Ancestor ? Ok(string.Empty) : Fail(1, string.Empty),
                 "show-ref --verify" => Fail(1, string.Empty),
-                "rev-parse --verify" => Ok(string.Empty),
+                "rev-parse --verify" => Ok("9f3c0de1\n"),
                 "branch -m" => Ok(string.Empty),
                 "push --no-verify" => PushExit == 0 ? Ok(string.Empty) : Fail(PushExit, "remote: Permission denied"),
                 "pr list" => Ok(list.Contains("--head") ? PrList : OpenPrs),
@@ -408,6 +408,33 @@ public sealed class GitHubPublisherTests
         Assert.Contains("git push of 'autopilot/42' to 'origin' failed", result.Error, StringComparison.Ordinal);
         Assert.Contains("Permission denied", result.Error, StringComparison.Ordinal);
         Assert.DoesNotContain(run.Calls, c => c.File == "gh");
+    }
+
+    // ADR 0269: the commit the pool pushes is recorded as its own; a failed push records nothing.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task The_pushed_commit_of_the_task_branch_is_recorded_only_when_the_push_worked(int pushExit, bool recorded)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var pushed = new Autopilot.Core.Pool.PushedHeadStore(new Autopilot.Core.Workspace.Workspace(folder), "shop");
+            var run = new FakeRun { PushExit = pushExit };
+
+            await new GitHubPublisher("C:/work/shop", "origin", "main", "autopilot/", true, null, run.Run, pushed: pushed).PublishAsync(Request(), default);
+
+            Assert.Equal(recorded, pushed.WasPushed("42", "autopilot/42", "9f3c0de1"));
+            Assert.False(pushed.WasPushed("42", "autopilot/42", "a-person-commit"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
     }
 
     [Fact]
