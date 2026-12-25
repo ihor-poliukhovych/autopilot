@@ -140,6 +140,8 @@ public static class StallTracker
             info.ArgumentList.Add(argument);
         }
 
+        Autopilot.Core.Process.GitExecutable.Apply(info);
+
         using var process = System.Diagnostics.Process.Start(info);
         if (process is null)
         {

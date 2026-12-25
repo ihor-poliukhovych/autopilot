@@ -183,6 +183,7 @@ public static class KbCommand
             {
                 var info = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repoRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
                 foreach (var a in args) info.ArgumentList.Add(a);
+                Autopilot.Core.Process.GitExecutable.Apply(info);
                 using var process = System.Diagnostics.Process.Start(info);
                 if (process is null) return "";
                 var output = process.StandardOutput.ReadToEnd();

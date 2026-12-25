@@ -57,8 +57,11 @@ without the end-to-end classes took 6 m 11 s (583 tests).
 
 - **More test threads.** Eight threads instead of four were not faster on a saturated computer (286 s against 175 to
   222 s on a 60-test subset), and four were set on purpose in #139 so pool tests do not starve.
-- **Calling `mingw64\bin\git.exe` instead of the `cmd\git.exe` launcher.** Saves one process per call when measured
-  alone, but no clear gain in a test run.
+- **Calling `mingw64\bin\git.exe` instead of the `cmd\git.exe` launcher: now done (ADR 0265, D-126).** It was first
+  rejected as "no clear gain in a test run". Issue #907 measured it under full gate load: about 400 `git.exe` processes
+  in 30 seconds, most with the wrapper as parent, and `git --version` at 384 and 334 ms through the wrapper against
+  150 and 129 ms directly. `GitExecutable` now starts the real file and puts its `mingw64\bin` and `usr\bin` first on the
+  PATH.
 - **A fake git for pipeline tests.** A large rewrite that loses the real worktrees those tests exist to check.
 - **Merging tests to run fewer pipelines.** It lowers the test count.
 
