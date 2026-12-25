@@ -282,7 +282,7 @@ public sealed partial class PoolOperations
         var last = PoolSelfCheck.Latest(events);
         return new PoolSelfCheckView(
             (int)interval.TotalMinutes,
-            last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action),
+            last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action, last.Target),
             last is null ? null : last.At + interval,
             !idle && IsStale(last?.At, interval, now, poolAlive, runStartedAt),
             idle);
@@ -378,6 +378,21 @@ public sealed partial class PoolOperations
             pool["serialPaths"] = array;
         }
 
+        var resources = new System.Text.Json.Nodes.JsonObject();
+        if (body.MaxCpuPercent is { } cpu)
+        {
+            resources["maxCpuPercent"] = cpu is < 1 or > 100
+                ? throw new ArgumentException($"pool.resources.maxCpuPercent is {cpu}. Use a number from 1 to 100.") : cpu;
+        }
+
+        if (body.MaxMemoryPercent is { } mem)
+        {
+            resources["maxMemoryPercent"] = mem is < 1 or > 100
+                ? throw new ArgumentException($"pool.resources.maxMemoryPercent is {mem}. Use a number from 1 to 100.") : mem;
+        }
+
+        if (resources.Count > 0) { pool["resources"] = resources; }
+
         var budget = new System.Text.Json.Nodes.JsonObject();
         // 0 means "no limit": the key is stored as null, which is how the file says it.
         if (body.MaxAgentRuns is { } r) { budget["maxAgentRuns"] = r == 0 ? null : r; }
@@ -426,6 +441,8 @@ public sealed partial class PoolOperations
             SelfCheckMinutes = p.SelfCheckMinutes,
             TaskSignalNoCommitHours = p.TaskSignalNoCommitHours,
             MaxWaitingForYou = p.MaxWaitingForYou,
+            MaxCpuPercent = p.Resources.MaxCpuPercent,
+            MaxMemoryPercent = p.Resources.MaxMemoryPercent,
             Effective = effective,
             Override = overrides,
         };

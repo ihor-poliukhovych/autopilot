@@ -23,11 +23,13 @@ public sealed class SettingsPoolTests
         const afterSave = { dirty: m.isDirty(), risks: poolRiskWarnings(m.draft, m.saved()).length };
         m.draft.selfCheckMinutes = 2;
         const problems = m.problems();
+        m.draft.selfCheckMinutes = 20; m.draft.maxCpuPercent = 60; m.draft.maxMemoryPercent = 101;
+        const machine = { payload: m.payload(), problems: m.problems(), cpuDefault: POOL_FIELDS.find(f => f.key === 'maxCpuPercent').def, memDefault: POOL_FIELDS.find(f => f.key === 'maxMemoryPercent').def };
         m.undo();
         const afterUndo = m.isDirty();
         m.draft.concurrency = 3;
         const canReset = m.canReset('concurrency'); m.reset('concurrency');
-        console.log(JSON.stringify({ keys: POOL_FIELDS.map(f => f.key), clean, edited, noLimit, afterSave, problems, afterUndo, canReset, resetTo: m.draft.concurrency }));
+        console.log(JSON.stringify({ keys: POOL_FIELDS.map(f => f.key), clean, edited, noLimit, afterSave, problems, machine, afterUndo, canReset, resetTo: m.draft.concurrency }));
         """;
 
     private static string Wwwroot(string relative)
@@ -119,6 +121,11 @@ public sealed class SettingsPoolTests
         Assert.Equal(0, r.GetProperty("noLimit").GetInt32()); // no limit is sent as 0
         Assert.Equal(0, r.GetProperty("afterSave").GetProperty("risks").GetInt32());
         Assert.NotEmpty(r.GetProperty("problems").EnumerateArray()); // a self-check under 5 minutes is refused
+        var machine = r.GetProperty("machine"); // the machine limits: 1 to 100, defaults 75 and 80
+        Assert.Equal(60, machine.GetProperty("payload").GetProperty("maxCpuPercent").GetInt32());
+        Assert.Single(machine.GetProperty("problems").EnumerateArray());
+        Assert.Equal(75, machine.GetProperty("cpuDefault").GetInt32());
+        Assert.Equal(80, machine.GetProperty("memDefault").GetInt32());
         Assert.False(r.GetProperty("afterUndo").GetBoolean());
         Assert.True(r.GetProperty("canReset").GetBoolean());
         Assert.Equal(1, r.GetProperty("resetTo").GetInt32());

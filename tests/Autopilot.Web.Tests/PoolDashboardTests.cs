@@ -346,7 +346,7 @@ public sealed class PoolDashboardTests
     {
         var r = Run("dashWarn");
         Assert.Equal(["pool-selfcheck-warning", "pool-progress", "pool-tiles", "pool-meta"], Strings(r.GetProperty("order")));
-        Assert.Contains("Self-check 10 min ago: warning", r.GetProperty("warning").GetString());
+        Assert.Contains("Self-check 10 min ago: 3 of 4 slots idle", r.GetProperty("warning").GetString());
         Assert.DoesNotContain("Self-check", r.GetProperty("meta").GetString());
     }
 

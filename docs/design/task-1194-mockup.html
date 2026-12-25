@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1194: Pool self-check, expected idle slots are a fact, not a warning</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]) */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --shadow: 0 1px 2px rgba(0,0,0,.06); color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --shadow: 0 1px 0 rgba(0,0,0,.25); color-scheme: dark;
+}
+.theme-light, .theme-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --radius-panel: 8px; --radius-control: 6px; --h-touch: 44px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  background: var(--page); color: var(--text); font: 14px/1.45 var(--sans);
+}
+body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #8a8886; }
+.sheet { padding: 20px 24px 28px; }
+.sheet > h1 { font-size: 15px; margin: 0 0 4px; }
+.note { font-size: 12px; color: var(--muted); margin: 0 0 14px; max-width: 900px; }
+.state { margin: 18px 0 6px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 375px; gap: 24px; align-items: start; }
+.phone { width: 375px; border: 1px solid var(--line); border-radius: 14px; padding: 10px; background: var(--page); box-sizing: border-box; }
+.phone .cap { font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+
+/* .bt family (app.css 2306+) */
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
+
+/* The Pool card (app.css 1284+) */
+.pool-dash { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+.pool-dash .warn { display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: var(--amber-soft); color: var(--amber-text); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
+.pool-dash .warn-text { min-width: 0; overflow-wrap: anywhere; }
+.pool-dash .warn b { color: var(--amber-text); }
+.pool-dash .warn code { font: 12px var(--mono); }
+/* new in this task: the action link of the strip, right-aligned like .why */
+.pool-dash .warn .sc-action { margin-left: auto; white-space: nowrap; flex: none; color: var(--link); font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; min-height: 28px; padding: 0 6px; }
+.pool-dash .warn .sc-action:hover { text-decoration: underline; }
+.pool-dash .warn .sc-action + .bt.g { margin-left: 0; }
+.pool-dash .prog { padding: 14px 16px 6px; }
+.pool-dash .ptop { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 8px; }
+.pool-dash .ptop .big { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.pool-dash .ptop .of { color: var(--muted); }
+.pool-dash .ptop .eta { margin-left: auto; color: var(--muted); font-size: 12px; }
+.pool-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--raised); }
+.pool-seg-done { background: var(--green); } .pool-seg-running { background: var(--blue); } .pool-seg-other { background: var(--violet); } .pool-seg-slot { background: var(--line); }
+.pool-dash .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; }
+.pool-dash .leg span.i { display: inline-flex; align-items: center; gap: 6px; }
+.pool-dash .leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.pool-dash .leg .n { font-weight: 700; }
+.pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-soft); margin-top: 12px; }
+.pool-dash .tile { padding: 10px 16px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.pool-dash .tile:last-child { border-right: 0; }
+.pool-dash .tile .k { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.pool-dash .tile .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.pool-dash .tile .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-meta { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; list-style: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-soft); background: var(--raised); color: var(--muted); font-size: 12px; }
+.pool-meta > li { white-space: nowrap; max-width: 100%; }
+.pool-meta > li:not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--faint); }
+.pool-meta .pool-selfcheck { white-space: normal; }
+
+/* Settings, Pool section rows (the shape of the existing setting rows) */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 12px 14px; }
+.set-line { display: grid; grid-template-columns: 220px 120px 1fr; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.set-line:first-of-type { border-top: 0; }
+.set-line label { font-weight: 600; font-size: 13px; }
+.set-line .hint { font-size: 12px; color: var(--muted); }
+.set-line.target { background: var(--blue-soft); margin: 0 -14px; padding: 8px 14px; }
+.pool-num { width: 80px; height: 32px; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--text); padding: 0 8px; font: inherit; }
+.set-line.target .pool-num { outline: 2px solid var(--blue); outline-offset: 1px; }
+.unit { color: var(--muted); font-size: 12px; margin-left: 4px; }
+
+/* phone: what app.css does at max-width 640px */
+.phone .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.phone .tile:nth-child(2) { border-right: 0; }
+.phone .tile:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
+.phone .warn { flex-wrap: wrap; }
+.phone .bt, .phone .warn .sc-action { min-height: var(--h-touch); height: var(--h-touch); }
+.phone .set-line { grid-template-columns: 1fr; gap: 4px; }
+.phone .pool-num { height: 44px; }
+</style>
+</head>
+<body>
+
+<section class="sheet theme-light">
+  <h1>Task 1194 · Pool page, self-check of Autopilot mode · light</h1>
+  <p class="note">Visuals only. The Pool card (<code>.pool-dash</code>) in three self-check states, and the two new rows of Settings, Pool. Sample data is neutral.</p>
+
+  <div class="cols">
+    <div>
+      <p class="state">A · Expected idle slots: verdict ok, no strip, the fact stays in the report</p>
+      <div class="pool-dash" data-part="pool-dash">
+        <div class="prog">
+          <div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span><span class="eta">about 6 h left</span></div>
+          <div class="pool-bar" role="img" aria-label="18 done, 3 running, 38 wait for another task">
+            <span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span>
+          </div>
+          <div class="leg">
+            <span class="i"><i class="pool-seg-done"></i><span class="n">18</span> done</span>
+            <span class="i"><i class="pool-seg-running"></i><span class="n">3</span> running</span>
+            <span class="i"><i class="pool-seg-other"></i><span class="n">38</span> wait for another task</span>
+          </div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><div class="k">Slots</div><div class="v">3 / 4</div><div class="s">busy now</div></div>
+          <div class="tile"><div class="k">This run</div><div class="v">6 / 44</div><div class="s">merged since 09:10</div></div>
+          <div class="tile"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">nothing needs you</div></div>
+          <div class="tile"><div class="k">Agent runs today</div><div class="v">27</div><div class="s">no daily limit</div></div>
+        </div>
+        <ul class="pool-meta meta">
+          <li>Started 09:10</li>
+          <li class="pool-selfcheck" data-verdict="ok">Self-check 9 min ago: ok. Next in 11 min.</li>
+        </ul>
+      </div>
+
+      <p class="state">B · A task not seen by the run for more than one check: warning with its action</p>
+      <div class="pool-dash">
+        <div class="warn" role="status" data-part="pool-selfcheck-warning">
+          <span class="warn-text"><b>Self-check 3 min ago:</b> 1 of 4 slots is idle and task #412 has waited 24 min without the run looking at it.</span>
+          <a class="sc-action" href="#task-412" data-part="pool-selfcheck-action">Open #412</a>
+          <button type="button" class="bt g" data-part="pool-selfcheck-hide" title="Hide until the next self-check">Hide</button>
+        </div>
+        <div class="prog">
+          <div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div>
+        </div>
+        <ul class="pool-meta meta"><li>Started 09:10</li></ul>
+      </div>
+
+      <p class="state">C · Slots held only by machine busy for over an hour: said once, with the limit and where to change it</p>
+      <div class="pool-dash">
+        <div class="warn" role="status" data-part="pool-selfcheck-warning">
+          <span class="warn-text"><b>Self-check 2 min ago:</b> 1 of 4 slots has stayed free for 1 h 12 min because CPU is over its 75% limit (<code>pool.resources.maxCpuPercent</code>). Lower the load on this machine or raise the limit.</span>
+          <a class="sc-action" href="#cpu-limit" data-part="pool-selfcheck-action">Open Settings, CPU limit</a>
+          <button type="button" class="bt g" data-part="pool-selfcheck-hide" title="Hide until the next self-check">Hide</button>
+        </div>
+        <div class="prog">
+          <div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div>
+        </div>
+        <ul class="pool-meta meta"><li>Started 09:10</li></ul>
+      </div>
+      <p class="note" style="margin-top:6px">The next check of the same busy stretch is ok again (row A); the fact reads "machine busy 1 h 32 min (CPU over 75%), said at 10:22".</p>
+
+      <p class="state" id="cpu-limit">D · Settings › Pool, opened by the link of C: the CPU row is focused</p>
+      <div class="card">
+        <div class="set-line target" data-pool-field="maxCpuPercent">
+          <label for="l-cpu">Most CPU before a new agent</label>
+          <span><input id="l-cpu" class="pool-num" type="number" value="75" min="1" max="100" aria-describedby="l-cpu-h"><span class="unit">%</span></span>
+          <span class="hint" id="l-cpu-h">No new agent starts while the machine's CPU is above this. 100 turns the check off. Default: 75%</span>
+        </div>
+        <div class="set-line" data-pool-field="maxMemoryPercent">
+          <label for="l-mem">Most memory before a new agent</label>
+          <span><input id="l-mem" class="pool-num" type="number" value="80" min="1" max="100" aria-describedby="l-mem-h"><span class="unit">%</span></span>
+          <span class="hint" id="l-mem-h">No new agent starts while the machine's memory is above this. 100 turns the check off. Default: 80%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="phone">
+      <p class="cap">375px · state C</p>
+      <div class="pool-dash">
+        <div class="warn" role="status">
+          <span class="warn-text"><b>Self-check 2 min ago:</b> 1 of 4 slots has stayed free for 1 h 12 min because CPU is over its 75% limit (<code>pool.resources.maxCpuPercent</code>). Lower the load on this machine or raise the limit.</span>
+          <a class="sc-action" href="#cpu-limit">Open Settings, CPU limit</a>
+          <button type="button" class="bt g" title="Hide until the next self-check">Hide</button>
+        </div>
+        <div class="prog">
+          <div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><div class="k">Slots</div><div class="v">3 / 4</div><div class="s">busy now</div></div>
+          <div class="tile"><div class="k">This run</div><div class="v">6 / 44</div><div class="s">merged</div></div>
+          <div class="tile"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">nothing needs you</div></div>
+          <div class="tile"><div class="k">Agent runs</div><div class="v">27</div><div class="s">no daily limit</div></div>
+        </div>
+      </div>
+      <p class="cap" style="margin-top:14px">375px · state A</p>
+      <div class="pool-dash">
+        <div class="prog"><div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div></div>
+        <ul class="pool-meta meta"><li>Started 09:10</li><li class="pool-selfcheck">Self-check 9 min ago: ok. Next in 11 min.</li></ul>
+      </div>
+      <p class="cap" style="margin-top:14px">375px · Settings › Pool</p>
+      <div class="card">
+        <div class="set-line target"><label for="p-cpu">Most CPU before a new agent</label>
+          <span><input id="p-cpu" class="pool-num" type="number" value="75"><span class="unit">%</span></span>
+          <span class="hint">100 turns the check off. Default: 75%</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sheet theme-dark">
+  <h1>Same states · dark</h1>
+  <div class="cols">
+    <div>
+      <p class="state">A · ok, no strip</p>
+      <div class="pool-dash">
+        <div class="prog">
+          <div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span><span class="eta">about 6 h left</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div>
+          <div class="leg">
+            <span class="i"><i class="pool-seg-done"></i><span class="n">18</span> done</span>
+            <span class="i"><i class="pool-seg-running"></i><span class="n">3</span> running</span>
+            <span class="i"><i class="pool-seg-other"></i><span class="n">38</span> wait for another task</span>
+          </div>
+        </div>
+        <ul class="pool-meta meta"><li>Started 09:10</li><li class="pool-selfcheck">Self-check 9 min ago: ok. Next in 11 min.</li></ul>
+      </div>
+
+      <p class="state">B · reason not known</p>
+      <div class="pool-dash">
+        <div class="warn" role="status">
+          <span class="warn-text"><b>Self-check 3 min ago:</b> 1 of 4 slots is idle and the run gives no reason why task #407 waits.</span>
+          <a class="sc-action" href="#task-407">Open #407</a>
+          <button type="button" class="bt g" title="Hide until the next self-check">Hide</button>
+        </div>
+        <ul class="pool-meta meta"><li>Started 09:10</li></ul>
+      </div>
+
+      <p class="state">C · machine busy (memory) over an hour</p>
+      <div class="pool-dash">
+        <div class="warn" role="status">
+          <span class="warn-text"><b>Self-check 2 min ago:</b> 2 of 4 slots have stayed free for 1 h 4 min because memory is over its 80% limit (<code>pool.resources.maxMemoryPercent</code>). Lower the load on this machine or raise the limit.</span>
+          <a class="sc-action" href="#mem-limit">Open Settings, memory limit</a>
+          <button type="button" class="bt g" title="Hide until the next self-check">Hide</button>
+        </div>
+        <ul class="pool-meta meta"><li>Started 09:10</li></ul>
+      </div>
+
+      <p class="state">D · Settings › Pool, memory row focused</p>
+      <div class="card">
+        <div class="set-line" data-pool-field="maxCpuPercent">
+          <label for="d-cpu">Most CPU before a new agent</label>
+          <span><input id="d-cpu" class="pool-num" type="number" value="75"><span class="unit">%</span></span>
+          <span class="hint">No new agent starts while the machine's CPU is above this. 100 turns the check off. Default: 75%</span>
+        </div>
+        <div class="set-line target" data-pool-field="maxMemoryPercent">
+          <label for="d-mem">Most memory before a new agent</label>
+          <span><input id="d-mem" class="pool-num" type="number" value="80"><span class="unit">%</span></span>
+          <span class="hint">No new agent starts while the machine's memory is above this. 100 turns the check off. Default: 80%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="phone">
+      <p class="cap">375px · state B</p>
+      <div class="pool-dash">
+        <div class="warn" role="status">
+          <span class="warn-text"><b>Self-check 3 min ago:</b> 1 of 4 slots is idle and task #412 has waited 24 min without the run looking at it.</span>
+          <a class="sc-action" href="#task-412">Open #412</a>
+          <button type="button" class="bt g" title="Hide until the next self-check">Hide</button>
+        </div>
+        <div class="prog"><div class="ptop"><span class="big">31%</span><span class="of">18 of 59 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:18"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-other" style="flex:38"></span></div></div>
+        <ul class="pool-meta meta"><li>Started 09:10</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

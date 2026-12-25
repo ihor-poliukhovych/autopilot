@@ -8,7 +8,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckWarning, selfCheckAction, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide, cachedAccount } from './claudeaccount.js';
 import { btn } from './buttons.js';
@@ -412,8 +412,10 @@ export async function render({ view, key, rest = [] }) {
     const role = projectBranchRole(status);
     // A problem shows once, as the strip; the quiet line in the meta row is for the other states.
     const checkLine = problem ? null : selfCheckLine(status, new Date());
-    // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok, a pending or an outdated check stays quiet in the meta row.
-    const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' && !outdated(status.selfCheck) ? checkLine : null;
+    // A warning with an action is a strip at the top too, not a line at the bottom; an ok, a pending, an outdated check
+    // and a warning without a known target (the paused pool: its header has the action) stay quiet in the meta row.
+    const warning = hidden ? null : selfCheckWarning(status, key);
+    const actionLink = target => target ? h('a', { class: 'sc-action', href: target.href, 'data-part': 'pool-selfcheck-action' }, target.label) : null;
     const check = warning || hidden ? null : checkLine;
     // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there.
     const signalLink = signalLinkText(status);
@@ -448,9 +450,12 @@ export async function render({ view, key, rest = [] }) {
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
+        actionLink(selfCheckAction(key, problem.target)),
         problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
         hideButton()) : null,
-      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning), hideButton()) : null,
+      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' },
+        h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(warning.at)) / 60000))} min ago: `), warning.reason),
+        actionLink(warning.action), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
       h('div', { class: 'prog', 'data-part': 'pool-progress', role: 'group', 'aria-label': 'Progress' },
         h('div', { class: 'ptop' },

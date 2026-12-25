@@ -1,5 +1,7 @@
 // The self-check of Autopilot mode on the Pool page: one compact line for the live block, and a banner only for a
-// problem. No DOM here, so the texts can be tested on their own.
+// problem or a warning with an action. No DOM here, so the texts can be tested on their own.
+
+import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 
 const minutes = ms => Math.max(0, Math.round(ms / 60000));
 const sentence = text => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (text.endsWith('.') ? '' : '.') : null);
@@ -36,7 +38,37 @@ export function outdated(sc, now = new Date()) {
 export function selfCheckBanner(status, now = new Date()) {
   const last = status?.selfCheck?.last;
   if (!last || status.selfCheck.idle || last.verdict !== 'problem' || outdated(status.selfCheck, now)) return null;
-  return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), at: last.at };
+  return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), target: last.target ?? null, at: last.at };
+}
+
+/**
+ * The action a check names, from its target: { href, label } or null for a missing or unknown target.
+ * Targets: task:<id>, pipeline, pipeline:running, settings:pool, settings:pool:maxCpuPercent, settings:pool:maxMemoryPercent.
+ */
+export function selfCheckAction(key, target) {
+  if (!target) return null;
+  const k = encodeURIComponent(key);
+  const task = /^task:(.+)$/.exec(target);
+  if (task) return { href: pipelineTaskHref(key, task[1]), label: `Open #${task[1]}` };
+  switch (target) {
+    case 'pipeline': return { href: `#/p/${k}/pipeline`, label: 'Open Pipeline' };
+    case 'pipeline:running': return { href: pipelineHref(key, true), label: 'Open running tasks' };
+    case 'settings:pool': return { href: `#/p/${k}/settings/pool`, label: 'Open Settings, Pool' };
+    case 'settings:pool:maxCpuPercent': return { href: `#/p/${k}/settings/pool/maxCpuPercent`, label: 'Open Settings, CPU limit' };
+    case 'settings:pool:maxMemoryPercent': return { href: `#/p/${k}/settings/pool/maxMemoryPercent`, label: 'Open Settings, memory limit' };
+    default: return null;
+  }
+}
+
+/**
+ * The strip of a warning: { reason, action: { href, label }, at }. Null for ok, a problem, an outdated check, a hidden
+ * idle pool, or a warning with no known target (the paused pool, an old line): those stay quiet in the meta row.
+ */
+export function selfCheckWarning(status, key, now = new Date()) {
+  const last = status?.selfCheck?.last;
+  if (!last || status.selfCheck.idle || last.verdict !== 'warning' || outdated(status.selfCheck, now)) return null;
+  const action = selfCheckAction(key, last.target);
+  return action ? { reason: sentence(last.reason) ?? 'The self-check found a warning.', action, at: last.at } : null;
 }
 
 // "Hide" on the self-check strip: the browser remembers the time of the hidden check per project, so the strip stays
