@@ -63,6 +63,8 @@ public sealed partial class PoolRunner
         private DateTimeOffset nextConflictCheckAt;
         private DateTimeOffset nextMergedCheckAt;
         private DateTimeOffset nextRunningMergedCheckAt;
+        private DateTimeOffset nextSourceClaimCheckAt;
+        private Task<IReadOnlyList<string>>? sourceClaimTick;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;
@@ -392,6 +394,18 @@ public sealed partial class PoolRunner
             // A slow webhook gets a short grace period at the end of the run, never more.
             await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(deliveries), TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             await recheckTask.ConfigureAwait(false);
+            if (sourceClaimTick is { } tick)
+            {
+                try
+                {
+                    await tick.ConfigureAwait(false); // The check has its own time limit.
+                }
+                catch (Exception)
+                {
+                    // Nothing runs any more, so a failed or cancelled check changes nothing.
+                }
+            }
+
             await signalTask.ConfigureAwait(false);
             foreach (var left in taskStops.Values)
             {

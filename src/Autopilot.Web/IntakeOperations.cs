@@ -78,7 +78,7 @@ public sealed class IntakeOperations(ScheduleOperations schedules)
         var all = scope.Settings.Read().Config;
         var saved = all.Intake.Github;
         await schedules.SyncGithubIntakeAsync(scope, saved.Enabled, saved.IntervalMinutes, ct).ConfigureAwait(false);
-        await schedules.SyncSourceWriteBackAsync(scope, all.Sync.WriteBack.WithCloseOnMerge(saved.CloseOnMerge).Enabled, ct).ConfigureAwait(false);
+        await schedules.SyncSourceWriteBackAsync(scope, HttpIntakeAutomation.EffectiveWriteBack(all).Enabled, ct).ConfigureAwait(false);
         return Get(scope);
     }
 

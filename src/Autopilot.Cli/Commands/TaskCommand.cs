@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Intake;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
@@ -348,6 +349,12 @@ public static class TaskCommand
 
             text = text?.Trim();
             var images = parse.GetValue(image) ?? [];
+            var sourceHttp = SourceTaskCreator.ActiveFor(service);
+            if (sourceHttp is not null && images.Length > 0)
+            {
+                throw new UsageException($"This project takes its tasks from the task source at {sourceHttp.Url!.Trim()}, which has no place for local images. Create the task without --image.");
+            }
+
             if (images.Length > 0)
             {
                 // Every file is stored before the task is created, so a refused image leaves no half-made task.
@@ -362,6 +369,22 @@ public static class TaskCommand
             }
 
             var name = string.Join(' ', parse.GetRequiredValue(title));
+            if (sourceHttp is not null)
+            {
+                // ADR 0261: no task exists only in Autopilot. It is created in the source, or refused with the source's address.
+                var made = await SourceTaskCreator.CreateAsync(sourceHttp,
+                    SourceTaskCreator.NewTask(name, text, parentNumber is { } p ? SourceTaskCreator.ParentOf(service.Get(p)) : null, "Created with task add."), ct).ConfigureAwait(false);
+                if (parse.GetValue(label) is { Length: > 0 })
+                {
+                    await context.Error.WriteLineAsync("Labels are not sent to the task source, which has no field for them.").ConfigureAwait(false);
+                }
+
+                await Print(context, parse.GetValue(json)
+                    ? JsonSerializer.Serialize(new { createdInSource = true, id = made.Id, url = made.Url, source = sourceHttp.Url!.Trim() }, Json)
+                    : SourceTaskCreator.Describe(sourceHttp, made)).ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
             var task = parentNumber is { } under
                 ? service.AddChild(under, name, text, parse.GetValue(label))
                 : service.Add(name, text, parse.GetValue(label));

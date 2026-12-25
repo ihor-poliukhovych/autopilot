@@ -377,6 +377,7 @@ public static class ConfigLoader
         ValidateIntake(config.Intake?.Github, problems);
         ValidatePullRequestFeedback(config.PullRequests?.Feedback, problems);
         ValidateAdoIntake(config.Intake?.AzureDevOps, problems);
+        ValidateHttpIntake(config.Intake?.Http, problems);
         ValidateSync(config.Sync?.OnChange, problems);
         ValidateWriteBack(config.Sync?.WriteBack, problems);
         ValidatePool(config, problems);
@@ -891,6 +892,50 @@ public static class ConfigLoader
         if (ado.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
         {
             problems.Add($"intake.azureDevOps.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
+        }
+    }
+
+    private static void ValidateHttpIntake(HttpIntakeConfig? http, List<string> problems)
+    {
+        if (http is null)
+        {
+            return;
+        }
+
+        if (http.Url is not null && !HttpIntakeConfig.IsUrl(http.Url))
+        {
+            problems.Add("intake.http.url must be an https address (http only for this machine itself) without a user name or password.");
+        }
+
+        if (http.TokenEnvVar is not null && !HttpIntakeConfig.IsTokenEnvVar(http.TokenEnvVar))
+        {
+            problems.Add($"intake.http.tokenEnvVar must be the name of an environment variable that starts with {HttpIntakeConfig.TokenEnvVarPrefix}, never the token itself.");
+        }
+
+        if (http.Enabled)
+        {
+            foreach (var (key, value) in new[] { ("url", http.Url), ("project", http.Project), ("tokenEnvVar", http.TokenEnvVar), ("runner", http.Runner) })
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    problems.Add($"intake.http.{key} is required when intake.http.enabled is true.");
+                }
+            }
+        }
+
+        if (http.AutoQueue is not null && !IntakeAutoQueue.IsValid(http.AutoQueue))
+        {
+            problems.Add($"intake.http.autoQueue must be one of {string.Join(", ", IntakeAutoQueue.All)}; got \"{http.AutoQueue}\".");
+        }
+
+        if (http.IntervalSeconds is < HttpIntakeConfig.MinIntervalSeconds or > HttpIntakeConfig.MaxIntervalSeconds)
+        {
+            problems.Add($"intake.http.intervalSeconds must be between {HttpIntakeConfig.MinIntervalSeconds} and {HttpIntakeConfig.MaxIntervalSeconds}.");
+        }
+
+        if (http.LeaseSeconds is < HttpIntakeConfig.MinLeaseSeconds or > HttpIntakeConfig.MaxLeaseSeconds)
+        {
+            problems.Add($"intake.http.leaseSeconds must be between {HttpIntakeConfig.MinLeaseSeconds} and {HttpIntakeConfig.MaxLeaseSeconds}.");
         }
     }
 

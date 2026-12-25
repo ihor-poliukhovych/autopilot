@@ -189,6 +189,8 @@ internal static class PoolUnattendedCommands
             return lastSync;
         }
 
+        var httpRelays = new HttpIntakeAutomationHost.RelayHolder(workspace, project.Key, () => ReadSync().Intake.Http, clock, target.RepoRoot, target.DataFolder, say: context.Out.WriteLine);
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -306,7 +308,9 @@ internal static class PoolUnattendedCommands
                             },
                             async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
                                 && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
-                            pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
+                            pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key),
+                            confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
+                                .ConfirmAsync(taskId, null, wait: false, claimToken));
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
@@ -347,8 +351,13 @@ internal static class PoolUnattendedCommands
                     number => target.LocalTasks?.Get(number),
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
-                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
-                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    progress: number => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock),
+                    httpRelays),
+                // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
+                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock, httpRelays, context),
+                SourceClaimInterval = HttpIntakeAutomationHost.TickInterval(config.Intake.Http),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
@@ -374,7 +383,9 @@ internal static class PoolUnattendedCommands
                     },
                     null,
                     w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
-                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
+                    null,
+                    id => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, id)),
             });
 
         pipeline.StageReporter = runner.ReportStage;

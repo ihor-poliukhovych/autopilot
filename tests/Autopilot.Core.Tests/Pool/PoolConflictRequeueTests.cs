@@ -433,7 +433,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         return (new Autopilot.Core.Git.GitClient(local), remote, local, taskHead, await G(local, "rev-parse", "HEAD"));
     }
 
-    private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent)
+    private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent, Func<bool>? claim = null)
     {
         var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"] }, Commands = new CommandsConfig { Regenerate = ["regen"] } };
         var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _) => Task.FromResult(gate()),
@@ -446,9 +446,28 @@ public sealed class PoolConflictRequeueTests : IDisposable
             {
                 File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
                 return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
-            }, _pushed);
+            }, _pushed,
+            claim is null ? null : (_, _) => Task.FromResult(claim()));
         return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
             new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
+    }
+
+    [Fact]
+    public async Task Without_the_claim_of_the_task_source_nothing_is_pushed_or_rebuilt_and_the_next_look_tries_again()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(false);
+        PoolHead(taskHead);
+        var held = false;
+        var requeue = RequeueWith(git, () => null, () => true, () => held);
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Empty(_pool.List());
+
+        held = true;
+        await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow);
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
     }
 
     private static async Task<string> RemoteGitAsync(string remote, params string[] args)

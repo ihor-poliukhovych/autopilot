@@ -53,7 +53,9 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
             {
                 // The proposals stay with the feature: in the research task's group, or under the research task when it has none.
                 var group = tasks.Get(number) is { } own ? own.ParentNumber ?? own.Number : (int?)null;
-                var created = result.Proposals
+                // ADR 0261: with the HTTP task source no task is made only in Autopilot; the proposals stay in the report.
+                var sourceActive = result.Proposals.Count > 0 && Intake.SourceTaskCreator.ActiveFor(tasks) is not null;
+                var created = (sourceActive ? [] : result.Proposals)
                     .Select(p => (group is { } g
                         ? tasks.AddChild(g, p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")
                         : tasks.Add(p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")).Number)

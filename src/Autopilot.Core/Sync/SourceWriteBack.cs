@@ -89,7 +89,7 @@ public sealed class GitHubWriteBackConnector(Func<GithubIntakeConfig> config, IG
 }
 
 /// <summary>Sends each write to the connector of the task's source: <c>github:</c> to GitHub, an Azure DevOps work item to Azure DevOps (ADR 0110, section 3).</summary>
-public sealed class SourceRoutedWriteBackConnector(Func<ITrackerWriteBackConnector?> gitHub, Func<ITrackerWriteBackConnector?> azureDevOps) : ITrackerWriteBackConnector
+public sealed class SourceRoutedWriteBackConnector(Func<ITrackerWriteBackConnector?> gitHub, Func<ITrackerWriteBackConnector?> azureDevOps, Func<ITrackerWriteBackConnector?>? taskSource = null) : ITrackerWriteBackConnector
 {
     public string Name => "tracker";
 
@@ -103,6 +103,7 @@ public sealed class SourceRoutedWriteBackConnector(Func<ITrackerWriteBackConnect
         {
             TaskEventNames.Sources.GitHub => gitHub(),
             TaskEventNames.Sources.AzureDevOps => azureDevOps(),
+            HttpIntakeAutomation.SystemName => taskSource?.Invoke(),
             _ => null,
         };
         if (target is null)

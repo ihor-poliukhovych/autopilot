@@ -16,7 +16,11 @@ public delegate Task<string?> PublishedBranchGate(string worktree, CancellationT
 /// <param name="Updated">The task's own branch was pushed, so its pull request is updated.</param>
 /// <param name="Detail">One line for the log: what happened, or why nothing was pushed.</param>
 /// <param name="AgentRan">An agent run resolved (or tried to resolve) a code conflict.</param>
-public sealed record PublishedUpdateResult(bool Updated, string Detail, bool AgentRan = false);
+public sealed record PublishedUpdateResult(bool Updated, string Detail, bool AgentRan = false)
+{
+    /// <summary>Nothing was pushed because the claim of the task source (ADR 0261) is not confirmed.</summary>
+    public bool ClaimMissing { get; init; }
+}
 
 /// <summary>
 /// ADR 0241. Brings a published task's own branch up to date with the base branch, so its open pull request stops
@@ -27,7 +31,8 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 /// </summary>
 public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
-    PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null)
+    PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null,
+    Func<string, CancellationToken, Task<bool>>? confirmClaim = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
@@ -105,6 +110,12 @@ public sealed class PublishedBranchUpdater(
             if (await gate(path, ct).ConfigureAwait(false) is { } failure)
             {
                 return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan);
+            }
+
+            // ADR 0261: right before the push, after the merge, the agent run and the gate.
+            if (confirmClaim is not null && !await confirmClaim(taskId, ct).ConfigureAwait(false))
+            {
+                return new PublishedUpdateResult(false, $"the claim on task {taskId} in the task source is not confirmed, so {branch} was not pushed", agentRan) { ClaimMissing = true };
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);

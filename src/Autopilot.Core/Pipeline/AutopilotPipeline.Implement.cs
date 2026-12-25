@@ -98,6 +98,11 @@ public sealed partial class AutopilotPipeline
         var before = steps.TakeWhile(s => !s.Step.NeedsWorktree).ToList();
         foreach (var (step, definition) in before)
         {
+            if (await ClaimLostAsync(run, ct).ConfigureAwait(false) is { } unclaimed)
+            {
+                return unclaimed;
+            }
+
             if (await step.RunAsync(run, definition, ct).ConfigureAwait(false) is { } stopped)
             {
                 return stopped;
@@ -327,6 +332,11 @@ public sealed partial class AutopilotPipeline
         {
             foreach (var (step, definition) in steps.Skip(before.Count))
             {
+                if (await ClaimLostAsync(run, ct).ConfigureAwait(false) is { } unclaimed)
+                {
+                    return unclaimed;
+                }
+
                 if (await step.RunAsync(run, definition, ct).ConfigureAwait(false) is { } result)
                 {
                     // A rejected change was judged: the next attempt works on the findings. Without a review nothing

@@ -1182,6 +1182,19 @@ public sealed partial class AutopilotPipeline
         }
     }
 
+    /// <summary>The result that ends a run whose claim in the task source is gone, or null when it may go on.</summary>
+    private async Task<ImplementResult?> ClaimLostAsync(StepRun run, CancellationToken ct)
+    {
+        if (Options.ConfirmClaim is not { } confirm || await confirm(run.Id, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        Write($"{run.Id}: the claim on the task in the task source is lost, stopping");
+        return new ImplementResult(run.Id, ImplementOutcome.Failed, "The claim on the task in the task source is lost, so the work stops. The branch is left in place.",
+            run.Branch.Length == 0 ? null : run.Branch, run.RunFolder.Length == 0 ? null : run.RunFolder);
+    }
+
     /// <summary>
     /// Publishes the draft pull request of a change the gate passed. As draft-pr it is the last step and always returns a
     /// result. As pool-branch (<paramref name="handOff"/>, ADR 0152) it publishes the same way and keeps the result for the
@@ -1206,6 +1219,11 @@ public sealed partial class AutopilotPipeline
             await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
             p.Write($"{id}: gate passed, publishing");
             var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
+            if (await p.ClaimLostAsync(run, ct).ConfigureAwait(false) is { } unclaimed)
+            {
+                return unclaimed; // Right before the push: the wording above may have taken a while.
+            }
+
             var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.DraftPr);
             PublishResult published;
             try

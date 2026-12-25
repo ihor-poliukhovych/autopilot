@@ -108,11 +108,18 @@ public sealed class PoolConflictRequeue(
                 if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
                 {
                     // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
-                    var result = await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false);
-                    updated = result.Updated;
+                    var update = await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false);
+                    if (update.ClaimMissing)
+                    {
+                        // ADR 0261: nothing is pushed and nothing rebuilt without the claim; the next look tries again.
+                        store.Record(task.Id, string.Empty, url, now);
+                        continue;
+                    }
+
+                    updated = update.Updated;
                     if (!updated)
                     {
-                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {result.Detail}", "autopilot");
+                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}", "autopilot");
                     }
                 }
 
