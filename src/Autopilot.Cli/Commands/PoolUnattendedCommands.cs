@@ -631,6 +631,8 @@ internal static class PoolUnattendedCommands
 
             // Task 1157: a waiting task shows how long it has waited, from the idle interval the pool keeps.
             var idle = state.TaskIdle().ToDictionary(i => i.WorkItemId, i => i.Since, StringComparer.Ordinal);
+            // ADR 0270: an urgent task says so in words.
+            var urgentIds = new PoolService(workspace, project.Key).List().Where(e => e.Urgent).Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
             foreach (var slot in slots)
             {
                 var doing = PoolSlotText.Describe(slot, DateTimeOffset.UtcNow);
@@ -639,7 +641,7 @@ internal static class PoolUnattendedCommands
                     doing = PoolWaitDiagnostics.Waited(idle.TryGetValue(slot.WorkItemId, out var since) ? since : slot.Since, DateTimeOffset.UtcNow);
                 }
 
-                await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}" + (doing is null ? string.Empty : $"  [{doing}]")).ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}" + (doing is null ? string.Empty : $"  [{doing}]") + (urgentIds.Contains(slot.WorkItemId) ? "  (urgent)" : string.Empty)).ConfigureAwait(false);
             }
 
             await context.Out.WriteLineAsync($"Parked: {parked.Count}. Master decisions: {state.Decisions().Count} (undone by a person: {state.RevertedCount()}).").ConfigureAwait(false);

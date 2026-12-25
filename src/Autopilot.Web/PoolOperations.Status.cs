@@ -176,7 +176,9 @@ public sealed partial class PoolOperations
     {
         var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var started = state.StartedTasks();
-        var inPool = scope.Pool.RunOrder(started).Select(e => e.WorkItemId).ToList();
+        var poolEntries = scope.Pool.RunOrder(started);
+        var inPool = poolEntries.Select(e => e.WorkItemId).ToList();
+        var urgent = poolEntries.Where(e => e.Urgent).Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var ids = inPool.Concat(parkedIds.Where(id => !inPool.Contains(id, StringComparer.Ordinal))).ToList();
 
         // The task list leaves closed tasks out, so an id without an entry is looked up: a closed task leaves the queue
@@ -236,7 +238,7 @@ public sealed partial class PoolOperations
         return [.. ids.Where(id => !dropped.Contains(id)).Select(id =>
         {
             entries.TryGetValue(id, out var entry);
-            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet), inPoolSet.Contains(id) && started.Contains(id));
+            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet), inPoolSet.Contains(id) && started.Contains(id), urgent.Contains(id));
         })];
     }
 

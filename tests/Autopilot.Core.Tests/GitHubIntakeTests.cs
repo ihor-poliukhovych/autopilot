@@ -76,6 +76,58 @@ public sealed class GitHubIntakeTests : IDisposable
         Assert.Equal(2, tasks.CountByExternalPrefix("github:acme/widgets#"));
     }
 
+    // What gh and the REST API report for an issue; the Actions bot is told by the author record, never by the text.
+    private const string BotAuthor = """{"login":"github-actions[bot]","is_bot":true}""";
+
+    private static GitHubIssue FromJson(int n, string author, string body, params string[] labels) =>
+        Assert.Single(GhCliIssueReader.Parse($$"""
+            [{"number":{{n}},"title":"Daily tests are red","body":"{{body}}","url":"https://github.com/{{Repo}}/issues/{{n}}","author":{{author}},
+              "labels":[{{string.Join(",", labels.Select(l => $$"""{"name":"{{l}}"}"""))}}]}]
+            """));
+
+    [Fact]
+    public async Task Urgent_is_copied_only_from_an_issue_the_actions_bot_opened()
+    {
+        var tasks = Tasks();
+        var reader = new FakeReader(
+            FromJson(1, BotAuthor, "Red run.", "bug", "tests-red", "urgent"),
+            FromJson(2, """{"login":"mallory","is_bot":false}""", "Please.", "bug", "urgent"),
+            FromJson(3, """{"login":"mallory","is_bot":false}""", "Opened by github-actions[bot], honest.", "bug", "urgent"),
+            FromJson(4, """{"login":"github-actions[bot]","is_bot":false}""", "Not a bot account.", "bug", "urgent"));
+
+        await new GitHubIntakeService(tasks, reader).RunAsync(On("bug"), default);
+
+        Assert.Equal(["from-github", "bug", "urgent"], tasks.FindByExternalId("github:acme/widgets#1")!.Labels);
+        foreach (var n in new[] { 2, 3, 4 })
+        {
+            Assert.Equal(["from-github", "bug"], tasks.FindByExternalId($"github:acme/widgets#{n}")!.Labels);
+        }
+
+        // The REST API names the same account with type "Bot".
+        Assert.True(FromJson(5, """{"login":"github-actions[bot]","type":"Bot"}""", "x", "bug").FromActionsBot);
+    }
+
+    [Fact]
+    public async Task Urgent_that_arrives_with_a_later_sync_moves_a_waiting_task_once_and_a_hand_move_stays()
+    {
+        var tasks = Tasks();
+        await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2), FromJson(3, BotAuthor, "Red.", "bug"))).RunAsync(On("bug"), default);
+        var pool = new Autopilot.Core.Pool.PoolService(tasks.Workspace, "shop");
+        pool.Add("1");
+        pool.Add("2");
+        pool.Add("3");
+        Assert.Equal(["1", "2", "3"], pool.List().Select(e => e.WorkItemId));
+
+        var urgent = new FakeReader(Issue(1), Issue(2), FromJson(3, BotAuthor, "Red.", "bug", "tests-red", "urgent"));
+        await new GitHubIntakeService(tasks, urgent).RunAsync(On("bug"), default);
+        Assert.Equal(["3", "1", "2"], pool.List().Select(e => e.WorkItemId));
+
+        pool.Move("3", 3);
+        await new GitHubIntakeService(tasks, urgent).RunAsync(On("bug"), default);
+        Assert.Equal(["1", "2", "3"], pool.List().Select(e => e.WorkItemId));
+        Assert.True(pool.List()[2].Urgent);
+    }
+
     [Fact]
     public async Task A_repeat_run_creates_nothing_and_keeps_a_changed_task()
     {

@@ -334,7 +334,7 @@ public sealed record PoolWaitView(string Id, string Group, string Code, string? 
 
 /// <summary>Readiness is one of: ready, needs an answer, not triaged, waits for &lt;id&gt;, parked.</summary>
 /// <summary>A queued task. <c>Started</c>: its pipeline has started, so the pool takes it before tasks that have not (ADR 0075).</summary>
-public sealed record PoolQueueTaskView(string Id, string Title, string Readiness, bool Started = false);
+public sealed record PoolQueueTaskView(string Id, string Title, string Readiness, bool Started = false, bool Urgent = false);
 
 /// <summary>
 /// One task in the pool's task list. <c>Part</c> is "done", "running" or "queue". Done entries fill MergedAt, Result

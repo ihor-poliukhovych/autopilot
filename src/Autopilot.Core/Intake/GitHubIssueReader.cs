@@ -7,7 +7,14 @@ using Autopilot.Core.Process;
 namespace Autopilot.Core.Intake;
 
 /// <summary>An open issue as GitHub reports it. Everything in it is untrusted text, except the number.</summary>
-public sealed record GitHubIssue(int Number, string Title, string Body, IReadOnlyList<string> Labels, string Url, string? Author);
+public sealed record GitHubIssue(int Number, string Title, string Body, IReadOnlyList<string> Labels, string Url, string? Author, bool AuthorIsBot = false)
+{
+    /// <summary>
+    /// True only when the issue was opened by the GitHub Actions bot account: the author's login is that account's and its
+    /// type is a bot. A name in the title or the text does not count (ADR 0270).
+    /// </summary>
+    public bool FromActionsBot => AuthorIsBot && Author is "github-actions[bot]" or "app/github-actions" or "github-actions";
+}
 
 /// <summary>Reads the open issues of a repository. Read only; the one write is <see cref="IGitHubIssueCloser"/>.</summary>
 public interface IGitHubIssueReader
@@ -139,7 +146,11 @@ public sealed class GhCliIssueReader(string? ghPath = null, TimeSpan? timeout = 
                 ? l.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : x.TryGetProperty("name", out var name) ? name.GetString() : null).OfType<string>().ToList()
                 : [];
             var author = item.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var login) ? login.GetString() : null;
-            issues.Add(new GitHubIssue(n, Str(item, "title"), Str(item, "body"), labels, Str(item, "url"), author));
+            // gh says is_bot, the REST API says type "Bot"; both come from GitHub's own account record, not from the text.
+            var isBot = a.ValueKind == JsonValueKind.Object
+                && ((a.TryGetProperty("is_bot", out var bot) && bot.ValueKind == JsonValueKind.True)
+                    || (a.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "Bot"));
+            issues.Add(new GitHubIssue(n, Str(item, "title"), Str(item, "body"), labels, Str(item, "url"), author, isBot));
         }
 
         return issues;
