@@ -46,7 +46,8 @@ HTTP. It is built in slices; this record covers all of them.
    runner. A lease that ran out is not a lost task: the next renewal claims again. Only a 409 or `withdrawn` is a lost
    claim; the local task is then closed and its branch stays. When this machine wins such a task again, the intake opens
    it again (and queues it again when it was queued). A task a person closed stays closed. Before each step, and right
-   before a push or a pull request (draft publishing and the integration branch included), Autopilot confirms the claim.
+   before the pipeline publishes, a draft is published or a task branch is merged into the integration branch, Autopilot
+   confirms the claim. The integration branch's own later pushes and its final pull request are not checked.
    When the source cannot confirm it, the work goes on while the lease of the last confirmed claim holds by this
    machine's clock; after that it waits, and nothing leaves the machine. The pool checks claims beside its loop, one check
    at a time, at most one minute each.
