@@ -47,7 +47,17 @@ public sealed partial class TaskOperations
                 // An option that names a related project proposes the task for that project; otherwise it is a task for a person here.
                 if (!TryAddRelatedFollowUp(scope, number, chosenText.Text, followUpTitle!, chosenText.Project))
                 {
-                    tasks.Add(followUpTitle!, $"Follow-up of task #{number}: {chosenText.Text}", [OptionAction.PersonLabel], Author());
+                    var followUpBody = $"Follow-up of task #{number}: {chosenText.Text}";
+                    if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
+                    {
+                        // ADR 0261: the follow-up is created in the task source, or refused with its address (the answer is already recorded).
+                        await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(
+                            followUpTitle!, followUpBody, Autopilot.Core.Intake.SourceTaskCreator.ParentOf(tasks.Get(number)), "Follow-up of an answered task."), ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        tasks.Add(followUpTitle!, followUpBody, [OptionAction.PersonLabel], Author());
+                    }
                 }
             }
 

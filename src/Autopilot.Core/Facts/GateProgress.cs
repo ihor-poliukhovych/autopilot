@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 /// and the end of each command, and the step a slot shows in <c>pool status</c>. The gate sets it for the task it
 /// runs (<see cref="Begin"/>) and <see cref="GateFactsCollector"/> reads it, so the facts collector keeps its interface.
 /// </summary>
-public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null, Action<string>? reportCheckStart = null, SlowStepWatch? slowSteps = null, Action<string>? reportSlow = null)
+public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null, Action<string>? reportCheckStart = null, SlowStepWatch? slowSteps = null, Action<string>? reportSlow = null, Action<DateTimeOffset, TimeSpan>? reportWait = null)
 {
     private static readonly AsyncLocal<GateProgress?> Scope = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -67,6 +67,38 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
         CheckSlow(label, step, command, now - started, outcome, now);
     }
 
+    /// <summary>
+    /// The gate waits for a test slot until the result is disposed: the pool slot shows it, and the time is written to the gate
+    /// progress and reported, so it does not count against the task's hours.
+    /// </summary>
+    public IDisposable SlotWait(string label)
+    {
+        var since = _clock.GetUtcNow();
+        // No command runs, so there is no time limit to show.
+        var note = new GateStepNote(GateTestSlots.StepName, since, 0);
+        lock (_lock)
+        {
+            _running.Add(note);
+            reportStep(note);
+        }
+
+        return new Wait(this, label, note);
+    }
+
+    private void WaitEnded(string label, GateStepNote note)
+    {
+        var now = _clock.GetUtcNow();
+        var waited = now - note.Since;
+        lock (_lock)
+        {
+            _running.Remove(note);
+            Write($"{Stamp(now)} {label} waited {Minutes(waited)} min for a test slot");
+            reportStep(_running.Count > 0 ? _running[^1] : null);
+        }
+
+        reportWait?.Invoke(note.Since, waited);
+    }
+
     /// <summary>A step that took over twice the median of the earlier runs of this project writes one slow-step line (task 1189). Never throws.</summary>
     private void CheckSlow(string label, string step, string command, TimeSpan took, string outcome, DateTimeOffset now)
     {
@@ -119,11 +151,16 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
 
     private static string Minutes(TimeSpan span) => string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, (int)Math.Round(span.TotalMinutes))}");
 
+    private sealed class Wait(GateProgress progress, string label, GateStepNote note) : IDisposable
+    {
+        public void Dispose() => progress.WaitEnded(label, note);
+    }
+
     private sealed class Restore(GateProgress? before) : IDisposable
     {
         public void Dispose() => Scope.Value = before;
     }
 }
 
-/// <summary>The command the gate runs now: its short name ("build", "test"), when it started and the minutes it may take.</summary>
+/// <summary>What the gate does now: the command's short name ("build", "test") or a wait, when it started and the minutes it may take (0 for a wait).</summary>
 public sealed record GateStepNote(string Name, DateTimeOffset Since, int LimitMinutes);

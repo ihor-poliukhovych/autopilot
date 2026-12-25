@@ -363,14 +363,20 @@ Ending leftover agent or test processes is not part of this (see task 1064).
 ## A run that died
 
 A running pool records a heartbeat every 30 seconds. If the process is killed, crashes or the machine
-restarts, its slots and locks would stay forever. Instead, a run with no heartbeat for 3 minutes (or
-whose process is gone) is dead. The next pool run, `autopilot pool status` and the Pool page release
+restarts, its slots and locks would stay forever. Instead, a run whose process is gone, or with no
+heartbeat for 3 minutes and no live process, is dead. The next pool run, `autopilot pool status` and the Pool page release
 what it owned: its project lock and task locks (even when the process id was reused), and its
 running slots, which show as "interrupted" ("The run was interrupted ... The task is still in the pool;
 the next run continues from the work saved so far"). Before a task starts, the pool also cleans up what
 the dead run left for it: edits the agent had not committed are committed on the task branch, the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
+
+A run whose process still lives but whose heartbeat is older than 3 minutes is not dead ([ADR
+0263](adr/0263-a-live-process-with-an-old-heartbeat-counts-as-alive.md)): it may be hung. `pool status` and the
+Pool page say "the process is alive but its heartbeat is old", its slots and locks stay, and a second run is refused.
+It is not recovered by itself: stop the process, then start the pool. A heartbeat write that fails is noted in
+`out/pool.log` and tried again.
 
 ## An approved assertion hold goes back to the gate on the same head (task 1175)
 

@@ -189,6 +189,8 @@ internal static class PoolUnattendedCommands
             return lastSync;
         }
 
+        var httpRelays = new HttpIntakeAutomationHost.RelayHolder(workspace, project.Key, () => ReadSync().Intake.Http, clock, target.RepoRoot, target.DataFolder, say: context.Out.WriteLine);
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -305,7 +307,9 @@ internal static class PoolUnattendedCommands
                                 return null;
                             },
                             async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
-                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false));
+                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
+                            confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
+                                .ConfirmAsync(taskId, null, wait: false, claimToken));
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
@@ -345,8 +349,13 @@ internal static class PoolUnattendedCommands
                     number => target.LocalTasks?.Get(number),
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
-                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
-                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    progress: number => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock),
+                    httpRelays),
+                // ADR 0261: with intake.http on, ready tasks are claimed and imported and the held leases renewed while this run lives.
+                SourceClaimCheck = HttpIntakeAutomationHost.CreateTick(target, workspace, project.Key, clock, httpRelays, context),
+                SourceClaimInterval = HttpIntakeAutomationHost.TickInterval(config.Intake.Http),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
@@ -372,7 +381,9 @@ internal static class PoolUnattendedCommands
                     },
                     null,
                     w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
-                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
+                    null,
+                    id => Autopilot.Core.Sync.TaskProgress.Read(workspace, project.Key, target.RepoRoot, target.DataFolder, id)),
             });
 
         pipeline.StageReporter = runner.ReportStage;
@@ -569,7 +580,7 @@ internal static class PoolUnattendedCommands
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var state = new PoolStateStore(workspace, project.Key);
+            var state = new PoolStateStore(workspace, project.Key) { ProcessStartedAt = context.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
             var slots = state.Slots().ToList();
             // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
@@ -591,7 +602,8 @@ internal static class PoolUnattendedCommands
             var lastBeat = state.LastHeartbeat();
             var waiting = runAlive ? [] : new PoolService(workspace, project.Key).List().Select(e => e.AddedAt).ToList();
             var noRunLine = PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : waiting.Min());
-            var run = new { alive = runAlive, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
+            var oldBeat = runAlive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
+            var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, run, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
@@ -599,7 +611,9 @@ internal static class PoolUnattendedCommands
             }
 
             var beatText = lastBeat is { } beat ? $"last heartbeat {beat.At.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : "no heartbeat recorded";
-            await context.Out.WriteLineAsync(runAlive
+            await context.Out.WriteLineAsync(oldBeat is { } old
+                ? $"Pool run: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}. Its tasks are left alone; stop the process to start a new run."
+                : runAlive
                 ? slots.Any(s => s.State == "running")
                     ? $"Pool run: running, {beatText}."
                     : $"Pool run: running with no work in a slot, {beatText}."

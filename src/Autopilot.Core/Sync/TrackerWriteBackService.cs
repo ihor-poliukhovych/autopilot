@@ -234,10 +234,14 @@ public sealed class TrackerWriteBackService(
     public bool Enqueue(TaskSyncEvent syncEvent)
     {
         ArgumentNullException.ThrowIfNull(syncEvent);
-        var settings = config();
-        if (settings.RuleFor(syncEvent.Event) is not { } rule
-            || !int.TryParse(syncEvent.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+        if (!int.TryParse(syncEvent.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
             || findTask(number) is not { ExternalId: { Length: > 0 } externalId } task)
+        {
+            return false;
+        }
+
+        var settings = config().For(TaskEventNames.Sources.Of(externalId));
+        if (settings.RuleFor(syncEvent.Event) is not { } rule)
         {
             return false;
         }
@@ -272,7 +276,7 @@ public sealed class TrackerWriteBackService(
         var nothing = new WriteBackStageResult(WriteBackStage.Nothing);
         try
         {
-            var settings = config();
+            var settings = config().For(evt.Source ?? TaskEventNames.Sources.Of(evt.ExternalId ?? string.Empty));
             if (evt.TaskNumber is not { } number || settings.Resolve(evt.Event) is not { } resolved || !resolved.Rule.MatchesReason(evt.Reason))
             {
                 return nothing;
@@ -295,7 +299,7 @@ public sealed class TrackerWriteBackService(
 
             var source = evt.Source ?? TaskEventNames.Sources.Of(externalId);
             var skip = string.IsNullOrWhiteSpace(externalId) ? "the task has no external id (it did not come from a tracker)"
-                : source is not (TaskEventNames.Sources.GitHub or TaskEventNames.Sources.AzureDevOps) ? $"the source \"{source}\" has no write-back"
+                : source is not (TaskEventNames.Sources.GitHub or TaskEventNames.Sources.AzureDevOps or Intake.HttpIntakeAutomation.SystemName) ? $"the source \"{source}\" has no write-back"
                 : null;
             if (skip is null && !rule.Matches(source, evt.Reason))
             {
@@ -413,7 +417,7 @@ public sealed class TrackerWriteBackService(
                         return written;
                     }
 
-                    if (!string.Equals(settings.ModeFor(payload.Event), WriteBackModes.On, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(settings.For(TaskEventNames.Sources.Of(payload.ExternalId)).ModeFor(payload.Event), WriteBackModes.On, StringComparison.OrdinalIgnoreCase))
                     {
                         return written; // Kept for when it is on again.
                     }

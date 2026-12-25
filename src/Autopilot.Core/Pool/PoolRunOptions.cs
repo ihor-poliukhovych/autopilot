@@ -183,6 +183,16 @@ public sealed class PoolRunOptions
     /// <summary>Task 1160: like <see cref="MergedCheck"/> for tasks that run now. It closes the merged ones and returns their ids; the pool stops their runs.</summary>
     public Func<IReadOnlyCollection<string>, CancellationToken, Task<IReadOnlyList<string>>>? RunningMergedCheck { get; init; }
 
+    /// <summary>
+    /// ADR 0261: renews the leases of the tasks this machine holds in an HTTP task source, delivers their pending events, and returns the
+    /// ids of tasks whose claim was lost or withdrawn (they are closed, their branch is kept). Called every <see cref="SourceClaimInterval"/>
+    /// while the run is alive and before a task starts; a run that has stopped never calls it, so no lease is renewed. Null does nothing.
+    /// </summary>
+    public Func<CancellationToken, Task<IReadOnlyList<string>>>? SourceClaimCheck { get; init; }
+
+    /// <summary>How often <see cref="SourceClaimCheck"/> runs on the loop turn.</summary>
+    public TimeSpan SourceClaimInterval { get; init; } = TimeSpan.FromMinutes(1);
+
     /// <summary>How often <see cref="MergedCheck"/> looks at the queued auto-merge tasks on the loop turn.</summary>
     public TimeSpan MergedCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
 

@@ -16,7 +16,8 @@ public sealed partial class PoolRunner
     /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step, such as a test run that
     /// prints nothing, never makes a live pool look dead. The timer beats only while there is evidence of life: the loop
     /// beat within <c>staleAfter</c>, or a child process the run started is still alive. A loop that hangs with no child
-    /// left stops the beats, so the run is found dead and its slots are interrupted.
+    /// left stops the beats, so its heartbeat gets old; while its process lives the run is reported, not recovered
+    /// (ADR 0263). A failed write writes a line to the pool log, at most one per tick, and the next tick tries again.
     /// </summary>
     private sealed class Heartbeat : IDisposable
     {
@@ -28,6 +29,7 @@ public sealed partial class PoolRunner
         private readonly TimeSpan _staleAfter;
         private readonly Func<bool> _childAlive;
         private DateTimeOffset _loopAt;
+        private bool _failureLogged;
         private bool _ended;
 
         public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock, TimeSpan interval, TimeSpan staleAfter, Func<bool> childAlive)
@@ -46,12 +48,15 @@ public sealed partial class PoolRunner
             }
         }
 
-        /// <summary>The run's loop is alive: it beats and says so.</summary>
+        /// <summary>The run's loop is alive: it beats and says so. A failed write is logged and the loop goes on.</summary>
         public void Touch()
         {
-            var now = _clock.GetUtcNow();
-            _loopAt = now;
-            _state?.Beat(_pid, now);
+            lock (_gate)
+            {
+                var now = _clock.GetUtcNow();
+                _loopAt = now;
+                Write(now);
+            }
         }
 
         // A busy database or a full disk skips this beat; the next one comes with the next tick.
@@ -61,15 +66,35 @@ public sealed partial class PoolRunner
             {
                 lock (_gate)
                 {
+                    _failureLogged = false;
                     var now = _clock.GetUtcNow();
                     if (!_ended && (now - _loopAt <= _staleAfter || _childAlive()))
                     {
-                        _state?.Beat(_pid, now);
+                        Write(now);
                     }
                 }
             }
-            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or ObjectDisposedException)
+            catch (ObjectDisposedException)
             {
+                // The store went away with the run.
+            }
+        }
+
+        // Called under _gate.
+        private void Write(DateTimeOffset now)
+        {
+            try
+            {
+                _state?.Beat(_pid, now);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+            {
+                // The loop turns far more often than the timer ticks: one line per tick is enough.
+                if (!_failureLogged)
+                {
+                    _failureLogged = true;
+                    _state!.AppendPoolLog($"{now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", CultureInfo.InvariantCulture)} heartbeat write failed (pid {_pid}): {ex.GetType().Name}: {ex.Message.ReplaceLineEndings(" ")}");
+                }
             }
         }
 

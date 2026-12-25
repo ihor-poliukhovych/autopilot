@@ -400,6 +400,36 @@ public sealed class PipelineTests
         Assert.Null(steps[^1].Note);
     }
 
+    /// <summary>A collector whose gate waits a moment for a test slot, as the real one reports it.</summary>
+    private sealed class SlotWaitFacts : IGateFactsCollector
+    {
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            using (Autopilot.Core.Facts.GateProgress.Current!.SlotWait("gate-head"))
+            {
+                await Task.Delay(50, ct); // pause-allowed: the wait must take measurable time; its length decides nothing
+            }
+
+            return new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence);
+        }
+    }
+
+    [Fact]
+    public async Task The_gates_wait_for_a_test_slot_is_stored_as_waiting_time_of_the_task()
+    {
+        using var repo = await CreateProjectAsync();
+        var pipeline = CreatePipeline(repo, ScriptedRunner(reviewerAsksForChanges: false), new SlotWaitFacts(), PassWhenApproved);
+        var waits = new List<(string Id, TimeSpan Waited)>();
+        pipeline.GateWaited = (id, _, waited) => waits.Add((id, waited));
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        var wait = Assert.Single(waits);
+        Assert.Equal("001", wait.Id);
+        Assert.True(wait.Waited > TimeSpan.Zero);
+    }
+
     [Fact]
     public async Task Rejected_change_writes_REJECTED_md_and_keeps_the_branch()
     {
