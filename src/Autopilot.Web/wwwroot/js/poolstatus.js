@@ -706,37 +706,33 @@ const outText = row => row.state === 'signed-out' ? 'is signed out'
 /**
  * The account line under the state bar (#913, task 1192). Pure: lineState is poolStateLine(...).state, account the answer of
  * GET /claude/account or null, signIns the rows of GET /claude/sign-ins in turn order (null before the first read).
- * Quiet while every sign-in is ready; a warning when one is signed out or at its limit (again: the signed-out names that
- * get Sign in again) or when the state bar says none is usable (no button: the state bar's step is the page's one).
+ * Quiet while no sign-in needs anything; a warning when one is signed out or at its limit, or the single default one failed
+ * the account check. again: the signed-out names that get Sign in again; none while the state bar says signed-out, its Sign
+ * in is then the page's one.
  */
 export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
-  if (signIns === undefined) {
-    // Called with the account alone (the form of #913): the account's own line, with the button and note that go with it.
-    // The Pool page always passes the sign-in rows (or null) and draws neither.
-    const note = 'Nothing running is touched; the new sign-in joins the turn after you sign in.';
-    if (lineState === 'signed-out') return { who: 'Claude Code: signed out', button: false, note: `Use Sign in above. ${note}` };
-    const mail = account?.loggedIn === true ? account.email : null;
-    return { who: mail ? `Claude Code: ${mail}` : 'Claude Code account', button: true, note };
-  }
   const rows = Array.isArray(signIns) ? signIns : [];
-  const unusable = lineState === 'signed-out' || lineState === 'usage-limit';
+  const offer = names => (lineState === 'signed-out' ? [] : names);
+  const signedOut = list => list.filter(r => r.state === 'signed-out').map(r => r.name);
+  const warn = (who, out = [], ready = [], again = []) => ({ tone: 'warn', who, out, ready, again });
   const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
   if (single) {
-    if (unusable) return { tone: 'warn', who: lineState === 'signed-out' ? 'Claude Code: signed out' : 'Claude Code: at its usage limit', out: [], ready: [], again: [] };
     const row = rows[0];
-    if (row && row.state !== 'ready') {
-      return { tone: 'warn', who: 'Sign-ins:', out: [{ name: row.name, text: outText(row) }], ready: [], again: row.state === 'signed-out' ? [row.name] : [] };
+    if (lineState === 'signed-out') return warn('Claude Code: signed out');
+    if (row && row.state !== 'ready') return warn('Sign-ins:', [{ name: row.name, text: outText(row) }], [], signedOut(rows));
+    // The account check is a real call: it can fail while the pool still counts the sign-in as ready.
+    if (account?.loggedIn === false) {
+      return row ? warn('Sign-ins:', [{ name: row.name, text: 'is signed out' }], [], [row.name]) : warn('Claude Code: signed out');
     }
+    if (!row && lineState === 'usage-limit') return warn('Claude Code: at its usage limit');
     const email = account?.loggedIn === true ? account.email : null;
     const base = email ? `Claude Code: ${email}` : 'Claude Code account';
     return { tone: 'quiet', who: row?.lastUse ? `${base} (${lastUseOf(row, now)})` : base, out: [], ready: [], again: [] };
   }
   const ready = rows.filter(r => r.state === 'ready').map(r => ({ name: r.name, lastUse: lastUseOf(r, now) }));
-  if (unusable) return { tone: 'warn', who: 'Sign-ins:', out: rows.map(r => ({ name: r.name, text: outText(r) })), ready: [], again: [] };
   const bad = rows.filter(r => r.state !== 'ready');
   if (!bad.length) return { tone: 'quiet', who: 'Sign-ins:', out: [], ready, again: [] };
-  return { tone: 'warn', who: 'Sign-ins:', out: bad.map(r => ({ name: r.name, text: outText(r) })), ready,
-    again: bad.filter(r => r.state === 'signed-out').map(r => r.name) };
+  return warn('Sign-ins:', bad.map(r => ({ name: r.name, text: outText(r) })), ready, offer(signedOut(bad)));
 }
 
 /**

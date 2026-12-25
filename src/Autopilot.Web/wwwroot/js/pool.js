@@ -163,12 +163,14 @@ export async function render({ view, key, rest = [] }) {
   cachedAccount().then(a => { account = a; if (status) accountView(); }, () => { /* the line names no account */ });
 
   // Task 1192: the sign-ins in turn (GET /claude/sign-ins). Read on open, when the state bar's state changes, at most once
-  // per minute while status updates come in, and after a check. A failed read keeps the last list.
+  // per minute while status updates come in (also the ones that change nothing else), and after a check. A failed read
+  // keeps the last list. The line is rebuilt only when what it says changed, so a quiet page keeps focus.
   const SIGN_INS_EVERY_MS = 60000;
   let signIns = null;
   let signInsAt = 0;
   let signInsReading = null;
   const pendingAgain = new Set();
+  let accountDrawn = null;
   function readSignIns() {
     signInsAt = Date.now();
     signInsReading ??= (async () => {
@@ -180,9 +182,28 @@ export async function render({ view, key, rest = [] }) {
     return signInsReading;
   }
 
-  function accountView() {
+  /** The selector of the control of the account line that has the focus, or null. */
+  function accountFocus() {
+    const el = document.activeElement;
+    if (!el || !accountLine.contains(el)) return null;
+    const name = el.getAttribute('data-sign-in');
+    return name ? `[data-sign-in="${name}"]` : `[data-action="${el.getAttribute('data-action')}"]`;
+  }
+
+  /** At most one read of the sign-ins a minute; the relative times are redrawn on every status update. */
+  function accountTick(changed = false) {
+    if (changed || Date.now() - signInsAt >= SIGN_INS_EVERY_MS) readSignIns();
+    accountView();
+  }
+
+  function accountView(focused = accountFocus()) {
     const a = poolAccountLine(lineState, account, signIns, Date.now());
-    const focusedName = document.activeElement?.getAttribute?.('data-sign-in') ?? null;
+    const next = JSON.stringify([a, [...pendingAgain]]);
+    if (next !== accountDrawn) { accountDrawn = next; drawAccount(a); }
+    if (focused) accountLine.querySelector(focused)?.focus();
+  }
+
+  function drawAccount(a) {
     const warn = a.tone === 'warn';
     accountLine.setAttribute('class', warn ? 'pool-account warn' : 'pool-account');
     if (warn) accountLine.setAttribute('role', 'status'); else if (accountLine.getAttribute('role')) accountLine.removeAttribute('role');
@@ -195,7 +216,8 @@ export async function render({ view, key, rest = [] }) {
         names(a.out.map(x => h('span', { class: 'pool-account-out' }, h('b', {}, x.name), ' ', x.text))),
         a.out.length && a.ready.length ? ' · ready: ' : null,
         names(a.ready.map(readyOf))]
-      : (at < 0 ? a.who : [a.who.slice(0, at + 2), h('b', {}, a.who.slice(at + 2))]);
+      : at < 0 ? a.who
+      : [a.who.slice(0, at + 2), warn ? h('span', { class: 'pool-account-out' }, h('b', {}, a.who.slice(at + 2))) : h('b', {}, a.who.slice(at + 2))];
     const buttons = a.again.map(name => {
       const b = btn({ label: a.again.length > 1 ? `Sign in again: ${name}` : 'Sign in again',
         attrs: { 'data-action': 'sign-in-again', 'data-sign-in': name, ...(a.again.length > 1 ? {} : { 'aria-label': `Sign in again: ${name}` }) },
@@ -209,7 +231,6 @@ export async function render({ view, key, rest = [] }) {
       h('span', { class: 'pool-account-who' }, who),
       buttons,
       h('a', { href: signInSettingsHref(key), 'data-action': 'open-sign-in-settings' }, 'Open sign-in settings'));
-    if (focusedName) accountLine.querySelector(`[data-sign-in="${focusedName}"]`)?.focus();
   }
 
   const signInPath = (name, tail) => `/claude/sign-ins/${encodeURIComponent(name)}${tail}`;
@@ -221,6 +242,7 @@ export async function render({ view, key, rest = [] }) {
         catch (e) { toast(e.message, true); }
       });
     } finally { pendingAgain.delete(name); }
+    accountView();
     // A disabled button loses the focus; give it back once it is enabled again.
     setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) accountLine.querySelector(`[data-sign-in="${name}"]`)?.focus(); }, 0);
   }
@@ -229,10 +251,13 @@ export async function render({ view, key, rest = [] }) {
     const check = h('button', { type: 'button', class: 'bt', 'data-action': 'check-again' }, 'Check again');
     check.addEventListener('click', () => busy(check, async () => {
       if (name) {
-        try { await post(signInPath(name, '/check')); }
+        let checked;
+        try { checked = await post(signInPath(name, '/check')); }
         catch (e) { toast(e.message, true); return; }
         await readSignIns();
         const row = signIns?.find(r => r.name === name);
+        // The default sign-in is the account of this computer: the check just made a newer answer about it.
+        if (row?.isDefault && checked?.account) { account = checked.account; accountView(); }
         if (row?.state !== 'ready') { toast(`"${name}" is not signed in yet.`, true); return; }
         toast(`The sign-in "${name}" is signed in.`);
         closeGuide();
@@ -291,6 +316,8 @@ export async function render({ view, key, rest = [] }) {
   }
 
   function topView() {
+    // Read before clear(top): it takes the account line out of the page, and the focus with it.
+    const focused = accountFocus();
     clear(top);
     const p = statePill(status, status?.busy);
     const { chips } = subChips(status);
@@ -320,8 +347,8 @@ export async function render({ view, key, rest = [] }) {
       accountLine);
     const changed = line.state !== lineState;
     lineState = line.state;
-    if (changed || Date.now() - signInsAt >= SIGN_INS_EVERY_MS) readSignIns();
-    accountView();
+    accountTick(changed);
+    if (focused) accountLine.querySelector(focused)?.focus();
     noticesView();
   }
 
@@ -724,7 +751,7 @@ export async function render({ view, key, rest = [] }) {
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = signatureOf(next, nextStatus, nextTasks?.counts);
-      if (signature === drawn) { if (!stopped) slotsView(); return; }
+      if (signature === drawn) { if (!stopped) { slotsView(); accountTick(); } return; }
       drawn = signature;
       items = next;
       status = nextStatus;
