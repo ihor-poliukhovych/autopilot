@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Autopilot.Core.Analysis;
+using Autopilot.Core.Policy;
 using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Tests;
@@ -25,10 +27,19 @@ public sealed class GitExecutableTests : IDisposable
 
     private static string Real(string install) => Path.Combine(install, "mingw64", "bin", "git.exe");
 
+    // A folder laid out like Git for Windows; Apply checks that the real file is there.
+    private string Install()
+    {
+        var install = Path.Combine(_root, "Git");
+        Directory.CreateDirectory(Path.GetDirectoryName(Real(install))!);
+        File.WriteAllText(Real(install), string.Empty);
+        return install;
+    }
+
     [Fact]
     public void Finds_the_real_git_behind_the_cmd_wrapper_and_puts_its_folders_first()
     {
-        var install = Path.Combine(_root, "Git");
+        var install = Install();
         var found = GitExecutable.Find(true, string.Join(Path.PathSeparator, "other", Cmd(install)), p => p == Path.Combine(Cmd(install), "git.exe") || p == Real(install));
 
         Assert.NotNull(found);
@@ -37,9 +48,12 @@ public sealed class GitExecutableTests : IDisposable
 
         var info = new ProcessStartInfo("git");
         info.Environment["PATH"] = "old";
+        info.Environment["HOME"] = _root;
+        info.Environment["MSYSTEM"] = "MSYS";
         GitExecutable.Apply(info, found);
         Assert.Equal(Real(install), info.FileName);
-        Assert.Equal(string.Join(Path.PathSeparator, found.PathPrefix) + Path.PathSeparator + "old", info.Environment["PATH"]);
+        Assert.Equal(string.Join(Path.PathSeparator, [.. found.PathPrefix, Path.Combine(_root, "bin"), "old"]), info.Environment["PATH"]);
+        Assert.Equal("MINGW64", info.Environment["MSYSTEM"]);
 
         var other = new ProcessStartInfo("dotnet");
         GitExecutable.Apply(other, found);
@@ -59,6 +73,69 @@ public sealed class GitExecutableTests : IDisposable
         var info = new ProcessStartInfo("git");
         GitExecutable.Apply(info, null);
         Assert.Equal("git", info.FileName);
+    }
+
+    [Fact]
+    public void A_relative_path_folder_never_names_the_program()
+    {
+        var install = Install();
+        var relative = Path.Combine("Git", "cmd");
+
+        Assert.Null(GitExecutable.Find(true, relative, _ => true));
+        var found = GitExecutable.Find(true, string.Join(Path.PathSeparator, relative, Cmd(install)), _ => true);
+        Assert.Equal(Real(install), found?.FileName);
+    }
+
+    [Fact]
+    public void Git_from_the_path_is_started_when_the_found_file_is_gone()
+    {
+        var install = Install();
+        var found = new GitLocation(Real(install), [Path.Combine(install, "mingw64", "bin")]);
+        File.Delete(Real(install));
+
+        var info = new ProcessStartInfo("git");
+        info.Environment["PATH"] = "old";
+        GitExecutable.Apply(info, found);
+
+        Assert.Equal("git", info.FileName);
+        Assert.Equal("old", info.Environment["PATH"]);
+    }
+
+    // These run on every system: each fails when its call site starts git without the resolver.
+    [Fact]
+    public async Task The_process_runner_starts_git_through_the_resolver()
+    {
+        Directory.CreateDirectory(_root);
+        var starts = 0;
+        using var watch = GitExecutable.Observe(_ => starts++);
+
+        await ProcessRunner.RunAsync("git", ["--version"], _root, TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, starts);
+    }
+
+    [Fact]
+    public void The_worktree_signature_starts_git_through_the_resolver()
+    {
+        Directory.CreateDirectory(_root);
+        var starts = 0;
+        using var watch = GitExecutable.Observe(_ => starts++);
+
+        StallTracker.WorktreeSignature(_root);
+
+        Assert.Equal(1, starts);
+    }
+
+    [Fact]
+    public void Reading_a_file_of_a_commit_starts_git_through_the_resolver()
+    {
+        Directory.CreateDirectory(_root);
+        var starts = 0;
+        using var watch = GitExecutable.Observe(_ => starts++);
+
+        FolderIndex.FromCommit(_root, "HEAD", string.Empty).Read("a.txt");
+
+        Assert.Equal(1, starts);
     }
 
     [Fact]

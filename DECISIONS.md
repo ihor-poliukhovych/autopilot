@@ -1863,9 +1863,10 @@ Context: `Git\cmd\git.exe` is a wrapper that starts `Git\mingw64\bin\git.exe`, s
 processes. Under full gate load (issue 907) `git --version` took 384 and 334 ms through the wrapper and 150 and 129 ms
 directly, and most of about 400 `git.exe` processes in 30 seconds had the wrapper as parent.
 
-Decision: `GitExecutable` finds the real file once per process (the first `git.exe` on the PATH in a `Git\cmd` folder,
-then `..\mingw64\bin\git.exe`). A start named `git` uses it and the child's PATH begins with that install's
-`mingw64\bin` and `usr\bin`, as the wrapper did for hooks and credential helpers. Not found, Linux and macOS: `git` from
-the PATH as before. Callers and fakes keep saying `git`. See ADR 0265.
+Decision: `GitExecutable` finds the real file once per process (the first `git.exe` in a fully qualified PATH folder,
+a `Git\cmd` one, then `..\mingw64\bin\git.exe`) and checks before each start that it is still there. A start named `git`
+uses it with what the wrapper set: `MSYSTEM=MINGW64` and `mingw64\bin`, `usr\bin` and `%HOME%\bin` first on the PATH.
+Without this a hook does not start when the parent has `MSYSTEM` set. Not found, Linux and macOS: `git` from the
+PATH as before. `ShellRunner` command lines are left as they are. Callers and fakes keep saying `git`. See ADR 0265.
 
 Consequences: one process per git call on Windows; a person checks once that fetch and push with a credential helper work.

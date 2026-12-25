@@ -60,8 +60,7 @@ without the end-to-end classes took 6 m 11 s (583 tests).
 - **Calling `mingw64\bin\git.exe` instead of the `cmd\git.exe` launcher: now done (ADR 0265, D-126).** It was first
   rejected as "no clear gain in a test run". Issue #907 measured it under full gate load: about 400 `git.exe` processes
   in 30 seconds, most with the wrapper as parent, and `git --version` at 384 and 334 ms through the wrapper against
-  150 and 129 ms directly. `GitExecutable` now starts the real file and puts its `mingw64\bin` and `usr\bin` first on the
-  PATH.
+  150 and 129 ms directly. `GitExecutable` now starts the real file with the environment the wrapper set up.
 - **A fake git for pipeline tests.** A large rewrite that loses the real worktrees those tests exist to check.
 - **Merging tests to run fewer pipelines.** It lowers the test count.
 

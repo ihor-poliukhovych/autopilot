@@ -175,7 +175,7 @@ public static class KbCommand
     }
 
     /// <summary>The stat and the changed paths of the pool's merge commit for a task ("merge task N"); empty when git finds none.</summary>
-    private static (string Stat, IReadOnlyList<string> Paths) MergedDiff(string repoRoot, string taskId)
+    internal static (string Stat, IReadOnlyList<string> Paths) MergedDiff(string repoRoot, string taskId)
     {
         string Git(params string[] args)
         {
@@ -183,8 +183,7 @@ public static class KbCommand
             {
                 var info = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repoRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
                 foreach (var a in args) info.ArgumentList.Add(a);
-                Autopilot.Core.Process.GitExecutable.Apply(info);
-                using var process = System.Diagnostics.Process.Start(info);
+                using var process = Autopilot.Core.Process.GitExecutable.Start(info);
                 if (process is null) return "";
                 var output = process.StandardOutput.ReadToEnd();
                 process.WaitForExit();
