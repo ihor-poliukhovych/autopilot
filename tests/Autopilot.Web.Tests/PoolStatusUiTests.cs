@@ -305,6 +305,20 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     }
 
     [Fact]
+    public void A_usage_limit_pause_leaves_the_account_line_without_a_button_or_an_add_a_sign_in()
+    {
+        var r = Page("""
+            out.buttons = part('pool-account').querySelectorAll('button').length;
+            out.add = view.querySelectorAll('[data-action="sign-in-another"]').length;
+            out.warn = part('pool-account').className.includes('warn');
+            """, "{ status: { status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, retryAt: null } } }", signIns: """[{ name: 'second', state: 'ready' }, { name: 'account-1', state: 'ready' }]""");
+        if (r is null) return;
+        Assert.Equal(0, r.Value.GetProperty("buttons").GetInt32());
+        Assert.Equal(0, r.Value.GetProperty("add").GetInt32());
+        Assert.True(r.Value.GetProperty("warn").GetBoolean());
+    }
+
+    [Fact]
     public void A_signed_out_pause_shows_one_sign_in_button()
     {
         var r = Page(SignIns + "out.signIns = signIns();", "{ status: { status: 'Running', busy: false, pause: { reason: 'Claude Code is not signed in.', accountProblem: true } } }");
@@ -333,12 +347,14 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.settle();
             const find = s => view.querySelector(s);
             const guide = () => find('[data-part="pool-signin-guide"]');
+            const say = () => find('[data-part="pool-say"]').textContent;
             const out = {};
+            const before = say();
             await find('[data-action="sign-in"]').click();
             await e.settle();
             await e.tick();
             out.sent = e.sent.map(s => s.method + ' ' + s.path);
-            out.unchanged = true;
+            out.unchanged = say() === before;
             out.link = guide()?.querySelector('a').textContent;
             out.accountReads = e.count('GET /claude/account');
             await guide().querySelector('[data-action="check-again"]').click();
