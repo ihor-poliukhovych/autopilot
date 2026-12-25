@@ -28,6 +28,20 @@ public sealed class SpecRulesTests
         Assert.Equal(ui, UiTaskDetector.IsUiTask(Default, title, body, []));
 
     [Fact]
+    public void A_ui_prompt_tells_the_agent_to_write_the_mockup_early_and_names_a_refused_write_on_the_rerun()
+    {
+        var item = Item("Redesign the banner");
+        var first = SpecPrompt.Build(item, true, "docs/design/task-7-mockup.html");
+        Assert.Contains("Write the mockup early, before you read widely", first, StringComparison.Ordinal);
+        Assert.Contains("tool-call ceiling", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("was refused", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("early, before you read widely", SpecPrompt.Build(item, false, "x"), StringComparison.Ordinal);
+
+        var rerun = SpecPrompt.Build(item, true, "docs/design/task-7-mockup.html", null, "hard ceiling of 40 tool calls in one run reached");
+        Assert.Contains("its Write of the mockup was refused (hard ceiling of 40 tool calls in one run reached)", rerun, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_label_counts_as_a_word()
     {
         Assert.True(UiTaskDetector.IsUiTask(Default, "Fix it", "", ["design"]));

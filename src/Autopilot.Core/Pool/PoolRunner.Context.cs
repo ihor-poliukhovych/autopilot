@@ -400,6 +400,14 @@ public sealed partial class PoolRunner
 
             await aheadCts.CancelAsync().ConfigureAwait(false);
             await aheadTask.ConfigureAwait(false);
+            if (!crashed)
+            {
+                state?.LogStopped(clock.GetUtcNow(), pid, ct.IsCancellationRequested ? "stopped by a person (Ctrl+C)"
+                    : stopped is { } why ? why
+                    : limit is { } reached && tried >= reached ? $"the limit of {limit} tasks was reached"
+                    : "nothing left to do");
+            }
+
             ct.ThrowIfCancellationRequested();
             try
             {

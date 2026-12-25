@@ -1020,11 +1020,50 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         var booted = hostBooted ?? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
-        return lastBeat is { } last && booted > last && booted <= now ? $"host restart, the machine started at {Utc(booted)}" : null;
+        if (lastBeat is { } last && booted > last && booted <= now)
+        {
+            return $"host restart, the machine started at {Utc(booted)}";
+        }
+
+        // Task 1199: the machine stayed up, so the process itself ended. The host's event log may say how (crash, out of memory).
+        if (lastBeat is { } beat && (HostEvents ?? DefaultHostEvents) is { } events)
+        {
+            foreach (var pid in deadPids)
+            {
+                try
+                {
+                    if (events.Find(pid, beat - TimeSpan.FromMinutes(2), beat + TimeSpan.FromMinutes(10)) is { Length: > 0 } found)
+                    {
+                        return found;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The event log is a help for the reason; a failed read leaves it unknown.
+                }
+            }
+        }
+
+        return null;
     }
+
+    /// <summary>Reads the host's event log for how a pool process ended (task 1199). Null reads nothing.</summary>
+    public IHostEventLog? HostEvents { get; set; }
+
+    /// <summary>The reader used when <see cref="HostEvents"/> is not set; the CLI and the web host set it on Windows. Null in tests.</summary>
+    public static IHostEventLog? DefaultHostEvents { get; set; }
 
     /// <summary>Adds one line to the pool log.</summary>
     public void AppendPoolLog(string line) => WritePoolLog(line);
+
+    /// <summary>Task 1199: a clean end of a pool run leaves <c>stopped: &lt;cause&gt;</c> in the pool log.</summary>
+    public void LogStopped(DateTimeOffset at, int pid, string cause) =>
+        WritePoolLog($"{Utc(at)} stopped: {cause.ReplaceLineEndings(" ")} (pid {pid})");
+
+    /// <summary>Task 1199: an unhandled exception that ends a pool run leaves its type, message, task and stack in the pool log.</summary>
+    public void LogCrash(DateTimeOffset at, int pid, string? taskId, Exception ex) =>
+        WritePoolLog($"{Utc(at)} crashed: unhandled {ex.GetType().FullName}: {ex.Message.ReplaceLineEndings(" ")}"
+            + $"{(taskId is null ? string.Empty : $"; slot task {taskId}")} (pid {pid}); stack: {(ex.StackTrace ?? "none").ReplaceLineEndings(" | ")}");
 
     private void WritePoolLog(string line)
     {

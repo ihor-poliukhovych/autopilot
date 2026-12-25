@@ -743,7 +743,7 @@ public sealed partial class AutopilotPipeline
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
                 // The base branch may have been merged in just now: the finished change is on this head.
                 var head = headCommit;
-                await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = head }, ct).ConfigureAwait(false);
+                await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = head, GateStartedHead = head }, ct).ConfigureAwait(false);
                 var acceptanceTests = run.Triage.AcceptanceTests is { Count: > 0 } given ? given : Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(run.Item.Body).Items;
                 IReadOnlyList<AtResult>? atResults = null;
                 var atDiff = string.Empty;

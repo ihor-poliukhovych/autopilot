@@ -1,0 +1,22 @@
+# Only what every tracked file of the named type already does. A rule with exceptions is left out.
+root = true
+
+[*]
+indent_style = space
+
+[*.{cs,sql,ps1}]
+indent_size = 4
+
+[*.{js,mjs,json,yml,css,csproj,props,slnx,svg,jq}]
+indent_size = 2
+
+# Not .cs and .csproj: some of those files start with a byte order mark.
+[*.{md,js,mjs,html,json,jsonl,sql,yml,css,svg,jq,slnx,props,py,sh,ps1,txt}]
+charset = utf-8
+
+# Not .cs, .csproj, .md, .html, .mjs and .svg: some of those files have no newline at the end.
+[*.{js,json,jsonl,sql,yml,css,jq,slnx,props,py,sh,ps1,txt}]
+insert_final_newline = true
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:suggestion
