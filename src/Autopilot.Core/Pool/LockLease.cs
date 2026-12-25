@@ -17,8 +17,22 @@ internal static class LockLease
     /// True when the holder of a lock row still counts: its process is alive, its pool has not gone silent, and
     /// (for a leased row) its lease has not run out. The heartbeat or the holder's own timer renews the lease.
     /// </summary>
-    public static bool IsLive(SqliteConnection connection, string projectKey, int pid, string? expiresAt, DateTimeOffset now, Func<int, bool> isAlive, TimeSpan staleAfter) =>
-        !Expired(expiresAt, now) && isAlive(pid) && !PoolStateStore.IsSilent(connection, projectKey, pid, now, staleAfter);
+    public static bool IsLive(SqliteConnection connection, string projectKey, int pid, string? expiresAt, DateTimeOffset now, Func<int, bool> isAlive, TimeSpan staleAfter)
+    {
+        if (!isAlive(pid))
+        {
+            return false;
+        }
+
+        if (!Expired(expiresAt, now))
+        {
+            return !PoolStateStore.IsSilent(connection, projectKey, pid, now, staleAfter);
+        }
+
+        // Task 1206 (ADR 0260): an expired lease with an old beat of a live process that started before that beat is a hung run, not a dead one.
+        var beats = Db.Query(connection, r => r.GetString(0), "SELECT beat_at FROM pool_heartbeats WHERE project_key = $k AND pid = $p", ("$k", projectKey), ("$p", pid));
+        return beats.Count > 0 && PoolStateStore.StartedBefore(pid, Db.ParseStamp(beats[0]));
+    }
 
     /// <summary>True when the lease of a row ran out. An old row without a lease never expires by time.</summary>
     public static bool Expired(string? expiresAt, DateTimeOffset now) => expiresAt is not null && Db.ParseStamp(expiresAt) <= now;

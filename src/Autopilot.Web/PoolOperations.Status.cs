@@ -51,6 +51,7 @@ public sealed partial class PoolOperations
 
         // #575: running slots left behind by a pool that died are not running; the page says they were left over.
         var alive = TaskOperations.PoolAlive(scope, state);
+        var oldBeat = alive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) : null;
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
@@ -134,7 +135,8 @@ public sealed partial class PoolOperations
             Estimate = estimate,
             PoolAlive = alive,
             LeftOver = leftOver,
-            NoRunLine = alive ? null : NoRunLineOf(left, parked, scope),
+            HeartbeatOld = oldBeat is not null,
+            NoRunLine = oldBeat is { } old ? $"Pool run: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}." : alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
 

@@ -13,10 +13,9 @@ public sealed partial class PoolRunner
 {
     /// <summary>
     /// Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one. It beats on
-    /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step, such as a test run that
-    /// prints nothing, never makes a live pool look dead. The timer beats only while there is evidence of life: the loop
-    /// beat within <c>staleAfter</c>, or a child process the run started is still alive. A loop that hangs with no child
-    /// left stops the beats, so the run is found dead and its slots are interrupted.
+    /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step never makes a live pool look
+    /// dead. Task 1206 (ADR 0260): the timer beats for the whole run, whether the loop is quiet or not, and a failed write is
+    /// logged once and retried at the next tick; it never ends the beating.
     /// </summary>
     private sealed class Heartbeat : IDisposable
     {
@@ -25,18 +24,13 @@ public sealed partial class PoolRunner
         private readonly TimeProvider _clock;
         private readonly ITimer? _timer;
         private readonly object _gate = new();
-        private readonly TimeSpan _staleAfter;
-        private readonly Func<bool> _childAlive;
-        private DateTimeOffset _loopAt;
         private bool _ended;
 
-        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock, TimeSpan interval, TimeSpan staleAfter, Func<bool> childAlive)
+        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock, TimeSpan interval)
         {
             _state = state;
             _pid = pid;
             _clock = clock;
-            _staleAfter = staleAfter;
-            _childAlive = childAlive;
             Touch();
             if (state is not null && interval > TimeSpan.Zero)
             {
@@ -46,30 +40,47 @@ public sealed partial class PoolRunner
             }
         }
 
-        /// <summary>The run's loop is alive: it beats and says so.</summary>
-        public void Touch()
-        {
-            var now = _clock.GetUtcNow();
-            _loopAt = now;
-            _state?.Beat(_pid, now);
-        }
+        /// <summary>The run's loop is alive: it beats. A failed write is logged and the loop goes on.</summary>
+        public void Touch() => BeatLogged();
 
         // A busy database or a full disk skips this beat; the next one comes with the next tick.
         private void TouchQuietly()
         {
             try
             {
-                lock (_gate)
+                BeatLogged();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The store went away with the run.
+            }
+        }
+
+        private void BeatLogged()
+        {
+            lock (_gate)
+            {
+                if (_ended || _state is null)
                 {
-                    var now = _clock.GetUtcNow();
-                    if (!_ended && (now - _loopAt <= _staleAfter || _childAlive()))
+                    return;
+                }
+
+                var now = _clock.GetUtcNow();
+                try
+                {
+                    _state.Beat(_pid, now);
+                }
+                catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+                {
+                    try
                     {
-                        _state?.Beat(_pid, now);
+                        _state.AppendPoolLog($"{now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", CultureInfo.InvariantCulture)} heartbeat write failed (pid {_pid}): {ex.GetType().Name}: {ex.Message.ReplaceLineEndings(" ")}; the next beat is tried at the next tick");
+                    }
+                    catch (Exception log) when (log is IOException or UnauthorizedAccessException)
+                    {
+                        // The log is a help; a failed log write must not end the beating either.
                     }
                 }
-            }
-            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or ObjectDisposedException)
-            {
             }
         }
 
