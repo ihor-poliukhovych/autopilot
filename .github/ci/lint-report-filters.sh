@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when a jq filter of the nightly `report` job does not compile or selects the wrong jobs.
+# Fails when a jq filter of the `report` job in release.yml does not compile or selects the wrong jobs.
 set -eu
 dir="$(cd "$(dirname "$0")" && pwd)"
 sample='{"jobs":[
@@ -9,7 +9,7 @@ sample='{"jobs":[
  {"name":"report","conclusion":"success"}]}'
 
 failed=$(echo "$sample" | jq -r -f "$dir/failed-test-jobs.jq")
-[ "$failed" = "test (windows-latest)" ] || { echo "failed-test-jobs.jq selected: '$failed'"; exit 1; }
+[ "$failed" = $'test (windows-latest)\ntest (macos-latest)' ] || { echo "failed-test-jobs.jq selected: '$failed'"; exit 1; }
 
 passed=$(echo "$sample" | jq -r -f "$dir/passed-test-jobs-count.jq")
 [ "$passed" = "1" ] || { echo "passed-test-jobs-count.jq returned: '$passed'"; exit 1; }

@@ -246,7 +246,7 @@ as in a run one after another. When one project times out, the others are stoppe
 An affected run leaves out the end-to-end test classes (`[Trait("Category", "E2E")]`, docs/TESTING.md): each per-project
 command carries `--filter "Category!=E2E"`, joined with a `--filter` the configured command already has (ADR 0165). The
 base and the branch run the same filter, so the counts compare. A test project with a changed source file that carries the E2E trait runs unfiltered, and the gate log line says so. A full run (`gate.scope: full`, a fallback to the full
-suite, the post-merge check, the pool's final check and the nightly run) has no such filter and runs every test.
+suite, the post-merge check, the pool's final check and the daily run) has no such filter and runs every test.
 
 ## A red base and the skipped test projects
 

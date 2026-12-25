@@ -19,9 +19,10 @@ autopilot update            # dotnet tool update --global Autopilot --add-source
   running version in `updates/previous/` and goes back to it when the install fails (rollback as in step 8 below).
 - A copy that was not installed as a global .NET tool is told the command to run.
 - `--from-clone` (or `--clone <folder>`, which also chooses the clone) uses the steps below instead.
-- Every push to `main` publishes the next patch version (the highest stable tag `vX.Y.Z` gives `X.Y.(Z+1)`); a minor or major
-  bump is a hand-pushed tag `vX.Y.0`, and a commit message with `[skip release]` publishes nothing. See
-  [ADR 0205](adr/0205-every-push-to-main-publishes-the-next-patch-version-to-nuget-org.md) and
+- At most once a day, when the full test suite is green on `main`, the next patch version is published (the highest stable
+  tag `vX.Y.Z` gives `X.Y.(Z+1)`), so a change on `main` can be up to a day or more away from a release; a minor or major
+  bump is a hand-pushed tag `vX.Y.0`. See
+  [ADR 0266](adr/0266-the-full-tests-run-once-a-day-and-only-a-green-commit-is-published.md) and
   [ADR 0196](adr/0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md).
 - The banner, the Update button of the UI and `autopilot pool self-update` use the same source as `autopilot update`:
   the newest release on NuGet.org, unless the clone is asked for (`--from-clone`, `--clone`), a clone was chosen in

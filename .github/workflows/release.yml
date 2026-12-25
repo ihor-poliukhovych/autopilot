@@ -1,26 +1,64 @@
 name: Release
-# Every push to main publishes the next patch version (ADR 0205): the highest stable tag vX.Y.Z gives X.Y.(Z+1). A pushed
-# tag vMAJOR.MINOR.PATCH (for example v1.2.0, or v1.1.0-rc.1) still releases exactly that version, so a minor or major
-# bump is a hand-pushed tag (ADR 0196). Either way the workflow builds the tool, runs the fast tests, packs it with the
-# version, pushes the package `Autopilot` to NuGet.org and creates a GitHub release with the .nupkg attached. On a push to
-# main the tag is made by the GitHub release, only after the push to NuGet.org succeeded; a commit whose message contains
-# `[skip release]`, or that already carries a version tag, publishes nothing. The push uses NuGet trusted publishing: a
-# short-lived API key for this run, no stored secret.
-# The policy on nuget.org names this repository and this file name, `release.yml`; do not rename the file.
+# Once a day, on main: the full test suite on Windows, Ubuntu and macOS, and only when all three are green the same commit
+# is packed, pushed to NuGet.org as `Autopilot` with the next patch version (the highest stable tag vX.Y.Z gives X.Y.(Z+1))
+# and released on GitHub (ADR 0266). Nothing is published when main has no commit since the last release. A pushed tag
+# vMAJOR.MINOR.PATCH (for example v1.2.0, or v1.1.0-rc.1) releases exactly that version after the same tests, so a minor or
+# major bump is a hand-pushed tag (ADR 0196). A push to a branch starts nothing here. A red run publishes nothing and opens
+# or updates the issue labelled `tests-red`.
+# "Run workflow" starts the same run by hand: on main or on a version tag it publishes, on any other branch it only tests.
+# The push to NuGet.org uses trusted publishing: a short-lived API key for this run, no stored secret. The policy on
+# nuget.org names this repository and this file name, `release.yml`; do not rename the file and do not move the push.
 on:
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC, always the default branch
   push:
-    branches: [main]
     tags: ["v*.*.*"]
-  workflow_dispatch: # start it on a tag (choose the tag as the branch/tag of the run); it refuses any other ref
+  workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: release # one global queue: two pushes never compute the same version
-  cancel-in-progress: false
 jobs:
+  # The full suite, the end-to-end classes included. The release job needs all three.
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75 # the Windows job takes about 50 minutes
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Build
+        run: dotnet build Autopilot.slnx --configuration Release
+      - name: Test
+        run: dotnet test Autopilot.slnx --configuration Release --no-build --blame-hang-timeout 10m --logger "trx;LogFileName=results.trx" --results-directory test-results
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/**/*.trx
+          if-no-files-found: ignore
+          retention-days: 14
+
   release:
     name: Pack, push and release
+    # Without a status function this needs every test job green: a failed, cancelled or skipped one publishes nothing.
+    needs: test
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    concurrency:
+      group: release # one global queue: two runs never compute the same version
+      cancel-in-progress: false
     timeout-minutes: 60
     permissions:
       contents: write # the GitHub release
@@ -28,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.sha }} # the tested commit, never a newer one
           fetch-depth: 0
       - name: Decide the version
         id: version
@@ -36,13 +75,12 @@ jobs:
           git fetch --force --tags origin
           publish=true
           prerelease=false
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
             echo "mode=main" >> "$GITHUB_OUTPUT"
-            if git log -1 --format=%B "$GITHUB_SHA" | grep -qF '[skip release]'; then
-              echo "The commit message says [skip release]: nothing is published."
-              publish=false
-            elif git tag --points-at "$GITHUB_SHA" | grep -qE '^v[0-9]'; then
-              echo "The commit already carries a version tag ($(git tag --points-at "$GITHUB_SHA" | tr '\n' ' ')): nothing is published twice."
+            # A tag on this commit or on a later one means it is released already: nothing new on main, or an old run again.
+            released=$(git tag --list 'v[0-9]*' --contains "$GITHUB_SHA")
+            if [[ -n "$released" ]]; then
+              echo "There is no new commit since the last release ($(echo "$released" | tr '\n' ' ')): nothing is published."
               publish=false
             else
               last=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
@@ -56,14 +94,14 @@ jobs:
                 echo "The tag v${version} already exists." >&2
                 exit 1
               fi
-              echo "Highest stable tag ${last}, so this push publishes ${version}."
+              echo "Highest stable tag ${last}, so this run publishes ${version}."
               echo "version=$version" >> "$GITHUB_OUTPUT"
               echo "tag=v$version" >> "$GITHUB_OUTPUT"
             fi
           else
             echo "mode=tag" >> "$GITHUB_OUTPUT"
             if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
-              echo "This workflow runs on a push to main or on a version tag (vX.Y.Z), not on ${GITHUB_REF}." >&2
+              echo "Only main and a version tag (vX.Y.Z) publish, not ${GITHUB_REF}." >&2
               exit 1
             fi
             version="${GITHUB_REF_NAME#v}"
@@ -93,9 +131,6 @@ jobs:
       - name: Build
         if: steps.version.outputs.publish == 'true'
         run: dotnet build Autopilot.slnx --configuration Release -p:Version=${{ steps.version.outputs.version }}
-      - name: Fast tests
-        if: steps.version.outputs.publish == 'true'
-        run: dotnet test Autopilot.slnx --configuration Release --no-build --filter "Category!=E2E" --blame-hang-timeout 10m
       - name: Pack
         if: steps.version.outputs.publish == 'true'
         run: >
@@ -128,8 +163,89 @@ jobs:
         run: |
           flags=()
           if [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then flags+=(--prerelease); fi
-          # On a push to main this call makes the tag v<version> on the pushed commit; a tag made with GITHUB_TOKEN starts no
-          # new workflow run. On a tag push the tag exists and --target changes nothing.
+          # On a run of main this call makes the tag v<version> on the tested commit; a tag made with GITHUB_TOKEN starts no
+          # new workflow run. On a tag run the tag exists and --target changes nothing.
           gh release create "${{ steps.version.outputs.tag }}" "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Autopilot ${{ steps.version.outputs.version }}" \
             --generate-notes "${flags[@]}"
+
+  # Opens or updates the `tests-red` issue for a red run of main or of a version tag. The issue carries `bug`, because the
+  # GitHub intake skips an issue without a configured label, and `urgent`.
+  report:
+    needs: test
+    if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/ci
+      - name: Lint the jq filters
+        run: .github/ci/lint-report-filters.sh
+      - name: Download test results
+        uses: actions/download-artifact@v5
+        with:
+          path: results
+          pattern: test-results-*
+      - name: Open or update the tests-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -u
+          jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
+          # Test job names look like "test (windows-latest)".
+          failed=$(echo "$jobs_json" | jq -r -f .github/ci/failed-test-jobs.jq)
+          passed_count=$(echo "$jobs_json" | jq -r -f .github/ci/passed-test-jobs-count.jq)
+          open_issue=$(gh issue list --label tests-red --state open --limit 1 --json number --jq '.[0].number // empty')
+
+          if [ -n "$failed" ]; then
+            gh label create bug --color d73a4a --description "Something is broken" || true
+            gh label create tests-red --color b60205 --description "The nightly test run of main is red" || true
+            gh label create urgent --color d93f0b --description "Do this before other work" || true
+
+            # Failing test names from the TRX files of the failed jobs (best effort).
+            names=""
+            for os in windows-latest ubuntu-latest macos-latest; do
+              if echo "$failed" | grep -q "($os)"; then
+                list=$(find "results/test-results-$os" -name '*.trx' -exec grep -h 'outcome="Failed"' {} + 2>/dev/null \
+                  | sed -n 's/.*testName="\([^"]*\)".*/\1/p' | sort -u | head -n 50 || true)
+                if [ -n "$list" ]; then
+                  names="$names"$'\n\n'"Failing tests on $os (up to 50):"$'\n'"$(echo "$list" | sed 's/^/- /')"
+                fi
+              fi
+            done
+
+            {
+              echo "The daily full test run failed, so nothing was published."
+              echo
+              echo "Run: $RUN_URL"
+              echo "Commit: $SHA"
+              echo
+              echo "Failed jobs:"
+              echo "$failed" | sed 's/^/- /'
+              if [ -n "$names" ]; then
+                echo "$names"
+              else
+                echo
+                echo "No failing test names could be read from the test results; see the run for the log."
+              fi
+            } > body.md
+
+            if [ -n "$open_issue" ]; then
+              gh issue edit "$open_issue" --add-label bug --add-label urgent
+              gh issue comment "$open_issue" --body-file body.md
+            else
+              gh issue create --title "Nightly tests are red on main" --label bug --label tests-red --label urgent --body-file body.md
+            fi
+          elif [ "$passed_count" = "3" ] && [ -n "$open_issue" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            gh issue comment "$open_issue" --body "main is green again: the full test run passed on Windows, Ubuntu and macOS. Run: $RUN_URL (commit $SHA)"
+          fi
