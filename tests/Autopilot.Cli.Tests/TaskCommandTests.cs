@@ -285,6 +285,12 @@ public sealed class TaskCommandTests : IDisposable
         using var withComment = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
         Assert.Equal("Seen by a person", Assert.Single(withComment.RootElement.GetProperty("comments").EnumerateArray()).GetProperty("body").GetString());
         Assert.NotEmpty(withComment.RootElement.GetProperty("history").EnumerateArray());
+
+        Assert.Equal(0, (await RunAsync("pool", "add", "1", "--project", "demo")).Exit);
+        using var queuedList = JsonDocument.Parse((await RunAsync("task", "list", "--json", "--project", "demo")).Out);
+        Assert.Equal("queued", Assert.Single(queuedList.RootElement.EnumerateArray()).GetProperty("poolState").GetString());
+        using var queuedShow = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        Assert.Equal("queued", queuedShow.RootElement.GetProperty("task").GetProperty("poolState").GetString());
     }
 
     [Fact]
