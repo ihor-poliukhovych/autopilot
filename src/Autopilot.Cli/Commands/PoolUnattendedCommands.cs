@@ -307,7 +307,9 @@ internal static class PoolUnattendedCommands
                                 return null;
                             },
                             async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
-                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false));
+                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
+                            confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
+                                .ConfirmAsync(taskId, null, wait: false, claimToken));
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,

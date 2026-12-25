@@ -14,22 +14,27 @@ namespace Autopilot.Core.Intake;
 public static class SourceTaskCreator
 {
     /// <summary>The project's <c>intake.http</c> settings when the source is in use, or null (the settings cannot be read, or the intake is off or incomplete).</summary>
-    public static HttpIntakeConfig? ActiveFor(LocalTaskService tasks)
+    public static HttpIntakeConfig? ActiveFor(LocalTaskService tasks) => TryRead(tasks, out var http) ? http : null;
+
+    /// <summary>As <see cref="ActiveFor"/>, but false when the project's settings cannot be read, so a caller can tell that from "off".</summary>
+    public static bool TryRead(LocalTaskService tasks, out HttpIntakeConfig? active)
     {
         ArgumentNullException.ThrowIfNull(tasks);
+        active = null;
         if (new ProjectRegistry(tasks.Workspace).Get(tasks.ProjectKey) is not { } project)
         {
-            return null;
+            return true;
         }
 
         try
         {
             var http = ConfigLoader.Load(project.RepositoryFolder, tasks.Workspace.ProjectFolder(project.Key)).Intake.Http;
-            return http.IsComplete ? http : null;
+            active = http.IsComplete ? http : null;
+            return true;
         }
         catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
         {
-            return null;
+            return false;
         }
     }
 

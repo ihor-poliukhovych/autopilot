@@ -79,7 +79,7 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
         ArgumentNullException.ThrowIfNull(report);
         return report.Imported.Count + (report.Reopened?.Count ?? 0) == 0
             ? null
-            : string.Create(CultureInfo.InvariantCulture, $"Their claims last {config.LeaseSeconds / 60.0:0.#} minutes and are renewed only while a pool runs.");
+            : string.Create(CultureInfo.InvariantCulture, $"Their claims last {config.LeaseSeconds / 60.0:0.#} minutes and are renewed while a pool runs.");
     }
 
     /// <summary>The project's <c>intake.http</c> settings, or the defaults (off) when the section is missing.</summary>
@@ -151,29 +151,31 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
 
     private async Task<HttpIntakeReport> ImportAsync(CancellationToken ct)
     {
+        var problems = new List<string>();
+        client.Skipped = problems.Add;
         var ready = await client.ListReadyAsync(ct).ConfigureAwait(false);
         var readyIds = ready.Select(t => t.Id.Trim()).ToHashSet(StringComparer.Ordinal);
         var imported = new List<int>();
         var reopened = new List<int>();
         var claims = SourceClaimStore.For(tasks.Workspace, tasks.ProjectKey);
-        var problems = new List<string>();
+        claims.All(); // A claim file that cannot be read stops here, before anything is claimed.
         int already = 0, others = 0, waiting = 0;
         foreach (var task in ready.OrderBy(t => t.Number))
         {
             ct.ThrowIfCancellationRequested();
             var id = task.Id.Trim();
-            if (id.Length == 0 || task.Number <= 0)
-            {
-                problems.Add("A task of the source has no id or no positive number and was left out.");
-                continue;
-            }
-
             var externalId = ExternalId(id);
             // A task the claim keeper closed is opened again when this machine wins it again.
             var closed = tasks.FindByExternalId(externalId);
             if (closed is not null && !(closed.Closed && claims.Get(id).Lost))
             {
                 already++;
+                continue;
+            }
+
+            if (closed is null && task.Number is <= 0 or > HttpTaskSourceClient.MaxTaskNumber)
+            {
+                problems.Add($"Task {id} has no positive number that can be used; it was not claimed.");
                 continue;
             }
 
@@ -194,9 +196,14 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             {
                 claim = await claims.ClaimAsync(client, id, clock ?? TimeProvider.System, ct).ConfigureAwait(false);
             }
-            catch (IntakeReadException ex)
+            catch (IntakeReadException ex) when (ex is not SourceClaimsUnreadableException)
             {
                 problems.Add($"Task {id}: {ex.Message}");
+                if (ex is LeaseNotConfirmedException)
+                {
+                    await ReleaseQuietlyAsync(id, ct).ConfigureAwait(false);
+                }
+
                 continue;
             }
 
@@ -210,7 +217,10 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
             {
                 if (closed is null)
                 {
-                    imported.Add(tasks.Import(ToImport(task, externalId)).Task.Number);
+                    var item = ToImport(task, externalId);
+                    var made = tasks.Import(item).Task;
+                    imported.Add(made.Number);
+                    SourceText.Remember(claims, id, item with { Title = made.Title, Body = made.Body });
                 }
                 else
                 {
@@ -218,8 +228,9 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
                     reopened.Add(closed.Number);
                 }
             }
-            catch (Exception ex) when (ex is Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not SourceClaimsUnreadableException)
             {
+                // Whatever this one item did, the claim goes back and the others are still taken.
                 problems.Add($"Task {id} was claimed but not imported: {ex.Message}");
                 await ReleaseQuietlyAsync(id, ct).ConfigureAwait(false);
             }
@@ -231,7 +242,11 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
     private void Reopen(LocalTask closed, TaskImport item, SourceClaimStore claims, string id)
     {
         var queued = claims.Get(id).Queued;
-        tasks.Import(item with { Labels = closed.Labels, Number = null });
+        SourceText.Apply(tasks, claims, id, closed, item);
+        tasks.Reopen(closed.Number, "autopilot");
+
+        // Closing took the task off the parked list, so an entry there now is from the run the lost claim stopped.
+        queued |= new Pool.PoolStateStore(tasks.Workspace, tasks.ProjectKey).Unpark(closed.Number.ToString(CultureInfo.InvariantCulture));
         tasks.AppendHistory(closed.Number, LocalTaskService.HistoryKind.Reopened, "This machine holds the claim again.", null);
         claims.Update(id, s => s with { Lost = false, Queued = false });
         if (queued)

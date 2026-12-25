@@ -11,8 +11,25 @@ namespace Autopilot.Core.Intake;
 /// confirmed claim runs out by this machine's clock; <see cref="Lost"/> is set when the claim keeper closed the local task
 /// (another runner holds it, or a person took it back); <see cref="Queued"/> says the task was in the pool then;
 /// <see cref="Cursor"/> is the last comment of the source that was taken or deliberately skipped.
+/// <see cref="Claimed"/> is set while a claim of this machine was not given back or lost; <see cref="ReleaseDue"/> when a person
+/// closed the task here and the claim is still to be given back; <see cref="Released"/> once that call is in the outbox, so no
+/// later delivery claims the task again. <see cref="Asked"/> is set when the source got the question (the needs-human event):
+/// only then is a later comment an answer. <see cref="SourceTitle"/> and <see cref="SourceBody"/> are the source's part of the
+/// local copy as it was last applied, and <see cref="Tried"/> is when a renewal was last tried.
 /// </summary>
-public sealed record SourceClaimState(DateTimeOffset? Until = null, bool Lost = false, bool Queued = false, string? Cursor = null);
+public sealed record SourceClaimState(DateTimeOffset? Until = null, bool Lost = false, bool Queued = false, string? Cursor = null,
+    bool Claimed = false, bool ReleaseDue = false, bool Released = false, bool Asked = false, string? SourceTitle = null,
+    string? SourceBody = null, DateTimeOffset? Tried = null);
+
+/// <summary>The claim file of a project is there but cannot be read. The source is stopped until a person repairs or deletes it.</summary>
+public sealed class SourceClaimsUnreadableException(string path, Exception? inner = null)
+    : IntakeReadException($"The claim file of the task source cannot be read: {path}. Nothing is claimed or released until it is repaired; deleting it forgets which claims are held and which tasks were lost.")
+{
+    public Exception? Cause { get; } = inner;
+}
+
+/// <summary>A claim answered 200, but its <c>leaseUntil</c> cannot be read or has already passed by this machine's clock.</summary>
+public sealed class LeaseNotConfirmedException(string message) : IntakeReadException(message);
 
 /// <summary>The claim states of a project's source tasks, by source id, in <c>source-claims.json</c> of its workspace folder.</summary>
 public sealed class SourceClaimStore(string path)
@@ -23,40 +40,115 @@ public sealed class SourceClaimStore(string path)
     public static SourceClaimStore For(Workspace.Workspace workspace, string projectKey) =>
         new(Path.Combine(workspace.ProjectFolder(projectKey), "source-claims.json"));
 
-    public SourceClaimState Get(string id)
+    /// <summary>
+    /// Called on every close of a task. A close by a person (not the merge into a release, not a lost claim) of a task of the
+    /// source ends what the source may do to it here: it is no longer "lost", so it is never opened again, and its claim is
+    /// given back with the next delivery. A claim file that cannot be read does not stop the close.
+    /// </summary>
+    internal static void ClosedByPerson(Workspace.Workspace workspace, string projectKey, string? externalId, string? reason)
     {
-        lock (Gate)
+        if (HttpEventRelay.SourceIdOf(externalId) is not { } id
+            || reason is Sync.TaskEventNames.CloseReasons.Released or SourceClaimGuard.LostReason or SourceClaimGuard.WithdrawnReason)
         {
-            return Read().GetValueOrDefault(id) ?? new SourceClaimState();
+            return;
+        }
+
+        try
+        {
+            var store = For(workspace, projectKey);
+            var state = store.Get(id);
+            if (state.Lost || state.Claimed)
+            {
+                store.Update(id, s => s with { Lost = false, Queued = false, ReleaseDue = s.Claimed });
+            }
+        }
+        catch (SourceClaimsUnreadableException)
+        {
+            // The source is stopped until the file is repaired; it says so itself.
         }
     }
+
+    public SourceClaimState Get(string id) => All().GetValueOrDefault(id) ?? new SourceClaimState();
+
+    /// <summary>Every stored state by source id.</summary>
+    public IReadOnlyDictionary<string, SourceClaimState> All() => File.Exists(path) ? Locked(Read) : [];
 
     public void Update(string id, Func<SourceClaimState, SourceClaimState> change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        lock (Gate)
+        Locked(() =>
         {
             var all = Read();
             all[id] = change(all.GetValueOrDefault(id) ?? new SourceClaimState());
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(all, Json));
             File.Move(temp, path, overwrite: true);
+            return all;
+        });
+    }
+
+    // Two programs write the file (a pool, the schedule, a command), so the read and the write happen under a lock file.
+    private T Locked<T>(Func<T> work)
+    {
+        lock (Gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var held = OpenLock();
+            return work();
         }
     }
 
-    /// <summary>Claims (or renews) and remembers until when the lease holds. The lease is counted from before the call, so it is never too long.</summary>
+    private FileStream OpenLock()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (waited.Elapsed < LockWait)
+            {
+                Thread.Sleep(20);
+            }
+            catch (IOException ex)
+            {
+                throw new SourceClaimsUnreadableException(path, ex);
+            }
+        }
+    }
+
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Claims (or renews) and remembers until when the lease holds: the earlier of what was asked for, counted by this machine's
+    /// clock from before the call, and the <c>leaseUntil</c> the source granted. A grant that cannot be read or has passed by
+    /// this machine's clock confirms nothing and throws <see cref="LeaseNotConfirmedException"/>.
+    /// </summary>
     public async Task<ClaimResult> ClaimAsync(HttpTaskSourceClient client, string id, TimeProvider clock, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(clock);
         var start = clock.GetUtcNow();
         var result = await client.ClaimAsync(id, ct).ConfigureAwait(false);
-        if (result.Won)
+        if (!result.Won)
         {
-            Update(id, s => s with { Until = start.AddSeconds(client.LeaseSeconds) });
+            return result;
         }
 
+        var asked = start.AddSeconds(client.LeaseSeconds);
+        DateTimeOffset? granted = DateTimeOffset.TryParse(result.LeaseUntil, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var until) ? until : null;
+        if (granted is null || granted <= clock.GetUtcNow())
+        {
+            // The source says it holds the claim for us, so it is still ours to give back; it is no lease to work under.
+            Update(id, s => s with { Until = null, Claimed = true, ReleaseDue = false, Released = false });
+            throw new LeaseNotConfirmedException(granted is null
+                ? "The task source granted a claim without a leaseUntil that can be read."
+                : $"The task source granted a claim whose leaseUntil {granted:O} has already passed by this machine's clock.");
+        }
+
+        var end = granted.Value;
+        Update(id, s => s with { Until = end < asked ? end : asked, Claimed = true, ReleaseDue = false, Released = false });
         return result;
     }
 
@@ -64,11 +156,18 @@ public sealed class SourceClaimStore(string path)
     {
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, SourceClaimState>>(File.ReadAllText(path), Json) ?? [] : [];
+            if (!File.Exists(path))
+            {
+                return [];
+            }
+
+            return JsonSerializer.Deserialize<Dictionary<string, SourceClaimState>>(File.ReadAllText(path), Json) is { } all && !all.Values.Contains(null!)
+                ? all
+                : throw new SourceClaimsUnreadableException(path);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            return [];
+            throw new SourceClaimsUnreadableException(path, ex);
         }
     }
 }
@@ -105,12 +204,29 @@ public sealed class SourceClaimGuard(LocalTaskService tasks, Func<HttpIntakeConf
         var said = false;
         while (true)
         {
-            if (task.Closed && store.Get(id).Lost)
+            SourceClaimState state;
+            try
+            {
+                state = store.Get(id);
+            }
+            catch (SourceClaimsUnreadableException ex)
+            {
+                say?.Invoke($"{workItemId}: {ex.Message}");
+                return false;
+            }
+
+            if (task.Closed && state.Lost)
             {
                 return false;
             }
 
-            if (SourceTaskCreator.ActiveFor(tasks) is not { } http)
+            if (!SourceTaskCreator.TryRead(tasks, out var http))
+            {
+                say?.Invoke($"{workItemId}: the task came from the task source and the project's settings cannot be read, so the claim cannot be confirmed.");
+                return false;
+            }
+
+            if (http is null)
             {
                 return true; // The person switched the source off: the task is theirs now.
             }
@@ -170,9 +286,15 @@ public sealed class SourceClaimGuard(LocalTaskService tasks, Func<HttpIntakeConf
     /// <summary>Closes the local copy of a task whose claim is gone and remembers it, so that a later claim opens it again.</summary>
     internal static void Lose(LocalTaskService tasks, SourceClaimStore store, LocalTask task, string id, string reason)
     {
+        if (tasks.Get(task.Number) is not { Closed: false })
+        {
+            store.Update(id, s => s with { Until = null, Claimed = false }); // A person closed it first: it stays closed.
+            return;
+        }
+
         var item = task.Number.ToString(CultureInfo.InvariantCulture);
         var queued = new PoolService(tasks.Workspace, tasks.ProjectKey).List().Any(e => e.WorkItemId == item);
-        store.Update(id, s => s with { Until = null, Lost = true, Queued = queued || s.Queued });
+        store.Update(id, s => s with { Until = null, Claimed = false, Lost = true, Queued = queued || s.Queued });
         tasks.Close(task.Number, "autopilot", reason);
         tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Closed, reason, "Work on the task stopped. The branch is left in place.");
     }

@@ -143,6 +143,9 @@ public sealed partial class HttpIntakeAutomationTests
         await Automation(tasks, source, Config()).RunAsync(Config(), default);
         source.Comments["t-1"] = [new SourceComment { Id = "c1", Author = "ann", Body = "The first one." }];
         source.Comments["t-2"] = [new SourceComment { Id = "c9", Author = "bob", Body = "The other one." }];
+        var claims = SourceClaimStore.For(tasks.Workspace, "shop");
+        claims.Update("t-1", s => s with { Asked = true }); // both questions went out
+        claims.Update("t-2", s => s with { Asked = true });
         var waiting = new HashSet<int> { 6 };
         var answered = new List<int>();
         var keeper = new HttpClaimKeeper(tasks, Client(source), hooks: new HttpClaimHooks

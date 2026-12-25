@@ -742,8 +742,7 @@ public sealed class IntegrationService(
         }
 
         // ADR 0261: the merge is pushed, so a task of the HTTP task source needs its claim first.
-        if (!await new Intake.SourceClaimGuard(new Tasks.LocalTaskService(workspace, projectKey), SourceClients)
-            .ConfirmAsync(workItemId, null, wait: true, ct).ConfigureAwait(false))
+        if (!await ConfirmClaimAsync(workItemId, ct).ConfigureAwait(false))
         {
             return new IntegrationResult(false, "The claim on this task in the task source is lost, so it is not merged.");
         }
@@ -760,6 +759,9 @@ public sealed class IntegrationService(
             _mergeGate.Release();
         }
     }
+
+    private Task<bool> ConfirmClaimAsync(string workItemId, CancellationToken ct) =>
+        new Intake.SourceClaimGuard(new Tasks.LocalTaskService(workspace, projectKey), SourceClients).ConfirmAsync(workItemId, null, wait: true, ct);
 
     private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, string? checkLogPath, Action? verifying, CancellationToken ct)
     {
@@ -832,6 +834,12 @@ public sealed class IntegrationService(
                     var errors = FirstErrorLines(message);
                     return new IntegrationResult(false, $"{VerifyFailedPrefix} {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
                 }
+            }
+
+            // ADR 0261: again right before the branch moves and is pushed, because the check of the merge can take longer than a lease.
+            if (!await ConfirmClaimAsync(workItemId, ct).ConfigureAwait(false))
+            {
+                return new IntegrationResult(false, "The claim on this task in the task source was lost while the merge was checked, so it is not merged.");
             }
 
             // Moves only from the commit the merge was made on: a branch that moved meanwhile is not overwritten.

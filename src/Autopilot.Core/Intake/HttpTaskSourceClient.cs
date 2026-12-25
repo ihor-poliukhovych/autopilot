@@ -115,8 +115,49 @@ public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig confi
         }
 
         return root.ValueKind == JsonValueKind.Array
-            ? root.Deserialize<List<SourceTask>>(Json) ?? []
+            ? ReadItems(root)
             : throw new IntakeReadException("The task source answered with something that is not a list of tasks.");
+    }
+
+    /// <summary>The largest task number taken from the source, so that the numbers that follow it still fit.</summary>
+    public const int MaxTaskNumber = 1_000_000_000;
+
+    /// <summary>Gets one line for each item of a list that is left out because it cannot be used.</summary>
+    public Action<string>? Skipped { get; set; }
+
+    // One bad item is left out; the rest of the list is used.
+    private List<SourceTask> ReadItems(JsonElement array)
+    {
+        var tasks = new List<SourceTask>();
+        var index = 0;
+        foreach (var element in array.EnumerateArray())
+        {
+            index++;
+            SourceTask? task = null;
+            try
+            {
+                task = element.ValueKind == JsonValueKind.Object ? element.Deserialize<SourceTask>(Json) : null;
+            }
+            catch (JsonException)
+            {
+                // Said below.
+            }
+
+            var id = task?.Id?.Trim();
+            var problem = task is null ? "is not a task"
+                : string.IsNullOrEmpty(id) || id is "." or ".." ? "has no id that can be used"
+                : task.Acceptance?.Any(a => a is null) == true || task.DependsOn?.Any(d => d is null) == true ? "has an empty entry in a list"
+                : null;
+            if (problem is not null)
+            {
+                Skipped?.Invoke(string.Create(CultureInfo.InvariantCulture, $"Item {index} of the source's list {problem} and was left out."));
+                continue;
+            }
+
+            tasks.Add(task! with { Comments = task.Comments?.Where(c => c?.Body is not null).ToList() });
+        }
+
+        return tasks;
     }
 
     /// <summary><c>POST /tasks/{id}/claim</c>. Repeating it renews the lease.</summary>

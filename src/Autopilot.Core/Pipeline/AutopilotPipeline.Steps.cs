@@ -1172,11 +1172,6 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    /// <summary>
-    /// Publishes the draft pull request of a change the gate passed. As draft-pr it is the last step and always returns a
-    /// result. As pool-branch (<paramref name="handOff"/>, ADR 0152) it publishes the same way and keeps the result for the
-    /// recheck step; only a failure ends the run here. The pool merges the published branch into its integration branch.
-    /// </summary>
     /// <summary>The result that ends a run whose claim in the task source is gone, or null when it may go on.</summary>
     private async Task<ImplementResult?> ClaimLostAsync(StepRun run, CancellationToken ct)
     {
@@ -1190,6 +1185,11 @@ public sealed partial class AutopilotPipeline
             run.Branch.Length == 0 ? null : run.Branch, run.RunFolder.Length == 0 ? null : run.RunFolder);
     }
 
+    /// <summary>
+    /// Publishes the draft pull request of a change the gate passed. As draft-pr it is the last step and always returns a
+    /// result. As pool-branch (<paramref name="handOff"/>, ADR 0152) it publishes the same way and keeps the result for the
+    /// recheck step; only a failure ends the run here. The pool merges the published branch into its integration branch.
+    /// </summary>
     private sealed class PublishStep(AutopilotPipeline p, bool handOff = false) : IPipelineStep
     {
         public bool NeedsWorktree => true;

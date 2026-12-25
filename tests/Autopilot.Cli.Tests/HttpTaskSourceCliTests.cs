@@ -22,6 +22,7 @@ namespace Autopilot.Cli.Tests;
 public sealed class HttpTaskSourceCliTests : IDisposable
 {
     private const string Variable = "AUTOPILOT_TASKSOURCE_CLI_TEST";
+    private const string Claim7 = "/api/tasks/t-7/claim";
     private readonly TempFolder _temp = new();
     private readonly FakeSource _source = new();
     private int _agentCalls;
@@ -76,8 +77,132 @@ public sealed class HttpTaskSourceCliTests : IDisposable
         var run = await RunAsync("schedule", "run", ScheduleKinds.HttpIntakeId, "--project", "demo");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("renewed only while a pool runs", run.Out, StringComparison.Ordinal);
+        Assert.Contains("renewed while a pool runs", run.Out, StringComparison.Ordinal);
         Assert.NotNull(new LocalTaskService(Workspace, "demo").FindByExternalId("tasksource:t-1"));
+    }
+
+    [Fact]
+    public async Task The_schedule_keeps_the_claim_of_a_task_that_waits_for_a_person_and_of_no_other()
+    {
+        using var repo = await ProjectAsync();
+        new PromptScheduleStore(Workspace, "demo").Add(new PromptSchedule(ScheduleKinds.HttpIntakeId, "Task source intake", "x", ScheduleRepeats.Daily, "00:00")
+        {
+            Kind = ScheduleKinds.HttpIntake,
+            EveryMinutes = 5,
+        });
+        var tasks = new LocalTaskService(Workspace, "demo");
+        var waiting = tasks.Import(new TaskImport("tasksource:t-7", "Waits", "> Ask.", [], false, null, 7)).Task;
+        tasks.Import(new TaskImport("tasksource:t-8", "Does not", "> Work.", [], false, null, 8));
+        new PoolStateStore(Workspace, "demo").Park(waiting.Id, null, "A question for a person.", DateTimeOffset.UtcNow);
+
+        var run = await RunAsync("schedule", "run", ScheduleKinds.HttpIntakeId, "--project", "demo");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains(Claim7, _source.Paths);
+        Assert.DoesNotContain("/api/tasks/t-8/claim", _source.Paths);
+        Assert.True(_source.Paths.IndexOf(Claim7) < _source.Paths.FindIndex(p => p.Contains("state=ready", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task The_pool_renews_before_it_imports_and_a_slow_import_holds_up_neither_renewal_nor_the_rest()
+    {
+        using var repo = await ProjectAsync();
+        var tasks = new LocalTaskService(Workspace, "demo");
+        tasks.Import(new TaskImport("tasksource:t-7", "Held", "> Work.", [], false, null, 7));
+        _source.ReadyHangs = true;
+        var context = new CliContext(TextReader.Null, new StringWriter(), new StringWriter())
+        {
+            TaskSourceClient = config => new HttpTaskSourceClient(new HttpClient(_source), config, _ => "test-token"),
+        };
+        var target = new ProjectTarget(repo.Root, Workspace.ProjectFolder("demo"), new ProjectRegistry(Workspace).Get("demo"), Workspace);
+        var tick = Autopilot.Cli.Commands.HttpIntakeAutomationHost.CreateTick(target, Workspace, "demo", TimeProvider.System, null, context, TimeSpan.FromSeconds(2))!;
+
+        await tick(default);
+
+        var claim = _source.Paths.IndexOf(Claim7);
+        var ready = _source.Paths.FindIndex(p => p.Contains("state=ready", StringComparison.Ordinal));
+        Assert.True(claim >= 0 && claim < ready);
+        Assert.Contains(_source.Paths.Skip(ready), p => p.Contains("state=claimed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_claim_lost_after_the_last_step_check_still_publishes_nothing()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/Calc.cs"] = "public static class Calc { }\n", [".autopilot/tasks/001-add.md"] = "# Add numbers\nCalc.Add(a, b) should return a + b.\n" });
+        var lost = false;
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            if (request.Role == AgentRole.Triage)
+            {
+                return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Small.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
+            }
+
+            if (request.Role == AgentRole.ReviewGuide)
+            {
+                lost = true; // the wording takes long, and another runner takes the task meanwhile
+                return FakeAgentRunner.Answer(new { wording = "Look at Calc." });
+            }
+
+            if (request.Role != AgentRole.Implementer)
+            {
+                return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+            }
+
+            File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
+            return FakeAgentRunner.Answer(new { summary = "Added Add.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+        });
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = new AutopilotConfig { ReviewGuide = new ReviewGuideConfig { Enabled = true } },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new Facts(),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+            ConfirmClaim = (_, _) => Task.FromResult(!lost),
+        });
+        await pipeline.TriageAsync("001", default);
+
+        var result = await pipeline.ImplementAsync("001", default);
+
+        Assert.True(lost, result.Outcome + ": " + result.Message);
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Empty(Directory.EnumerateFiles(repo.Root, "PULL_REQUEST.md", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_claim_lost_while_the_merge_was_checked_leaves_the_integration_branch_as_it_was()
+    {
+        using var repo = await ProjectAsync();
+        var tasks = new LocalTaskService(Workspace, "demo");
+        tasks.Import(new TaskImport("tasksource:t-1", "From the source", "> Add a file.", [], false, null, 7));
+        var config = new AutopilotConfig { Pool = new PoolConfig { Integration = new IntegrationConfig { Branch = "integration/night", Verify = IntegrationVerifyModes.Always } } };
+        var integration = new IntegrationService(Workspace, "demo", repo.Git, config, repo.WorktreeRoot, (_, _) =>
+        {
+            _source.Claim = HttpStatusCode.Conflict;
+            return Task.FromResult((true, string.Empty));
+        })
+        {
+            SourceClients = http => new HttpTaskSourceClient(new HttpClient(_source), http, _ => "test-token"),
+        };
+        await integration.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        async Task<string> Git(params string[] args) => (await Autopilot.Core.Git.GitClient.RunAsync(repo.Root, args, default)).StandardOutput.Trim();
+        var start = await Git("rev-parse", "--abbrev-ref", "HEAD");
+        await Git("checkout", "--quiet", "-b", "autopilot/7");
+        File.WriteAllText(Path.Combine(repo.Root, "src", "b.cs"), "class B {}");
+        await Git("add", "src/b.cs");
+        await Git("commit", "--quiet", "-m", "task");
+        await Git("checkout", "--quiet", start);
+        var before = await Git("rev-parse", "integration/night");
+
+        var merged = await integration.MergeAsync("7", "autopilot/7", default);
+
+        Assert.False(merged.Merged);
+        Assert.Contains("while the merge was checked", merged.Message, StringComparison.Ordinal);
+        Assert.Equal(before, await Git("rev-parse", "integration/night"));
     }
 
     [Fact]
@@ -189,17 +314,28 @@ public sealed class HttpTaskSourceCliTests : IDisposable
     {
         public HttpStatusCode Claim { get; set; } = HttpStatusCode.OK;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public List<string> Paths { get; } = [];
+
+        /// <summary>True: the ready list is never answered.</summary>
+        public bool ReadyHangs { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.PathAndQuery;
+            Paths.Add(path);
+            if (ReadyHangs && path.Contains("state=ready", StringComparison.Ordinal))
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken); // pause-allowed: until the caller's time limit ends the call
+            }
+
             var (status, body) = path switch
             {
-                _ when path.EndsWith("/claim", StringComparison.Ordinal) => (Claim, "{}"),
+                _ when path.EndsWith("/claim", StringComparison.Ordinal) => (Claim, """{"leaseUntil":"2999-01-01T00:00:00Z"}"""),
                 _ when path.Contains("state=ready", StringComparison.Ordinal) => (HttpStatusCode.OK, """[{"id":"t-1","number":1,"title":"From the source","body":"Add a file."}]"""),
                 _ when path.Contains("state=claimed", StringComparison.Ordinal) => (HttpStatusCode.OK, "[]"),
                 _ => (HttpStatusCode.OK, "{}"),
             };
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         }
     }
 }

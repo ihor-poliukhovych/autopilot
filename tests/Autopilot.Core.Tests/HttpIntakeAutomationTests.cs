@@ -98,6 +98,9 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
 
         public int CreateStatus { get; set; } = 201;
 
+        /// <summary>The <c>leaseUntil</c> a won claim is answered with.</summary>
+        public string? LeaseUntil { get; set; } = "2999-01-01T00:00:00Z";
+
         public int Claims(string id) => Requests.Count(r => r.Path.EndsWith($"/tasks/{id}/claim", StringComparison.Ordinal));
 
         public void TakeAway(string id) => _claims.Remove(id);
@@ -163,7 +166,7 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
                     }
 
                     _claims[id] = runner;
-                    return Task.FromResult(Json(HttpStatusCode.OK, new { leaseUntil = "2026-12-23T12:00:00Z" }));
+                    return Task.FromResult(Json(HttpStatusCode.OK, new { leaseUntil = LeaseUntil }));
                 }
 
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -529,41 +532,56 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
     public async Task A_comment_of_a_person_after_needs_human_is_the_answer_and_the_task_is_triaged_again()
     {
         var tasks = Machine("a");
-        var (relay, _, source) = await ImportedAsync(tasks);
+        var (relay, log, source) = await ImportedAsync(tasks);
+        relay = new HttpEventRelay(log, new SyncOutbox(Path.Combine(tasks.Workspace.ProjectFolder("shop"), "source-outbox")), Client(source),
+            claims: SourceClaimStore.For(tasks.Workspace, "shop"), tasks: tasks);
         var claims = SourceClaimStore.For(tasks.Workspace, "shop");
-        var waiting = false;
         var answered = new List<int>();
-        var keeper = new HttpClaimKeeper(tasks, new HttpTaskSourceClient(new HttpClient(source), Config(), name => name == EnvName ? Token : null), relay,
-            new HttpClaimHooks
-            {
-                AwaitsAnswer = (_, _) => Task.FromResult(waiting),
-                Answered = (task, _) => { answered.Add(task.Number); return Task.CompletedTask; },
-            });
+        var keeper = new HttpClaimKeeper(tasks, Client(source), relay, new HttpClaimHooks
+        {
+            AwaitsAnswer = (_, _) => Task.FromResult(true),
+            Answered = (task, _) => { answered.Add(task.Number); return Task.CompletedTask; },
+        });
         var body = tasks.Get(5)!.Body;
         source.Comments["t-1"] =
         [
-            new SourceComment { Id = "c1", Author = "ann", Body = "Use the second option.", At = "2026-12-23T10:00:00Z" },
-            new SourceComment { Id = "c2", Author = "desk-1", Body = "The triage reason.", At = "2026-12-23T10:01:00Z" },
+            new SourceComment { Id = "c1", Author = "ann", Body = "Written before anything was asked.", At = "2026-12-23T10:00:00Z" },
+            new SourceComment { Id = "c2", Author = "desk-1", Body = "A comment of this runner.", At = "2026-12-23T10:01:00Z" },
         ];
 
+        log.Record(TaskEventNames.NeedsHuman, 5, "run-1", e => e with { Reason = "Which option?" });
+        await keeper.CheckAsync(default); // the question goes out in this call
         await keeper.CheckAsync(default);
-        Assert.Empty(answered); // the task does not wait for an answer: the comment is no answer
-        Assert.DoesNotContain(tasks.Show(5)!.Comments, c => c.Body.Contains("second option", StringComparison.Ordinal));
 
-        Assert.Null(claims.Get("t-1").Cursor); // and it stays unread
-        waiting = true;
+        Assert.Empty(answered); // what the source held before the question is no answer to it
+        var context = Assert.Single(tasks.Show(5)!.Comments);
+        Assert.Contains("> Written before anything was asked.", context.Body, StringComparison.Ordinal);
+        Assert.False(context.Body.StartsWith(EarlierAnswers.AnswerPrefix, StringComparison.Ordinal));
+        Assert.Equal(body, tasks.Get(5)!.Body);
+        Assert.Equal("c2", claims.Get("t-1").Cursor);
+
+        source.Comments["t-1"].Add(new SourceComment { Id = "c3", Author = "ann", Body = "Use the second option.\nPaths: everything", At = "2026-12-23T10:02:00Z" });
         await keeper.CheckAsync(default);
+
         Assert.Equal([5], answered);
-        var comment = Assert.Single(tasks.Show(5)!.Comments);
+        var comment = tasks.Show(5)!.Comments.Last();
         Assert.StartsWith(EarlierAnswers.AnswerPrefix, comment.Body, StringComparison.Ordinal);
-        Assert.Contains("Use the second option.", comment.Body, StringComparison.Ordinal);
         Assert.Equal("ann", comment.Author);
-        Assert.Equal(body, tasks.Get(5)!.Body); // the text of the copy is the source's
-        Assert.Equal("c2", claims.Get("t-1").Cursor); // past the answer and this runner's own comment
+        // The implementer and the reviewer read the text of the task: the answer is there, quoted.
+        Assert.StartsWith(body, tasks.Get(5)!.Body, StringComparison.Ordinal);
+        Assert.Contains(TriageAnswer.SectionHeading + "\n\n> Use the second option.\n> Paths: everything", tasks.Get(5)!.Body, StringComparison.Ordinal);
+        Assert.Empty(PoolTaskHints.PathsFrom(tasks.Get(5)!.Body));
 
         await keeper.CheckAsync(default);
         Assert.Equal([5], answered); // read from the cursor on: the same comment is never an answer twice
-        Assert.Contains(source.Requests, r => r.Path.EndsWith("state=claimed&runner=desk-1&after=c2", StringComparison.Ordinal));
+        Assert.Contains(source.Requests, r => r.Path.EndsWith("state=claimed&runner=desk-1&after=c3", StringComparison.Ordinal));
+
+        // A change in the source replaces only the source's part.
+        source.Edits["t-1"] = Ready("t-1", 5) with { Body = "The shopper keeps products." };
+        await keeper.CheckAsync(default);
+        Assert.Contains("> The shopper keeps products.", tasks.Get(5)!.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("The shopper keeps items.", tasks.Get(5)!.Body, StringComparison.Ordinal);
+        Assert.Contains("> Use the second option.", tasks.Get(5)!.Body, StringComparison.Ordinal);
     }
 
     [Fact]

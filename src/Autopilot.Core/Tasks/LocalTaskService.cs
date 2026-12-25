@@ -933,6 +933,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
+        if (close)
+        {
+            Autopilot.Core.Intake.SourceClaimStore.ClosedByPerson(workspace, projectKey, task.ExternalId, reason);
+        }
+
         if (task.Closed == close)
         {
             return false;

@@ -16,4 +16,10 @@ public sealed class HttpClaimHooks
 
     /// <summary>Called after an answer was recorded: triages the task again, as <c>task answer</c> does.</summary>
     public Func<LocalTask, CancellationToken, Task>? Answered { get; init; }
+
+    /// <summary>Which tasks of the source this keeper renews and reads; null means every open one.</summary>
+    public Func<LocalTask, CancellationToken, Task<bool>>? Keeps { get; init; }
+
+    /// <summary>How often the leases are renewed while <see cref="Answered"/> runs; null means not at all.</summary>
+    public TimeSpan? RenewEvery { get; init; }
 }
