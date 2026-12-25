@@ -92,6 +92,10 @@ public sealed class IntakeSettingsTests
             var (saved, view) = await ui.SendAsync(HttpMethod.Put, http, new { enabled = true, url = source, project = "shop", runner = "desk-1", tokenEnvVar = variable });
             Assert.Equal(HttpStatusCode.OK, saved);
             Assert.True(view.GetProperty("tokenAvailable").GetBoolean());
+            // Saving the intake installs the write-back schedule that posts the triage reason and the final comment.
+            var writeBack = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get(Autopilot.Core.Scheduling.ScheduleKinds.SourceWriteBackId)!;
+            Assert.Equal(Autopilot.Core.Scheduling.ScheduleKinds.SourceWriteBack, writeBack.Kind);
+            Assert.True(writeBack.Enabled);
             new LocalTaskService(ui.Workspace, "demo").Import(new TaskImport("tasksource:t-1", "From the source", "", [], false, null, 7));
 
             var (checkedStatus, after) = await ui.SendAsync(HttpMethod.Post, http + "/check");

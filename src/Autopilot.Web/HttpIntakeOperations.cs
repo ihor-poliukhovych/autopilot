@@ -28,7 +28,7 @@ public sealed record HttpIntakeView(
     int ClaimsHeld);
 
 /// <summary>Reads and writes <c>intake.http</c> and runs one check on request ("Check now"): the same import the pool loop runs.</summary>
-public sealed class HttpIntakeOperations(Func<HttpIntakeConfig, HttpTaskSourceClient>? clients = null)
+public sealed class HttpIntakeOperations(ScheduleOperations schedules, Func<HttpIntakeConfig, HttpTaskSourceClient>? clients = null)
 {
     private static readonly string Prefix = HttpIntakeAutomation.ExternalId(string.Empty);
 
@@ -46,7 +46,7 @@ public sealed class HttpIntakeOperations(Func<HttpIntakeConfig, HttpTaskSourceCl
             last is { } l ? new IntakeLastCheck(l.At, l.Note) : null, taken, held);
     }
 
-    public HttpIntakeView Save(ProjectScope scope, HttpIntakeChangeBody body)
+    public async Task<HttpIntakeView> SaveAsync(ProjectScope scope, HttpIntakeChangeBody body, CancellationToken ct)
     {
         var change = new JsonObject();
         if (body.Enabled is { } enabled) { change["enabled"] = enabled; }
@@ -62,6 +62,8 @@ public sealed class HttpIntakeOperations(Func<HttpIntakeConfig, HttpTaskSourceCl
             scope.Settings.Save(new JsonObject { ["intake"] = new JsonObject { ["http"] = change } });
         }
 
+        // ADR 0261: the triage reason and the final comment are written by the source write-back automation, so its schedule follows the intake.
+        await schedules.SyncSourceWriteBackAsync(scope, HttpIntakeAutomation.EffectiveWriteBack(scope.Settings.Read().Config).Enabled, ct).ConfigureAwait(false);
         return Get(scope);
     }
 

@@ -55,6 +55,13 @@ public sealed class HttpIntakeAutomation(LocalTaskService tasks, HttpTaskSourceC
     /// <summary>The system part of the external id <c>&lt;system&gt;:&lt;id&gt;</c>.</summary>
     public const string SystemName = "tasksource";
 
+    /// <summary>The write-back settings in effect: <c>sync.writeBack</c>, the legacy <c>intake.github.closeOnMerge</c> rule (ADR 0110, section 6) and, with a complete <c>intake.http</c>, the built-in task-source rules (ADR 0261).</summary>
+    public static SyncWriteBackConfig EffectiveWriteBack(AutopilotConfig config)
+    {
+        var effective = config.Sync.WriteBack.WithCloseOnMerge(config.Intake.Github.CloseOnMerge);
+        return config.Intake.Http.IsComplete ? effective.WithTaskSource(SystemName) : effective;
+    }
+
     public const string FromSourceLabel = "from-task-source";
 
     public static string ExternalId(string id) => $"{SystemName}:{id.Trim()}";
