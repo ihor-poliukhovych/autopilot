@@ -100,6 +100,46 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void A_persons_comments_since_the_last_implementer_run_reach_the_implementer_and_the_reviewer()
+    {
+        // Issue 943: a person sent a parked task back with a comment and neither agent followed it.
+        var ran = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var comments = new List<Autopilot.Core.Tasks.TaskComment>
+        {
+            new(1, 7, "ihor", "Old point, already handled.", ran.AddHours(-1), false),
+            new(2, 7, "ihor", "Second point: rename the flag.", ran.AddHours(2), false),
+            new(3, 7, "autopilot", "Autopilot's own words.", ran.AddHours(1), false),
+            new(4, 7, "ihor", "Tracker text from outside.", ran.AddHours(1), true),
+            new(5, 7, "ihor", "First point: keep the old test.", ran.AddHours(1), false),
+            new(6, 7, Autopilot.Core.Tasks.PersonNotes.PoolMasterAuthor, "Master point.", ran.AddHours(3), false),
+        };
+
+        var notes = Autopilot.Core.Tasks.PersonNotes.After(comments, ran, "ihor");
+
+        Assert.Equal(["First point: keep the old test.", "Second point: rename the flag.", "Master point."], notes);
+        Assert.Equal(4, Autopilot.Core.Tasks.PersonNotes.After(comments, null, "ihor").Count);
+
+        var item = new WorkItem("001", "Fix", "Body text", []) { PersonNotes = notes };
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["returns 404"], RiskLevel.Low);
+        var implementer = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig(), ["Earlier finding"]);
+        var reviewer = PromptLibrary.ReviewerPrompt(item, triage, "diff");
+
+        foreach (var prompt in new[] { implementer, reviewer })
+        {
+            Assert.Contains(PromptLibrary.PersonNotesHeading, prompt, StringComparison.Ordinal);
+            Assert.Contains("2. Second point: rename the flag.", prompt, StringComparison.Ordinal);
+            Assert.True(prompt.IndexOf("First point", StringComparison.Ordinal) < prompt.IndexOf("Second point", StringComparison.Ordinal));
+            Assert.DoesNotContain("Old point", prompt, StringComparison.Ordinal);
+            Assert.DoesNotContain("Tracker text", prompt, StringComparison.Ordinal);
+            Assert.DoesNotContain("Autopilot's own words", prompt, StringComparison.Ordinal);
+        }
+
+        Assert.True(implementer.IndexOf(PromptLibrary.PersonNotesHeading, StringComparison.Ordinal) < implementer.IndexOf("Earlier finding", StringComparison.Ordinal));
+        Assert.Contains("blocking finding", reviewer, StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptLibrary.PersonNotesHeading, PromptLibrary.ImplementerPrompt(item with { PersonNotes = null }, triage, ["src/**"], new CommandsConfig()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Implementer_prompt_asks_for_proof_only_on_a_ui_task()
     {
         var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["shows it"], RiskLevel.Low);

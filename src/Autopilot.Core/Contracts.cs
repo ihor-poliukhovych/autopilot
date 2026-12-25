@@ -34,6 +34,13 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<CutComment>? CutComments { get; init; }
 
+    /// <summary>
+    /// What a person (or the pool master) wrote on the task after its last implementer run, oldest first (ADR 0268). Set by the
+    /// pipeline; prompts show it as "A person sent this back". Never filled from a tracker. Null or empty: none.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string>? PersonNotes { get; init; }
+
     /// <summary>True when the implementer is asked for proof of the change (a UI task, ADR 0159). Set by the pipeline from the Spec rule; it is not part of the task.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProofRequested { get; init; }
