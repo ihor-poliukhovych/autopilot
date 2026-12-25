@@ -121,7 +121,8 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
         }
 
         var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, NamingTemplates.TaskBranchPrefix(config), config.Publisher.Draft,
-            id => tasks is not null && LocalTaskService.TryParseNumber(id, out var n) ? tasks.Get(n)?.ExternalId : null, run);
+            id => tasks is not null && LocalTaskService.TryParseNumber(id, out var n) ? tasks.Get(n)?.ExternalId : null, run,
+            pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, projectKey));
         var markdown = await File.ReadAllTextAsync(markdownPath, ct).ConfigureAwait(false);
         var published = await github.PublishDraftAsync(item, last.Branch!, Title(config, item), markdown, ct).ConfigureAwait(false);
         if (!published.Succeeded)

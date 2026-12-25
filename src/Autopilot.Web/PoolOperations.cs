@@ -49,6 +49,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
             throw new ConflictException(PersonTasks.Refusal(id));
         }
 
+        new PushedHeadStore(scope.Workspace, scope.Project.Key).ClearRemoved(id);
         var added = scope.Pool.Add(id);
         if (added)
         {
@@ -58,7 +59,16 @@ public sealed partial class PoolOperations(WebUiOptions options)
         return added;
     }
 
-    public bool Remove(ProjectScope scope, string id) => scope.Pool.Remove(id);
+    public bool Remove(ProjectScope scope, string id)
+    {
+        var removed = scope.Pool.Remove(id);
+        if (removed)
+        {
+            new PushedHeadStore(scope.Workspace, scope.Project.Key).MarkRemovedByPerson(id);
+        }
+
+        return removed;
+    }
 
     public bool Move(ProjectScope scope, string id, int position) => scope.Pool.Move(id, position);
 
