@@ -469,14 +469,14 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.settle();
             const find = s => view.querySelector(s);
             const guide = () => find('[data-part="pool-signin-guide"]');
-            const say = () => find('[data-part="pool-say"]').textContent;
+            const running = () => find('.pool-state').getAttribute('data-state');
             const out = {};
-            const before = say();
+            const before = running();
             await find('[data-action="sign-in"]').click();
             await e.settle();
             await e.tick();
             out.sent = e.sent.map(s => s.method + ' ' + s.path);
-            out.unchanged = say() === before;
+            out.unchanged = running() === before;
             out.link = guide()?.querySelector('a').textContent;
             out.accountReads = e.count('GET /claude/account');
             await guide().querySelector('[data-action="check-again"]').click();
