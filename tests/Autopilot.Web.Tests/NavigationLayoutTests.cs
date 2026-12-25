@@ -225,7 +225,7 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
             out.row = text(view.querySelector('.w-row[data-kind="parked"]'));
             out.empty = text(view).includes('Nothing waits for you');
             out.later = text(view).includes('content comes later');
-            // A note is needed first; then "Retry with a note" sends it for this task.
+            // A note is needed first; then "Send back with a note" sends it for this task.
             const retry = view.querySelector('[data-action="retry-with-note"]');
             out.button = text(retry);
             await retry.click();
@@ -244,7 +244,7 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
         Assert.Contains("Parked one", o.GetProperty("row").GetString());
         Assert.False(o.GetProperty("empty").GetBoolean());
         Assert.False(o.GetProperty("later").GetBoolean());
-        Assert.Equal("Retry with a note", o.GetProperty("button").GetString());
+        Assert.Equal("Send back with a note", o.GetProperty("button").GetString());
         Assert.Equal(0, o.GetProperty("sentWithoutNote").GetInt32());
         var sent = Assert.Single(o.GetProperty("sent").EnumerateArray());
         Assert.Equal("/projects/demo/pool/parked/5/retry", sent.GetProperty("path").GetString());

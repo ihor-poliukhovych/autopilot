@@ -149,6 +149,13 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IReadOnlyList<string>>? LocalAnswers { get; init; }
 
     /// <summary>
+    /// The comments a person or the pool master wrote on a local task after its last implementer run (<see cref="Tasks.PersonNotes"/>,
+    /// ADR 0268). Read once when a run starts; the implementer and reviewer prompts get them as "A person sent this back". Null:
+    /// none (a source whose comments are tracker text, which stays untrusted).
+    /// </summary>
+    public Func<string, IReadOnlyList<string>>? PersonNotes { get; init; }
+
+    /// <summary>
     /// Prepares the read-only copies of the related projects (<c>related</c> in the config; the argument reports a warning for
     /// the run log). Triage and implementer runs read them and their prompts name them. Null: no related projects.
     /// </summary>

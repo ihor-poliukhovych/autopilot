@@ -7,7 +7,7 @@ public sealed record PoolUnparkResult(bool Unparked, bool WasParked, IReadOnlyLi
 {
     /// <summary>The sentence the CLI prints and the Web returns as the error.</summary>
     public string Message(string taskId) =>
-        Unparked ? $"{taskId} is back in the pool."
+        Unparked ? $"{taskId} is back in the pool. {ParkedEndings.CommentsGivenToAgent}"
         : !WasParked ? $"{taskId} was not parked."
         : string.Join(Environment.NewLine, Blocked);
 }
@@ -18,7 +18,11 @@ public sealed record PoolUnparkResult(bool Unparked, bool WasParked, IReadOnlyLi
 /// </summary>
 public static class PoolUnpark
 {
-    public static PoolUnparkResult Run(Workspace.Workspace workspace, string projectKey, string taskId)
+    /// <summary>
+    /// Puts the parked task back. A <paramref name="note"/> is stored as a comment the way <see cref="ParkedEndings.RetryWithNote"/>
+    /// stores it, after the dependency check, so a refused task gets no comment.
+    /// </summary>
+    public static PoolUnparkResult Run(Workspace.Workspace workspace, string projectKey, string taskId, string? note = null, string? author = null)
     {
         var state = new PoolStateStore(workspace, projectKey);
         if (!state.Parked().Any(p => string.Equals(p.WorkItemId, taskId, StringComparison.Ordinal)))
@@ -31,6 +35,11 @@ public static class PoolUnpark
         if (blocked.Count > 0)
         {
             return new PoolUnparkResult(false, true, blocked);
+        }
+
+        if (!string.IsNullOrWhiteSpace(note) && Find(new LocalTaskService(workspace, projectKey), taskId) is { } noted)
+        {
+            new LocalTaskService(workspace, projectKey).Comment(noted.Number, ParkedEndings.RetryComment(note), author);
         }
 
         var removed = state.Unpark(taskId);

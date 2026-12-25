@@ -57,6 +57,19 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     public Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct) => ImplementAsync(workItemId, ct, null);
 
+    // The comments a person wrote since the last implementer run (ADR 0268). A failing read never stops the run.
+    private WorkItem WithPersonNotes(WorkItem item)
+    {
+        try
+        {
+            return options.PersonNotes?.Invoke(item.Id) is { Count: > 0 } notes ? item with { PersonNotes = notes } : item;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            return item;
+        }
+    }
+
     public async Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct, string? reworkInstruction)
     {
         if (!ProjectPaths.IsValidId(workItemId))
@@ -80,6 +93,7 @@ public sealed partial class AutopilotPipeline
         var id = item.Id;
         WarnCutComments(item);
         item = await WithTrackerImagesAsync(item, id, ct).ConfigureAwait(false);
+        item = WithPersonNotes(item);
 
         // The steps of the project's chosen pipeline; only that definition is checked.
         List<(IPipelineStep Step, PipelineStep Definition)> steps;

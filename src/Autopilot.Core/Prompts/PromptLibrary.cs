@@ -228,6 +228,31 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
+    /// <summary>The heading of the comments a person wrote after the last implementer run (ADR 0268).</summary>
+    public const string PersonNotesHeading = "## A person sent this back";
+
+    /// <summary>The section of a person's comments since the last implementer run, newest last; nothing when there are none.</summary>
+    private static void AppendPersonNotes(StringBuilder text, WorkItem item, bool reviewer)
+    {
+        if (item.PersonNotes is not { Count: > 0 } notes)
+        {
+            return;
+        }
+
+        text.AppendLine(PersonNotesHeading);
+        text.AppendLine();
+        text.AppendLine(reviewer
+            ? "A person (or the pool master) commented on this task after the last implementer run, and the task was sent back. Each point below is binding. Check each one against the diff and say for each whether it is done. A point that is not done is a blocking finding (`major`)."
+            : "A person (or the pool master) commented on this task after the last implementer run, and the task was sent back. Each point below is binding: do what it asks, and say in your answer how you did each one. Where it differs from an earlier finding or from the work item, the person's point wins.");
+        text.AppendLine();
+        for (var i = 0; i < notes.Count; i++)
+        {
+            text.AppendLine($"{i + 1}. {notes[i].ReplaceLineEndings(" ")}");
+        }
+
+        text.AppendLine();
+    }
+
     private static void AppendEarlierAnswers(StringBuilder text, IReadOnlyList<TaskQuestion> earlier)
     {
         var answered = EarlierAnswers.Answered(earlier);
@@ -419,6 +444,7 @@ public static class PromptLibrary
         IReadOnlyList<AlwaysRunTest>? alwaysRunTests = null)
     {
         var text = new StringBuilder();
+        AppendPersonNotes(text, item, reviewer: false);
         if (conflicts is null && slice is not null)
         {
             var current = slice.Plan[slice.Number - 1];
@@ -784,6 +810,7 @@ public static class PromptLibrary
             AppendWritablePaths(text, writablePaths, "The fix round may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
         }
 
+        AppendPersonNotes(text, item, reviewer: true);
         if (earlierFindings is { Count: > 0 })
         {
             text.AppendLine("## Findings of earlier review rounds");
@@ -848,6 +875,7 @@ public static class PromptLibrary
         text.AppendLine("Do not judge the acceptance tests against this diff alone: their statuses stay as the earlier review gave them. Leave `acceptanceTestResults` empty unless this part changes the status of an acceptance test.");
         text.AppendLine();
         AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
+        AppendPersonNotes(text, item, reviewer: true);
         text.AppendLine("## Files of the new part");
         text.AppendLine();
         foreach (var file in files)

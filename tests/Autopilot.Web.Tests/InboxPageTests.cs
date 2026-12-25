@@ -343,7 +343,7 @@ public sealed class InboxPageTests
             console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, ratingTexts, pipelineLink, approveButtons, changes, withoutNote, posts, left }));
             """, ParkedApi);
         if (r is not { } v) return;
-        Assert.Equal(["Take it myself", "Retry with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Take it myself", "Send back with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["Close as done", "Close (not needed)"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["close", "close"], v.GetProperty("closeClasses").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("separators").GetInt32());
@@ -431,7 +431,7 @@ public sealed class InboxPageTests
         Assert.Equal(["Dismiss", "Open Settings"], Texts("sync"));
         Assert.Equal(["Dismiss", "Read the report"], Texts("9"));
         Assert.Equal(["Later"], Texts("self-update"));
-        Assert.Equal(["Take it myself", "Retry with a note", "⋯"], Texts("1"));
+        Assert.Equal(["Take it myself", "Send back with a note", "⋯"], Texts("1"));
         Assert.Equal(["Not done, build it", "Close task"], Texts("2"));
         Assert.Equal(["Close task", "Not done, build it"], Texts("3"));
         Assert.Empty(Texts("4"));
