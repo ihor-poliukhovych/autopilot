@@ -239,6 +239,11 @@ export function readinessChips(counts) {
 export const SETTINGS_CHANGED_NOTE =
   'autopilot.json changed after this pool run started. The pool settings are read again before each task; all other changes, the gate settings included, apply from the next pool run.';
 
+/** The note the Pool page always shows (not only as a chip) when the settings file changed after the run started, else null. */
+export function settingsChangedNote(status) {
+  return status?.settingsChangedAfterStart ? SETTINGS_CHANGED_NOTE : null;
+}
+
 /** The small chips under the stepper: what the current step is doing right now. */
 export function subChips(status) {
   const name = effectiveStatus(status);
@@ -273,7 +278,6 @@ export function subChips(status) {
     chip(name === 'Failed' ? 'the run stopped with an error' : 'the run was cancelled');
   }
   if (status?.warning) chip(status.warning, 'need');
-  if (status?.settingsChangedAfterStart) chip(SETTINGS_CHANGED_NOTE, 'need');
   if (status?.integrationRemote) chip(status.integrationRemote, 'need');
   return { lead, chips };
 }

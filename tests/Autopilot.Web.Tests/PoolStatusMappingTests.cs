@@ -184,14 +184,16 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
-    public void A_settings_file_changed_after_the_run_started_becomes_an_amber_note()
+    public void A_settings_file_changed_after_the_run_started_gives_the_page_a_note_of_its_own()
     {
-        var changed = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: true }).chips.map(c => c.text + ':' + c.tone)");
-        var unchanged = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: false }).chips.map(c => c.text)");
-        if (changed is null || unchanged is null) return;
-        var texts = changed.Value.EnumerateArray().Select(c => c.GetString()!).ToList();
-        Assert.Contains(texts, t => t.StartsWith("autopilot.json changed after this pool run started", StringComparison.Ordinal) && t.EndsWith(":need", StringComparison.Ordinal));
-        Assert.Equal(["working"], unchanged.Value.EnumerateArray().Select(c => c.GetString()!));
+        var changed = Eval("m.settingsChangedNote({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: true })");
+        var unchanged = Eval("m.settingsChangedNote({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: false })");
+        var chips = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: true }).chips.map(c => c.text)");
+        if (changed is null || unchanged is null || chips is null) return;
+        Assert.StartsWith("autopilot.json changed after this pool run started", changed.Value.GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, unchanged.Value.ValueKind);
+        // the Pool page shows only the first chip, so the note must not depend on the chips
+        Assert.Equal(["working"], chips.Value.EnumerateArray().Select(c => c.GetString()!));
     }
 
     [Fact]
