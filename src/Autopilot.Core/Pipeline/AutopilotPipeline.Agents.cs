@@ -125,19 +125,26 @@ public sealed partial class AutopilotPipeline
             mcpServers = new Dictionary<string, McpServerSpec> { [DiagnosticsMcp.ServerName] = diagnostics };
         }
 
+        // What a listed project server is told about this run (ADR 0282). Built-in servers never get it.
+        Mcp.McpRunContext? mcpContext = null;
+        if (overrides is null && Mcp.ProjectMcpAccess.StepOf(role) is { } contextStep)
+        {
+            mcpContext = new Mcp.McpRunContext(id, await TitleAsync(id, ct).ConfigureAwait(false), contextStep, Path.GetFileName(runDirectory), options.ProjectKey ?? options.AdrNumbers?.ProjectKey);
+        }
+
         // The investigation has no write tool; it gets the project's allowed MCP tools and nothing else outside the repository (ADR 0133).
         if (overrides is null && role == AgentRole.Investigate)
         {
             var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot, _config.Mcp, options.DataFolder);
             roleConfig = access.Role(roleConfig, _config.Investigate);
-            mcpServers = access.Servers.Count == 0 ? null : access.Servers;
+            mcpServers = access.Servers.Count == 0 ? null : mcpContext!.ApplyTo(access.Servers);
         }
 
         // The project's own MCP servers (ADR 0174): only the tools listed for this step, in this run's own mcp config. The same
         // code serves the pool, "Implement now" and the CLI, so no entry point differs. The investigation took its share above.
         if (overrides is null && role != AgentRole.Investigate && Mcp.ProjectMcpAccess.StepOf(role) is { } mcpStep)
         {
-            var project = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, mcpStep, _projectRoot, dataFolder: options.DataFolder);
+            var project = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, mcpStep, _projectRoot, dataFolder: options.DataFolder).WithContext(mcpContext!);
             if (!project.IsEmpty)
             {
                 roleConfig = project.AddTo(roleConfig);
@@ -151,7 +158,7 @@ public sealed partial class AutopilotPipeline
         }
         else if (overrides is null && role == AgentRole.Investigate)
         {
-            var investigate = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp, options.DataFolder);
+            var investigate = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp, options.DataFolder).WithContext(mcpContext!);
             investigate.Write(runDirectory, "investigate");
             foreach (var name in investigate.Problems?.Keys ?? [])
             {

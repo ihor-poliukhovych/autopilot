@@ -109,6 +109,40 @@ public class ClaudeRunFilesTests : IDisposable
     }
 
     [Fact]
+    public void A_listed_project_server_gets_the_run_variables_and_nothing_else_does()
+    {
+        const string title = "Fix \"quotes\", C:\\dir and Привіт 日本\r\nsecond\rthird\nfourth ${HOME}";
+        var projectServers = new Dictionary<string, Autopilot.Core.McpServerSpec>
+        {
+            ["logs"] = new("npx", [], new Dictionary<string, string> { ["AUTOPILOT_STEP"] = "own-${S:-x}", ["KEEP"] = "k" }),
+        };
+        var context = new Autopilot.Core.Mcp.McpRunContext("42", title, "build", "3-implementer", "demo");
+        var access = new Autopilot.Core.Mcp.ProjectMcpAccess(projectServers, ["mcp__logs__t"], []).WithContext(context);
+        var all = new Dictionary<string, Autopilot.Core.McpServerSpec>(access.Servers) { ["diagnostics"] = new("diag", []) };
+
+        using var doc = JsonDocument.Parse(ClaudeRunFileWriter.BuildMcpConfigJson(all, _ => null));
+        var entries = doc.RootElement.GetProperty("mcpServers");
+        var env = entries.GetProperty("logs").GetProperty("env");
+
+        Assert.Equal("42", env.GetProperty("AUTOPILOT_TASK_ID").GetString());
+        Assert.Equal("Fix \"quotes\", C:\\dir and Привіт 日本 second third fourth ${HOME}", env.GetProperty("AUTOPILOT_TASK_TITLE").GetString());
+        Assert.Equal("own-x", env.GetProperty("AUTOPILOT_STEP").GetString()); // the server's own env block wins
+        Assert.Equal("3-implementer", env.GetProperty("AUTOPILOT_RUN_ID").GetString());
+        Assert.Equal("demo", env.GetProperty("AUTOPILOT_PROJECT").GetString());
+        Assert.Equal("k", env.GetProperty("KEEP").GetString());
+        Assert.False(entries.GetProperty("diagnostics").TryGetProperty("env", out _));
+
+        // A run without a task leaves the task variables out; mcp-access.json names variables only.
+        var noTask = new Autopilot.Core.Mcp.McpRunContext(null, null, "schedule", "9", "demo").Variables();
+        Assert.Equal(["AUTOPILOT_PROJECT", "AUTOPILOT_RUN_ID", "AUTOPILOT_STEP"], noTask.Keys.Order(StringComparer.Ordinal));
+        access.Write(_dir, "build");
+        var written = File.ReadAllText(Path.Combine(_dir, Autopilot.Core.Mcp.ProjectMcpAccess.FileName));
+        Assert.Contains("AUTOPILOT_TASK_TITLE", written);
+        Assert.DoesNotContain("quotes", written);
+        Assert.DoesNotContain("3-implementer", written);
+    }
+
+    [Fact]
     public void An_expanded_variable_is_not_added_to_the_claude_start_environment_and_the_policy_hides_the_mcp_json()
     {
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["DB_MCP_CONNECTION_STRING"] = "v", ["Path"] = "p" };

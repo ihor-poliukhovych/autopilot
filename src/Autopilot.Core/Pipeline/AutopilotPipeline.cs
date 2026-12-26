@@ -117,6 +117,9 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public AdrNumberCli? AdrNumbers { get; init; }
 
+    /// <summary>The project's key, given to listed project MCP servers as <c>AUTOPILOT_PROJECT</c> (ADR 0282). Null: the variable is left out.</summary>
+    public string? ProjectKey { get; init; }
+
     /// <summary>The workspace sign-ins taken in turn (ADR 0074). Used to fix the sign-in of a new agent session before it starts, so a resume keeps it. Null: none.</summary>
     public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
 
@@ -310,6 +313,27 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return [];
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _titles = new(StringComparer.Ordinal);
+
+    /// <summary>The title of the task as the tracker or the local list has it; null when it cannot be read.</summary>
+    private async Task<string?> TitleAsync(string id, CancellationToken ct)
+    {
+        if (_titles.TryGetValue(id, out var known))
+        {
+            return known;
+        }
+
+        try
+        {
+            var item = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+            return item is null ? null : _titles[id] = item.Title ?? string.Empty;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
         }
     }
 

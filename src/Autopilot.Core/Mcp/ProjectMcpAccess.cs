@@ -89,6 +89,17 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
         return new ProjectMcpAccess(found, tools, missing, lookup.Sources, lookup.Problems);
     }
 
+    /// <summary>This access with the run's variables on every server (ADR 0282). Built-in servers are never part of it.</summary>
+    public ProjectMcpAccess WithContext(McpRunContext context)
+    {
+        if (Servers.Count == 0)
+        {
+            return this;
+        }
+
+        return this with { Servers = context.ApplyTo(Servers) };
+    }
+
     /// <summary>The line for a run's log about a listed server the run does not get.</summary>
     public string WhyMissing(string server) =>
         Problems is not null && Problems.TryGetValue(server, out var reason)
