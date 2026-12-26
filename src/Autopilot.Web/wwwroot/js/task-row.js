@@ -82,7 +82,7 @@ export function chevronEl(id, group) {
 
 /** The small red "needs you" chip of a group, or null. */
 export function needChipEl(group) {
-  return group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
+  return group && group.needsYou ? h('span', { class: 'tt-need pill warn', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
 }
 
 /**

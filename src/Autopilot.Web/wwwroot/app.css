@@ -2781,6 +2781,44 @@ button.more { font-size: 12px; }
   #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
 }
 
+/* Links and state pills (task 1215). Placed after every page rule, before the settings section, so the one pill rule wins over the older per-element state colours. */
+.pill, .pill.pill { --pc: var(--muted); display: inline-flex; align-items: center; gap: 0; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: default; color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
+/* Elements whose exact class strings existing tests pin draw the same pill through these selectors. */
+.cc-act.cc-act, .chip.te-parked, .chip.te-verdict, .chip.pool-q-filter, .result-rows .chip, .stg.done, .stg.idle { margin-top: 5px; --pc: var(--muted); --pf: var(--muted); display: inline-flex; align-items: center; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; color: var(--pc); background: color-mix(in srgb, var(--pf) 14%, transparent); }
+.cc-act.am, .chip.te-parked, .chip.te-verdict.warn { --pc: var(--amber-text); --pf: var(--amber); }
+.cc-act.rd { --pc: var(--red); --pf: var(--red); }
+.stg.done { --pc: var(--violet); --pf: var(--violet); }
+.chip.te-verdict.ok, .result-rows .chip.ok { --pc: var(--green); --pf: var(--green); }
+.result-rows .chip.bad { --pc: var(--red); --pf: var(--red); }
+.result-rows .chip.warn { --pc: var(--amber-text); --pf: var(--amber); }
+/* The two links whose label text existing tests pin get their arrow here. */
+a[data-action="open-pr"]::after, a.te-tracker-link::after { content: " ↗"; }
+button.pill, .chip.pool-q-filter { cursor: pointer; }
+.pill .dot { display: none; }
+.pill.ok, .pill.done, .pill.ready, .pill.g { --pc: var(--green); --pf: var(--green); }
+.pill.warn, .pill.need, .pill.human, .pill.am, .pill.a, .pill.parked { --pc: var(--amber-text); --pf: var(--amber); }
+.pill.bad, .pill.rd, .pill.r, .pill.problem { --pc: var(--red); --pf: var(--red); }
+.pill.agent { --pc: var(--violet); --pf: var(--violet); }
+.pill.run, .pill.b, .pill.info { --pc: var(--link); --pf: var(--blue); }
+.pill.mu, .pill.idle, .pill.none { --pc: var(--muted); --pf: var(--muted); }
+/* badge() keeps its class string (existing tests pin it), so .badge draws the same pill. */
+.badge.badge { --pc: var(--muted); height: 22px; padding: 0 9px; gap: 0; font: 600 11.5px/1 var(--sans); color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
+.badge.ok { --pc: var(--green); --pf: var(--green); }
+.badge.warn { --pc: var(--amber-text); --pf: var(--amber); }
+.badge.bad { --pc: var(--red); --pf: var(--red); }
+.badge.run, .badge.info { --pc: var(--link); --pf: var(--blue); }
+@media (max-width: 640px) { .pill, .pill.pill, .badge.badge { height: 24px; } }
+/* A record name: text colour, underlined on hover and focus. A plain-text title in a clickable row does the same through the row. */
+a.rec { color: var(--text); text-decoration: none; text-underline-offset: 2px; }
+a.rec:hover, a.rec:focus-visible { text-decoration: underline; }
+a.rec:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.plist .prow:hover .ttl, .plist .prow:focus-visible .ttl, .plist .it:hover .cc-title, .plist .it:focus-visible .cc-title, .tt-row:hover .tt-ttl, .tt-row:focus-visible .tt-ttl, .pool-slot:hover .ttl, .pool-slot:focus-within .ttl, .pool-q:hover .ttl, .pool-q:focus-within .ttl, .ov-page .ov-name:hover, .ov-page .ov-name:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.ov-page .ov-name:hover { color: var(--text); }
+/* A link inside running text is always underlined. */
+.md a, p a { text-decoration: underline; text-underline-offset: 2px; }
+/* An action in a list: the link colour, never underlined; hover and focus show the selected tint. */
+.plist .lnk, .plist button.link, .pool-dash .leg a, a.pool-chip { color: var(--link); text-decoration: none; }
+.plist .lnk:hover, .plist button.link:hover:not(:disabled), .plist .lnk:focus-visible, .plist button.link:focus-visible, .pool-dash .leg a:hover, .pool-dash .leg a:focus-visible, a.pool-chip:hover, a.pool-chip:focus-visible { text-decoration: none; background: var(--sel); }
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
@@ -2830,39 +2868,6 @@ button.more { font-size: 12px; }
 .settings-page .set-results li { margin: 0; border-top: 1px solid var(--line-soft); padding: var(--sp-6) var(--sp-12); }
 .settings-page .set-results li:first-child { border-top: 0; }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
-/* Links and state pills (task 1215). Placed last so the one pill rule wins over the older per-element state colours. */
-.pill, .pill.pill { --pc: var(--muted); display: inline-flex; align-items: center; gap: 0; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: default; color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
-/* Elements whose exact class strings existing tests pin draw the same pill through these selectors. */
-.cc-act.cc-act, .chip.te-parked, .chip.te-verdict, .chip.pool-q-filter { --pc: var(--muted); --pf: var(--muted); display: inline-flex; align-items: center; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; color: var(--pc); background: color-mix(in srgb, var(--pf) 14%, transparent); }
-.cc-act.am, .chip.te-parked, .chip.te-verdict.warn { --pc: var(--amber-text); --pf: var(--amber); }
-.cc-act.rd { --pc: var(--red); --pf: var(--red); }
-.chip.te-verdict.ok { --pc: var(--green); --pf: var(--green); }
-button.pill, .chip.pool-q-filter { cursor: pointer; }
-.pill .dot { display: none; }
-.pill.ok, .pill.done, .pill.ready, .pill.g { --pc: var(--green); --pf: var(--green); }
-.pill.warn, .pill.need, .pill.human, .pill.am, .pill.a, .pill.parked { --pc: var(--amber-text); --pf: var(--amber); }
-.pill.bad, .pill.rd, .pill.r, .pill.problem { --pc: var(--red); --pf: var(--red); }
-.pill.agent { --pc: var(--violet); --pf: var(--violet); }
-.pill.run, .pill.b, .pill.info { --pc: var(--link); --pf: var(--blue); }
-.pill.mu, .pill.idle, .pill.none { --pc: var(--muted); --pf: var(--muted); }
-/* badge() keeps its class string (existing tests pin it), so .badge draws the same pill. */
-.badge.badge { --pc: var(--muted); height: 22px; padding: 0 9px; gap: 0; font: 600 11.5px/1 var(--sans); color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
-.badge.ok { --pc: var(--green); --pf: var(--green); }
-.badge.warn { --pc: var(--amber-text); --pf: var(--amber); }
-.badge.bad { --pc: var(--red); --pf: var(--red); }
-.badge.run, .badge.info { --pc: var(--link); --pf: var(--blue); }
-@media (max-width: 640px) { .pill, .pill.pill, .badge.badge { height: 24px; } }
-/* A record name: text colour, underlined on hover and focus. A plain-text title in a clickable row does the same through the row. */
-a.rec { color: var(--text); text-decoration: none; text-underline-offset: 2px; }
-a.rec:hover, a.rec:focus-visible { text-decoration: underline; }
-a.rec:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.plist .wi:hover .ttl, .plist .wi:focus-visible .ttl, .tt-row:hover .tt-ttl, .tt-row:focus-visible .tt-ttl, .pool-slot:hover .ttl, .pool-slot:focus-within .ttl, .pool-q:hover .ttl, .pool-q:focus-within .ttl, .ov-page .ov-name:hover, .ov-page .ov-name:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
-.ov-page .ov-name:hover { color: var(--text); }
-/* A link inside running text is always underlined. */
-.md a, p a { text-decoration: underline; text-underline-offset: 2px; }
-/* An action in a list: the link colour, never underlined; hover and focus show the selected tint. */
-.plist .lnk, .plist button.link, .pool-dash .leg a, a.pool-chip { color: var(--link); text-decoration: none; }
-.plist .lnk:hover, .plist button.link:hover:not(:disabled), .plist .lnk:focus-visible, .plist button.link:focus-visible, .pool-dash .leg a:hover, .pool-dash .leg a:focus-visible, a.pool-chip:hover, a.pool-chip:focus-visible { text-decoration: none; background: var(--sel); }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
 

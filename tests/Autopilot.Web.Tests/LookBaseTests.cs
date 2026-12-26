@@ -294,11 +294,15 @@ public sealed class LookBaseTests
         [
             "tasks-table.js: tt-tri pill", "pool.js: pool-chip pill", "pool.js: pool-q-chip pill",
             "pool.js: chip pill run", "tree.js: tag-parked pill warn", "acceptance.js: st pill", "taskquestions.js: pill ${passed",
+            "pipeline.js: pill ${state === 's-ok'", "app.css: .stg.done { --pc: var(--violet)",
+            "task-row.js: tt-need pill warn",
+            // external links end with one arrow (two labels pinned by older tests get it from CSS)
+            "pipeline.js: 'link ↗'", "update.js: What\\'s new ↗", "app.css: a[data-action=\"open-pr\"]::after", "app.css: a.te-tracker-link::after",
         ];
         foreach (var entry in js)
         {
             var parts = entry.Split(": ", 2);
-            Assert.Contains(parts[1], WwwrootFiles.Read("js/" + parts[0]));
+            Assert.Contains(parts[1], WwwrootFiles.Read(parts[0].EndsWith(".css") ? parts[0] : "js/" + parts[0]));
         }
         Assert.Contains("'Unknown'", WwwrootFiles.Read("js/pool.js"));
     }
