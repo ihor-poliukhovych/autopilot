@@ -520,6 +520,24 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void A_removed_assertion_is_paired_only_with_an_added_one_of_the_same_test_method()
+    {
+        // One loses its assertion; the added one sits in Two, so the removed one has no new line. Two's extra pairs with nothing.
+        var check = Check(OldText
+            .Replace("        Assert.Equal(1, Old.One());\n", string.Empty, StringComparison.Ordinal)
+            .Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(2, Old.Two());\n        Assert.Equal(9, Old.Nine());", StringComparison.Ordinal));
+
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", string.Empty)], check.Changes);
+
+        // Two removed and one added in the same method: paired in order, the extra one is empty.
+        var same = Check(OldText.Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());", StringComparison.Ordinal)
+            .Replace("Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);", StringComparison.Ordinal));
+        Assert.Equal([
+            new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);"),
+            new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], same.Changes);
+    }
+
+    [Fact]
     public async Task The_green_step_rejects_an_unreported_edit_to_an_existing_test()
     {
         var result = await RunFixAsync(worktree =>

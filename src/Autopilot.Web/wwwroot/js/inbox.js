@@ -202,7 +202,7 @@ const changeKey = item => (item.kind === 'parked' && item.assertionChanges?.leng
 const testNames = changes => [...new Set(changes.map(c => String(c.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')))].join(', ');
 
 const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...changes.map(c =>
-  h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ' → ', h('code', { class: 'ac-new' }, c.new))));
+  h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']))));
 
 /** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {
