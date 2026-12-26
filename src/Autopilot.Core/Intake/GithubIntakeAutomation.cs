@@ -23,12 +23,15 @@ public sealed record GithubIntakeAutomationReport(
     bool MasterDecided,
     string? Error,
     string AutoQueue = IntakeAutoQueue.Master,
-    IReadOnlyList<string>? NotQueued = null)
+    IReadOnlyList<string>? NotQueued = null,
+    IReadOnlyList<string>? WaitingForPerson = null,
+    string? MasterReview = null,
+    int MasterAnswered = 0)
 {
     public bool Succeeded => Error is null;
 
     /// <summary>A run with something to tell has a full summary; a run that found nothing new starts with a short one. Neither goes to the Inbox (ADR 0112).</summary>
-    public bool HasNews => Succeeded && (Created.Count > 0 || Triaged.Count > 0 || TriageFailed > 0 || TriageLeft > 0 || AddedToPool.Count > 0 || LeftOutOfPool.Count > 0);
+    public bool HasNews => Succeeded && (Created.Count > 0 || Triaged.Count > 0 || TriageFailed > 0 || TriageLeft > 0 || AddedToPool.Count > 0 || LeftOutOfPool.Count > 0 || MasterAnswered > 0);
 
     /// <summary>The first line is the summary of the run row; the rest is the detail. A run without news starts with <see cref="NothingNew"/>.</summary>
     public string Text
@@ -42,9 +45,14 @@ public sealed record GithubIntakeAutomationReport(
             }
 
             static string Ids(IEnumerable<string> ids) => string.Join(", ", ids.Select(i => "#" + i));
+            var waiting = WaitingForPerson ?? [];
+            var waitingText = waiting.Count == 0 ? string.Empty : $"{waiting.Count} open {(waiting.Count == 1 ? "task waits" : "tasks wait")} for a person ({Ids(waiting)})";
             if (!HasNews)
             {
-                return $"{NothingNew} {IssuesRead} issues read, {AlreadyImported} already imported.";
+                // A run with nothing new but waiting tasks must not read like a quiet one (#901).
+                return waiting.Count == 0
+                    ? $"{NothingNew} {IssuesRead} issues read, {AlreadyImported} already imported."
+                    : $"Nothing new, but {waitingText}. {IssuesRead} issues read, {AlreadyImported} already imported.";
             }
 
             var text = new StringBuilder();
@@ -68,6 +76,16 @@ public sealed record GithubIntakeAutomationReport(
 
             text.Append('.');
             text.AppendLine();
+            if (MasterReview is not null)
+            {
+                text.AppendLine(MasterReview);
+            }
+
+            if (waiting.Count > 0)
+            {
+                text.AppendLine(waitingText + ".");
+            }
+
             if (AddedToPool.Count > 0)
             {
                 text.AppendLine(AutoQueue == IntakeAutoQueue.AgentReady
@@ -122,7 +140,8 @@ public sealed class GithubIntakeAutomation(
     Func<string, CancellationToken, Task<string>>? bodyOf = null,
     TimeProvider? clock = null,
     Func<string, string?>? queue = null,
-    AutoQueueConfig? guard = null)
+    AutoQueueConfig? guard = null,
+    Func<IReadOnlyList<string>, CancellationToken, Task<MasterReviewResult?>>? review = null)
 {
     public async Task<GithubIntakeAutomationReport> RunAsync(GithubIntakeConfig config, CancellationToken ct)
     {
@@ -161,6 +180,18 @@ public sealed class GithubIntakeAutomation(
         var byId = after.ToDictionary(e => e.Id, StringComparer.Ordinal);
         var readyCount = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
         var needsHuman = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "needs-human");
+
+        // After its triage the intake lets the master review the open needs-human tasks (same rules as the Inbox review, #901).
+        MasterReviewResult? reviewed = null;
+        if (review is not null)
+        {
+            var waitingIds = after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "needs-human", Stale: false }).Select(e => e.Id).ToList();
+            if (waitingIds.Count > 0)
+            {
+                reviewed = await review(waitingIds, ct).ConfigureAwait(false);
+                after = await list(ct).ConfigureAwait(false);
+            }
+        }
 
         var added = new List<string>();
         var left = new List<string>();
@@ -228,7 +259,9 @@ public sealed class GithubIntakeAutomation(
         }
 
         return new GithubIntakeAutomationReport(import.CreatedTasks.Count + import.AlreadyImported, import.CreatedTasks, import.AlreadyImported, triaged,
-            readyCount, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued);
+            readyCount, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued,
+            after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "needs-human", Stale: false }).Select(e => e.Id).ToList(),
+            reviewed is null ? null : "Pool master review: " + reviewed.Summary, reviewed?.Answered ?? 0);
     }
 
     private static bool IsGithub(WorkItemListEntry e) => e.Labels?.Contains(GitHubIntakeService.FromGithubLabel, StringComparer.OrdinalIgnoreCase) == true;

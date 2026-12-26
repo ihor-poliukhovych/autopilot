@@ -21,6 +21,19 @@ internal static class IntakePoolAutoStart
             return string.Empty;
         }
 
+        var result = Start(context, target, state, pool, added[0], clock);
+        return result.Started ? $" Started a pool run (process {result.Pid}): {result.Message}." : result.Failed ? $" {result.Message}" : string.Empty;
+    }
+
+    /// <summary><c>pool add</c> (ADR 0204 and the new ADR): one sentence that says a run started or why none did.</summary>
+    public static string Sentence(CliContext context, ProjectTarget target, PoolStateStore state, PoolService pool, string taskId, TimeProvider clock)
+    {
+        var result = Start(context, target, state, pool, taskId, clock);
+        return result.Started ? $"Started a pool run (process {result.Pid}): {result.Message}." : result.Message.EndsWith('.') ? $"No pool run started: {result.Message}" : $"No pool run started: {result.Message}.";
+    }
+
+    private static (bool Started, bool Failed, string Message, int? Pid) Start(CliContext context, ProjectTarget target, PoolStateStore state, PoolService pool, string taskId, TimeProvider clock)
+    {
         try
         {
             var (project, workspace) = target.RequireRegistered();
@@ -28,12 +41,12 @@ internal static class IntakePoolAutoStart
             var (file, leading) = ProgramLocation.Current(context);
             var scheduler = context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler());
             var result = PoolAutoStart.TryStart(state, pool, config.Pool, new ScheduleService(workspace, project.Key, scheduler, null, JobDefaults.WorkingDirectory(workspace)), context.JobLauncher ?? new DetachedProcessLauncher(),
-                file, leading, project.Key, workspace.Root, target.RepoRoot, added[0], context.IsProcessAlive ?? ProjectRunLock.IsAlive, clock.GetUtcNow());
-            return result.Started ? $" Started a pool run (process {result.Pid}): {result.Message}." : string.Empty;
+                file, leading, project.Key, workspace.Root, target.RepoRoot, taskId, context.IsProcessAlive ?? ProjectRunLock.IsAlive, clock.GetUtcNow());
+            return (result.Started, false, result.Message, result.Pid);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return $" The pool auto-start failed: {ex.Message}";
+            return (false, true, $"The pool auto-start failed: {ex.Message}", null);
         }
     }
 }

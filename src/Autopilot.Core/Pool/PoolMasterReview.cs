@@ -203,7 +203,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
         PoolSettingsResolver.Resolve(config, state.Override(), state.AutopilotMode()).MasterEnabled.Value;
 
     /// <summary>Reviews all eligible questions, or the one of <paramref name="id"/>. <paramref name="token"/> is a claim a web start made.</summary>
-    public async Task<MasterReviewResult> RunAsync(string? id, string? token, Action<MasterReviewLine>? report, CancellationToken ct, bool arrivals = false)
+    public async Task<MasterReviewResult> RunAsync(string? id, string? token, Action<MasterReviewLine>? report, CancellationToken ct, bool arrivals = false, IReadOnlySet<string>? only = null)
     {
         var state = options.State ?? throw new InvalidOperationException("The review needs the pool state.");
         var clock = options.Clock;
@@ -225,6 +225,11 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
         else
         {
             candidates = arrivals ? MasterArrival.New(entries, known, state, clock.GetUtcNow()) : MasterReviewEligibility.Eligible(entries, known);
+            if (only is not null)
+            {
+                // The GitHub intake reviews the tasks it names, not every question of the project (#901).
+                candidates = [.. candidates.Where(e => only.Contains(e.Id))];
+            }
         }
 
         var store = state.Review(options.IsProcessAlive);

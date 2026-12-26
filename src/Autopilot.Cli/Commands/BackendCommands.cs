@@ -115,7 +115,8 @@ public static class BackendCommands
         var add = new Command("add", "Add work items to the end of the pool.") { ids, requireLabel };
         add.SetAction(async (parse, _) =>
         {
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
             var refusal = LabelRefusal(workspace, project.Key, parse.GetRequiredValue(ids), parse.GetValue(requireLabel));
             if (refusal is not null)
             {
@@ -126,6 +127,7 @@ public static class BackendCommands
             var pool = new PoolService(workspace, project.Key);
             var localTasks = new LocalTaskService(workspace, project.Key);
             var skipped = 0;
+            string? firstAdded = null;
             var given = parse.GetRequiredValue(ids);
             foreach (var id in given)
             {
@@ -138,7 +140,15 @@ public static class BackendCommands
                 }
 
                 new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key).ClearRemoved(id);
-                await context.Out.WriteLineAsync(pool.Add(id) ?$"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
+                var isNew = pool.Add(id);
+                await context.Out.WriteLineAsync(isNew ? $"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
+                firstAdded ??= isNew ? id : null;
+            }
+
+            // ADR 0204 and the intake-review ADR: a task queued from the command line starts a run when none is alive.
+            if (firstAdded is not null)
+            {
+                await context.Out.WriteLineAsync(IntakePoolAutoStart.Sentence(context, target, new PoolStateStore(workspace, project.Key), pool, firstAdded, TimeProvider.System)).ConfigureAwait(false);
             }
 
             return skipped == given.Length ? ExitCodes.Failure : ExitCodes.Ok;
