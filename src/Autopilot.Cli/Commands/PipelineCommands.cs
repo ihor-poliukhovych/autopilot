@@ -323,7 +323,23 @@ public static class PipelineCommands
         var started = DateTimeOffset.UtcNow;
         var result = await implement().ConfigureAwait(false);
         new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context, result.WorkItemId));
+        ParkHeldAssertions(target, result);
         return result;
+    }
+
+    /// <summary>
+    /// A change the gate holds for a person's approval of changed assertions (ADR 0203) is parked whichever command ran it, so the
+    /// Inbox card and <c>pool approve-assertions</c> work (#891). Any other rejection is not parked here.
+    /// </summary>
+    internal static void ParkHeldAssertions(ProjectTarget target, ImplementResult result)
+    {
+        if (target.Project is not { } project || target.Workspace is not { } workspace
+            || result is not { Outcome: ImplementOutcome.Rejected, AssertionChangeReason: { } reason })
+        {
+            return;
+        }
+
+        new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key).Park(result.WorkItemId, null, reason, DateTimeOffset.UtcNow, Autopilot.Core.Pool.ParkCode.AssertionChanges);
     }
 
     private static async Task<int> StartDetachedAsync(ProjectTarget target, string itemId, CliContext context, string? source, bool noPublish)
@@ -431,6 +447,7 @@ public static class PipelineCommands
                     foreach (var implemented in summary.Implemented)
                     {
                         store.Record(implemented, started, null, ModelFlags.ResolveImplementer(target, ctx, implemented.WorkItemId));
+                        ParkHeldAssertions(target, implemented);
                     }
                 }
 

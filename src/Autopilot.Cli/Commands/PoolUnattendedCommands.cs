@@ -847,13 +847,20 @@ internal static class PoolUnattendedCommands
             var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
             var state = new PoolStateStore(workspace, project.Key);
             var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key));
-            if (!Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(taskId, out var number) || tasks.Get(number) is null)
+            // A tracker project's run is made with the tracker id, so that is the id the task is parked and held under (#891).
+            var found = tasks.FindByExternalId(taskId)
+                ?? (Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(taskId, out var parsed) ? tasks.Get(parsed) : null);
+            if (found is null)
             {
                 await context.Out.WriteLineAsync($"There is no task {taskId}.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
-            if (!state.Parked().Any(p => string.Equals(p.WorkItemId, taskId, StringComparison.Ordinal)))
+            var number = found.Number;
+            var parkedIds = state.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            taskId = new[] { taskId, found.ExternalId, number.ToString(System.Globalization.CultureInfo.InvariantCulture) }
+                .FirstOrDefault(c => c is not null && parkedIds.Contains(c)) ?? taskId;
+            if (!parkedIds.Contains(taskId))
             {
                 await context.Out.WriteLineAsync($"Task {taskId} is not parked; nothing was approved.").ConfigureAwait(false);
                 return ExitCodes.Failure;
@@ -866,7 +873,7 @@ internal static class PoolUnattendedCommands
                 return ExitCodes.Failure;
             }
 
-            ParkedEndings.ApproveAssertionChanges(tasks, state, new PoolService(workspace, project.Key), approvals, number, Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            ParkedEndings.ApproveAssertionChanges(tasks, state, new PoolService(workspace, project.Key), approvals, number, taskId, Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
             await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
             foreach (var change in held.Changes)
             {

@@ -57,6 +57,19 @@ in-pool decisions is unchanged.
 - Inbox page (`inbox.js`): "Let the master review (N)" on the bar (asks once, states the cost of up to 2N agent runs) and
   "Let the master review" in the open question. The answers show in "Answered by the master" with Undo.
 
+## The GitHub intake runs it too (ADR 0276, #901)
+
+- After its triage step, a `github-intake` run with Autopilot mode and the pool master on runs this same review
+  (`arrivals`, so a question is looked at once per triage) on the open needs-human `from-github` tasks that are not in the
+  pool. Every rule above holds. With the mode or the master off the intake does not run it
+  (`IntakePoolReview.ReviewsNeedsHuman`). A review that cannot start leaves the tasks waiting.
+- Afterwards the intake's pool decision (`IntakePoolReview`, or `autoQueue agent-ready`) covers every open agent-ready
+  `from-github` task not in the pool, so a task answered by the master, or earlier from the Inbox, is offered once. A task
+  that has an intake decision, or that a person took out, is not put back. A run may then start through `IntakePoolAutoStart`.
+- The report counts the open `from-github` tasks that wait for a person; with nothing new its first line says
+  "Nothing new, but N open tasks wait for a person (...)".
+- `autopilot pool add` calls `PoolAutoStart.TryStart` and prints that a run started or why none did.
+
 ## Tests
 
 `PoolMasterReviewTests` (Core: answered and left, decision limit, used-up budget, Undo, one review at a time),

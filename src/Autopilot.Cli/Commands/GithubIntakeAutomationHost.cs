@@ -57,7 +57,8 @@ internal static class GithubIntakeAutomationHost
                 (id, _) => Task.FromResult(LocalTaskService.TryParseNumber(id, out var n) && local.Get(n) is { } task ? task.Body : string.Empty),
                 clock,
                 id => QueueAsAgentReady(state, pool, clock, id),
-                config.AutoQueue);
+                config.AutoQueue,
+                IntakePoolReview.ReviewsNeedsHuman(config.Pool, state) ? (ids, token) => ReviewAsync(context, target, ids, token) : null);
             report = await automation.RunAsync(github, ct).ConfigureAwait(false);
             return report.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         }, onIntegrationBranch: true).ConfigureAwait(false);
@@ -91,6 +92,21 @@ internal static class GithubIntakeAutomationHost
         state.AddDecision(id, DecisionKinds.IntakeEntry, IntakePoolReview.Question, IntakePoolReview.Options[0], "autoQueue agent-ready: triage found the task agent-ready.", PoolCategories.Other, clock.GetUtcNow());
         pool.Add(id);
         return null;
+    }
+
+    // The master review of the Inbox (same code, same rules), limited to the open needs-human tasks of this intake. A review that
+    // cannot start (another one runs, the project is not set up) leaves the tasks waiting; it never fails the intake.
+    private static async Task<MasterReviewResult?> ReviewAsync(CliContext context, ProjectTarget target, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        var (project, workspace) = target.RequireRegistered();
+        try
+        {
+            return await PoolMasterReviewCommand.RunAsync(target, project, workspace, context, null, null, true, true, ct, ids.ToHashSet(StringComparer.Ordinal)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is MasterReviewRefusedException or MasterReviewRunningException)
+        {
+            return null;
+        }
     }
 
     private static async Task<IReadOnlyList<PoolDecision>> DecideAsync(CliContext context, ProjectTarget target, AutopilotConfig config, PoolStateStore state, PoolService pool,

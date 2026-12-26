@@ -176,6 +176,90 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         Assert.Equal(["1"], seen!.Select(i => i.Id));
     }
 
+    // ---------- the master review and waiting tasks (#901) ----------
+
+    [Fact]
+    public async Task The_master_review_runs_after_triage_and_a_task_it_answers_gets_the_same_pool_decision()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]);
+        IReadOnlyList<string>? reviewed = null;
+        IReadOnlyList<IntakePoolItem>? decided = null;
+        var automation = new GithubIntakeAutomation(_tasks, new Reader(_issues), List, (id, _) =>
+            {
+                _triage[id] = id == "1" ? "agent-ready" : "needs-human";
+                return Task.FromResult(true);
+            }, new CountingAgentRunBudget(100), (items, _, _) => { decided = items; return Task.FromResult<IReadOnlyList<PoolDecision>>([]); }, clock: _clock,
+            review: (ids, _) =>
+            {
+                reviewed = ids;
+                _triage["2"] = "agent-ready"; // the master answered and the retriage found it ready
+                return Task.FromResult<MasterReviewResult?>(new MasterReviewResult([], 1, 0, 0, "The master answered 1."));
+            });
+
+        var report = await automation.RunAsync(On(), default);
+
+        Assert.Equal(["2"], reviewed);
+        Assert.Equal(["1", "2"], decided!.Select(i => i.Id).Order());
+        Assert.Empty(report.WaitingForPerson!);
+        Assert.Contains("Pool master review: The master answered 1.", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answered_task_that_is_agent_ready_and_has_no_pool_decision_is_offered_by_the_next_run_and_a_taken_out_one_is_not_queued_again()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]);
+        await Automation().RunAsync(On(), default); // 1 agent-ready, 2 needs-human
+        _triage["2"] = "agent-ready"; // answered from the Inbox, outside the intake run
+        var state = new PoolStateStore(_workspace, "shop");
+        var pool = new PoolService(_workspace, "shop");
+        state.AddDecision("1", DecisionKinds.IntakeEntry, IntakePoolReview.Question, IntakePoolReview.Options[0], "r", PoolCategories.Other, _clock.GetUtcNow());
+        var queued = new List<string>();
+
+        var report = await new GithubIntakeAutomation(_tasks, new Reader(_issues), List, (_, _) => Task.FromResult(true), new CountingAgentRunBudget(100), null, clock: _clock,
+            queue: id => IntakePoolReview.Decided(state.Decisions(), id) ? "was queued before and taken out; it is not put back." : Queue(pool, queued, id))
+            .RunAsync(On() with { AutoQueue = IntakeAutoQueue.AgentReady }, default);
+
+        Assert.Equal(["2"], queued);
+        Assert.Equal(["2"], report.AddedToPool);
+        Assert.Contains("#1 was queued before and taken out", report.Text, StringComparison.Ordinal);
+    }
+
+    private static string? Queue(PoolService pool, List<string> queued, string id)
+    {
+        pool.Add(id);
+        queued.Add(id);
+        return null;
+    }
+
+    [Fact]
+    public async Task A_run_with_nothing_new_but_waiting_tasks_says_so_on_its_first_line()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]); // task 1 is agent-ready, task 2 needs a human
+        await Automation().RunAsync(On(), default);
+
+        var second = await Automation().RunAsync(On(), default);
+
+        Assert.False(second.HasNews);
+        Assert.Equal(["2"], second.WaitingForPerson);
+        var first = second.Text.Split('\n')[0];
+        Assert.StartsWith("Nothing new, but 1 open task waits for a person (#2).", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_intake_reviews_needs_human_tasks_only_with_autopilot_mode_and_the_master_on()
+    {
+        var state = new PoolStateStore(_workspace, "shop");
+        var settings = new WorkspaceSettings(_workspace);
+        var config = new PoolConfig { Master = new PoolMasterConfig { AnswerHumanQuestions = false } };
+
+        settings.SetAutopilotMode(false);
+        Assert.False(IntakePoolReview.ReviewsNeedsHuman(config, state));
+
+        settings.SetAutopilotMode(true);
+        Assert.True(IntakePoolReview.ReviewsNeedsHuman(config, state));
+        Assert.False(IntakePoolReview.ReviewsNeedsHuman(new PoolConfig { Master = new PoolMasterConfig { Enabled = false } }, state));
+    }
+
     // ---------- autoQueue (task 902, ADR 0110 section 5) ----------
 
     private GithubIntakeAutomation WithQueue(List<string>? queued = null, AutoQueueConfig? guard = null, string risk = "low") =>

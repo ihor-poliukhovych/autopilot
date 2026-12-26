@@ -23,6 +23,9 @@ public sealed class IntakePoolReview(PoolStateStore state, PoolService pool, Fun
     public static bool Active(PoolConfig settings, PoolStateStore state) =>
         PoolSettingsResolver.Resolve(settings, state.Override(), state.AutopilotMode()).AnswerHumanQuestions?.Value == true;
 
+    /// <summary>The intake lets the master review its needs-human tasks only with Autopilot mode and the pool master on (#901).</summary>
+    public static bool ReviewsNeedsHuman(PoolConfig settings, PoolStateStore state) => Active(settings, state) && PoolMasterReview.MasterOn(settings, state);
+
     public static bool Decided(IEnumerable<PoolDecision> decisions, string id) =>
         decisions.Any(d => d.Kind == DecisionKinds.IntakeEntry && d.WorkItemId == id);
 
