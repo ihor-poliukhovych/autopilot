@@ -292,7 +292,7 @@ public static class ToolPolicyEvaluator
             }
         }
 
-        // The person's knowledge folder (kb.folder, ADR 0273) is read only for agents, whatever the extra folders say.
+        // The person's knowledge folder (kb.folder, ADR 0274) is read only for agents, whatever the extra folders say.
         if (hasObject && WriteTools.Contains(tool) && !string.IsNullOrWhiteSpace(policy.KnowledgeFolder))
         {
             foreach (var field in PathFields)

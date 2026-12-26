@@ -13,6 +13,17 @@ The page of `docs/knowledge` and the decision records (D-092). Drawing: `docs/de
 Code: `wwwroot/js/knowledge.js` (the page), `knowledge-proposals.js`, `knowledge-tree.js`, `knowledge-reader.js`,
 `knowledge-editor.js`, `knowledge-search.js`, `knowledge-analysis.js`; the decision records: `decisions-panel.js`, `decisions-model.js`; styles in the "Knowledge page" block of `app.css`.
 
+## The Knowledge folder group (`kb.folder`, ADR 0274)
+
+When a project sets `kb.folder` (Settings, Context and skills), the tree gets a group `folder`, "Knowledge folder", after
+Workspace and before the kind groups. It is drawn whenever `tree.folder` is present, even with no entries or a warning, and
+never without the setting. Its info block (`data-part=kb-folder-info`) shows the path, the content hash and the warning
+(`kb-folder-warning`). Rows keep the folder tree; an empty file shows its file name with an "empty" tag, an empty subfolder
+has an "empty" tag and no caret. Entries open at `#/p/<key>/knowledge/folder%2F<rel>` with the Edit pencil disabled
+("Autopilot only reads this folder") and no Delete. An empty file's reader shows an "empty" badge and a next-step bar. The
+bar's entry count does not include folder entries; the group's own count is the number of files. Code: `KnowledgeFolderPages.cs`,
+`FolderKnowledge.cs`. The folder is read on every request, never from the 30-second cache.
+
 ## What it shows first
 
 A person comes here to review what agents propose, find and read a rule, fix a stale one or see what is not merged yet.

@@ -281,7 +281,7 @@ public sealed record KbConfig
     public string Storage { get; init; } = KbStorage.Repository;
 
     /// <summary>
-    /// A knowledge folder of the person's choice (a full path), read only by agents and shown on the Knowledge page (ADR 0273).
+    /// A knowledge folder of the person's choice (a full path), read only by agents and shown on the Knowledge page (ADR 0274).
     /// Null, empty or white space: not set. Only a person sets it, in Settings.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

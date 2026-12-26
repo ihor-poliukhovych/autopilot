@@ -564,7 +564,7 @@ function kbStorageCard(draft) {
 }
 
 /**
- * A knowledge folder of the person's choice (kb.folder, ADR 0273): a full path on this computer. Saved with the section by the
+ * A knowledge folder of the person's choice (kb.folder, ADR 0274): a full path on this computer. Saved with the section by the
  * page's Save bar. The hint comes from the read-only folder-check when the field loses focus with a changed value.
  */
 function kbFolderCard(draft, key) {

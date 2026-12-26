@@ -77,6 +77,17 @@ Rules, skills and notes that apply to every project live in one folder of the Au
 - **Opt out:** `"home": false` in a project's settings leaves the home folder out of that project's prompts.
 - **Read only for agents:** agents read the folder like any other knowledge source; the tool policy denies their writes into it (`Write`, `Edit` and shell commands that name it). Only a person changes it.
 
+## A knowledge folder of your choice (`kb.folder`)
+
+A project can read one more folder on your computer (decision record 0274, which extends 0129). Set `kb.folder` to a full path in Settings, Context and skills, "Your knowledge folder". Roots, the repository and the workspace home folder (or any folder inside them) are refused; a folder that does not exist yet is accepted.
+
+- **Read:** `.md` files and subfolders at every depth, links skipped, with the same front matter as other entries. Entries get the path prefix `folder/`.
+- **Order:** project entries, then folder entries, then home entries. At the same override key the project wins over the folder, and the folder over home. One token budget counts them in that order. The prompt lists them under "Knowledge folder" with a content hash.
+- **Empty files** (no text, 0 bytes included) are shown on the Knowledge page with an "empty" mark and are never given to agents (prompt, `kb_search`, `kb_read`). A subfolder with no `.md` file is shown as empty.
+- **Read only:** the tool policy denies agent writes into the folder, and the page cannot edit it. Edit the files in your own editor and reload the page; the folder is read fresh on every request.
+- **Missing or unreadable:** a warning on the Knowledge page, in the run log and in `autopilot doctor`; runs go on without it.
+- **API:** `kb/tree` carries `folder: { path, exists, hash, warning, count, nodes }` only when the setting is set. `GET .../kb/entry?path=folder/...` reads an entry; POST, PUT and DELETE answer 400. `GET .../kb/folder-check?path=<abs>` checks a path for the Settings hint (names and sizes only).
+
 ### The Workspace group on the Knowledge page
 
 Next to **System**, a **Workspace** group lists the home entries. Open, it shows the folder they come from and the content hash of all of them (the same hash the prompt shows), or the warning when the folder cannot be read. The group is shown when the folder has entries or a warning, and for every project, also one with `"home": false`: the folder belongs to Autopilot, not to the project. Its entries are edited and deleted there like project entries, but saved straight to their files in the home folder: no branch and no pull request, and the entry's bar says so. New entries are added as files in `home/knowledge/`.

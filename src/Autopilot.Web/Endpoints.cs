@@ -471,7 +471,7 @@ internal static class Endpoints
             var view = await KbUpdateFlow.KnowledgeViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
             var tree = KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At, KbWorkspaceStore.Describe(scope, view.PullRequestMode)));
 
-            // The person's knowledge folder (ADR 0273): only with kb.folder set, and read fresh here, not taken from the cached view.
+            // The person's knowledge folder (ADR 0274): only with kb.folder set, and read fresh here, not taken from the cached view.
             return KbUpdateFlow.WithFolder(tree, KnowledgeFolderPages.Group(scope));
         });
         project.MapGet("/kb/folder-check", (string key, string? path, ProjectScopes p) => KnowledgeFolderPages.Check(p.Get(key), path));

@@ -94,7 +94,7 @@ public sealed record ToolPolicy(
     /// </summary>
     IReadOnlyList<string>? HiddenFiles = null,
     /// <summary>
-    /// The person's knowledge folder (<c>kb.folder</c>, ADR 0273): no write, edit or shell command may touch it or anything inside
+    /// The person's knowledge folder (<c>kb.folder</c>, ADR 0274): no write, edit or shell command may touch it or anything inside
     /// it; reads stay allowed. Taken from the config Autopilot loaded at run start, never from the worktree. Null: none is set.
     /// </summary>
     string? KnowledgeFolder = null);

@@ -39,7 +39,7 @@ public sealed class KbToolConnector(
     }
 
     /// <summary>
-    /// The entries of the person's knowledge folder (ADR 0273) that no project entry overrides, then the home entries that neither
+    /// The entries of the person's knowledge folder (ADR 0274) that no project entry overrides, then the home entries that neither
     /// overrides. Empty files are never in them. Read from disk on every call, so a change shows at once; read-only.
     /// </summary>
     private IReadOnlyList<KbEntry> ExtraEntries(IReadOnlyList<KbEntry> project)
@@ -223,7 +223,7 @@ public sealed class KbToolConnector(
         return Content(home.Path, home.Body, heading);
     }
 
-    // An entry of the person's knowledge folder (ADR 0273) is read from the entries the loader gives, so only a non-empty .md file inside
+    // An entry of the person's knowledge folder (ADR 0274) is read from the entries the loader gives, so only a non-empty .md file inside
     // the folder is found: an empty file answers as not found. A project entry at the same key wins.
     private JsonNode ReadFolder(string root, string path, string relative, string? heading, out bool found)
     {

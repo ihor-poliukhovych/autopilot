@@ -15,7 +15,7 @@ public static partial class DoctorCommand
         new[] { HomeFolderCheck(config, options.HomeFolder), KnowledgeFolderCheck(config), StayHumanCheck(config, options.AutopilotMode) }.OfType<CheckResult>();
 
     /// <summary>
-    /// WARN when the project's <c>kb.folder</c> (ADR 0273) is set but missing or cannot be read, so agents run without it.
+    /// WARN when the project's <c>kb.folder</c> (ADR 0274) is set but missing or cannot be read, so agents run without it.
     /// Null when it is not set, or readable.
     /// </summary>
     public static CheckResult? KnowledgeFolderCheck(AutopilotConfig? config)

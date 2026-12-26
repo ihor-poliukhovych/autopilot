@@ -92,6 +92,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `investigate.mcp` | map | `{}` | acts | Server name (a key of the project's .mcp.json) to the tool names the investigation may call. |
 | `investigate.timeoutMinutes` | number | `30` | acts | Minutes one investigation may take before it is stopped. |
 | `kb` | object |  | acts | Where the project's knowledge entries are kept: in the repository (default) or in the project's workspace folder. |
+| `kb.folder` | string | `null` | acts | A knowledge folder of the person's choice (a full path), read only by agents and shown on the Knowledge page (ADR 0274). |
 | `kb.storage` | string | `"repository"` | acts | Repository (default) or Workspace. |
 | `mcp` | list |  | acts | MCP servers of the project's .mcp.json its agents may use, with the exact tools each step may call (ADR 0174). |
 | `mcp[].server` | string | `""` | acts | The name of a server of the project's .mcp.json. |

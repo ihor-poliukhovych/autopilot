@@ -261,7 +261,7 @@ public static class KbPromptSection
 
         entries.AddRange(RepoAssetKnowledge.Build(projectRoot, repoAssets ?? RepoAssets.None, repoAssetFiles));
 
-        // The person's knowledge folder (ADR 0273) comes after the project's entries and before the home folder. A missing or
+        // The person's knowledge folder (ADR 0274) comes after the project's entries and before the home folder. A missing or
         // unreadable folder is a warning line; the run goes on without it. Empty files are not in its entries.
         if (FolderKnowledge.IsSet(knowledgeFolder))
         {

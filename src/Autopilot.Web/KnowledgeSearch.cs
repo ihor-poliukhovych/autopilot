@@ -34,7 +34,7 @@ public static class KnowledgeSearch
         var db = KbIndex.DbPath(ProjectPaths.OutFolder(repo, scope.DataFolder));
         IReadOnlyList<KbSearchHit> hits;
 
-        // The person's knowledge folder (ADR 0273): its non-empty entries are searched too; an empty file is never a hit.
+        // The person's knowledge folder (ADR 0274): its non-empty entries are searched too; an empty file is never a hit.
         var folder = KnowledgeFolderPages.Configured(scope) is { } configured ? FolderKnowledge.Load(configured).Entries : [];
         lock (Gate)
         {

@@ -4,7 +4,7 @@ using Autopilot.Core.Knowledge;
 namespace Autopilot.Web;
 
 /// <summary>
-/// The Knowledge folder group of the Knowledge page (ADR 0273): the folder a person set as <c>kb.folder</c> in Settings. It is read
+/// The Knowledge folder group of the Knowledge page (ADR 0274): the folder a person set as <c>kb.folder</c> in Settings. It is read
 /// fresh on every request (never from the knowledge view cache) and only read: the page has no way to write to it. Entry addresses
 /// start with <see cref="FolderKnowledge.PathPrefix"/>.
 /// </summary>

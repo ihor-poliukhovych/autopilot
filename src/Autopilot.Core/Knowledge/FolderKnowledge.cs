@@ -19,7 +19,7 @@ public sealed record FolderKnowledgeResult(string? Path, bool Exists, IReadOnlyL
 }
 
 /// <summary>
-/// The knowledge folder a person chose for a project (<c>kb.folder</c>, ADR 0273): read-only context after the project's own
+/// The knowledge folder a person chose for a project (<c>kb.folder</c>, ADR 0274): read-only context after the project's own
 /// knowledge and before the workspace home folder. Only <c>*.md</c> files and subfolders are read, links are skipped, and
 /// an empty file is listed on the page but never given to an agent. Loading never throws.
 /// </summary>
