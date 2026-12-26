@@ -61,7 +61,7 @@ function action(card) {
 const shortError = (text, workspace) => (workspace ? text.split(workspace).join(shortPath(workspace)) : text);
 
 export function cardView(p, first = { given: false }, workspace = '') {
-  const name = h('a', { class: 'ov-name', href: `#/p/${keyOf(p)}/pipeline` }, p.name);
+  const name = h('a', { class: 'ov-name rec', href: `#/p/${keyOf(p)}/pipeline` }, p.name);
   if (p.error) {
     return h('section', { class: 'ov-card', 'data-part': 'card', 'data-project': p.key, 'data-error': 'true' },
       h('div', { class: 'ov-top' }, name), h('div', { class: 'ov-error', 'data-part': 'error', title: p.error }, `This project could not be read: ${shortError(p.error, workspace)}`));

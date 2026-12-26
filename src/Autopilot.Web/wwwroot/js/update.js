@@ -142,7 +142,7 @@ export function headlineOf(status) {
 function releaseText(status) {
   const headline = headlineOf(status);
   return h('span', {}, `${headline}. `,
-    h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new'));
+    h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new ↗'));
 }
 
 /** The subjects of the new commits, newest first, folded away by default. */
@@ -190,7 +190,7 @@ export async function updateBanner(host) {
   const hide = h('button', { type: 'button', class: 'update-hide' }, 'Hide for now');
   const pop = h('div', { class: 'update-pop', id: popId, role: 'dialog', 'aria-label': 'Update', hidden: true },
     h('h2', {}, headline),
-    h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new'),
+    h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new ↗'),
     commitList(status),
     h('div', { class: 'update-row' }, update, hide),
     box);

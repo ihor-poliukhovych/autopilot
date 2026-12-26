@@ -38,7 +38,7 @@ list, but that is a setting of the project, written in the repository.
 - **No** saves nothing in the list: the host is remembered as declined for that task only (`link_declines`), triage goes on
   without the link and its reason says "Link not read". A later task with a link to the host asks again. Removing a site from
   Settings makes the next link to it ask again.
-- **Fetch rules.** https on the default port only; no user info in the address; a host name, not an IP address. A link that
+- **Fetch rules.** https on the default port only; no user info in the address; a host name, not an IP address, and not `localhost` or a `.localhost` or `.local` name. A link that
   breaks one of these is not asked about, only reported as not read, and its user info is left out of the reason, the question,
   the prompt section and the log (the task text itself is not changed). The host must resolve (and connect) to a public
   address, by the check that `WebFetch` uses; a redirect is followed only to another trusted host (at most five hops). A page

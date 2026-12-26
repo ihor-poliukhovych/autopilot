@@ -39,7 +39,8 @@ public static partial class LinkTrust
             + "If you trust it, Autopilot opens the link before triage and gives the page to the analysis as untrusted text. "
             + "If not, the task is analysed without the link and the result says so.";
         return new TriageResult(TriageLabel.NeedsHuman, reason, [], RiskLevel.Low,
-            Options: [$"Yes, trust {host} and read the link", $"No, do not open the link"],
+            // Both options name the host: an answer for one host must not look like an answer to the question about another (D-069).
+            Options: [$"Yes, trust {host} and read the link", $"No, do not open the link to {host}"],
             Topic: Topic);
     }
 

@@ -190,6 +190,10 @@ public sealed class LinkReaderTests
     [InlineData("https://example.com:8443/p", "default https port")]
     [InlineData("https://203.0.113.5/p", "not a host name that can be trusted")]
     [InlineData("https://[2001:db8::1]/p", "not a host name that can be trusted")]
+    [InlineData("https://localhost/p", "local name")]
+    [InlineData("https://LocalHost./p", "local name")]
+    [InlineData("https://app.localhost/p", "local name")]
+    [InlineData("https://printer.local/p", "local name")]
     public async Task Another_port_or_an_address_for_a_name_is_refused_before_any_request(string url, string reason)
     {
         var stub = new Stub(_ => Text("x"));

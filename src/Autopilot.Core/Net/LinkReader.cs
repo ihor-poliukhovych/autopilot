@@ -63,7 +63,7 @@ public sealed partial class LinkReader(
 
     /// <summary>
     /// The reason a link may never be opened by its form alone (not https, credentials in the address, another port, an address
-    /// instead of a host name), or null. Such a link is not asked about: trust could not make it readable.
+    /// instead of a host name, a name of this computer or the local network), or null. Such a link is not asked about: trust could not make it readable.
     /// </summary>
     public static string? Refusal(Uri url)
     {
@@ -82,7 +82,14 @@ public sealed partial class LinkReader(
             return "only the default https port is opened";
         }
 
-        return TrustedSiteStore.Normalize(url.IdnHost) is null ? $"{url.IdnHost} is not a host name that can be trusted" : null;
+        if (TrustedSiteStore.Normalize(url.IdnHost) is not { } host)
+        {
+            return $"{url.IdnHost} is not a host name that can be trusted";
+        }
+
+        return host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) || host.EndsWith(".local", StringComparison.Ordinal)
+            ? $"{host} is a local name"
+            : null;
     }
 
     /// <summary>The address without user info, which can hold a password: the only form that goes into a reason, a prompt or a log.</summary>

@@ -88,7 +88,7 @@ export function acceptanceBlock(items, criteria, opts = {}) {
     ? h('ol', { class: 'at-list ol', 'data-part': 'at-list' }, list.map((t, i) => {
       const st = states[i] || null;
       const label = st && st.state === 'passed' ? 'passed' : st && st.state === 'failed' ? `failed${st.run ? ` in run #${st.run}` : ''}` : 'not checked yet';
-      return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st ${st ? (st.state === 'passed' ? 'ok' : 'bad') : ''}` }, label));
+      return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st pill ${st ? (st.state === 'passed' ? 'ok' : 'bad') : ''}` }, label));
     }))
     : h('div', { class: 'at-empty empty', 'data-part': 'at-empty' }, 'No acceptance tests yet.',
       opts.onEdit ? h('button', { type: 'button', class: 'bt', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);

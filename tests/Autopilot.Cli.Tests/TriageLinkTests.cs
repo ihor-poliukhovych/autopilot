@@ -137,6 +137,18 @@ public sealed class TriageLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task A_no_for_one_host_is_not_asked_again_and_the_next_host_is_asked_with_its_own_options()
+    {
+        using var repo = await RepoWithTasksFolderAsync();
+        _sites.Decline("001", "a.example.com");
+
+        var (result, _) = await TriageAsync("https://a.example.com/x https://b.example.com/y", existing: repo);
+
+        Assert.StartsWith("Do you trust `b.example.com`?", result.Triage!.Reason, StringComparison.Ordinal);
+        Assert.Equal(["Yes, trust b.example.com and read the link", "No, do not open the link to b.example.com"], result.Triage.Options!);
+    }
+
+    [Fact]
     public async Task A_host_that_cannot_be_trusted_is_not_asked_about_and_is_reported_as_not_read()
     {
         using var repo = await RepoWithTasksFolderAsync();
@@ -219,13 +231,15 @@ public sealed class TriageLinkTests : IDisposable
         _sites.Add("example.com");
 
         var (result, runner) = await TriageAsync(
-            "http://plain.example.org/a https://ann:hunter2@wiki.example.net/b https://other.example.net:8443/c https://[2001:db8::1]/d", existing: repo);
+            "http://plain.example.org/a https://ann:hunter2@wiki.example.net/b https://other.example.net:8443/c https://[2001:db8::1]/d https://localhost/e https://nas.local/f", existing: repo);
 
         Assert.Equal(TriageLabel.AgentReady, result.Triage!.Label);
         Assert.Contains("https://wiki.example.net/b (the address has credentials in it)", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Contains("default https port", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Contains("only https", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Contains("https://[2001:db8::1]/d", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("https://localhost/e (localhost is a local name)", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("https://nas.local/f (nas.local is a local name)", result.Triage.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain("hunter2", result.Triage.Reason, StringComparison.Ordinal);
         var prompt = Assert.Single(runner.Requests).Prompt;
         Assert.DoesNotContain("hunter2", prompt[prompt.IndexOf("## Linked pages", StringComparison.Ordinal)..], StringComparison.Ordinal);

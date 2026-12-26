@@ -45,7 +45,7 @@ public sealed class TrustedSitesApiTests
             await triage.SaveAsync(item, LinkTrust.Question("example.com", new Uri("https://example.com/spec"), item), CancellationToken.None);
         }
 
-        await ui.PostAsync(Base + "/tasks/2/answer-and-continue", new { text = "Option B: No, do not open the link", option = 2, host = "example.com" });
+        await ui.PostAsync(Base + "/tasks/2/answer-and-continue", new { text = "Option B: No, do not open the link to example.com", option = 2, host = "example.com" });
         var sites = new TrustedSiteStore(ui.Workspace, "demo");
         Assert.False(sites.IsTrusted("example.com"));
         Assert.True(sites.IsDeclined("2", "example.com"));
@@ -66,6 +66,40 @@ public sealed class TrustedSitesApiTests
         await new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"))
             .SaveAsync(item, LinkTrust.Question(host, new Uri($"https://{host}/spec"), item), CancellationToken.None);
         return (tasks, new TrustedSiteStore(ui.Workspace, "demo"));
+    }
+
+    [Fact]
+    public async Task After_a_no_for_one_host_the_question_about_another_shows_its_options_and_takes_a_yes()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("first"); // 1
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        var source = new LocalTaskWorkItemSource(tasks, triage);
+        async Task<TriageResult> AskTriageAsync(string host)
+        {
+            var item = LocalTaskWorkItemSource.ToItem(tasks.Get(1)!);
+            var question = LinkTrust.Question(host, new Uri($"https://{host}/spec"), item);
+            await triage.SaveAsync(item, question, CancellationToken.None);
+            await source.RecordTriageAsync(item.Id, question, CancellationToken.None);
+            return question;
+        }
+
+        var first = await AskTriageAsync("a.example.com");
+        await ui.PostAsync(Base + "/tasks/1/answer", new { text = $"Option B: {first.Options![1]}", host = "a.example.com" });
+        var second = await AskTriageAsync("b.example.com");
+
+        var (_, waiting) = await ui.GetAsync(Base + "/needs-human");
+        var card = Assert.Single(waiting.EnumerateArray());
+        Assert.Equal(second.Options, card.GetProperty("options").EnumerateArray().Select(o => o.GetString()!));
+        Assert.True(!card.TryGetProperty("askedAgain", out var again) || again.ValueKind == System.Text.Json.JsonValueKind.Null);
+
+        await ui.PostAsync(Base + "/tasks/1/answer", new { text = $"Option A: {second.Options![0]}", host = "b.example.com" });
+
+        var sites = new TrustedSiteStore(ui.Workspace, "demo");
+        Assert.Equal(["b.example.com"], sites.List());
+        Assert.True(sites.IsDeclined("1", "a.example.com"));
     }
 
     [Theory]

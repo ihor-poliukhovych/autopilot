@@ -82,7 +82,7 @@ export function chevronEl(id, group) {
 
 /** The small red "needs you" chip of a group, or null. */
 export function needChipEl(group) {
-  return group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
+  return group && group.needsYou ? h('span', { class: 'tt-need pill warn', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
 }
 
 /**
@@ -102,7 +102,7 @@ export function taskCard(o) {
     h('div', { class: 'cc-when' }, running ? 'now' : age),
     h('div', { class: 'cc-title' }, title),
     h('div', { class: 'cc-steps' }, hasDots ? stepDots(card, running, { waitsFor }) : null),
-    pill ? h('span', { class: `cc-act${pill.tone ? ' ' + pill.tone : ''}`, 'data-part': 'next-action' }, pill.text) : null);
+    pill ? h('span', { class: `cc-act${pill.tone ? ' ' + pill.tone : ''}`, 'data-part': 'next-action' }, pill.text || 'Unknown') : null);
 }
 
 /**

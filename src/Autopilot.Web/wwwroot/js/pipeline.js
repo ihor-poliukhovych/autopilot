@@ -591,8 +591,8 @@ export function logBlock(log, ctx) {
     const openLog = openLogLink(l, ctx, () => row);
     row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
       l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
-      h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-      h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+      h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim() + (l.state ? ` pill ${state === 's-ok' ? 'ok' : state === 's-wait' ? 'bad' : state === 's-hold' ? 'warn' : ''}`.trimEnd() : '')), ' ',
+      h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link ↗')] : null, openLog ? [' ', openLog] : null));
     return row;
   }
 }
