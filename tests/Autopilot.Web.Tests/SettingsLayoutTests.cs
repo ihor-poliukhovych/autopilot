@@ -123,7 +123,8 @@ public sealed class SettingsLayoutTests
     {
         var js = Wwwroot("js/settings.js");
         var gets = Regex.Matches(js, @"get\(`([^`]*)`").Select(m => m.Groups[1].Value).ToArray();
-        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|planned-settings|context|context/file\?path=.*|pool/status|pool/schedule)$", g));
+        // kb/folder-check runs only when the knowledge folder field loses focus, never on load or open.
+        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|planned-settings|context|context/file\?path=.*|pool/status|pool/schedule|kb/folder-check\?path=)", g));
         // The two pool reads sit in poolBody, which only open('pool') calls: nothing is read for the Pool section on load.
         Assert.Equal(2, gets.Count(g => g.Contains("/pool/")));
         var pool = js[js.IndexOf("async function poolBody", StringComparison.Ordinal)..];
