@@ -389,12 +389,34 @@ export async function render({ view, key, rest = [] }) {
 
   // A person can hide the strip of the latest check; the next check shows again. The row "Last self-check" always shows it.
   function checkState() {
+    const now = new Date(Date.now());
     const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
     const problem = hidden ? null : selfCheckBanner(status);
     // A warning with an action is a strip at the top too; a warning without a known target stays in the row, in amber.
     const warning = hidden ? null : selfCheckWarning(status, key);
-    const row = selfCheckRow(status, { now: new Date(), stripped: !!(problem || warning), runStart: startedAt(status) });
+    const row = selfCheckRow(status, { now, stripped: !!(problem || warning), runStart: startedAt(status) });
     return { hidden, problem, warning, row };
+  }
+
+  // The ages of the self-check change every minute while the answer of the server does not. Only their own text is
+  // drawn again then: a full redraw would close an open list and drop the focus.
+  const stripText = at => `Self-check ${ageText(Date.now() - new Date(at))}: `;
+  let stripAge = null;
+  let checkDd = null;
+  let checkDrawn = null;
+  function drawCheckRow(row) {
+    if (!checkDd || !row) return;
+    const sig = JSON.stringify(row);
+    if (sig === checkDrawn) return;
+    checkDrawn = sig;
+    checkDd.setAttribute('class', row.tone === 'warn' ? 'fx-warn' : '');
+    checkDd.setAttribute('data-verdict', row.verdict);
+    clear(checkDd);
+    put(checkDd, row.next ? [row.text.slice(0, -row.next.length), h('span', { class: 'fx-quiet' }, row.next)] : row.text);
+  }
+  function ageTick() {
+    drawCheckRow(checkState().row);
+    if (stripAge) stripAge.element.textContent = stripText(stripAge.at);
   }
 
   // Branch names wrap after "/" and "-" (a <wbr> there); they are plain text, not a code box.
@@ -426,7 +448,7 @@ export async function render({ view, key, rest = [] }) {
     const drafts = pub?.localDrafts ?? [];
     const draftsRow = drafts.length === 0 ? null : todo('pool-local-drafts',
       `${drafts.length} draft${drafts.length === 1 ? '' : 's'} ${drafts.length === 1 ? 'waits' : 'wait'} to be published`,
-      [joined(drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id} (${d.text})`)), ', '), drafts.length > 5 ? ' …' : ''],
+      [joined(drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id}`)), ', '), drafts.length > 5 ? ' …' : ''],
       pub.canPublish ? btn({ label: 'Publish waiting drafts', title: 'Push each branch and open its pull request with the current publisher', attrs: { 'data-part': 'pool-publish-drafts' },
         onclick: async ev => busyRun(ev.currentTarget, async () => {
           try {
@@ -440,13 +462,18 @@ export async function render({ view, key, rest = [] }) {
     const ratedRow = rated.length === 0 ? null : todo('pool-ratings',
       `${rated.length} pull request${rated.length === 1 ? '' : 's'} ${rated.length === 1 ? 'waits' : 'wait'} for a merge decision`,
       [joined(rated.slice(0, 8).map(r => h('span', { title: `Win: ${ratingText(r.win)}. Shipping risk: ${ratingText(r.shippingRisk)}` },
-        `#${r.id}: win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'}`)), ' · '), rated.length > 8 ? ' …' : ''], null);
+        `#${r.id} win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'}`)), ' · '), rated.length > 8 ? ' …' : ''], null);
     const actionLink = target => target ? h('a', { class: 'sc-action', href: target.href, 'data-part': 'pool-selfcheck-action' }, target.label) : null;
     // Task signals (ADR 0054) are read in the Inbox (#830): the second part of the text of the tile "Waiting for you".
     const signalLink = signalLinkText(status);
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); factsView(); } }, 'Hide');
-    const strip = at => `Self-check ${ageText(Date.now() - new Date(at))}: `;
+    const stripHead = at => {
+      const element = h('b', {}, stripText(at));
+      stripAge = { element, at };
+      return element;
+    };
+    stripAge = null;
     const rate = est?.rate ?? null;
     const eta = [left, rate].filter(Boolean).join(' · ');
 
@@ -480,12 +507,12 @@ export async function render({ view, key, rest = [] }) {
 
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
-        h('span', { class: 'warn-text' }, h('b', {}, strip(problem.at)), problem.reason),
+        h('span', { class: 'warn-text' }, stripHead(problem.at), problem.reason),
         actionLink(selfCheckAction(key, problem.target)),
         problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
         hideButton()) : null,
       warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' },
-        h('b', {}, strip(warning.at)), warning.reason),
+        stripHead(warning.at), warning.reason),
         actionLink(warning.action), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
       h('div', { class: 'prog', 'data-part': 'pool-progress', role: 'group', 'aria-label': 'Progress' },
@@ -745,7 +772,26 @@ export async function render({ view, key, rest = [] }) {
     } catch (e) { dialog = null; toast(e.message, true); }
   }
 
+  // A redraw makes the panel again: an open merged list and the focus on a link or a list stay where they were.
+  function keepFacts() {
+    const rowOf = x => x.closest('dd')?.getAttribute('data-row');
+    const open = [...facts.querySelectorAll('details')].filter(d => d.open).map(rowOf);
+    const at = document.activeElement;
+    const focused = at && facts.contains(at) && rowOf(at) ? { row: rowOf(at), tag: at.tagName.toLowerCase() } : null;
+    return () => {
+      for (const dd of facts.querySelectorAll('dd')) {
+        const name = dd.getAttribute('data-row');
+        if (!name) continue;
+        const list = dd.querySelector('details');
+        if (list && open.includes(name)) list.open = true;
+        if (focused?.row === name) dd.querySelector(focused.tag)?.focus();
+      }
+    };
+  }
+
   function factsView() {
+    const restore = keepFacts();
+    checkDd = null;
     clear(facts);
     const s = status?.settings;
     if (!s) return;
@@ -753,7 +799,7 @@ export async function render({ view, key, rest = [] }) {
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     // Task 1257: the calm facts that were loose lines on the card. A row whose condition is false is not drawn.
-    const plainRow = (k, v, part, attrs = {}) => [h('dt', {}, k), h('dd', { class: 'fx-plain', 'data-part': part, ...attrs }, v)];
+    const plainRow = (k, v, part) => [h('dt', {}, k), h('dd', { 'data-part': part }, v)];
     const lines = items => items.map(x => h('span', { class: 'fx-line', title: x.title ?? null }, x.text));
     const i = status.integration;
     const pub = status.publisher;
@@ -761,7 +807,7 @@ export async function render({ view, key, rest = [] }) {
     // The branch as plain text with its merged tasks and the link of the final PR; null without a real branch.
     const branchRow = (label, integration, part) => {
       const link = finalPrControl(key, integration);
-      return [h('dt', {}, label), h('dd', { class: 'fx-branch', 'data-part': part },
+      return [h('dt', {}, label), h('dd', { class: 'fx-branch', 'data-part': part, 'data-row': label },
         wrapName(integration.branch ?? `new branch from ${integration.baseBranch}`), mergedTasks(integration), link ? h('span', { class: 'fx-more' }, link) : null)];
     };
     const releaseBranches = (status.releaseIntegrations ?? []).map(r => branchRow(`Release ${r.release} branch`, r.integration, 'release-integration'));
@@ -774,11 +820,12 @@ export async function render({ view, key, rest = [] }) {
     const autoMerge = (status.autoMerge ?? []).slice(-5);
     const autoMergeRow = autoMerge.length === 0 ? null : plainRow('Auto-merge',
       lines(autoMerge.map(a => ({ title: a.reason, text: a.on ? `#${a.id} on` : `#${a.id} off, ${a.reason}` }))), 'pool-auto-merge');
-    signInsDd = h('dd', { class: 'fx-plain', 'data-part': 'pool-signins' });
+    signInsDd = h('dd', { 'data-part': 'pool-signins', 'data-row': 'sign-ins' });
     signInsRowDrawn = null;
     const check = checkState().row;
-    const checkRow = !check ? null : [h('dt', {}, 'Last self-check'),
-      h('dd', { class: `fx-plain${check.tone === 'warn' ? ' fx-warn' : ''}`, 'data-part': 'pool-selfcheck', 'data-verdict': check.verdict }, check.text)];
+    checkDd = check ? h('dd', { 'data-part': 'pool-selfcheck' }) : null;
+    checkDrawn = null;
+    const checkRow = checkDd ? [h('dt', {}, 'Last self-check'), checkDd] : null;
     put(facts, panelHead('Settings in effect', null, change),
       h('dl', { class: 'facts' },
         status.release ? row('Release of the run', releaseName(status.release)) : null,
@@ -795,15 +842,17 @@ export async function render({ view, key, rest = [] }) {
         [h('dt', {}, 'Claude sign-ins'), signInsDd],
         checkRow));
     drawSignInsRow();
+    drawCheckRow(check);
+    restore();
   }
 
   /**
-   * What the page is drawn from. The strips and the row "Last self-check" say how old the check is, so the row's text is part
-   * of it: the card is drawn again each minute and the age never stands still (#493, task 1257).
+   * What the page is drawn from. Whether a self-check strip stands on the card is part of it, how old the check is is not:
+   * ageTick writes the ages in place, so they never stand still (#493) and nothing else is redrawn (task 1257).
    */
   function signatureOf(nextItems, nextStatus, nextCounts) {
-    const row = selfCheckRow(nextStatus, { now: new Date(), runStart: startedAt(nextStatus) });
-    return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, row?.text ?? null]);
+    const now = new Date(Date.now());
+    return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, !!selfCheckBanner(nextStatus, now), !!selfCheckWarning(nextStatus, key, now)]);
   }
 
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
@@ -816,7 +865,7 @@ export async function render({ view, key, rest = [] }) {
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = signatureOf(next, nextStatus, nextTasks?.counts);
-      if (signature === drawn) { if (!stopped) { slotsView(); accountTick(); } return; }
+      if (signature === drawn) { if (!stopped) { slotsView(); accountTick(); ageTick(); } return; }
       drawn = signature;
       items = next;
       status = nextStatus;

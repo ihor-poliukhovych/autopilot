@@ -757,11 +757,10 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
  */
 export function signInLines(lineState, account, signIns, now = Date.now()) {
   const rows = Array.isArray(signIns) ? signIns : [];
-  const words = r => outText(r).replace(/^is /, '');
   const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
-  if (!single) return rows.map(r => (r.state === 'ready' ? { name: r.name, age: lastUseOf(r, now) } : { warn: `${r.name}, ${words(r)}` }));
+  if (!single) return rows.map(r => (r.state === 'ready' ? { name: r.name, age: lastUseOf(r, now) } : { warn: `${r.name} ${outText(r)}` }));
   const a = poolAccountLine(lineState, account, signIns, now);
-  if (a.tone === 'warn') return a.out.length ? a.out.map(x => ({ warn: `${x.name}, ${x.text.replace(/^is /, '')}` })) : [{ warn: a.who.replace(': ', ', ') }];
+  if (a.tone === 'warn') return a.out.length ? a.out.map(x => ({ warn: `${x.name} ${x.text}` })) : [{ warn: a.who.replace(': ', ' is ') }];
   const row = rows[0];
   return [{ name: account?.loggedIn === true && account.email ? account.email : 'Claude Code account', age: row?.lastUse ? lastUseOf(row, now) : null }];
 }

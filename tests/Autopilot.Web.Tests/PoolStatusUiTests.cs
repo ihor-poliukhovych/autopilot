@@ -313,7 +313,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         if (r is null) return;
         Assert.Equal("""[["sign-in-again","second","Sign in again","bt","Sign in again: second"]]""", r.Value.GetProperty("buttons").GetRawText());
         Assert.True(r.Value.GetProperty("warn").GetBoolean());
-        Assert.Equal("""["second, signed out"]""", r.Value.GetProperty("rowWarn").GetRawText());
+        Assert.Equal("""["second is signed out"]""", r.Value.GetProperty("rowWarn").GetRawText());
         Assert.Equal("Sign-ins: second is signed out · ready: account-1 (just now)Sign in againOpen sign-in settings", r.Value.GetProperty("text").GetString());
     }
 
@@ -388,7 +388,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.True(o.GetProperty("untouched").GetBoolean());
         Assert.Equal(2, o.GetProperty("reads").GetInt32());
         Assert.Equal("Sign-ins: second is signed out · ready: account-1 (2 min ago)Sign in againOpen sign-in settings", o.GetProperty("after").GetString());
-        Assert.Equal("second, signed outaccount-1 2 min agoOpen sign-in settings", o.GetProperty("row").GetString());
+        Assert.Equal("second is signed outaccount-1 2 min agoOpen sign-in settings", o.GetProperty("row").GetString());
         Assert.True(o.GetProperty("focusKept").GetBoolean());
     }
 
@@ -462,7 +462,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         if (r is null) return;
         var o = r.Value;
         Assert.Equal(
-            """[["pool-todo-final-pr","Release 2.4 has no final PR yet2 tasks merged into its branch",["Open the final PR (draft)…|bt pool-final-pr"]],["pool-local-drafts","2 drafts wait to be published#112 (One), #114 (Two)",["Publish waiting drafts|bt"]],["pool-ratings","2 pull requests wait for a merge decision#123: win high, risk low · #121: win medium, risk high",[]]]""",
+            """[["pool-todo-final-pr","Release 2.4 has no final PR yet2 tasks merged into its branch",["Open the final PR (draft)…|bt pool-final-pr"]],["pool-local-drafts","2 drafts wait to be published#112, #114",["Publish waiting drafts|bt"]],["pool-ratings","2 pull requests wait for a merge decision#123 win high, risk low · #121 win medium, risk high",[]]]""",
             o.GetProperty("todo").GetRawText());
         Assert.True(o.GetProperty("lastIsTodo").GetBoolean());
         Assert.Equal(
@@ -508,6 +508,105 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             "{ status: { integration: { enabled: false, baseBranch: 'main', branch: null, merges: [] }, publisher: { type: 'github', pushes: true, canPublish: false, localDrafts: [] } } }");
         if (pushing is null) return;
         Assert.Equal("github, pull requests go to main", pushing.Value.GetProperty("publisher").GetString());
+    }
+
+    [Fact]
+    public void A_sign_in_that_was_never_used_says_so_in_its_row()
+    {
+        var r = Page("out.row = text(part('pool-signins'));", signIns: "[{ name: 'second', state: 'ready' }, { name: 'account-1', state: 'ready' }]");
+        if (r is null) return;
+        Assert.Equal("second never usedaccount-1 never usedOpen sign-in settings", r.Value.GetProperty("row").GetString());
+    }
+
+    // A quiet page: the server answers the same, only the clock goes on. The ages move in place and nothing else is drawn again.
+    [Fact]
+    public void After_a_minute_with_an_unchanged_answer_the_open_merged_list_and_the_focus_stay_and_the_age_moves()
+    {
+        var r = Page("""
+            // As a browser does: taking the focused element out of the page takes the focus with it.
+            const proto = Object.getPrototypeOf(view);
+            const replace = proto.replaceChildren;
+            proto.replaceChildren = function (...items) {
+              if (this !== e.document.activeElement && this.contains(e.document.activeElement)) e.document.activeElement = e.document.body;
+              return replace.apply(this, items);
+            };
+            const list = () => part('pool-integration-branch').querySelector('details');
+            const link = () => part('pool-integration-branch').querySelector('a');
+            const row = () => text(part('pool-selfcheck'));
+            try {
+              out.before = row();
+              list().open = true;
+              link().focus();
+              const first = list();
+              Date.now = () => realNow() + 65000;
+              await e.tick();
+              out.after = row();
+              out.grey = part('pool-selfcheck').querySelectorAll('.fx-quiet').map(x => text(x));
+              out.sameList = list() === first && list().open === true;
+              out.focusKept = e.document.activeElement === link();
+              // A changed answer draws the panel again: the list stays open and the focus stays on the link.
+              const read = globalThis.fetch;
+              globalThis.fetch = async (url, options) => {
+                const reply = await read(url, options);
+                if (!String(url).endsWith('/pool/status')) return reply;
+                const body = JSON.parse(await reply.text());
+                body.agentRunsToday = 5;
+                return { ...reply, text: async () => JSON.stringify(body) };
+              };
+              await e.tick();
+              out.redrawn = list() !== first;
+              out.openAfterRedraw = list().open === true;
+              out.focusAfterRedraw = e.document.activeElement === link();
+            } finally { proto.replaceChildren = replace; }
+            """, """
+            { status: { integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', finalPrUrl: 'https://example.test/pr/1', merges: [{ workItemId: '7', taskBranch: 'a/7', mergedAt: '2026-12-06T10:00:00Z' }] },
+              timeline: [{ time: '2026-12-06T10:00:00Z', event: 'Enqueue' }],
+              selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 990000).toISOString(), last: { verdict: 'ok', at: new Date(Date.now() - 270000).toISOString() } } } }
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("4 min ago, ok · next in 16 min", o.GetProperty("before").GetString());
+        Assert.Equal("5 min ago, ok · next in 15 min", o.GetProperty("after").GetString());
+        Assert.Equal("""["· next in 15 min"]""", o.GetProperty("grey").GetRawText());
+        Assert.True(o.GetProperty("sameList").GetBoolean());
+        Assert.True(o.GetProperty("focusKept").GetBoolean());
+        Assert.True(o.GetProperty("redrawn").GetBoolean());
+        Assert.True(o.GetProperty("openAfterRedraw").GetBoolean());
+        Assert.True(o.GetProperty("focusAfterRedraw").GetBoolean());
+    }
+
+    // A problem shows once: the strip carries the reason and the row says only the verdict. The strip's age moves too (#493).
+    [Fact]
+    public void A_self_check_problem_shows_once_in_the_strip_and_its_row_says_only_the_verdict()
+    {
+        var r = Page("""
+            out.strip = text(part('pool-selfcheck-problem').querySelector('.warn-text'));
+            out.row = text(part('pool-selfcheck'));
+            out.times = text(view).split('The pool has no heartbeat').length - 1 + text(view).split('the pool has no heartbeat').length - 1;
+            Date.now = () => realNow() + 65000;
+            await e.tick();
+            out.later = text(part('pool-selfcheck-problem').querySelector('.warn-text'));
+            """, """
+            { status: { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 990000).toISOString(),
+              last: { verdict: 'problem', reason: 'the pool has no heartbeat', target: 'pipeline', at: new Date(Date.now() - 270000).toISOString() } } } }
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("Self-check 4 min ago: The pool has no heartbeat.", o.GetProperty("strip").GetString());
+        Assert.Equal("4 min ago, problem", o.GetProperty("row").GetString());
+        Assert.Equal(1, o.GetProperty("times").GetInt32());
+        Assert.Equal("Self-check 5 min ago: The pool has no heartbeat.", o.GetProperty("later").GetString());
+    }
+
+    // Task 1257 at 390 px: the settings keep two columns, the tile text wraps and the sign-in warning takes its own line.
+    [Fact]
+    public void On_a_phone_the_settings_keep_two_columns_and_nothing_is_cut_or_pushed_sideways()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        Assert.Contains(".pool-facts .facts { grid-template-columns: fit-content(45%) minmax(0, 1fr); }", css);
+        Assert.DoesNotContain(".pool-facts .facts { grid-template-columns: minmax(0, 1fr)", css);
+        Assert.Contains(".pool-dash [data-part=\"pool-tile-you\"] .s { white-space: normal;", css);
+        Assert.Contains(".pool-top.quiet:has(.pool-account.warn) { flex-wrap: wrap; }", css);
     }
 
     [Fact]

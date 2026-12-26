@@ -29,8 +29,8 @@ export function inText(ms) {
 }
 
 /**
- * The row "Last self-check" of Settings in effect (task 1257): { text, tone: 'quiet' | 'warn', verdict } or null while Autopilot
- * mode is off. stripped: the problem or warning is drawn as the strip at the top of the card, which carries the reason, so the
+ * The row "Last self-check" of Settings in effect (task 1257): { text, tone: 'quiet' | 'warn', verdict, next } or null while
+ * Autopilot mode is off. next: the end of text that says when the next check comes (the page greys it), when it says so. stripped: the problem or warning is drawn as the strip at the top of the card, which carries the reason, so the
  * row only says the verdict. runStart: when the pool run started (a Date) or null. An old check right after a run started is
  * normal (the first check comes after one interval): quiet. Amber only when the run has lived longer than two intervals without one.
  */
@@ -48,14 +48,17 @@ export function selfCheckRow(status, { now = new Date(), stripped = false, runSt
     // Without a start time the server's own judgement counts: it calls a check stale only after two intervals of the run.
     const young = runStart ? now - runStart <= 2 * sc.intervalMinutes * 60000 : !sc.stale;
     if (alive && !young) return { text: `${age}, no check since`, tone: 'warn', verdict };
-    return quiet(alive ? `${age}, ${sc.last.verdict} · next check soon` : `${age}, ${sc.last.verdict}`);
+    if (!alive) return quiet(`${age}, ${sc.last.verdict}`);
+    const soon = ' · next check soon';
+    return { ...quiet(`${age}, ${sc.last.verdict}${soon}`), next: soon };
   }
   const ahead = sc.nextAt ? new Date(sc.nextAt) - now : 0;
   const next = ahead > 0 ? `next in ${inText(ahead)}` : 'next check soon';
-  if (sc.last.verdict === 'ok') return quiet(`${age}, ok · ${next}`);
+  const tail = ` · ${next}`;
+  if (sc.last.verdict === 'ok') return { ...quiet(`${age}, ok${tail}`), next: tail };
   if (stripped) return quiet(`${age}, ${sc.last.verdict}`);
   const reason = sc.last.reason ? `${sc.last.verdict}: ${sc.last.reason}` : sc.last.verdict;
-  return { text: `${age}, ${reason} · ${next}`, tone: sc.last.verdict === 'warning' ? 'warn' : 'quiet', verdict };
+  return { text: `${age}, ${reason}${tail}`, next: tail, tone: sc.last.verdict === 'warning' ? 'warn' : 'quiet', verdict };
 }
 
 /** The text of the Pool card's link to the task signals in the Inbox (#830); null when there is none. */
