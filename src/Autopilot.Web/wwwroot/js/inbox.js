@@ -638,7 +638,7 @@ export async function render({ view, key, rest = [] }) {
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
         masterLine(item.master),
         item.assertionChanges?.length ? h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
-          h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ' → ', h('code', { class: 'ac-new' }, c.new)))) : null,
+          h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)'])))) : null,
         item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
         ratingsLine(item.ratings),
         tracker
