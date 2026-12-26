@@ -363,8 +363,13 @@ public sealed class InvestigateTests : IDisposable
         Assert.Equal(File.ReadAllText(Path.Combine(beforeRun, "mcp-access.json")), File.ReadAllText(Path.Combine(noneRun, "mcp-access.json")));
         Assert.DoesNotContain("source", File.ReadAllText(Path.Combine(noneRun, "mcp-access.json")), StringComparison.Ordinal);
 
+        // A relative path of the project's file must name something next to it.
+        Directory.CreateDirectory(Path.Combine(project, "tools"));
+        Directory.CreateDirectory(Path.Combine(project, "data"));
+        Directory.CreateDirectory(Path.Combine(_dir, "ws", "projects", "up"));
+        File.WriteAllText(Path.Combine(project, "tools", "kb-server"), string.Empty);
         File.WriteAllText(Path.Combine(project, ".mcp.json"),
-            """{ "mcpServers": { "kb": { "command": "tools/kb-server", "args": ["./data", "-y", "@scope/pkg", "../up"], "cwd": "work", "env": { "KB_TOKEN": "local-secret-value" } }, "logs": { "command": "local-logs" } } }""");
+            """{ "mcpServers": { "kb": { "command": "tools/kb-server", "args": ["./data", "-y", "@scope/pkg", "../up"], "env": { "KB_TOKEN": "local-secret-value" } }, "logs": { "command": "local-logs" } } }""");
         var access = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root, project);
 
         Assert.Equal(["mcp__kb__search", "mcp__logs__get", "mcp__db__query"], access.Tools);
@@ -374,7 +379,6 @@ public sealed class InvestigateTests : IDisposable
         var kb = access.Servers["kb"];
         Assert.Equal(Path.GetFullPath(Path.Combine(project, "tools", "kb-server")), kb.Command);
         Assert.Equal([Path.GetFullPath(Path.Combine(project, "data")), "-y", "@scope/pkg", Path.GetFullPath(Path.Combine(_dir, "ws", "projects", "up"))], kb.Args);
-        Assert.Equal(Path.GetFullPath(Path.Combine(project, "work")), kb.Cwd);
         Assert.True(access.Sources!["logs"].OverridesRepository);
         Assert.False(access.Sources["kb"].OverridesRepository);
         Assert.Equal(Autopilot.Core.Mcp.ProjectMcpFiles.RepositoryKind, access.Sources["db"].Kind);

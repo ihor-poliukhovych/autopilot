@@ -9,7 +9,12 @@ namespace Autopilot.Core.Mcp;
 public sealed record McpServerSource(string Kind, string File, bool OverridesRepository);
 
 /// <summary>What a lookup of servers found: the specs, where each came from, and the project's own file when there is one.</summary>
-public sealed record McpLookup(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyDictionary<string, McpServerSource> Sources, string? LocalFile)
+/// <param name="Problems">
+/// Server name to why it is left out although it is listed: the project's own file, or its entry there, cannot be used. The reason
+/// names the file and the problem, never a value. The repository's server of that name is not taken in its place.
+/// </param>
+public sealed record McpLookup(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyDictionary<string, McpServerSource> Sources, string? LocalFile,
+    IReadOnlyDictionary<string, string>? Problems = null)
 {
     public static McpLookup Empty { get; } = new(new Dictionary<string, McpServerSpec>(), new Dictionary<string, McpServerSource>(), null);
 }
@@ -18,7 +23,7 @@ public sealed record McpLookup(IReadOnlyDictionary<string, McpServerSpec> Server
 /// The two places a server of the <c>mcp</c> setting is looked up (ADR 0280, building on ADR 0174): first the project's own
 /// <c>.mcp.json</c> in its workspace folder (<c>~/.autopilot/projects/&lt;project&gt;/.mcp.json</c>, next to <c>autopilot.json</c>), then the
 /// repository's. The same name in both: the project's file wins. Only the file in the workspace folder counts, never a file in the
-/// repository or a worktree, however it got there.
+/// repository or a worktree, however it got there. A project file that cannot be used never falls back to the repository's server.
 /// </summary>
 public static class ProjectMcpFiles
 {
@@ -51,7 +56,8 @@ public static class ProjectMcpFiles
             return null;
         }
 
-        return File.Exists(file) ? file : null;
+        // A folder of that name is a broken file, not a missing one.
+        return File.Exists(file) || Directory.Exists(file) ? file : null;
     }
 
     private static bool IsInside(string path, string folder)
@@ -65,20 +71,23 @@ public static class ProjectMcpFiles
     public static McpLookup Find(string repositoryFolder, string? dataFolder, IReadOnlyList<string> names)
     {
         var repositoryFile = Path.Combine(repositoryFolder, FileName);
-        var repository = Read(repositoryFile, names, relativeTo: null);
+        var repository = Read(repositoryFile, names);
         var local = LocalFile(repositoryFolder, dataFolder);
         if (local is null)
         {
             return new McpLookup(repository, new Dictionary<string, McpServerSource>(), null);
         }
 
-        var own = Read(local, names, relativeTo: Path.GetDirectoryName(local));
+        var (own, problems) = LocalMcpFile.Read(local, names);
         var servers = new Dictionary<string, McpServerSpec>(StringComparer.Ordinal);
         var sources = new Dictionary<string, McpServerSource>(StringComparer.Ordinal);
         foreach (var (name, spec) in repository)
         {
-            servers[name] = spec;
-            sources[name] = new McpServerSource(RepositoryKind, repositoryFile, false);
+            if (!problems.ContainsKey(name))
+            {
+                servers[name] = spec;
+                sources[name] = new McpServerSource(RepositoryKind, repositoryFile, false);
+            }
         }
 
         foreach (var (name, spec) in own)
@@ -87,7 +96,7 @@ public static class ProjectMcpFiles
             sources[name] = new McpServerSource(ProjectKind, local, repository.ContainsKey(name));
         }
 
-        return new McpLookup(servers, sources, local);
+        return new McpLookup(servers, sources, local, problems.Count == 0 ? null : problems);
     }
 
     /// <summary>The server names of the project's own file and of the repository's, each sorted. A file that is missing or unreadable has none.</summary>
@@ -107,7 +116,7 @@ public static class ProjectMcpFiles
             }
 
             using var doc = JsonDocument.Parse(File.ReadAllText(file));
-            return doc.RootElement.TryGetProperty("mcpServers", out var servers) && servers.ValueKind == JsonValueKind.Object
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("mcpServers", out var servers) && servers.ValueKind == JsonValueKind.Object
                 ? [.. servers.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)]
                 : [];
         }
@@ -118,10 +127,10 @@ public static class ProjectMcpFiles
     }
 
     /// <summary>
-    /// The stdio servers of <paramref name="names"/> in one file. A name the file does not have, or a server that is not a command, is
-    /// left out. With <paramref name="relativeTo"/>, a relative path in the command, an argument or <c>cwd</c> starts from that folder.
+    /// The stdio servers of <paramref name="names"/> in the repository's file, as written (a <c>cwd</c> there is not used). A name the
+    /// file does not have, or a server that is not a command, is left out. The project's own file is read by <see cref="LocalMcpFile"/>.
     /// </summary>
-    public static IReadOnlyDictionary<string, McpServerSpec> Read(string file, IReadOnlyList<string> names, string? relativeTo)
+    public static IReadOnlyDictionary<string, McpServerSpec> Read(string file, IReadOnlyList<string> names)
     {
         var result = new Dictionary<string, McpServerSpec>(StringComparer.Ordinal);
         if (names.Count == 0 || !File.Exists(file))
@@ -132,7 +141,7 @@ public static class ProjectMcpFiles
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(file));
-            if (!doc.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != JsonValueKind.Object)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != JsonValueKind.Object)
             {
                 return result;
             }
@@ -146,25 +155,7 @@ public static class ProjectMcpFiles
                     var args = server.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array
                         ? a.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() ?? string.Empty : string.Empty).ToList()
                         : [];
-                    Dictionary<string, string>? env = null;
-                    if (server.TryGetProperty("env", out var e) && e.ValueKind == JsonValueKind.Object)
-                    {
-                        env = [];
-                        foreach (var p in e.EnumerateObject())
-                        {
-                            env[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? string.Empty : p.Value.ToString();
-                        }
-                    }
-
-                    string? cwd = server.TryGetProperty("cwd", out var c) && c.ValueKind == JsonValueKind.String && c.GetString() is { Length: > 0 } dir ? dir : null;
-                    if (relativeTo is not null)
-                    {
-                        program = ResolveCommand(program, relativeTo);
-                        args = [.. args.Select(x => ResolveArgument(x, relativeTo))];
-                        cwd = cwd is null ? null : ResolvePath(cwd, relativeTo);
-                    }
-
-                    result[name] = new McpServerSpec(program, args, env is { Count: > 0 } ? env : null, cwd);
+                    result[name] = new McpServerSpec(program, args, EnvOf(server));
                 }
             }
         }
@@ -176,19 +167,20 @@ public static class ProjectMcpFiles
         return result;
     }
 
-    private static bool HasSeparator(string value) => value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal);
+    /// <summary>The <c>env</c> object of an entry, values as text; null when it has none.</summary>
+    internal static Dictionary<string, string>? EnvOf(JsonElement server)
+    {
+        if (!server.TryGetProperty("env", out var e) || e.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
 
-    private static bool Explicit(string value) =>
-        value is "." or ".." || value.StartsWith("./", StringComparison.Ordinal) || value.StartsWith(".\\", StringComparison.Ordinal)
-        || value.StartsWith("../", StringComparison.Ordinal) || value.StartsWith("..\\", StringComparison.Ordinal);
+        var env = new Dictionary<string, string>();
+        foreach (var p in e.EnumerateObject())
+        {
+            env[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? string.Empty : p.Value.ToString();
+        }
 
-    /// <summary>A command that names a folder (<c>bin/server</c>, <c>./server</c>) and is not a full path starts from the file's folder; a bare name is looked up on PATH.</summary>
-    private static string ResolveCommand(string command, string folder) =>
-        HasSeparator(command) && !Path.IsPathRooted(command) && !command.StartsWith('@') ? ResolvePath(command, folder) : command;
-
-    /// <summary>An argument is resolved only when it is written as a relative path (<c>./x</c>, <c>../x</c>), so <c>-y</c> and <c>@scope/pkg</c> stay as they are.</summary>
-    private static string ResolveArgument(string argument, string folder) => Explicit(argument) ? ResolvePath(argument, folder) : argument;
-
-    private static string ResolvePath(string value, string folder) =>
-        Path.IsPathRooted(value) ? value : Path.GetFullPath(Path.Combine(folder, value.Replace('\\', Path.DirectorySeparatorChar)));
+        return env.Count > 0 ? env : null;
+    }
 }

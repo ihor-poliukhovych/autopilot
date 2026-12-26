@@ -329,7 +329,9 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.WebFetchHosts"/>.</summary>
     IReadOnlyList<string>? WebFetchHosts = null,
     /// <summary>See <see cref="Policy.ToolPolicy.KnowledgeFolder"/>.</summary>
-    string? KnowledgeFolder = null);
+    string? KnowledgeFolder = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.RunConfigFolders"/>.</summary>
+    IReadOnlyList<string>? RunConfigFolders = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
@@ -344,8 +346,7 @@ public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath,
 /// The <c>env</c> block of the server's <c>.mcp.json</c> entry, names and raw values as written (<c>${VAR}</c> and
 /// <c>${VAR:-default}</c> are expanded by <see cref="Mcp.McpEnvironment"/> when the run's mcp.json is written). Null: none.
 /// </param>
-/// <param name="Cwd">The server's working directory, set only for a server of the project's own <c>.mcp.json</c> (already a full path). Null: none.</param>
-public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env = null, string? Cwd = null);
+public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env = null);
 
 public sealed record TokenUsage(long InputTokens, long OutputTokens, long CacheReadInputTokens, long CacheCreationInputTokens)
 {

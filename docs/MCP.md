@@ -95,11 +95,28 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
 - **A server that exists on one computer only** can live in the project's own `.mcp.json` in its workspace folder,
   `~/.autopilot/projects/<project>/.mcp.json`, next to `autopilot.json` (ADR 0280). A listed server is looked up there first, then in
   the repository's file; the same name in both: the local one wins, and `autopilot doctor` and the Settings page say so. The same
-  rules apply (tools by exact name, `env` expanded into the run's own mcp.json only), and a relative path in `command`, an
-  `./x` argument or `cwd` starts from the folder of that file. `mcp-access.json` says per server which file it came from
-  (`source`: `project` or `repository`). Agents cannot read or write the file with any tool (rule `project-mcp-file`); a
-  `.mcp.json` in the repository or a worktree never counts as it. Names only, never values, in `mcp-access.json`, logs, doctor
-  and Settings.
+  rules apply (tools by exact name, `env` expanded into the run's own mcp.json only). `mcp-access.json` says per server which file
+  it came from (`source`: `project` or `repository`). A `.mcp.json` in the repository or a worktree never counts as it. Names only,
+  never values, in `mcp-access.json`, logs, doctor and Settings.
+- **Write full paths in the project's own file.** A server starts in the agent's worktree: Claude Code ignores a `cwd` in the run's
+  mcp.json. A relative path would then name a file the agent can write, and that code would get the server's `env`. So:
+  - A command, an argument or the value of `--name=value` that names a file or folder next to the local file becomes a full path.
+  - A server is left out when one of them looks like a relative path (it has a `/` or `\`, a file extension such as `.js`, or it
+    is `.` or `..`) and nothing of that name is there. The same for the script of `node`, `python`, `ruby`, `php` or `perl`.
+    Values with a slash that are not paths, such as a container image name, are left out too.
+  - An entry with a `cwd` is left out.
+  - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`
+    (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `dotnet run`,
+    a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
+- **A project file that cannot be used fails closed.** When the file cannot be read or is not the expected JSON, no listed server is
+  taken from the repository's file in its place; a broken entry blocks only its own name. The run log, `autopilot doctor` and the
+  Settings page name the file and the problem.
+- **What protects the file.** Agent tools cannot read, search or write it (rule `project-mcp-file`), wherever the workspace is.
+  This is not a wall around the file: code that an agent's build or test runs executes as your own operating system user and can
+  open it, as it can any other file of yours. So do not put secret values in it. Write `${NAME}` (or `${NAME:-default}`) in `env`
+  and set the variable for Autopilot: the value is expanded only into the run's own mcp.json, which is deleted when the run ends.
+  A run that may read a project's out folder cannot read another run's mcp.json with its tools (rule `run-mcp-config`); its
+  content search of that folder needs a `glob` that cannot match it, such as `*.md`.
 - A listed server that `.mcp.json` does not have is skipped and the run goes on. `autopilot doctor` and the Settings page warn
   about it; `autopilot doctor` also warns about a server that ends at once when started.
 - `investigate.mcp` keeps working. When the `investigate` entries of `mcp` list a tool, they win and `investigate.mcp` is not

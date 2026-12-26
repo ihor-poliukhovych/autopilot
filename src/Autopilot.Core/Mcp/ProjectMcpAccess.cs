@@ -9,7 +9,7 @@ namespace Autopilot.Core.Mcp;
 /// not have is only reported in <see cref="Missing"/>; the run goes on without it. A step with no listed tool gets no server.
 /// </summary>
 public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyList<string> Tools, IReadOnlyList<string> Missing,
-    IReadOnlyDictionary<string, McpServerSource>? Sources = null)
+    IReadOnlyDictionary<string, McpServerSource>? Sources = null, IReadOnlyDictionary<string, string>? Problems = null)
 {
     /// <summary>The file in a run's folder that records what the run was given.</summary>
     public const string FileName = "mcp-access.json";
@@ -86,8 +86,14 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
             tools.AddRange(names.Select(t => $"mcp__{server}__{t}"));
         }
 
-        return new ProjectMcpAccess(found, tools, missing, lookup.Sources);
+        return new ProjectMcpAccess(found, tools, missing, lookup.Sources, lookup.Problems);
     }
+
+    /// <summary>The line for a run's log about a listed server the run does not get.</summary>
+    public string WhyMissing(string server) =>
+        Problems is not null && Problems.TryGetValue(server, out var reason)
+            ? $"the MCP server \"{server}\" is left out ({reason})"
+            : $"the MCP server \"{server}\" is listed in the settings but not in .mcp.json";
 
     /// <summary>The role with the allowed tools of this access added (exact names only).</summary>
     public RoleConfig AddTo(RoleConfig role) =>
@@ -137,7 +143,13 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
 
             return entry;
         }).ToList();
-        var json = JsonSerializer.Serialize(new { step, servers, missing = Missing }, new JsonSerializerOptions { WriteIndented = true });
+        var record = new Dictionary<string, object> { ["step"] = step, ["servers"] = servers, ["missing"] = Missing };
+        if (Problems is { Count: > 0 })
+        {
+            record["problems"] = Problems;
+        }
+
+        var json = JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true });
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, FileName), json);
     }
@@ -174,10 +186,19 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
                 }
             }
 
-            if (doc.RootElement.TryGetProperty("missing", out var missing) && missing.ValueKind == JsonValueKind.Array && missing.GetArrayLength() > 0)
+            var problems = doc.RootElement.TryGetProperty("problems", out var p) && p.ValueKind == JsonValueKind.Object
+                ? p.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetString(), StringComparer.Ordinal)
+                : [];
+            if (doc.RootElement.TryGetProperty("missing", out var missing) && missing.ValueKind == JsonValueKind.Array)
             {
-                parts.Add("not in .mcp.json: " + string.Join(", ", missing.EnumerateArray().Select(x => x.GetString())));
+                var absent = missing.EnumerateArray().Select(x => x.GetString()!).Where(n => !problems.ContainsKey(n)).ToList();
+                if (absent.Count > 0)
+                {
+                    parts.Add("not in .mcp.json: " + string.Join(", ", absent));
+                }
             }
+
+            parts.AddRange(problems.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"left out {x.Key}: {x.Value}"));
 
             return parts.Count == 0 ? null : "MCP " + string.Join("; ", parts);
         }

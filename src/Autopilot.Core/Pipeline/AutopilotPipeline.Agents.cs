@@ -145,13 +145,18 @@ public sealed partial class AutopilotPipeline
                 project.Write(runDirectory, mcpStep);
                 foreach (var name in project.Missing)
                 {
-                    Write($"{id}: the MCP server \"{name}\" is listed in the settings but not in .mcp.json; the {roleName} run goes on without it");
+                    Write($"{id}: {project.WhyMissing(name)}; the {roleName} run goes on without it");
                 }
             }
         }
         else if (overrides is null && role == AgentRole.Investigate)
         {
-            Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp, options.DataFolder).Write(runDirectory, "investigate");
+            var investigate = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp, options.DataFolder);
+            investigate.Write(runDirectory, "investigate");
+            foreach (var name in investigate.Problems?.Keys ?? [])
+            {
+                Write($"{id}: {investigate.WhyMissing(name)}; the {roleName} run goes on without it");
+            }
         }
 
         IReadOnlyList<string>? configuredCommands = null;

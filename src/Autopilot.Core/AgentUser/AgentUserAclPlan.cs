@@ -47,7 +47,7 @@ public sealed record AgentUserAclInput(
 /// <summary>
 /// The access rules a separate local Windows user for agents would need (ADR 0111). A pure function: it returns the
 /// rules and never reads or changes an access list. It grants Modify on the worktrees root and on each project's
-/// run-folders directory, Read+Execute on the install folder, and denies Read on each project's settings files.
+/// run-folders directory, Read+Execute on the install folder, and denies Read on each project's settings files and its own <c>.mcp.json</c>.
 /// It refuses to produce a rule on the person's profile root (or a folder that contains it) or on the main
 /// repository's <c>.git</c> folder.
 /// </summary>
@@ -91,7 +91,8 @@ public static partial class AgentUserAclPlan
 
         foreach (var key in keys)
         {
-            foreach (var name in SettingsFileNames)
+            // The project's own .mcp.json (ADR 0280) can hold a command and credentials, so it is refused like the settings files.
+            foreach (var name in SettingsFileNames.Append(Mcp.ProjectMcpFiles.FileName))
             {
                 rules.Add(new(sid, AclEffect.Deny, AclRight.Read, Full(Path.Combine(workspace.ProjectFolder(key), name))));
             }

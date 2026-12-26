@@ -166,11 +166,12 @@ public sealed class ScheduledPromptRunner(
         string summary;
         decimal? cost = null;
         string detail;
+        var notes = new List<string>();
         try
         {
             Directory.CreateDirectory(folder);
             store.SetLogPath(run.Id, logPath);
-            var request = schedule.IsBuiltIn ? null! : Request(schedule, folder, Preface(schedule, evt));
+            var request = schedule.IsBuiltIn ? null! : Request(schedule, folder, Preface(schedule, evt), notes);
 
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timer.CancelAfter(limit);
@@ -212,7 +213,7 @@ public sealed class ScheduledPromptRunner(
             detail = summary;
         }
 
-        var finished = Finish(run, schedule, state, summary, cost, logPath, detail);
+        var finished = Finish(run, schedule, state, summary, cost, logPath, string.Join(Environment.NewLine, notes.Append(detail)));
         await TurnOffOnceAsync(schedule, scheduled, evt).ConfigureAwait(false);
         return new PromptRunOutcome(false, finished, Describe(schedule, finished));
     }
@@ -269,11 +270,20 @@ public sealed class ScheduledPromptRunner(
         return store.FinishRun(run.Id, state, summary, cost);
     }
 
-    private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
+    private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface, List<string> notes)
     {
         var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey) && !string.IsNullOrWhiteSpace(workspaceRoot);
         var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(schedule.AllowedCommands).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
-        var servers = McpServersOf(repositoryFolder, schedule.McpServers);
+        // ADR 0280: a picked server that the mcp setting also lists is taken as that setting takes it (the project's own file wins, and
+        // a broken one gives no server); any other picked server comes from the repository's file, as before.
+        var listed = (projectMcp ?? []).Select(m => m.Server).ToHashSet(StringComparer.Ordinal);
+        var picked = Mcp.ProjectMcpFiles.Find(repositoryFolder, dataFolder, [.. schedule.McpServers.Where(listed.Contains)]);
+        var servers = new Dictionary<string, McpServerSpec>(McpServersOf(repositoryFolder, [.. schedule.McpServers.Where(s => !listed.Contains(s))]), StringComparer.Ordinal);
+        foreach (var (name, spec) in picked.Servers)
+        {
+            servers[name] = spec;
+        }
+
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
 
         // Web tools only when the schedule asks for them (ADR 0224); WebFetch also carries its host list into the policy.
@@ -292,8 +302,18 @@ public sealed class ScheduledPromptRunner(
         var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder, dataFolder: dataFolder);
         if (project.Servers.Count > 0)
         {
-            servers = project.MergeInto(servers)!;
+            foreach (var (name, spec) in project.Servers)
+            {
+                servers[name] = spec;
+            }
+
             tools.AddRange(project.Tools.Where(t => !tools.Contains(t, StringComparer.Ordinal)));
+        }
+
+        var problems = picked.Problems ?? new Dictionary<string, string>();
+        foreach (var name in problems.Keys.Concat(project.Problems?.Keys ?? []).Distinct(StringComparer.Ordinal))
+        {
+            notes.Add($"MCP server \"{name}\" is left out: {(problems.TryGetValue(name, out var why) ? why : project.Problems![name])}");
         }
 
         // What the run was given goes to its own folder, next to its log.
@@ -327,7 +347,8 @@ public sealed class ScheduledPromptRunner(
             CommandLimits: hasCli ? Policy.CommandLimits.For(projectKey!, MaxTaskAdds) : null,
             AllowedUrlHosts: allowedUrlHosts,
             WebFetchHosts: schedule.WebFetch ? schedule.WebHosts : null,
-            KnowledgeFolder: knowledgeFolder);
+            KnowledgeFolder: knowledgeFolder,
+            RunConfigFolders: readOnlyFolders);
     }
 
     /// <summary>
@@ -335,5 +356,5 @@ public sealed class ScheduledPromptRunner(
     /// offers on the Automations page). A name the file does not have, or a server that is not a command, is left out.
     /// </summary>
     public static IReadOnlyDictionary<string, McpServerSpec> McpServersOf(string repositoryFolder, IReadOnlyList<string> names)
-        => Mcp.ProjectMcpFiles.Read(Path.Combine(repositoryFolder, Mcp.ProjectMcpFiles.FileName), names, relativeTo: null);
+        => Mcp.ProjectMcpFiles.Read(Path.Combine(repositoryFolder, Mcp.ProjectMcpFiles.FileName), names);
 }

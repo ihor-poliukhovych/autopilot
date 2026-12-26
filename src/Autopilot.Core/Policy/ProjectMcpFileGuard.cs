@@ -4,133 +4,120 @@ namespace Autopilot.Core.Policy;
 
 /// <summary>
 /// The rule that agents can neither read nor write a project's own <c>~/.autopilot/projects/&lt;project&gt;/.mcp.json</c> (ADR 0280): the file
-/// can hold the command and the <c>env</c> block of a server that exists on one computer only. It judges the text of a path, so it needs no
-/// workspace root: a path counts when its last four parts are <c>.autopilot/projects/&lt;name&gt;/.mcp.json</c> after <c>~</c>, environment
-/// variables, both slashes, any letter case, <c>.</c> and <c>..</c>, a trailing dot or space and a quote are taken out. Whatever tool and
-/// whatever extra folders a run has, this comes first.
+/// can hold the command and the <c>env</c> block of a server that exists on one computer only. A path counts in two ways. By its text:
+/// the last four parts are <c>.autopilot/projects/&lt;name&gt;/.mcp.json</c>. By its full path: it is <c>&lt;name&gt;/.mcp.json</c> in the projects
+/// folder of the run's real workspace, wherever that is. Before both, <c>~</c>, environment variables, both slashes, any letter case,
+/// <c>.</c> and <c>..</c>, 8.3 names, a trailing dot or space and a quote are taken out. Whatever tool and whatever extra folders a run
+/// has, this comes first.
 /// </summary>
 internal static partial class ProjectMcpFileGuard
 {
-    [GeneratedRegex(@"\$\{(?<a>[A-Za-z_][A-Za-z0-9_]*)\}|\$env:(?<b>[A-Za-z_][A-Za-z0-9_]*)|\$(?<c>[A-Za-z_][A-Za-z0-9_]*)|%(?<d>[A-Za-z_][A-Za-z0-9_]*)%", RegexOptions.IgnoreCase)]
-    private static partial Regex Variable();
+    private const string FileName = ".mcp.json";
 
-    /// <summary>The path parts of <paramref name="raw"/>, with variables and <c>~</c> expanded and <c>.</c>, <c>..</c> and empty parts taken out.</summary>
-    private static List<string> Parts(string raw, string worktreeRoot)
-    {
-        var text = raw.Trim().Trim('"', '\'', '`');
-        text = Variable().Replace(text, m =>
-        {
-            var name = m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["d"].Value;
-            var value = Environment.GetEnvironmentVariable(name);
-            return string.IsNullOrEmpty(value) ? m.Value : value;
-        });
-        if (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal))
-        {
-            text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/" + (text.Length > 2 ? text[2..] : string.Empty);
-        }
-
-        text = text.Replace('\\', '/');
-        var streamAt = text.IndexOf("::", StringComparison.Ordinal);
-        if (streamAt >= 0)
-        {
-            text = text[..streamAt];
-        }
-
-        var rooted = text.StartsWith('/') || (text.Length >= 2 && text[1] == ':');
-        var parts = new List<string>();
-        if (!rooted && !string.IsNullOrWhiteSpace(worktreeRoot))
-        {
-            Collapse(parts, worktreeRoot.Replace('\\', '/'));
-        }
-
-        Collapse(parts, text);
-        return parts;
-    }
-
-    private static void Collapse(List<string> parts, string text)
-    {
-        foreach (var raw in text.Split('/'))
-        {
-            var part = raw.TrimEnd('.', ' ');
-            if (raw == "..")
-            {
-                if (parts.Count > 0 && parts[^1] != "..")
-                {
-                    parts.RemoveAt(parts.Count - 1);
-                }
-
-                continue;
-            }
-
-            if (part.Length > 0)
-            {
-                parts.Add(part);
-            }
-        }
-    }
-
-    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static bool Same(string a, string b) => PolicyPath.Same(a, b);
 
     private static bool EndsWithFile(List<string> p) =>
-        p.Count >= 4 && Same(p[^1], ".mcp.json") && Same(p[^3], "projects") && Same(p[^4], ".autopilot");
+        p.Count >= 4 && Same(p[^1], FileName) && Same(p[^3], "projects") && Same(p[^4], ".autopilot");
+
+    private static List<string>? Real(string? projectsFolder) =>
+        string.IsNullOrWhiteSpace(projectsFolder) ? null : PolicyPath.Parts(projectsFolder, string.Empty);
+
+    private static bool IsRealFile(List<string> p, string? projectsFolder) =>
+        Real(projectsFolder) is { } projects && p.Count == projects.Count + 2 && PolicyPath.CanBe(p[^1], FileName)
+        && projects.Select((part, i) => PolicyPath.CanBe(p[i], part)).All(x => x);
 
     /// <summary>True when the path (a file tool's field or a shell word) is a project's own <c>.mcp.json</c>.</summary>
-    public static bool NamesFile(string raw, string worktreeRoot) => !string.IsNullOrWhiteSpace(raw) && EndsWithFile(Parts(raw, worktreeRoot));
-
-    /// <summary>
-    /// True when a search of this folder would reach such a file: the project's folder, the <c>projects</c> folder or the <c>.autopilot</c>
-    /// folder outside the worktree, or the user profile folder that holds it. Used for Grep, Glob and shell words.
-    /// </summary>
-    public static bool ReachesFile(string raw, string worktreeRoot, bool includeProfile = false)
+    public static bool NamesFile(string raw, string worktreeRoot, string? projectsFolder)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
             return false;
         }
 
-        var p = Parts(raw, worktreeRoot);
-        var tree = new List<string>();
-        Collapse(tree, worktreeRoot.Replace('\\', '/'));
-        if (tree.Count > 0 && p.Count >= tree.Count && p.Take(tree.Count).SequenceEqual(tree, StringComparer.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (p.Count >= 1 && Same(p[^1], ".autopilot"))
-        {
-            return true;
-        }
-
-        if (p.Count >= 2 && Same(p[^1], "projects") && Same(p[^2], ".autopilot"))
-        {
-            return true;
-        }
-
-        if (p.Count >= 3 && Same(p[^3], ".autopilot") && Same(p[^2], "projects"))
-        {
-            return true;
-        }
-
-        if (!includeProfile)
-        {
-            return false;
-        }
-
-        var profile = new List<string>();
-        Collapse(profile, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).Replace('\\', '/'));
-        profile.Add(".autopilot");
-        return p.Count < profile.Count && p.SequenceEqual(profile.Take(p.Count), StringComparer.OrdinalIgnoreCase);
+        var p = PolicyPath.Parts(raw, worktreeRoot);
+        return EndsWithFile(p) || IsRealFile(p, projectsFolder);
     }
 
-    /// <summary>True when a glob or a pattern names such a file, also with wildcards in the folder names.</summary>
-    public static bool TextNamesFile(string text)
+    /// <summary>
+    /// True when a search of this folder would reach such a file: the project's folder, the <c>projects</c> folder or the <c>.autopilot</c>
+    /// folder outside the worktree, and, for a search tool, a folder that holds the real projects folder or the one in the user profile.
+    /// </summary>
+    public static bool ReachesFile(string raw, string worktreeRoot, string? projectsFolder, bool searchTool = false)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var p = PolicyPath.Parts(raw, worktreeRoot);
+        if (Real(projectsFolder) is { } real)
+        {
+            if ((searchTool && PolicyPath.StartsWith(real, p)) || (p.Count is var n && (n == real.Count || n == real.Count + 1) && PolicyPath.StartsWith(p, real)))
+            {
+                return true;
+            }
+        }
+
+        var tree = PolicyPath.Parts(worktreeRoot, string.Empty);
+        if (tree.Count > 0 && PolicyPath.StartsWith(p, tree))
+        {
+            return false;
+        }
+
+        if ((p.Count >= 1 && Same(p[^1], ".autopilot"))
+            || (p.Count >= 2 && Same(p[^1], "projects") && Same(p[^2], ".autopilot"))
+            || (p.Count >= 3 && Same(p[^3], ".autopilot") && Same(p[^2], "projects")))
+        {
+            return true;
+        }
+
+        var profile = ProfileWorkspace();
+        return searchTool && p.Count < profile.Count && PolicyPath.StartsWith(profile, p);
+    }
+
+    private static List<string> ProfileWorkspace() =>
+        PolicyPath.Parts(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".autopilot"), string.Empty);
+
+    /// <summary>
+    /// True when a glob or a pattern names such a file, also with wildcards in the folder names. A relative pattern from a folder that
+    /// neither holds a workspace nor lies in one counts only when its file name starts with <c>.m</c>, so that searches of the
+    /// repository's own <c>.autopilot</c> folder (<c>.autopilot/**/*.md</c>) stay allowed.
+    /// </summary>
+    public static bool TextNamesFile(string text, string baseFolder, string? projectsFolder)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             return false;
         }
 
-        return TextPattern().IsMatch(text.Replace('\\', '/'));
+        var normal = text.Replace('\\', '/');
+        foreach (Match match in TextPattern().Matches(normal))
+        {
+            var start = normal.LastIndexOfAny([' ', '\t', '\n', '\r', '=', '>', '<', '|', ';', '&'], match.Index) + 1;
+            var word = normal[start..(match.Index + match.Length)];
+            var fileName = match.Value[(match.Value.LastIndexOf('/') + 1)..];
+            if (fileName.StartsWith(".m", StringComparison.OrdinalIgnoreCase) || !StaysRelative(word) || NearWorkspace(baseFolder, projectsFolder))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool StaysRelative(string word) =>
+        !word.StartsWith('/') && !word.StartsWith('~') && word.AsSpan().IndexOfAny(':', '$', '%') < 0 && !word.Split('/').Contains("..");
+
+    private static bool NearWorkspace(string baseFolder, string? projectsFolder)
+    {
+        var from = PolicyPath.Parts(baseFolder, string.Empty);
+        var guarded = new List<List<string>> { new(ProfileWorkspace()) { "projects" } };
+        if (Real(projectsFolder) is { } real)
+        {
+            guarded.Add(real);
+        }
+
+        return guarded.Any(g => PolicyPath.StartsWith(g, from) || PolicyPath.StartsWith(from, g));
     }
 
     // ".autopilot/", then "projects" or a folder name with a wildcard, then folders, then ".mcp.json", ".m..." or a wildcard name.
@@ -138,30 +125,18 @@ internal static partial class ProjectMcpFileGuard
     private static partial Regex TextPattern();
 
     /// <summary>True when a shell command names such a file in any word, after an <c>=</c> or glued to a redirect, or in its whole text.</summary>
-    public static bool ShellNamesFile(string command, string worktreeRoot)
+    public static bool ShellNamesFile(string command, string worktreeRoot, string? projectsFolder)
     {
-        foreach (var token in command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var candidate in PolicyPath.ShellWords(command))
         {
-            var candidates = new List<string> { token };
-            var eq = token.IndexOf('=');
-            if (eq >= 0)
-            {
-                candidates.Add(token[(eq + 1)..]);
-            }
-
-            var redirect = token.TrimStart('0', '1', '2', '&');
-            if (redirect.StartsWith('>'))
-            {
-                candidates.Add(redirect.TrimStart('>'));
-            }
-
-            if (candidates.Any(c => NamesFile(c, worktreeRoot) || ReachesFile(c, worktreeRoot) || TextNamesFile(c)))
+            if (NamesFile(candidate, worktreeRoot, projectsFolder) || ReachesFile(candidate, worktreeRoot, projectsFolder)
+                || TextNamesFile(candidate, worktreeRoot, projectsFolder))
             {
                 return true;
             }
         }
 
         // A quoted path with a space in it is split into words above, so the whole line is read once more.
-        return TextNamesFile(command.Replace("\"", string.Empty, StringComparison.Ordinal).Replace("'", string.Empty, StringComparison.Ordinal));
+        return TextNamesFile(command.Replace("\"", string.Empty, StringComparison.Ordinal).Replace("'", string.Empty, StringComparison.Ordinal), worktreeRoot, projectsFolder);
     }
 }

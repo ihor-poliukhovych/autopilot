@@ -45,13 +45,20 @@ public static partial class DoctorCommand
         }
 
         var problems = listed.Where(s => !found.ContainsKey(s))
-            .Select(s => lookup.LocalFile is null ? $"\"{s}\" is not in .mcp.json" : $"\"{s}\" is neither in {lookup.LocalFile} nor in the repository's .mcp.json").ToList();
+            .Select(s => lookup.Problems is not null && lookup.Problems.TryGetValue(s, out var why) ? $"\"{s}\" is left out: {why}"
+                : lookup.LocalFile is null ? $"\"{s}\" is not in .mcp.json" : $"\"{s}\" is neither in {lookup.LocalFile} nor in the repository's .mcp.json").ToList();
         var skipped = new List<string>();
         foreach (var (name, spec) in found)
         {
-            var result = await (probe ?? ProbeMcpServerAsync)(spec, spec.Cwd ?? projectRoot, ct).ConfigureAwait(false);
+            var result = await (probe ?? ProbeMcpServerAsync)(spec, projectRoot, ct).ConfigureAwait(false);
             if (result is not null)
             {
+                // ADR 0280: the command line of a server of the project's own file is never printed, so neither is a reason that quotes it.
+                if (lookup.Sources.TryGetValue(name, out var from) && from.Kind == Autopilot.Core.Mcp.ProjectMcpFiles.ProjectKind)
+                {
+                    result = result with { Reason = result.Skip ? "its command was not found or cannot be started" : "it ends at once" };
+                }
+
                 if (result.Skip)
                 {
                     skipped.Add($"\"{name}\" was not probed: {result.Reason}");
@@ -140,11 +147,6 @@ public static partial class DoctorCommand
         if (resolved is null)
         {
             return new McpProbeResult($"the command \"{spec.Command}\" was not found on PATH", Skip: true);
-        }
-
-        if (spec.Cwd is not null && !Directory.Exists(spec.Cwd))
-        {
-            return new McpProbeResult($"its cwd \"{spec.Cwd}\" does not exist", Skip: false);
         }
 
         var info = new System.Diagnostics.ProcessStartInfo(resolved)

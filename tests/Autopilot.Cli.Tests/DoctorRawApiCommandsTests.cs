@@ -168,7 +168,7 @@ public sealed class DoctorRawApiCommandsTests
         try
         {
             File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "repo-logs" } } }""");
-            File.WriteAllText(Path.Combine(project, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "local-logs" }, "kb": { "command": "kb-server", "cwd": "kbdir" } } }""");
+            File.WriteAllText(Path.Combine(project, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "local-logs" }, "kb": { "command": "kb-server" } } }""");
             var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
             var config = new AutopilotConfig { Mcp = [.. new[] { "logs", "kb" }.Select(n => new McpServerAccess { Server = n, Tools = tools })] };
             var started = new List<(string Command, string Cwd)>();
@@ -181,11 +181,67 @@ public sealed class DoctorRawApiCommandsTests
             var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None, Probe, dataFolder: project);
 
             Assert.Equal(CheckStatus.Ok, check!.Status);
-            Assert.Contains((("kb-server"), Path.GetFullPath(Path.Combine(project, "kbdir"))), started);
+            Assert.Contains(("kb-server", root), started);
             Assert.Contains("local-logs", started.Select(s => s.Command));
             Assert.DoesNotContain("repo-logs", started.Select(s => s.Command));
             Assert.Contains(Path.Combine(project, ".mcp.json"), check.Detail, StringComparison.Ordinal);
             Assert.Contains("overrides the server of the same name in the repository's .mcp.json", check.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_mcp_check_never_prints_the_command_line_of_a_server_of_the_project_file(bool skip)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        var project = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(project);
+        try
+        {
+            File.WriteAllText(Path.Combine(project, ".mcp.json"), """{ "mcpServers": { "kb": { "command": "private-command", "args": ["private-argument"] } } }""");
+            var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "kb", Tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] } }] };
+            Task<DoctorCommand.McpProbeResult?> Probe(Autopilot.Core.McpServerSpec spec, string cwd, CancellationToken _) =>
+                Task.FromResult<DoctorCommand.McpProbeResult?>(new($"the command \"{spec.Command}\" with {spec.Args[0]} failed", skip));
+
+            var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None, Probe, dataFolder: project);
+
+            Assert.Contains("\"kb\"", check!.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-command", check.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-argument", check.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_mcp_check_says_why_a_server_of_a_broken_project_file_is_left_out()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        var project = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(project);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "kb": { "command": "repo-kb" } } }""");
+            File.WriteAllText(Path.Combine(project, ".mcp.json"), "{ broken");
+            var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "kb", Tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] } }] };
+
+            var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None,
+                (_, _, _) => Task.FromResult<DoctorCommand.McpProbeResult?>(null), dataFolder: project);
+
+            Assert.Equal(CheckStatus.Warn, check!.Status);
+            Assert.Contains("\"kb\" is left out", check.Detail, StringComparison.Ordinal);
+            Assert.Contains("is not valid JSON", check.Detail, StringComparison.Ordinal);
         }
         finally
         {

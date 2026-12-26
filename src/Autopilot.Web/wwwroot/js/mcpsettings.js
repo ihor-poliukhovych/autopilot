@@ -38,7 +38,10 @@ export async function mcpBody(body, key, draft) {
   };
 
   body.append(h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'Servers of this project\'s own .mcp.json (in its folder of the workspace, next to autopilot.json) and of the repository\'s .mcp.json that its agents may use. The same name in both: the project\'s own file wins. Agents cannot read or write the project\'s own file. Name the exact tools each step may call; a step with no tool gets nothing from the server. A wildcard is refused. Prefer read-only tools: Autopilot cannot tell whether an outside tool writes. Credentials stay in the server\'s own environment, never here.')));
+    h('div', { class: 'purpose' }, 'Servers of this project\'s own .mcp.json (in its folder of the workspace, next to autopilot.json) and of the repository\'s .mcp.json that its agents may use. The same name in both: the project\'s own file wins. Agent tools cannot read or write the project\'s own file. Name the exact tools each step may call; a step with no tool gets nothing from the server. A wildcard is refused. Prefer read-only tools: Autopilot cannot tell whether an outside tool writes. Credentials stay in the server\'s own environment, never here.')));
+  for (const problem of view.problems || []) {
+    body.append(h('div', { class: 'banner warn', 'data-part': 'mcp-problem' }, problem));
+  }
   if (names.length === 0) {
     body.append(h('p', { class: 'hint', 'data-part': 'mcp-none' }, 'No MCP servers in the project\'s .mcp.json.'));
     return;
