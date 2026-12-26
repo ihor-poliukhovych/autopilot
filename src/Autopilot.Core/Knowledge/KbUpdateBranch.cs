@@ -236,7 +236,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
                 await _git.RemoveWorktreeAsync(folder, ct).ConfigureAwait(false);
             }
 
-            await GitClient.RunAsync(repositoryFolder, ["worktree", "prune"], ct).ConfigureAwait(false);
+            await _git.PruneWorktreesAsync(ct).ConfigureAwait(false);
             if (local is null)
             {
                 var start = remote is not null && !await _git.IsAncestorAsync(remote, baseCommit, ct).ConfigureAwait(false) ? remote : baseCommit;
