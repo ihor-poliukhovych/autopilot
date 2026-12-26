@@ -135,6 +135,18 @@ public sealed class TriageLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task A_host_that_cannot_be_trusted_is_not_asked_about_and_is_reported_as_not_read()
+    {
+        using var repo = await RepoWithTasksFolderAsync();
+
+        var (result, _) = await TriageAsync("Spec: https://203.0.113.5/spec", existing: repo);
+
+        Assert.Equal(TriageLabel.AgentReady, result.Triage!.Label);
+        Assert.Contains("not a host name that can be trusted", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Empty(_fetched);
+    }
+
+    [Fact]
     public async Task One_trusted_and_one_unknown_host_asks_only_about_the_unknown_one_and_removing_a_site_asks_again()
     {
         using var repo = await RepoWithTasksFolderAsync();

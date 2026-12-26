@@ -402,10 +402,11 @@ internal static class Endpoints
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
         tasks.MapPost("/{id}/investigate", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartInvestigate(p.Get(key), id)));
-        tasks.MapPost("/{number:int}/answer", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        tasks.MapPost("/{number:int}/answer", async (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
+            await TaskOperations.ApplyLinkTrustAsync(p.Get(key), number, null, b.Text, ct);
             t.Answer(p.Get(key), number, b.Text ?? string.Empty);
-            return t.DetailAsync(p.Get(key), number, ct);
+            return await t.DetailAsync(p.Get(key), number, ct);
         });
         tasks.MapPost("/{number:int}/answer-and-continue", (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true));

@@ -18,7 +18,7 @@ public sealed partial class TaskOperations
     /// </summary>
     public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false)
     {
-        await ApplyLinkTrustAsync(scope, number, option, ct).ConfigureAwait(false);
+        await ApplyLinkTrustAsync(scope, number, option, answer, ct).ConfigureAwait(false);
         if (TrackerCopies(scope) is { } copies)
         {
             return await AnswerTrackerAsync(scope, copies, number, answer, postToTracker, ct).ConfigureAwait(false);
@@ -79,9 +79,11 @@ public sealed partial class TaskOperations
     /// ADR 0275: the answer of a person to the question "Do you trust this site?". Yes saves the host as trusted; No remembers the
     /// refusal for this task only, so another task with a link to the host asks again. Only this answer and the Settings page write the list.
     /// </summary>
-    private static async Task ApplyLinkTrustAsync(ProjectScope scope, int number, int? option, CancellationToken ct)
+    internal static async Task ApplyLinkTrustAsync(ProjectScope scope, int number, int? option, string? answer, CancellationToken ct)
     {
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // The routes that only save an answer send no option number; the text then starts with "Option A" or "Option B".
+        option ??= OptionOfAnswer(answer);
         if (option is not { } picked || await scope.Triage.LoadRecordAsync(id, ct).ConfigureAwait(false) is not { } record
             || record.Result.Label != Autopilot.Core.TriageLabel.NeedsHuman
             || Autopilot.Core.Net.LinkTrust.HostOf(record.Result.Topic, record.Result.Reason) is not { } host)
@@ -98,6 +100,18 @@ public sealed partial class TaskOperations
         {
             sites.Decline(id, host);
         }
+    }
+
+    /// <summary>The option number a saved answer chose ("Option A: ..." is 1), or null when the text does not start that way.</summary>
+    internal static int? OptionOfAnswer(string? answer)
+    {
+        var text = (answer ?? string.Empty).TrimStart();
+        if (text.Length < 8 || !text.StartsWith("Option ", StringComparison.OrdinalIgnoreCase) || !char.IsAsciiLetter(text[7]))
+        {
+            return null;
+        }
+
+        return char.ToUpperInvariant(text[7]) - 'A' + 1;
     }
 
     /// <summary>

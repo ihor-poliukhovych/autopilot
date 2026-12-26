@@ -21,7 +21,8 @@ public sealed partial class AutopilotPipeline
 
         foreach (var link in LinksOf(item))
         {
-            if (!sites.IsTrusted(link.IdnHost) && !sites.IsDeclined(item.Id, link.IdnHost))
+            // A host that cannot be stored (an IP address, an underscore) can never be trusted: it is not asked about, only reported as not read.
+            if (TrustedSiteStore.Normalize(link.IdnHost) is not null && !sites.IsTrusted(link.IdnHost) && !sites.IsDeclined(item.Id, link.IdnHost))
             {
                 return Task.FromResult<TriageResult?>(LinkTrust.Question(link.IdnHost.ToLowerInvariant(), link, item));
             }
@@ -44,7 +45,9 @@ public sealed partial class AutopilotPipeline
         {
             if (!sites.IsTrusted(link.IdnHost))
             {
-                reads.Add(new LinkRead(link, null, $"{link.IdnHost} is not a trusted site (a person chose not to open it)"));
+                reads.Add(new LinkRead(link, null, TrustedSiteStore.Normalize(link.IdnHost) is null
+                    ? $"{link.IdnHost} is not a host name that can be trusted"
+                    : $"{link.IdnHost} is not a trusted site (a person chose not to open it)"));
                 continue;
             }
 

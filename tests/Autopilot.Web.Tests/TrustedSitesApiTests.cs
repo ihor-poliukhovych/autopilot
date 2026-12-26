@@ -51,7 +51,9 @@ public sealed class TrustedSitesApiTests
         Assert.True(sites.IsDeclined("2", "example.com"));
         Assert.False(sites.IsDeclined("1", "example.com"));
 
-        await ui.PostAsync(Base + "/tasks/1/answer-and-continue", new { text = "Option A: Yes, trust example.com", option = 1 });
+        // The routes that only save the answer (task panel, Inbox "answer only") send no option number, only the text.
+        await ui.PostAsync(Base + "/tasks/1/answer", new { text = "Option A: Yes, trust example.com" });
         Assert.True(sites.IsTrusted("example.com"));
+        Assert.Equal(1, Autopilot.Web.TaskOperations.OptionOfAnswer("option b: x") - 1);
     }
 }
