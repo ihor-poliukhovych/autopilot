@@ -728,8 +728,8 @@ public sealed class PoolRobustnessTests : IDisposable
         });
 
         var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
-        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
-        Assert.Equal(["1"], started);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "1" && s.Stage == PoolStages.Approve) && _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        lock (started) { Assert.Equal(["1"], started); }
         Assert.False(_state.Slots().Single(s => s.WorkItemId == "1").InGate);
         release.SetResult();
         await run;
