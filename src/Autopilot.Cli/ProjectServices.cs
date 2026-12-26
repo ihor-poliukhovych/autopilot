@@ -301,6 +301,8 @@ public static class ProjectServices
             PassEnvironment = config.PassEnvironment,
             Model = resolved.Model,
             Effort = resolved.Effort,
+            // The policy guards the files of this workspace wherever it is (ADR 0280).
+            WorkspaceRoot = workspace?.Root,
             SignIns = workspace is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
         };
     }

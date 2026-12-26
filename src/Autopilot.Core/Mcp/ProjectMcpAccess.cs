@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Autopilot.Core.Config;
-using Autopilot.Core.Scheduling;
 
 namespace Autopilot.Core.Mcp;
 
@@ -9,7 +8,8 @@ namespace Autopilot.Core.Mcp;
 /// <c>.mcp.json</c> has, and for the run's step the exact tools listed, as <c>mcp__&lt;server&gt;__&lt;tool&gt;</c>. A server the file does
 /// not have is only reported in <see cref="Missing"/>; the run goes on without it. A step with no listed tool gets no server.
 /// </summary>
-public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyList<string> Tools, IReadOnlyList<string> Missing)
+public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyList<string> Tools, IReadOnlyList<string> Missing,
+    IReadOnlyDictionary<string, McpServerSource>? Sources = null, IReadOnlyDictionary<string, string>? Problems = null)
 {
     /// <summary>The file in a run's folder that records what the run was given.</summary>
     public const string FileName = "mcp-access.json";
@@ -49,7 +49,7 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
     /// the step does <paramref name="investigateMcp"/> (the older <c>investigate.mcp</c>) apply.
     /// </summary>
     public static ProjectMcpAccess Resolve(IReadOnlyList<McpServerAccess>? mcp, string step, string repositoryFolder,
-        IReadOnlyDictionary<string, IReadOnlyList<string>>? investigateMcp = null)
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? investigateMcp = null, string? dataFolder = null)
     {
         var wanted = ToolsOf(mcp, step);
         if (wanted.Count == 0 && step == "investigate" && investigateMcp is { Count: > 0 })
@@ -57,18 +57,22 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
             wanted = investigateMcp;
         }
 
-        return Resolve(wanted, repositoryFolder);
+        return Resolve(wanted, repositoryFolder, dataFolder);
     }
 
-    /// <summary>The access for the servers and tools in <paramref name="wanted"/>, read against the <c>.mcp.json</c> of the repository.</summary>
-    public static ProjectMcpAccess Resolve(IReadOnlyDictionary<string, IReadOnlyList<string>> wanted, string repositoryFolder)
+    /// <summary>
+    /// The access for the servers and tools in <paramref name="wanted"/>, read against the project's own <c>.mcp.json</c> in
+    /// <paramref name="dataFolder"/> first (ADR 0280), then the repository's.
+    /// </summary>
+    public static ProjectMcpAccess Resolve(IReadOnlyDictionary<string, IReadOnlyList<string>> wanted, string repositoryFolder, string? dataFolder = null)
     {
         if (wanted.Count == 0)
         {
             return None;
         }
 
-        var found = ScheduledPromptRunner.McpServersOf(repositoryFolder, [.. wanted.Keys]);
+        var lookup = ProjectMcpFiles.Find(repositoryFolder, dataFolder, [.. wanted.Keys]);
+        var found = lookup.Servers;
         var tools = new List<string>();
         var missing = new List<string>();
         foreach (var (server, names) in wanted)
@@ -82,8 +86,14 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
             tools.AddRange(names.Select(t => $"mcp__{server}__{t}"));
         }
 
-        return new ProjectMcpAccess(found, tools, missing);
+        return new ProjectMcpAccess(found, tools, missing, lookup.Sources, lookup.Problems);
     }
+
+    /// <summary>The line for a run's log about a listed server the run does not get.</summary>
+    public string WhyMissing(string server) =>
+        Problems is not null && Problems.TryGetValue(server, out var reason)
+            ? $"the MCP server \"{server}\" is left out ({reason})"
+            : $"the MCP server \"{server}\" is listed in the settings but not in .mcp.json";
 
     /// <summary>The role with the allowed tools of this access added (exact names only).</summary>
     public RoleConfig AddTo(RoleConfig role) =>
@@ -114,14 +124,32 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
             return;
         }
 
-        var servers = Servers.Keys.Order(StringComparer.Ordinal).Select(s => new
+        // With a project file (ADR 0280) each server also names the file it came from, by kind: never a path, never a value.
+        var withSources = Sources is { Count: > 0 };
+        var servers = Servers.Keys.Order(StringComparer.Ordinal).Select(s =>
         {
-            server = s,
-            tools = Tools.Where(t => t.StartsWith($"mcp__{s}__", StringComparison.Ordinal)).Select(t => t[$"mcp__{s}__".Length..]).ToList(),
-            // Names only, never values (ADR 0245).
-            env = McpEnvironment.NamesOf(Servers[s]),
-        });
-        var json = JsonSerializer.Serialize(new { step, servers, missing = Missing }, new JsonSerializerOptions { WriteIndented = true });
+            var entry = new Dictionary<string, object?>
+            {
+                ["server"] = s,
+                ["tools"] = Tools.Where(t => t.StartsWith($"mcp__{s}__", StringComparison.Ordinal)).Select(t => t[$"mcp__{s}__".Length..]).ToList(),
+                // Names only, never values (ADR 0245).
+                ["env"] = McpEnvironment.NamesOf(Servers[s]),
+            };
+            if (withSources && Sources!.TryGetValue(s, out var source))
+            {
+                entry["source"] = source.Kind;
+                entry["overridesRepository"] = source.OverridesRepository;
+            }
+
+            return entry;
+        }).ToList();
+        var record = new Dictionary<string, object> { ["step"] = step, ["servers"] = servers, ["missing"] = Missing };
+        if (Problems is { Count: > 0 })
+        {
+            record["problems"] = Problems;
+        }
+
+        var json = JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true });
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, FileName), json);
     }
@@ -152,14 +180,25 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
                     var envNames = s.TryGetProperty("env", out var en) && en.ValueKind == JsonValueKind.Array
                         ? string.Join(", ", en.EnumerateArray().Select(x => x.GetString()))
                         : string.Empty;
-                    parts.Add($"{s.GetProperty("server").GetString()}: {tools}" + (envNames.Length > 0 ? $" (env: {envNames})" : string.Empty));
+                    var local = s.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.String && src.GetString() == ProjectMcpFiles.ProjectKind;
+                    parts.Add($"{s.GetProperty("server").GetString()}: {tools}" + (envNames.Length > 0 ? $" (env: {envNames})" : string.Empty)
+                        + (local ? " (project .mcp.json)" : string.Empty));
                 }
             }
 
-            if (doc.RootElement.TryGetProperty("missing", out var missing) && missing.ValueKind == JsonValueKind.Array && missing.GetArrayLength() > 0)
+            var problems = doc.RootElement.TryGetProperty("problems", out var p) && p.ValueKind == JsonValueKind.Object
+                ? p.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetString(), StringComparer.Ordinal)
+                : [];
+            if (doc.RootElement.TryGetProperty("missing", out var missing) && missing.ValueKind == JsonValueKind.Array)
             {
-                parts.Add("not in .mcp.json: " + string.Join(", ", missing.EnumerateArray().Select(x => x.GetString())));
+                var absent = missing.EnumerateArray().Select(x => x.GetString()!).Where(n => !problems.ContainsKey(n)).ToList();
+                if (absent.Count > 0)
+                {
+                    parts.Add("not in .mcp.json: " + string.Join(", ", absent));
+                }
             }
+
+            parts.AddRange(problems.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"left out {x.Key}: {x.Value}"));
 
             return parts.Count == 0 ? null : "MCP " + string.Join("; ", parts);
         }
