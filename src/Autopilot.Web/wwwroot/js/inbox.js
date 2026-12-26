@@ -1,7 +1,7 @@
 import { get, post } from './api.js';
 import { releaseUrl, releaseChoice, releaseName, chooseRelease } from './release.js';
 import { ALL } from './releasemodel.js';
-import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock, ratingsLine } from './dom.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock, ratingsLine, mono } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -397,7 +397,7 @@ export async function render({ view, key, rest = [] }) {
     clear(weeklyBody).append(...weekly.map(w => {
       const left = Object.entries(w.left || {});
       const total = left.reduce((sum, [, n]) => sum + n, 0);
-      return h('div', { class: 'w-why', style: 'white-space:normal' }, `Week of ${w.week}: the master answered ${w.answered}, left ${total} to you`
+      return h('div', { class: 'w-why weekly', 'data-part': 'weekly' }, `Week of ${w.week}: the master answered ${w.answered}, left ${total} to you`
         + (total ? ` (${left.map(([reason, n]) => `${REASONS[reason] || reason} ${n}`).join(', ')})` : ''));
     }));
   }
@@ -637,8 +637,8 @@ export async function render({ view, key, rest = [] }) {
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
         masterLine(item.master),
-        item.assertionChanges?.length ? h('ul', { class: 'w-why', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
-          h('li', {}, `${c.file}: `, h('code', {}, c.old), ' → ', h('code', {}, c.new)))) : null,
+        item.assertionChanges?.length ? h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
+          h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ' → ', h('code', { class: 'ac-new' }, c.new)))) : null,
         item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
         ratingsLine(item.ratings),
         tracker
@@ -696,7 +696,7 @@ export async function render({ view, key, rest = [] }) {
                 ? h('button', { type: 'button', class: 'bt', 'data-action': 'open-question', onclick: () => { openId = item.id; paint(); } }, 'Open')
                 : null]
               : h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
-        h('div', { class: 'w-why', title: q.question || '' }, (firstLine(q.question) || item.parkReason || '') + (q.canAnswer === false && (q.options || []).length >= 2 ? ` · ${q.options.length} options` : '')),
+        h('div', { class: 'w-why', title: q.question || '' }, ...mono((firstLine(q.question) || item.parkReason || '') + (q.canAnswer === false && (q.options || []).length >= 2 ? ` · ${q.options.length} options` : ''))),
         masterLine(item.master),
         reviewNote(item));
       return { el: li, age };
@@ -705,7 +705,7 @@ export async function render({ view, key, rest = [] }) {
     put(li, 
       h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
-      h('p', { class: 'qt' }, q.question || ''),
+      h('p', { class: 'qt' }, ...mono(q.question || '')),
       q.canAnswer === false && !q.trackerAnswer ? trackerOptions(q) : null,
       masterBox(item.master),
       reviewNote(item),
@@ -979,10 +979,10 @@ export async function render({ view, key, rest = [] }) {
       h('p', { class: 'dec-a' }, d.answer),
       d.reason ? h('p', { class: 'dec-r' }, d.reason) : null);
     const row = h('div', { class: 'dec', 'data-id': id, role: 'button', tabindex: '0', 'aria-expanded': 'false' },
-      h('div', { class: 'dec-line' },
+      h('div', { class: 'dec-line' + (d.outsidePool ? ' has-op' : '') },
         h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
         h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
-        d.outsidePool ? h('span', { class: 'op', 'data-part': 'outside-pool', style: 'font-size:11px;color:var(--muted)' }, 'outside the pool') : null,
+        d.outsidePool ? h('span', { class: 'op', 'data-part': 'outside-pool' }, 'outside the pool') : null,
         h('span', { class: 'w', title: d.question }, firstLine(d.question)),
         h('span', { class: 'a', title: d.reason || '' }, d.answer),
         h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {

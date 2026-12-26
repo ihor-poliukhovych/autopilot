@@ -42,6 +42,21 @@ export function put(el, ...children) { return append(el, children); }
 
 export function clear(el) { el.replaceChildren(); return el; }
 
+const CODE = /`[^`]+`|[\w.-]+(?:[\\/][\w.-]+)+|\b[\w-]+\.(?:cs|csproj|slnx|js|mjs|json|md|css|html|ts|txt)\b/g;
+/** Text as nodes, with `code` (backticks removed) and file names in <code> (monospace). */
+export function mono(text) {
+  text = String(text);
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(CODE)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(h('code', {}, m[0].replace(/^`|`$/g, '')));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 export function toast(message, bad = false) {
   const box = document.getElementById('toasts');
   const item = h('div', { class: 'toast' + (bad ? ' bad' : '') }, message);

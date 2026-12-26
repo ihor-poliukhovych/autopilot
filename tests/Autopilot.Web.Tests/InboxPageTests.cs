@@ -236,7 +236,7 @@ public sealed class InboxPageTests
         let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
           parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null,
           ratings: id === '10' ? { win: { level: 'high', reason: 'Hot path.' }, shippingRisk: { level: 'medium', reason: 'Touches data.' } } : undefined,
-          assertionChanges: id === '12' ? [{ file: 'tests/OldTests.cs', old: 'Assert.Equal(3, X);', new: 'Assert.Equal(4, X);' }] : undefined }));
+          assertionChanges: id === '12' ? [{ file: 'tests/OldTests.cs', old: 'Assert.Equal(3, X);', new: 'Assert.Equal(4, ' + 'SomeVeryLongExpectedValueName'.repeat(8) + ');' }] : undefined }));
         export const get = async url => {
           calls.push({ method: 'GET', url });
           if (url.includes('/inbox/answered')) return [];
@@ -326,6 +326,9 @@ public sealed class InboxPageTests
             const approve = id => find(row(id), e => e.attrs['data-action'] === 'approve-assertions').map(text);
             const approveButtons = { held: approve('12'), none: approve('10') };
             const changes = find(row('12'), e => e.attrs['data-part'] === 'assertion-changes').map(text);
+            const changeList = find(row('12'), e => e.attrs['data-part'] === 'assertion-changes')[0];
+            const changeClasses = [...changeList.set];
+            const changeCode = find(changeList, e => e.tag === 'code').map(text);
             await act('10', 'retry-with-note').listeners.click();
             await flush();
             const withoutNote = api.calls.filter(c => c.method === 'POST').length;
@@ -340,7 +343,7 @@ public sealed class InboxPageTests
             const posts = api.calls.filter(c => c.method === 'POST');
             const left = rows().length;
             stop();
-            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, ratingTexts, pipelineLink, approveButtons, changes, withoutNote, posts, left }));
+            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, ratingTexts, pipelineLink, approveButtons, changes, changeClasses, changeCode, withoutNote, posts, left }));
             """, ParkedApi);
         if (r is not { } v) return;
         Assert.Equal(["Take it myself", "Send back with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
@@ -359,6 +362,17 @@ public sealed class InboxPageTests
         Assert.Equal(["Approve these assertion changes"], v.GetProperty("approveButtons").GetProperty("held").EnumerateArray().Select(x => x.GetString()));
         Assert.Empty(v.GetProperty("approveButtons").GetProperty("none").EnumerateArray());
         Assert.Contains("tests/OldTests.cs", Assert.Single(v.GetProperty("changes").EnumerateArray()).GetString(), StringComparison.Ordinal);
+        // the long new assertion is whole in the DOM and the list wraps it instead of cutting it, at 1024 and at 390 px
+        Assert.Contains("wrap", v.GetProperty("changeClasses").EnumerateArray().Select(x => x.GetString()));
+        var code = v.GetProperty("changeCode").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(2, code.Length);
+        Assert.Equal(8 * "SomeVeryLongExpectedValueName".Length + "Assert.Equal(4, );".Length, code[1].Length);
+        var css = CssSheet.Load();
+        Assert.Equal("normal", css.Value(".inbox .w-why.wrap", "white-space"));
+        Assert.Equal("visible", css.Value(".inbox .w-why.wrap", "overflow"));
+        Assert.Equal("block", css.Value(".inbox ul.w-why[data-part=\"assertion-changes\"] code", "display"));
+        Assert.Equal("pre-wrap", css.Value(".inbox ul.w-why[data-part=\"assertion-changes\"] code", "white-space"));
+        Assert.Equal("normal", css.Value(".inbox .w-why", "white-space", "(max-width: 640px)"));
         Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
         var posts = v.GetProperty("posts").EnumerateArray().ToList();
         Assert.Equal(
