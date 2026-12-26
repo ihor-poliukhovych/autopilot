@@ -16,9 +16,9 @@ public sealed partial class TaskOperations
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false, string? host = null)
     {
-        await ApplyLinkTrustAsync(scope, number, option, answer, ct).ConfigureAwait(false);
+        await ApplyLinkTrustAsync(scope, number, option, answer, host, ct).ConfigureAwait(false);
         if (TrackerCopies(scope) is { } copies)
         {
             return await AnswerTrackerAsync(scope, copies, number, answer, postToTracker, ct).ConfigureAwait(false);
@@ -78,35 +78,60 @@ public sealed partial class TaskOperations
     /// <summary>
     /// ADR 0275: the answer of a person to the question "Do you trust this site?". Yes saves the host as trusted; No remembers the
     /// refusal for this task only, so another task with a link to the host asks again. Only this answer and the Settings page write the list.
+    /// <paramref name="host"/> is the site the page showed to the person: a yes needs it, and it must be the site the question asks about.
     /// </summary>
-    internal static async Task ApplyLinkTrustAsync(ProjectScope scope, int number, int? option, string? answer, CancellationToken ct)
+    internal static async Task ApplyLinkTrustAsync(ProjectScope scope, int number, int? option, string? answer, string? host, CancellationToken ct)
     {
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        // The routes that only save an answer send no option number; the text then starts with "Option A" or "Option B".
-        option ??= OptionOfAnswer(answer);
-        if (option is not { } picked || await scope.Triage.LoadRecordAsync(id, ct).ConfigureAwait(false) is not { } record
+        if (string.IsNullOrWhiteSpace(answer)
+            || await scope.Triage.LoadRecordAsync(id, ct).ConfigureAwait(false) is not { } record
             || record.Result.Label != Autopilot.Core.TriageLabel.NeedsHuman
-            || Autopilot.Core.Net.LinkTrust.HostOf(record.Result.Topic, record.Result.Reason) is not { } host)
+            || Autopilot.Core.Net.LinkTrust.HostOf(record.Result.Topic, record.Result.Reason) is not { } asked)
         {
             return;
         }
 
-        var sites = new Autopilot.Core.Net.TrustedSiteStore(scope.Workspace, scope.Project.Key);
-        if (picked == Autopilot.Core.Net.LinkTrust.YesOption)
+        // The routes that only save an answer send no option number: the text must then be the exact option.
+        var picked = option;
+        if (picked is null && OptionOfAnswer(answer) is { } typed
+            && (typed != Autopilot.Core.Net.LinkTrust.YesOption || Autopilot.Core.Net.LinkTrust.IsOption(answer, record.Result.Options, typed)))
         {
-            sites.Add(host);
+            picked = typed;
         }
-        else if (picked == Autopilot.Core.Net.LinkTrust.NoOption)
+
+        var yes = picked == Autopilot.Core.Net.LinkTrust.YesOption;
+        if (!yes && picked != Autopilot.Core.Net.LinkTrust.NoOption)
         {
-            sites.Decline(id, host);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(host) ? yes : Autopilot.Core.Net.TrustedSiteStore.Normalize(host) != asked)
+        {
+            throw new ConflictException(string.IsNullOrWhiteSpace(host)
+                ? $"Nothing was saved: the answer does not say which site you saw. The question asks about {asked}. Reload the Inbox and pick the option there, or add the site in Settings."
+                : $"Nothing was saved: the question now asks about {asked}, not {host.Trim()}. Reload the page and answer the new question.");
+        }
+
+        var sites = new Autopilot.Core.Net.TrustedSiteStore(scope.Workspace, scope.Project.Key);
+        if (yes)
+        {
+            sites.Add(asked);
+        }
+        else
+        {
+            sites.Decline(id, asked);
         }
     }
 
-    /// <summary>The option number a saved answer chose ("Option A: ..." is 1), or null when the text does not start that way.</summary>
+    /// <summary>
+    /// The option number a saved answer chose ("Option A: ..." is 1), or null when the text does not start that way: the letter
+    /// must be followed by a colon or end the line.
+    /// </summary>
     internal static int? OptionOfAnswer(string? answer)
     {
-        var text = (answer ?? string.Empty).TrimStart();
-        if (text.Length < 8 || !text.StartsWith("Option ", StringComparison.OrdinalIgnoreCase) || !char.IsAsciiLetter(text[7]))
+        var text = (answer ?? string.Empty).Trim();
+        if (text.Length < 8 || !text.StartsWith("Option ", StringComparison.OrdinalIgnoreCase) || !char.IsAsciiLetter(text[7])
+            || (text.Length > 8 && text[8] is not (':' or '\r' or '\n')))
         {
             return null;
         }

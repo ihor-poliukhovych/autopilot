@@ -32,7 +32,7 @@ public sealed record TrustedSiteBody(string? Host);
 public sealed record ConfirmRemovalBody(bool ByMaster = false, string? Reason = null);
 
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
-public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null);
+public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null, string? Host = null);
 
 public sealed record IdBody(string? Id);
 
@@ -402,14 +402,14 @@ internal static class Endpoints
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
         tasks.MapPost("/{id}/investigate", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartInvestigate(p.Get(key), id)));
-        tasks.MapPost("/{number:int}/answer", async (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        tasks.MapPost("/{number:int}/answer", async (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
-            await TaskOperations.ApplyLinkTrustAsync(p.Get(key), number, null, b.Text, ct);
+            await TaskOperations.ApplyLinkTrustAsync(p.Get(key), number, b.Option, b.Text, b.Host, ct);
             t.Answer(p.Get(key), number, b.Text ?? string.Empty);
             return await t.DetailAsync(p.Get(key), number, ct);
         });
         tasks.MapPost("/{number:int}/answer-and-continue", (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
-            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true));
+            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true, b.Host));
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

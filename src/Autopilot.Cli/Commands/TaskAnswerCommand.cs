@@ -2,6 +2,7 @@ using System.CommandLine;
 using Autopilot.Cli;
 using Autopilot.Core;
 using Autopilot.Core.Local;
+using Autopilot.Core.Net;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -51,10 +52,10 @@ public static class TaskAnswerCommand
                 throw new UsageException("--post works on an Azure DevOps project only.");
             }
 
+            var stored = await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(itemId, ct).ConfigureAwait(false);
             string answer;
             if (pick is { } n)
             {
-                var stored = await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(itemId, ct).ConfigureAwait(false);
                 var question = TriageQuestion.Resolve(stored?.Reason ?? string.Empty, stored?.Options, stored?.Recommended);
                 try { answer = TriageAnswer.Compose(question.Options, n, extra); }
                 catch (ArgumentException ex) { throw new UsageException(ex.Message); }
@@ -62,6 +63,18 @@ public static class TaskAnswerCommand
             else
             {
                 answer = extra!.Trim();
+            }
+
+            // ADR 0275: this command cannot prove that a person typed the answer, so it may only decline a site, never trust one.
+            if (stored is { Label: TriageLabel.NeedsHuman } && LinkTrust.HostOf(stored.Topic, stored.Reason) is { } host)
+            {
+                if (!(pick == LinkTrust.NoOption || (pick is null && LinkTrust.IsDecline(answer, stored))))
+                {
+                    throw new UsageException($"Task {number} asks whether to trust {host}, and this command cannot answer yes. {LinkTrust.WhereToTrust} "
+                        + $"To go on without the link: --option {LinkTrust.NoOption}. Nothing was recorded.");
+                }
+
+                new TrustedSiteStore(workspace, project.Key).Decline(itemId, host);
             }
 
             TriageAnswer.Record(tasks, number, answer, LocalTaskService.DefaultAuthor(), tracker);

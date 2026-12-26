@@ -83,6 +83,20 @@ public sealed class PoolMasterReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_question_about_a_site_stays_with_a_person_and_the_review_trusts_nothing()
+    {
+        Ask("1", 10);
+        _tasks.Infos["1"] = new PoolTaskInfo("Task 1", "Body", [], [], Autopilot.Core.Net.LinkTrust.Topic);
+
+        var result = await Review().RunAsync(null, null, null, CancellationToken.None);
+
+        Assert.Equal(1, result.Left);
+        Assert.Empty(_master.Asked);
+        Assert.Empty(_tasks.Answers);
+        Assert.Empty(new Autopilot.Core.Net.TrustedSiteStore(_workspace, "demo").List());
+    }
+
+    [Fact]
     public async Task At_the_decision_limit_one_question_is_answered_and_the_others_are_held()
     {
         _config = new PoolConfig { Master = new PoolMasterConfig { MaxDecisions = 1 } };

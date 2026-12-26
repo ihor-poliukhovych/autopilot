@@ -202,7 +202,8 @@ public static class ToolPolicyEvaluator
         hosts is null
         || hosts.Any(h => host.Equals(h, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsPublicAddress(System.Net.IPAddress ip)
+    /// <summary>False for an address that is not on the public internet. Shared by <c>WebFetch</c> and the links of tasks (ADR 0275).</summary>
+    internal static bool IsPublicAddress(System.Net.IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6)
         {
@@ -218,7 +219,9 @@ public static class ToolPolicyEvaluator
         if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
         {
             var b6 = ip.GetAddressBytes();
-            return (b6[0] & 0xFE) != 0xFC; // fc00::/7 unique local
+            // fc00::/7 unique local, and 64:ff9b::/96 (NAT64), which stands for any IPv4 address, private ones too.
+            return (b6[0] & 0xFE) != 0xFC
+                && !(b6[0] == 0 && b6[1] == 0x64 && b6[2] == 0xff && b6[3] == 0x9b && b6.AsSpan(4, 8).IndexOfAnyExcept((byte)0) < 0);
         }
 
         var b = ip.GetAddressBytes();
@@ -227,6 +230,9 @@ public static class ToolPolicyEvaluator
             || (b[0] == 192 && b[1] == 168)
             || (b[0] == 169 && b[1] == 254)
             || (b[0] == 100 && b[1] is >= 64 and <= 127)
+            || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+            || (b[0] == 198 && b[1] is 18 or 19)
+            || (b[0] == 168 && b[1] == 63 && b[2] == 129 && b[3] == 16) // a cloud platform's internal service
             || b[0] == 0 || b[0] >= 224);
     }
 

@@ -261,6 +261,32 @@ public sealed class TaskAnswerCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_question_about_a_site_takes_no_from_this_command_and_never_yes()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var task = Tasks().Add("Sign out", "See https://example.com/spec", [], "ihor");
+        var item = LocalTaskWorkItemSource.ToItem(task);
+        await new TriageStore(repo.Root, DataFolder).SaveAsync(item, Autopilot.Core.Net.LinkTrust.Question("example.com", new Uri("https://example.com/spec"), item), CancellationToken.None);
+        var sites = new Autopilot.Core.Net.TrustedSiteStore(new Workspace(WorkspacePath), "demo");
+
+        var yes = await RunAsync("task", "answer", task.Id, "--option", "1", "--no-triage");
+        var words = await RunAsync("task", "answer", task.Id, "--note", "yes, trust it", "--no-triage");
+
+        Assert.NotEqual(0, yes.Exit);
+        Assert.NotEqual(0, words.Exit);
+        Assert.Contains("web Inbox", yes.Err, StringComparison.Ordinal);
+        Assert.Contains("Settings", yes.Err, StringComparison.Ordinal);
+        Assert.Empty(Tasks().Show(task.Number)!.Comments);
+
+        var no = await RunAsync("task", "answer", task.Id, "--option", "2", "--no-triage");
+
+        Assert.Equal(0, no.Exit);
+        Assert.Empty(sites.List());
+        Assert.True(sites.IsDeclined(task.Id, "example.com"));
+        Assert.Single(Tasks().Show(task.Number)!.Comments);
+    }
+
+    [Fact]
     public async Task On_a_local_project_the_answer_is_a_comment_and_a_section_of_the_text_like_the_Inbox_saves_it()
     {
         using var repo = await SetUpAsync(ProjectRegistry.LocalSource);

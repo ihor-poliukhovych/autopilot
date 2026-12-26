@@ -45,15 +45,63 @@ public sealed class TrustedSitesApiTests
             await triage.SaveAsync(item, LinkTrust.Question("example.com", new Uri("https://example.com/spec"), item), CancellationToken.None);
         }
 
-        await ui.PostAsync(Base + "/tasks/2/answer-and-continue", new { text = "Option B: No, do not open the link", option = 2 });
+        await ui.PostAsync(Base + "/tasks/2/answer-and-continue", new { text = "Option B: No, do not open the link", option = 2, host = "example.com" });
         var sites = new TrustedSiteStore(ui.Workspace, "demo");
         Assert.False(sites.IsTrusted("example.com"));
         Assert.True(sites.IsDeclined("2", "example.com"));
         Assert.False(sites.IsDeclined("1", "example.com"));
 
         // The routes that only save the answer (task panel, Inbox "answer only") send no option number, only the text.
-        await ui.PostAsync(Base + "/tasks/1/answer", new { text = "Option A: Yes, trust example.com" });
+        await ui.PostAsync(Base + "/tasks/1/answer", new { text = "Option A: Yes, trust example.com and read the link", host = "example.com" });
         Assert.True(sites.IsTrusted("example.com"));
         Assert.Equal(1, Autopilot.Web.TaskOperations.OptionOfAnswer("option b: x") - 1);
+    }
+
+    private static async Task<(LocalTaskService Tasks, TrustedSiteStore Sites)> AskAsync(UiFixture ui, string host)
+    {
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("first"); // 1
+        var item = LocalTaskWorkItemSource.ToItem(tasks.Get(1)!);
+        await new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"))
+            .SaveAsync(item, LinkTrust.Question(host, new Uri($"https://{host}/spec"), item), CancellationToken.None);
+        return (tasks, new TrustedSiteStore(ui.Workspace, "demo"));
+    }
+
+    [Theory]
+    [InlineData("answer-and-continue", null)]
+    [InlineData("answer-and-continue", "example.com")]
+    [InlineData("answer", null)]
+    [InlineData("answer", "example.com")]
+    public async Task A_yes_for_another_or_no_site_than_the_question_asks_about_is_refused_and_saves_nothing(string route, string? seen)
+    {
+        await using var ui = new UiFixture();
+        var (tasks, sites) = await AskAsync(ui, "other.example.net");
+
+        var (status, problem) = await ui.SendAsync(HttpMethod.Post, $"{Base}/tasks/1/{route}",
+            new { text = "Option A: Yes, trust other.example.net and read the link", option = 1, host = seen });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("other.example.net", problem.ToString(), StringComparison.Ordinal);
+        Assert.Empty(sites.List());
+        Assert.Empty(tasks.Show(1)!.Comments);
+    }
+
+    [Theory]
+    [InlineData("Option any other than this one is fine")]
+    [InlineData("Option a: but do not trust it")]
+    [InlineData("Option A")]
+    [InlineData("Yes, trust example.com")]
+    public async Task A_text_that_is_not_the_exact_option_never_means_yes(string text)
+    {
+        await using var ui = new UiFixture();
+        var (tasks, sites) = await AskAsync(ui, "example.com");
+
+        var (status, _) = await ui.SendAsync(HttpMethod.Post, Base + "/tasks/1/answer", new { text, host = "example.com" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Empty(sites.List());
+        Assert.False(sites.IsDeclined("1", "example.com"));
+        Assert.Single(tasks.Show(1)!.Comments);
     }
 }

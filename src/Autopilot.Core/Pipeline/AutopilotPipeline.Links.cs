@@ -5,7 +5,9 @@ namespace Autopilot.Core.Pipeline;
 // ADR 0275: the links of a task are read by Autopilot's own code before triage, only on a site a person trusts.
 public sealed partial class AutopilotPipeline
 {
-    private static IReadOnlyList<Uri> LinksOf(WorkItem item) => LinkReader.Extract(item.Title + "\n" + item.Body);
+    // The line an importer wrote about where the task came from is not a link of the task.
+    private static IReadOnlyList<Uri> LinksOf(WorkItem item) =>
+        LinkReader.Extract(item.Title + "\n" + Autopilot.Core.Intake.ImportSourceLine.Remove(item.Body, item.Url));
 
     /// <summary>
     /// The question for the first host of the task's links that is neither trusted nor declined for this task, or null. One question
@@ -21,8 +23,8 @@ public sealed partial class AutopilotPipeline
 
         foreach (var link in LinksOf(item))
         {
-            // A host that cannot be stored (an IP address, an underscore) can never be trusted: it is not asked about, only reported as not read.
-            if (TrustedSiteStore.Normalize(link.IdnHost) is not null && !sites.IsTrusted(link.IdnHost) && !sites.IsDeclined(item.Id, link.IdnHost))
+            // A link that can never be read (http, credentials, another port, an IP address) is not asked about, only reported as not read.
+            if (LinkReader.Refusal(link) is null && !sites.IsTrusted(link.IdnHost) && !sites.IsDeclined(item.Id, link.IdnHost))
             {
                 return Task.FromResult<TriageResult?>(LinkTrust.Question(link.IdnHost.ToLowerInvariant(), link, item));
             }
@@ -41,21 +43,32 @@ public sealed partial class AutopilotPipeline
 
         var reads = new List<LinkRead>();
         var reader = options.LinkReader ?? new LinkReader();
+        var opened = 0;
         foreach (var link in LinksOf(item))
         {
-            if (!sites.IsTrusted(link.IdnHost))
+            // What goes into the prompt, the reason and the log never carries user info, which can hold a password.
+            var shown = LinkReader.WithoutUserInfo(link);
+            if (LinkReader.Refusal(link) is { } refused)
             {
-                reads.Add(new LinkRead(link, null, TrustedSiteStore.Normalize(link.IdnHost) is null
-                    ? $"{link.IdnHost} is not a host name that can be trusted"
-                    : $"{link.IdnHost} is not a trusted site (a person chose not to open it)"));
-                continue;
+                reads.Add(new LinkRead(shown, null, refused));
             }
-
-            var read = await reader.ReadAsync(link, sites.IsTrusted, ct).ConfigureAwait(false);
-            Write($"{item.Id}: link {link.IdnHost}: {(read.Read ? "read" : "not read: " + read.Problem)}");
-            reads.Add(read);
+            else if (!sites.IsTrusted(link.IdnHost))
+            {
+                reads.Add(new LinkRead(shown, null, $"{link.IdnHost} is not a trusted site (a person chose not to open it)"));
+            }
+            else if (opened == LinkReader.MaxLinksRead)
+            {
+                reads.Add(new LinkRead(shown, null, $"only {LinkReader.MaxLinksRead} links of one task are opened"));
+            }
+            else
+            {
+                opened++;
+                var read = await reader.ReadAsync(link, sites.IsTrusted, ct).ConfigureAwait(false);
+                Write($"{item.Id}: link {link.IdnHost}: {(read.Read ? "read" : "not read: " + read.Problem)}");
+                reads.Add(read);
+            }
         }
 
-        return reads;
+        return LinkTrust.Fit(reads);
     }
 }

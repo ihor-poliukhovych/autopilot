@@ -1,3 +1,4 @@
+using System.Globalization;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Net;
@@ -9,10 +10,26 @@ namespace Autopilot.Core.Net;
 /// </summary>
 public sealed class TrustedSiteStore(Workspace.Workspace workspace, string projectKey)
 {
-    /// <summary>The host in its stored form (lower case, no dot at the end), or null when the text is not a plain host name.</summary>
+    /// <summary>
+    /// The host in its stored form (lower case, punycode, no dot at the end), or null when the text is not a plain host name.
+    /// </summary>
     public static string? Normalize(string? host)
     {
         var text = (host ?? string.Empty).Trim().TrimEnd('.').ToLowerInvariant();
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            text = new IdnMapping().GetAscii(text).ToLowerInvariant();
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
         return text.Length > 0 && Uri.CheckHostName(text) == UriHostNameType.Dns && !text.Contains('_', StringComparison.Ordinal) ? text : null;
     }
 
