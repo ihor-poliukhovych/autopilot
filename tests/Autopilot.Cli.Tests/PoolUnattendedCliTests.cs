@@ -642,6 +642,23 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Null(approvals.Pending("1"));
         Assert.Contains("Approved the assertion changes the gate held", Assert.Single(tasks.Show(1)!.Comments).Body, StringComparison.Ordinal);
         Assert.Equal(1, (await Cli("pool", "approve-assertions", "1", "--project", "demo")).Exit);
+
+        // A tracker project: implement parked and held the task under the tracker id it was run with (#891).
+        tasks.Import(new Autopilot.Core.Tasks.TaskImport("ado-900", "tracker", "> Work.", [], false, null, 9));
+        var held = new ImplementResult("ado-900", ImplementOutcome.Rejected, "held") { AssertionChangeReason = "A person approves the changed assertions." };
+        var target = new Autopilot.Cli.ProjectTarget(string.Empty, null, new ProjectRegistry(ws).Get("demo"), ws);
+        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held with { Outcome = ImplementOutcome.Failed });
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "ado-900");
+        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held);
+        Assert.Equal(ParkCode.AssertionChanges, ParkCodes.CodeOf(Assert.Single(state.Parked(), p => p.WorkItemId == "ado-900")));
+        approvals.Hold("ado-900", "0123456789abcdef", [new AssertionChange("tests/B.cs", "a", "b")], DateTimeOffset.UtcNow);
+
+        var viaTracker = await Cli("pool", "approve-assertions", "ado-900", "--project", "demo");
+
+        Assert.True(viaTracker.Exit == 0, viaTracker.Out + viaTracker.Err);
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "ado-900");
+        Assert.Contains(new PoolService(ws, "demo").List(), e => e.WorkItemId == "ado-900");
+        Assert.Null(approvals.Pending("ado-900"));
     }
 
     [Fact]

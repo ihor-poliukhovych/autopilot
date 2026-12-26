@@ -342,6 +342,8 @@ public sealed class ExistingTestGuardTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains($"{OldPath}: `Assert.Equal(2, Old.Two());` -> `Assert.NotNull(Old.Two());`", result.AssertionChangeReason, StringComparison.Ordinal);
         Assert.Equal([TwoChanged], store.Pending("001")!.Changes);
+        Assert.Contains("autopilot pool approve-assertions 001", result.Message, StringComparison.Ordinal);
+        Assert.Contains("Inbox", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]

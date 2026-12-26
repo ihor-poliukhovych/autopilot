@@ -971,8 +971,8 @@ public sealed partial class AutopilotPipeline
                     p.Write($"{id}: merge gate: held for a person, who approves the changed assertions");
                 }
 
-                await WriteRejectedAsync(run.RunFolder, run.Item, branch, holdReason is null ? "The merge gate rejected the change." : "The merge gate holds the change: a person approves its changed assertions.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped, targetWarning).ConfigureAwait(false);
-                return new ImplementResult(id, ImplementOutcome.Rejected, holdReason ?? RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped), branch, run.RunFolder, decision) { HeadCommit = headCommit, AssertionChangeReason = holdReason };
+                await WriteRejectedAsync(run.RunFolder, run.Item, branch, holdReason is null ? "The merge gate rejected the change." : $"The merge gate holds the change: a person approves its changed assertions ({ImplementResult.ApproveHint(id)}).", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped, targetWarning).ConfigureAwait(false);
+                return new ImplementResult(id, ImplementOutcome.Rejected, holdReason is null ? RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped) : $"{holdReason} {ImplementResult.ApproveHint(id)}.", branch, run.RunFolder, decision) { HeadCommit = headCommit, AssertionChangeReason = holdReason };
             }
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);

@@ -51,9 +51,15 @@ public static class ParkedEndings
     /// Approves the assertion changes the gate held the task for (ADR 0203): they are recorded for the task and the gated head
     /// commit, a comment says so, and the task is back in the pool, where the gate passes those changes. Fresh retries are not given.
     /// </summary>
-    public static void ApproveAssertionChanges(LocalTaskService tasks, PoolStateStore state, PoolService pool, Gate.AssertionApprovalStore approvals, int number, string author, DateTimeOffset now)
+    public static void ApproveAssertionChanges(LocalTaskService tasks, PoolStateStore state, PoolService pool, Gate.AssertionApprovalStore approvals, int number, string author, DateTimeOffset now) =>
+        ApproveAssertionChanges(tasks, state, pool, approvals, number, Id(number), author, now);
+
+    /// <summary>
+    /// Same, for the id the pool and the approval store know the task by: on a tracker project that is the tracker id the run was
+    /// made with (#891), not the task number.
+    /// </summary>
+    public static void ApproveAssertionChanges(LocalTaskService tasks, PoolStateStore state, PoolService pool, Gate.AssertionApprovalStore approvals, int number, string id, string author, DateTimeOffset now)
     {
-        var id = Id(number);
         Exists(tasks, number);
         var held = approvals.Pending(id) ?? throw new InvalidOperationException($"Task {number} has no assertion changes waiting for approval.");
         approvals.Approve(id, now);

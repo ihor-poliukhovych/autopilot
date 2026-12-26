@@ -67,6 +67,10 @@ public sealed record ImplementResult(
     /// </summary>
     public string? AssertionChangeReason { get; init; }
 
+    /// <summary>How a person approves a change held for its assertions, whichever command ran the task (#891).</summary>
+    public static string ApproveHint(string id) =>
+        $"To approve: run 'autopilot pool approve-assertions {id}' or use \"Approve these assertion changes\" in the Inbox";
+
     /// <summary>
     /// The gate's <c>paths.needs-person</c> warning of a published change (ADR 0258): the change touches a path that always needs a
     /// person, so its pull request waits for a person's review. Null for any other result.
