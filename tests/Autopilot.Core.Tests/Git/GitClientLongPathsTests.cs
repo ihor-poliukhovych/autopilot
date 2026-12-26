@@ -210,6 +210,94 @@ public sealed class GitClientLongPathsTests : IDisposable
         Assert.Equal(2, calls);
     }
 
+    // Another process removed .git/worktrees between two steps of the add.
+    [Fact]
+    public async Task A_missing_worktrees_folder_is_retried_once()
+    {
+        var repo = (await CreateRepoAsync()).RepositoryPath;
+        var attempts = new List<int>();
+        var git = new GitClient(repo)
+        {
+            WorktreeAddIntercept = (_, attempt) =>
+            {
+                attempts.Add(attempt);
+                return attempt > 1
+                    ? null
+                    : Failed("fatal: Could not create directory of '.git/worktrees/@gate-base-002': No such file or directory");
+            },
+        };
+
+        await git.AddDetachedWorktreeAsync(Path.Combine(_root, "wt", "@gate-base-002"), "main");
+
+        Assert.Equal([1, 2], attempts);
+        Assert.Contains("@gate-base-002", await GitAsync(repo, "worktree", "list"));
+    }
+
+    [Fact]
+    public async Task A_raced_add_leaves_a_live_worktree_with_the_same_leaf_name_working()
+    {
+        var repo = (await CreateRepoAsync()).RepositoryPath;
+        var live = Path.Combine(_root, "a", "wt");
+        var raced = Path.Combine(_root, "b", "wt");
+        await new GitClient(repo).AddDetachedWorktreeAsync(live, "main");
+        var halfMade = Path.Combine(repo, ".git", "worktrees", "wt1");
+        var git = new GitClient(repo)
+        {
+            WorktreeAddIntercept = (_, attempt) =>
+            {
+                if (attempt > 1)
+                {
+                    return null;
+                }
+
+                Directory.CreateDirectory(halfMade);
+                File.WriteAllText(Path.Combine(halfMade, "gitdir"), Path.Combine(raced, ".git") + "\n");
+                return Failed("fatal: failed to read '.git/worktrees/wt1/commondir': No such file or directory");
+            },
+        };
+
+        await git.AddDetachedWorktreeAsync(raced, "main");
+
+        await GitAsync(live, "status", "--porcelain");
+        await GitAsync(raced, "status", "--porcelain");
+    }
+
+    [Fact]
+    public async Task A_retry_keeps_a_folder_that_was_there_before_the_add()
+    {
+        var repo = (await CreateRepoAsync()).RepositoryPath;
+        var path = Path.Combine(_root, "taken");
+        Directory.CreateDirectory(path);
+        File.WriteAllText(Path.Combine(path, "keep.txt"), "x");
+        var git = new GitClient(repo)
+        {
+            WorktreeAddIntercept = (_, attempt) => attempt > 1 ? null : Failed("fatal: commondir busy"),
+        };
+
+        await Assert.ThrowsAsync<GitException>(() => git.AddDetachedWorktreeAsync(path, "main"));
+
+        Assert.True(File.Exists(Path.Combine(path, "keep.txt")));
+    }
+
+    [Fact]
+    public async Task Worktree_adds_and_removes_at_the_same_time_all_succeed()
+    {
+        var git = await CreateRepoAsync();
+
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(async slot =>
+        {
+            for (var round = 0; round < 5; round++)
+            {
+                var path = Path.Combine(_root, "wt", $"s{slot}-{round}");
+                await git.AddDetachedWorktreeAsync(path, "main");
+                await git.RemoveWorktreeAsync(path);
+                Assert.False(Directory.Exists(path));
+            }
+        }));
+
+        Assert.DoesNotContain("detached", await GitAsync(git.RepositoryPath, "worktree", "list", "--porcelain"));
+    }
+
     [Fact]
     public async Task EnsureLongPaths_on_other_platforms_writes_nothing()
     {
