@@ -4,6 +4,8 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 
 **Status.** *acts*: code reads the setting. *planned*: the setting is stored and checked, but nothing acts on it yet; the Settings page hides it. Keys inside a list are written `list[].key`.
 
+**A running pool and a changed file.** A running pool reads only the `pool` settings (for example `pool.concurrency`) again before each task. A change to `gate` (for example `gate.testPaths`) or to any other setting applies from the next pool run. `autopilot pool status` and the Pool page say so when the file changed after the run started.
+
 | Setting | Type | Default | Status | What it does |
 |---|---|---|---|---|
 | `adr` | object |  | acts | Where the project keeps its architecture decision records (markdown files). |

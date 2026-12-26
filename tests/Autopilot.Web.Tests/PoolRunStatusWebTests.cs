@@ -251,6 +251,29 @@ public sealed class PoolRunStatusWebTests
     }
 
     [Fact]
+    public async Task The_status_says_when_autopilot_json_changed_after_the_running_pool_started()
+    {
+        await using var ui = await WithProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var beat = DateTimeOffset.UtcNow.AddSeconds(-5);
+        state.Beat(4242, beat);
+        state.SetSlot("7", "running", "slot 1", beat);
+        ui.AliveProcesses.Add(4242);
+        ui.ProcessStarts[4242] = beat.AddHours(-1);
+        new PoolRunEventStore(ui.Workspace, "demo").Append("r", PoolRunEvent.Start, DateTimeOffset.UtcNow.AddMinutes(-10));
+        var file = Autopilot.Core.Config.ConfigLoader.ConfigPath(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-30));
+        var (_, unchanged) = await ui.GetAsync(StatusUrl);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-2));
+        var (_, changed) = await ui.GetAsync(StatusUrl);
+
+        Assert.True(unchanged.GetProperty("poolAlive").GetBoolean());
+        Assert.False(unchanged.GetProperty("settingsChangedAfterStart").GetBoolean());
+        Assert.True(changed.GetProperty("settingsChangedAfterStart").GetBoolean());
+    }
+
+    [Fact]
     public async Task A_normal_run_has_no_warning_in_the_status()
     {
         await using var ui = await WithProjectAsync();

@@ -235,6 +235,15 @@ export function readinessChips(counts) {
   return out;
 }
 
+/** Task 1203: shown while autopilot.json was written after the running pool started. */
+export const SETTINGS_CHANGED_NOTE =
+  'autopilot.json changed after this pool run started. The pool settings are read again before each task; all other changes, the gate settings included, apply from the next pool run.';
+
+/** The note the Pool page always shows (not only as a chip) when the settings file changed after the run started, else null. */
+export function settingsChangedNote(status) {
+  return status?.settingsChangedAfterStart ? SETTINGS_CHANGED_NOTE : null;
+}
+
 /** The small chips under the stepper: what the current step is doing right now. */
 export function subChips(status) {
   const name = effectiveStatus(status);

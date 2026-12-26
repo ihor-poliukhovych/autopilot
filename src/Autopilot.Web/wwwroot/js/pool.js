@@ -17,7 +17,7 @@ import { poolBanner } from './settingsautopilot.js';
 import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
 import {
-  statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
+  statePill, subChips, settingsChangedNote, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, gateSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
   poolStateLine, poolAccountLine, signInSettingsHref,
@@ -346,6 +346,7 @@ export async function render({ view, key, rest = [] }) {
           onclick: ev => busyRun(ev.currentTarget, () => headAction('pause')) }, 'Pause') : null,
         line.step ? stepOf(line.step) : null,
         line.menu.length ? moreMenu(line.menu, a => headAction(a), { open: headMenuOpen, onToggle: on => { headMenuOpen = on; }, part: 'pool-head-menu' }) : null),
+      settingsChangedNote(status) ? h('div', { class: 'pool-settings-note', 'data-part': 'settings-changed-note', role: 'note' }, settingsChangedNote(status)) : null,
       accountLine);
     const changed = line.state !== lineState;
     lineState = line.state;
