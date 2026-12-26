@@ -81,7 +81,7 @@ public sealed partial class AutopilotPipeline
 
         item = await WithTrackerImagesAsync(item, item.Id, ct).ConfigureAwait(false);
         var triage = await _triageStore.LoadAsync(item.Id, ct).ConfigureAwait(false);
-        var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot, _config.Mcp);
+        var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot, _config.Mcp, options.DataFolder);
         var prompt = Prompts.PromptLibrary.InvestigatePrompt(item, access.PromptSection(), context, triage?.Kind == TaskKind.Investigate ? triage.Reason : null);
         var worktree = Path.Combine(options.WorktreeRoot, $"{InvestigateWorktreeName}-{ProjectPaths.SafeId(item.Id)}");
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
