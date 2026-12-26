@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
+using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Facts;
 
@@ -258,7 +259,7 @@ public static class TrxTestCounts
 
     /// <summary>
     /// The test command that runs only the named tests again, or null when a name has a character a
-    /// filter cannot carry safely.
+    /// filter cannot carry safely or the command would be too long for a command line.
     /// </summary>
     public static string? RetryCommand(string testCommand, IReadOnlyList<string> tests)
     {
@@ -270,7 +271,8 @@ public static class TrxTestCounts
 
         // A filter of the command (the end-to-end exclusion of an affected run, ADR 0165) gives way: the named tests are run, not the filter.
         var bare = System.Text.RegularExpressions.Regex.Replace(testCommand.Trim(), "\\s--filter\\s+(\"[^\"]*\"|\\S+)", string.Empty);
-        return $"{bare} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
+        var command = $"{bare} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
+        return command.Length > CommandLineLimit.MaxCommandLength ? null : command;
     }
 
     public static TrxCounts ReadFile(string path)

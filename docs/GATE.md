@@ -277,6 +277,8 @@ too (ADR 0267): only the test projects that depend on its project are searched, 
 harness that loads it or a script that imports it. The test project of the site (`<Project>.Tests`) runs whole when none of its
 classes names the file.
 
+A filter that is too long for a command line is left off and the project runs whole; the log says so (ADR 0277).
+
 - The gate log lists the filter (`== gate-ci: test filter: <project>: FullyQualifiedName~Ns.Class.|...`) and the source of the
   base result (`== gate-ci: base result from a fresh run of this gate | the cache for base tree <id> | the run of another task for
   the same base`). `gate.json` has the same as `testFilters` and `baseResultSource`; both are absent for the other scopes.

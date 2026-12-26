@@ -40,7 +40,12 @@ public sealed partial class GateFactsCollector
 
         const string stage = "gate-head always-run";
         log.AppendLine($"== {stage}: gate.alwaysRunTests before the full test step: {string.Join(", ", projects)}");
-        var early = new TestPlan(true, projects, "gate.alwaysRunTests") { TestFilters = filters };
+        var early = WithoutTooLongFilters(new TestPlan(true, projects, "gate.alwaysRunTests") { TestFilters = filters });
+        if (early.TestFilters.Count < filters.Count)
+        {
+            log.AppendLine($"== {stage}: {early.Description}");
+        }
+
         // A folder of its own, outside the full run's results: the full run counts every TRX file under its folder.
         var alwaysResults = results + "-always";
         CheckoutRun run;
