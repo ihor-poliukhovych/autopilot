@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Net;
 using Autopilot.Core.Sync;
 using Autopilot.Core.Tasks;
 
@@ -506,6 +507,21 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
         var answers = all.Where(c => !Skipped(c, client.Runner)).ToList();
         var awaits = answers.Count > 0 && !task.Closed && store.Get(id).Asked
             && hooks?.AwaitsAnswer is { } asks && await asks(task, ct).ConfigureAwait(false);
+        // ADR 0275: a comment of the source proves no person, so it cannot trust a site. Only "no" is taken as the answer to that question.
+        if (awaits && hooks?.LinkQuestion is { } linkQuestion && await linkQuestion(task, ct).ConfigureAwait(false) is { } question
+            && LinkTrust.HostOf(question.Topic, question.Reason) is { } host)
+        {
+            if (LinkTrust.IsDecline(Clean(answers[^1].Body), question))
+            {
+                new TrustedSiteStore(tasks.Workspace, tasks.ProjectKey).Decline(task.Id, host);
+            }
+            else
+            {
+                await KeepLinkQuestionAsync(task, id, host, all, answers, store, ct).ConfigureAwait(false);
+                return false;
+            }
+        }
+
         if (awaits)
         {
             var text = string.Join("\n\n", answers.Select(c => Clean(c.Body)));
@@ -526,6 +542,42 @@ public sealed class HttpClaimKeeper(LocalTaskService tasks, HttpTaskSourceClient
         }
 
         return awaits;
+    }
+
+    // The question stays open and nothing is triaged again. The comments are kept and passed over, and the source is told once
+    // for each site where the answer is given.
+    private async Task KeepLinkQuestionAsync(LocalTask task, string id, string host, IReadOnlyList<SourceComment> all, IReadOnlyList<SourceComment> comments,
+        SourceClaimStore store, CancellationToken ct)
+    {
+        if (all.LastOrDefault(c => c.Cursor is not null)?.Cursor is { } cursor)
+        {
+            foreach (var comment in comments)
+            {
+                tasks.Comment(task.Number, "Comment in the task source, not taken as an answer to the question about a site:\n\n" + IssueText.Body(comment.Body), AuthorOf(comment));
+            }
+
+            store.Update(id, s => s with { Cursor = cursor });
+        }
+
+        if (string.Equals(store.Get(id).LinkHintHost, host, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var hint = $"Autopilot asks whether to trust the site {host}, and a comment here cannot answer yes. {LinkTrust.WhereToTrust} "
+            + "To go on without the link, comment: no";
+        try
+        {
+            if (await client.PostCommentAsync(id, $"link-trust-{task.Number}-{host}", hint, ct).ConfigureAwait(false))
+            {
+                store.Update(id, s => s with { LinkHintHost = host });
+            }
+        }
+        catch (Exception ex) when (ex is IntakeReadException or InvalidOperationException or HttpRequestException or JsonException
+            or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // The next comment tries again.
+        }
     }
 
     internal static bool Skipped(SourceComment comment, string runner) => string.IsNullOrWhiteSpace(IssueText.Body(comment.Body))

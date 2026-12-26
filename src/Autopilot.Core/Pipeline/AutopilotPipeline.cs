@@ -20,6 +20,15 @@ public sealed record AutopilotPipelineOptions
     /// <summary>Autopilot mode answers questions: triage is told so (ADR 0207). Null means off.</summary>
     public Func<bool>? AutopilotMode { get; init; }
 
+    /// <summary>
+    /// ADR 0275. The project's trusted sites. When set, triage finds the links of a task, asks a person about each unknown host and
+    /// reads the links of trusted hosts with <see cref="LinkReader"/> before the agent runs. Null: links are not looked at.
+    /// </summary>
+    public Autopilot.Core.Net.TrustedSiteStore? TrustedSites { get; init; }
+
+    /// <summary>Reads the links of trusted sites; null uses the default reader. Tests set it to a fake.</summary>
+    public Autopilot.Core.Net.LinkReader? LinkReader { get; init; }
+
     /// <summary>Project root; must be the git repository's top-level folder.</summary>
     public required string ProjectRoot { get; init; }
 

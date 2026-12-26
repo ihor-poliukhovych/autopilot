@@ -20,6 +20,17 @@ const CONTINUE_KEY = 'autopilot-needs-continue';
 function readContinue() { try { return localStorage.getItem(CONTINUE_KEY) !== 'off'; } catch { return true; } }
 function writeContinue(on) { try { localStorage.setItem(CONTINUE_KEY, on ? 'on' : 'off'); } catch { /* not remembered */ } }
 
+/** The site a "Do you trust `host`?" question shows, sent with the answer so that a yes is for what the person saw; else null. */
+export function linkHostOf(question) {
+  return /^Do you trust `([^`\s]+)`\?/.exec(question || '')?.[1] ?? null;
+}
+
+/** The body of an answer: the text, the picked option when there is one, and the site the question showed. */
+export function answerBody(text, index, question) {
+  const host = linkHostOf(question);
+  return { text, ...(index === null ? {} : { option: index + 1 }), ...(host ? { host } : {}) };
+}
+
 /** The text stored on the task for a picked option, with the free-text note after it. */
 export function answerText(index, option, note) {
   const text = index === null ? '' : `Option ${letter(index)}: ${option}`;
@@ -174,7 +185,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
       try {
         const path = `${base(key)}/tasks/${encodeURIComponent(item.id)}/`;
         if (cont) {
-          const result = await post(path + 'answer-and-continue', index === null ? { text } : { text, option: index + 1 });
+          const result = await post(path + 'answer-and-continue', answerBody(text, index, item.question));
           writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
           // A triage of this very task already runs: it ends on its own, so neither a red toast nor a second triage.
@@ -186,7 +197,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           else if (result.note && !sameRunning) await triageLater();
           return;
         }
-        await post(path + 'answer', { text });
+        await post(path + 'answer', answerBody(text, null, item.question));
         writeDraft(key, item.id, ''); note.value = ''; chosen = null;
         toast('Answer saved. Triage the task again to check it.');
         await refreshCard(item.id);

@@ -19,7 +19,7 @@ namespace Autopilot.Core.Intake;
 /// </summary>
 public sealed record SourceClaimState(DateTimeOffset? Until = null, bool Lost = false, bool Queued = false, string? Cursor = null,
     bool Claimed = false, bool ReleaseDue = false, bool Released = false, bool Asked = false, string? SourceTitle = null,
-    string? SourceBody = null, DateTimeOffset? Tried = null);
+    string? SourceBody = null, DateTimeOffset? Tried = null, string? LinkHintHost = null);
 
 /// <summary>The claim file of a project is there but cannot be read. The source is stopped until a person repairs or deletes it.</summary>
 public sealed class SourceClaimsUnreadableException(string path, Exception? inner = null)

@@ -280,6 +280,17 @@ public sealed partial class AutopilotPipeline
         }
 
         item = await WithTrackerImagesAsync(item, item.Id, ct).ConfigureAwait(false);
+        // ADR 0275: a link to a site nobody trusted yet is a question for a person, asked before anything is opened.
+        var linkReads = new List<Autopilot.Core.Net.LinkRead>();
+        if (await AskAboutLinksAsync(item, ct).ConfigureAwait(false) is { } linkQuestion)
+        {
+            await _triageStore.SaveAsync(item, linkQuestion, ct).ConfigureAwait(false);
+            await options.WorkItems.RecordTriageAsync(item.Id, linkQuestion, ct).ConfigureAwait(false);
+            Write($"{item.Id}: waits for a person: {linkQuestion.Reason.Split('\n')[0]}");
+            return new TriageItemResult(item.Id, item.Title, linkQuestion, null);
+        }
+
+        linkReads.AddRange(await ReadTrustedLinksAsync(item, ct).ConfigureAwait(false));
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
         var localAnswers = ReadLocalAnswers(item.Id);
         int? localAnswerCount = options.LocalAnswers is null ? null : Math.Max(localAnswers.Count, answered.Count);
@@ -295,6 +306,11 @@ public sealed partial class AutopilotPipeline
             gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), localAnswers, _config.WritablePaths,
             options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null,
             ImplementerCommands());
+        if (linkReads.Count > 0)
+        {
+            prompt += "\n\n" + Autopilot.Core.Net.LinkTrust.PromptSection(linkReads);
+        }
+
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -379,6 +395,12 @@ public sealed partial class AutopilotPipeline
             ReadBranch = branchWork?.Branch ?? branch,
             ReadCommit = branchWork?.Commit ?? baseCommit,
         };
+        // Code, not the model, says which links were not read and why.
+        if (Autopilot.Core.Net.LinkTrust.NotReadNote(linkReads) is { } notRead)
+        {
+            triage = triage with { Reason = triage.Reason.TrimEnd() + "\n\n" + notRead };
+        }
+
         if (gated is not null)
         {
             Write($"{item.Id}: triage says the edited text has {(sameScope ? "the same scope as the text that passed the gate: a delta attempt" : "another scope than the text that passed the gate: the full flow")}");

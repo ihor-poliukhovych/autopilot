@@ -54,6 +54,13 @@ internal sealed class MasterAnswering(PoolRunOptions options)
         string? selfCategory = null;
         string? ByRule(string rule) => selfAnswer ? rule : null;
 
+        // ADR 0275: only a person can trust a site, in every mode, whatever stayHuman says and whatever the master would answer.
+        if (string.Equals(info?.Topic, Autopilot.Core.Net.LinkTrust.Topic, StringComparison.Ordinal))
+        {
+            return new AnswerVerdict("The question is whether to trust a site, which only a person can decide.", Autopilot.Core.Net.LinkTrust.Topic,
+                Code: ParkCode.AlwaysHuman, Rule: ByRule(DeferRules.AlwaysAsk));
+        }
+
         // What the question is about comes from triage (and, below, from the master) as a structured field.
         if (info?.Topic is { } topic)
         {

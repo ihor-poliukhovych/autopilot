@@ -164,6 +164,9 @@ internal static class HttpIntakeAutomationHost
             : null,
         IsRunning = task => state.Slots().Any(s => s.State == "running" && s.WorkItemId == task.Id),
         AwaitsAnswer = async (task, ct) => (await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(task.Id, ct).ConfigureAwait(false))?.Label == TriageLabel.NeedsHuman,
+        LinkQuestion = async (task, ct) =>
+            await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(task.Id, ct).ConfigureAwait(false) is { Label: TriageLabel.NeedsHuman } stored
+                && Autopilot.Core.Net.LinkTrust.HostOf(stored.Topic, stored.Reason) is not null ? stored : null,
         Answered = async (task, ct) =>
         {
             state.Unpark(task.Id);

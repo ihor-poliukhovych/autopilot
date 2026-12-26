@@ -2,7 +2,7 @@ import { get, post } from './api.js';
 import { releaseUrl, releaseChoice, releaseName, chooseRelease } from './release.js';
 import { ALL } from './releasemodel.js';
 import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock, ratingsLine, mono } from './dom.js';
-import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
+import { answerText, answerBody, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
 import { poolStateOf } from './pipeline.js';
@@ -944,14 +944,14 @@ export async function render({ view, key, rest = [] }) {
     working.add(id); paint();
     try {
       if (only) {
-        await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer`, { text });
+        await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer`, answerBody(text, null, q.question));
         writeDraft(key, id, ''); note.value = ''; chosen.delete(id); noteShown.delete(id); notes.delete(id);
         toast(`Answer saved on #${id}. Triage runs again when you put it in the pool.`);
         working.delete(id);
         await load().catch(() => paint());
         return;
       }
-      const body = index === null ? { text } : { text, option: index + 1 };
+      const body = answerBody(text, index, q.question);
       if (q.trackerAnswer && posts.has(id)) body.postToTracker = true;
       const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, body);
       posts.delete(id);
