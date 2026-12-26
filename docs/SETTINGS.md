@@ -140,6 +140,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.master.maxDecisionsPerRun` | number | `null` | acts | The old key of the limit, once per pool run. |
 | `pool.master.model` | string | `null` | acts | Claude Code model name or alias for the master. |
 | `pool.master.stayHuman` | list | `["secrets","stored-data","contracts","paid","settings","r...` | acts | Categories that stay with a person even when AnswerHumanQuestions is on. |
+| `pool.maxTasksInFlight` | number | `0` | acts | pool.maxTasksInFlight (ADR 0272): above 0, the slots count agent steps only. |
 | `pool.maxWaitingForYou` | number | `0` | acts | pool.maxWaitingForYou: while this many tasks or more wait for a person (the "You" group of PoolWaiting), the pool starts no new task; running ones finish. |
 | `pool.model` | string | `null` | acts | Model for every role while the pool runs (a known model id). |
 | `pool.onFailure` | object |  | acts |  |

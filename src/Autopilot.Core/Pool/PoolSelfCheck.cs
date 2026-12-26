@@ -282,6 +282,11 @@ public sealed class PoolSelfCheck(
                 why.Add("all slots busy");
             }
 
+            if (held.Any(d => d.StartsWith(PoolWaiting.InFlightLimitPrefix, StringComparison.Ordinal)))
+            {
+                why.Add("cap on tasks in flight");
+            }
+
             // A run that is stopping or has reached its task limit says so on purpose: expected. Any other "stopped" hold needs a person.
             const string StoppingPrefix = "starts after the current tasks: the run takes no new tasks (";
             const string LimitPrefix = "starts after the current tasks: the run's limit of";

@@ -70,7 +70,7 @@ export function readinessCounts(queue) {
  */
 export function effectiveStatus(status, busy = status?.busy === true) {
   const name = status?.status ?? 'Planned';
-  return name === 'Planned' && (busy || workingSlots(status).length > 0) ? 'Running' : name;
+  return name === 'Planned' && (busy || runningTaskCount(status) > 0) ? 'Running' : name;
 }
 
 /**
@@ -152,7 +152,17 @@ export function elapsedText(minutes) {
 
 /** The slots the agent works on right now (state running). Waiting slots are not work. */
 export function workingSlots(status) {
-  return (status?.slots ?? []).filter(s => s.state === 'running');
+  return (status?.slots ?? []).filter(s => s.state === 'running' && !s.inGate);
+}
+
+/** Every running task: those in a slot and those in the gate. */
+export function runningTaskCount(status) {
+  return workingSlots(status).length + gateSlots(status).length;
+}
+
+/** Tasks in the merge gate that hold no slot (pool.maxTasksInFlight): they run, but they are listed apart from the slots. */
+export function gateSlots(status) {
+  return (status?.slots ?? []).filter(s => s.state === 'running' && s.inGate);
 }
 
 /**
@@ -179,7 +189,7 @@ export function stageLine(slot, now = new Date()) {
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
-  const working = workingSlots(status).length;
+  const working = runningTaskCount(status);
   const merged = doneCounts(status).total;
   const needs = waitingCount(status);
   const mergedText = merged ? `${merged} merged` : 'none merged yet';
@@ -201,7 +211,7 @@ export function summarySentence(status) {
 export function statePill(status, busy) {
   const name = effectiveStatus(status, busy);
   const live = name === 'Queued' || name === 'Running' || name === 'Reviewing';
-  if (live && !busy && workingSlots(status).length === 0) return { text: 'Not running', tone: 'idle' };
+  if (live && !busy && runningTaskCount(status) === 0) return { text: 'Not running', tone: 'idle' };
   if (name === 'Planned') return { text: 'Not started', tone: 'idle' };
   if (name === 'Queued') return { text: 'Queued', tone: 'run' };
   if (name === 'Running') return status?.pause ? { text: 'Paused', tone: 'idle' } : { text: 'Running', tone: 'run' };
@@ -585,7 +595,7 @@ export function poolStateLine(status, ctx = {}) {
   const queued = ctx.queued ?? (status?.queue?.length ?? 0);
   const name = effectiveStatus(status);
   const pause = status?.pause ?? null;
-  const working = workingSlots(status).length;
+  const working = runningTaskCount(status);
   const live = statePill(status, status?.busy).tone === 'run';
   const merged = doneCounts(status).total;
   const i = status?.integration;
@@ -741,5 +751,5 @@ export function poolIsEmpty(status, items = []) {
   if (!status) return false;
   const merged = (status.integration?.merges ?? []).length;
   return (status.queue ?? items ?? []).length === 0 && (status.timeline ?? []).length === 0 && !status.busy
-    && workingSlots(status).length === 0 && doneCounts(status).total === 0 && (status.agentRunsToday ?? 0) === 0 && merged === 0;
+    && runningTaskCount(status) === 0 && doneCounts(status).total === 0 && (status.agentRunsToday ?? 0) === 0 && merged === 0;
 }

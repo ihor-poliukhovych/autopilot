@@ -75,6 +75,13 @@ public sealed record PoolConfig
     /// </summary>
     public int MaxWaitingForYou { get; init; }
 
+    /// <summary>
+    /// pool.maxTasksInFlight (ADR 0272): above 0, the slots count agent steps only. A task in the merge gate holds no slot, and
+    /// no new task starts while this many tasks are in flight (holding a slot or in the gate). 0 (default) is off: a task keeps
+    /// its slot through the gate. It needs the gate's machine-wide test limit (<c>gate.maxConcurrentTestSteps</c>).
+    /// </summary>
+    public int MaxTasksInFlight { get; init; }
+
     public const int DefaultTaskSignalNoCommitHours = 3;
 
     public const int MinTaskSignalNoCommitHours = 1;

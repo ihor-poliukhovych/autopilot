@@ -19,6 +19,8 @@ public sealed partial class PoolRunner
             {
                 while (!ct.IsCancellationRequested)
                 {
+                    // A task entering the gate, leaving it or asking for a slot wakes the loop; a change before this line is read below.
+                    var gateChanged = _runner.GateSlots.Watch();
                     if (!stopNow.IsCancellationRequested && state?.CurrentPause() is { } hardPause && PoolStateStore.StopsRunningTasks(hardPause))
                     {
                         stopped = PersonPauseNowStop;
@@ -139,10 +141,29 @@ public sealed partial class PoolRunner
                         pending = PoolPlanner.Order(pending, infos, state?.StartedTasks() ?? new HashSet<string>(), _options.Config());
                     }
 
+                    // pool.maxTasksInFlight (ADR 0272): a task back from the gate for a fix round gets the next free slot before any new task.
+                    var slotLimit = Math.Clamp(_options.Config().Concurrency, 1, PoolConfig.MaxConcurrency);
+                    foreach (var returned in _runner.GateSlots.TakeLeft())
+                    {
+                        AssignSlot(returned, slotLimit);
+                    }
+
+                    foreach (var wanting in _runner.GateSlots.Wanting())
+                    {
+                        if (AgentsRunning() >= slotLimit)
+                        {
+                            break;
+                        }
+
+                        _runner.GateSlots.Take(wanting);
+                        AssignSlot(wanting, slotLimit);
+                        _runner.GateSlots.Grant(wanting);
+                    }
+
                     // Fill the free slots, in run order (started tasks first, ADR 0075), with tasks that may start now.
                     if (stopped is null)
                     {
-                        var slots = Math.Clamp(_options.Config().Concurrency, 1, PoolConfig.MaxConcurrency);
+                        var slots = slotLimit;
                         reviewHeld.Clear();
 
                         // A task whose paths are only the project's writable paths may have been triaged since (by its own
@@ -258,7 +279,15 @@ public sealed partial class PoolRunner
                                 }
                             }
 
-                            if (running.Count >= slots)
+                            // pool.maxTasksInFlight: the cap counts tasks holding a slot and tasks in the gate. At the cap no new task starts, even with a free slot.
+                            if (_options.Config().MaxTasksInFlight is > 0 and var inFlightCap && running.Count >= inFlightCap)
+                            {
+                                SetWait(id, state?.CurrentPause() is { } capPause ? PoolWaiting.PauseText(capPause, clock.LocalTimeZone) : PoolWaiting.InFlightLimitText(running.Count, inFlightCap));
+                                i++;
+                                continue;
+                            }
+
+                            if (AgentsRunning() >= slots)
                             {
                                 SetWait(id, state?.CurrentPause() is { } slotPause ? PoolWaiting.PauseText(slotPause, clock.LocalTimeZone) : $"all {slots} slot(s) are busy");
                                 i++;
@@ -294,7 +323,7 @@ public sealed partial class PoolRunner
                             var started = clock.GetUtcNow();
 
                             // The lowest slot number no running task holds, so the numbers shown are the real slots.
-                            var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
+                            var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n || _runner.GateSlots.Contains(r.Id)));
                             // Task 817: the time it was queued, parked or paused until now is not its own.
                             state?.EndTaskIdle(id, started);
                             EndWaitSpan(id, started);
@@ -414,6 +443,7 @@ public sealed partial class PoolRunner
 
                     var waiting = new List<Task>(running.Keys);
                     waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
+                    waiting.Add(gateChanged);
 
                     var woken = await Task.WhenAny(waiting).ConfigureAwait(false);
                     if (woken is not Task<Processed> completed)
@@ -423,6 +453,7 @@ public sealed partial class PoolRunner
 
                     var (doneId, doneStarted, _) = running[completed];
                     running.Remove(completed);
+                    _runner.GateSlots.Forget(doneId);
                     state?.ClearSlot(doneId);
                     if (taskStops.TryRemove(doneId, out var doneStop))
                     {
@@ -497,6 +528,23 @@ public sealed partial class PoolRunner
                     }
                 }
             }
+        }
+
+        // The running tasks that hold an agent slot: all of them, but those in the gate (pool.maxTasksInFlight, ADR 0272).
+        int AgentsRunning() => running.Values.Count(r => !_runner.GateSlots.Contains(r.Id));
+
+        // A task that took its slot back after the gate gets the lowest number no other slot holds, and the slot row says so.
+        void AssignSlot(string id, int slotLimit)
+        {
+            var entry = running.FirstOrDefault(r => r.Value.Id == id);
+            if (entry.Key is null)
+            {
+                return;
+            }
+
+            var number = Enumerable.Range(1, slotLimit + running.Count).First(n => running.Values.All(r => r.Id == id || _runner.GateSlots.Contains(r.Id) || r.Slot != n));
+            running[entry.Key] = (id, entry.Value.Started, number);
+            state?.SetSlotDetail(id, $"slot {number}");
         }
 
         async Task<PoolTaskInfo> InfoAsync(string id)

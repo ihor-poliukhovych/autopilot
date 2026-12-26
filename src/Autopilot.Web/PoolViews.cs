@@ -143,7 +143,7 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 /// <param name="Run">The state of the task's current run in the run model (ADR 0202), such as "Approving" or "Stopped"; null when the task has no run row.</param>
 /// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)" (task 919); null when it has no stage.</param>
-public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null, string? Run = null);
+public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null, string? Run = null, bool InGate = false);
 
 /// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
 public sealed record PoolFinishedView(string Id, string Title, string Outcome, DateTimeOffset At)

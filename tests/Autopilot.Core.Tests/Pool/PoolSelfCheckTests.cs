@@ -187,6 +187,17 @@ public sealed class PoolSelfCheckTests : IDisposable
         _state.SetSlot("w4", "waiting", "starts after the current tasks: the run takes no new tasks (stopping)", _clock.GetUtcNow());
         _state.SetSlot("w5", "waiting", "starts after the current tasks: the run's limit of 5 task(s) is reached", _clock.GetUtcNow());
         Assert.Equal(SelfCheckVerdicts.Ok, Later(20).Verdict);
+
+        // A task held only by the cap on tasks in flight is expected too.
+        for (var i = 1; i <= 38; i++)
+        {
+            _state.SetSlot($"w{i}", "waiting", PoolWaiting.InFlightLimitPrefix + " reached: 2 of 2 (pool.maxTasksInFlight)", _clock.GetUtcNow());
+        }
+
+        var capped = Later(20);
+        Assert.Equal(SelfCheckVerdicts.Ok, capped.Verdict);
+        Assert.Contains(capped.Facts, f => f.Contains("cap on tasks in flight", StringComparison.Ordinal));
+        Assert.DoesNotContain(capped.Facts, f => f.Contains("reason not known", StringComparison.Ordinal));
     }
 
     [Fact]
