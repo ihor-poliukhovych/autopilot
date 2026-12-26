@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the base cache key rule is replaced by [0281](0281-the-base-cache-is-keyed-on-the-tree-and-serves-a-plan-from-the-runs-that-cover-it.md))
 
 ## Date
 

@@ -417,14 +417,15 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         ?? "unknown";
 
     /// <summary>
-    /// The cache key for a base result: SHA-256 over the tree (the files) of the base, the build and test
-    /// command lines (with the end-to-end marker, see TestKeyFor) and the tool version. Changing any of them gives a new key, so an old result is never
-    /// reused for it. The tree, not the commit: a merge commit whose files equal a branch the gate already
-    /// checked has the same key, so the next task's base is not built again.
+    /// The cache key for a base result: SHA-256 over the tree (the files) of the base, the build command line and the tool
+    /// version (ADR 0280, which replaces the key rule of ADR 0165). The test command and the plan are not part of it: one entry per
+    /// tree holds every test run of it, with the projects and filters that ran, so a plan is served from what covers it. Changing
+    /// the tree, the build or the tool gives a new key, so an old result is never reused for it. The tree, not the commit: a merge
+    /// commit whose files equal a branch the gate already checked has the same key, so the next task's base is not built again.
     /// </summary>
-    public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
+    public static string BaseCacheKey(string tree, string buildCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v4", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v5", tree.Trim(), buildCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
@@ -444,18 +445,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     private bool NarrowScope => config.Gate.Scope is GateScopes.Affected or GateScopes.Ci;
 
     private bool CiScope => string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal);
-
-    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan);
-
-    /// <summary>
-    /// The test part of the cache key. An affected run counts only some projects, so the projects are part of it, and so is
-    /// whether end-to-end classes ran in it (ADR 0165): a base made with them has more tests than a branch made without.
-    /// </summary>
-    public static string TestKeyFor(string testCommand, TestPlan? plan) =>
-        plan is { BuildOnly: true } ? testCommand + " #build-only"
-        : plan is { IsAffected: true } ? testCommand + " #affected: " + string.Join(",", plan.TestProjects) + (plan.UnfilteredTestProjects.Count > 0 ? " #e2e" : "")
-            + (plan.TestFilters.Count > 0 ? " #ci: " + string.Join(";", plan.TestFilters.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + "=" + f.Value)) : "")
-        : testCommand;
 
     private const string FreshSource = "a fresh run of this gate";
     private const string FilteredSource = "a run of only the branch's failing tests on the base";
@@ -486,10 +475,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var affected = plan is { IsAffected: true };
         if (BaseCacheFolder is not null)
         {
-            var testKey = TestKey(affected ? plan : null);
             var tree = await git.GetTreeAsync(baseCommit, ct).ConfigureAwait(false);
-            var file = CacheFile(tree, testKey);
-            if (BaseRuns.ContainsKey(file) || FromCache(file, tree, testKey, baseCommit, new StringBuilder()) is not null)
+            var file = CacheFile(tree);
+            if (BaseRuns.ContainsKey(file) || Serve(file, tree, affected ? plan : null).Hit is not null)
             {
                 return null;
             }
@@ -601,11 +589,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             return (await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false)) with { BaseSource = FreshSource };
         }
 
-        var testKey = TestKey(affected ? plan : null);
+        plan = affected ? plan : null;
         var tree = await git.GetTreeAsync(baseCommit, ct).ConfigureAwait(false);
-        var file = CacheFile(tree, testKey);
-        if (FromCache(file, tree, testKey, baseCommit, log) is { } hit)
+        var file = CacheFile(tree);
+        var served = Serve(file, tree, plan);
+        if (served.Hit is { } hit)
         {
+            LogReuse(log, "gate-base", baseCommit, file, served);
             return hit with { BaseSource = CacheSource(tree) };
         }
 
@@ -644,8 +634,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
                 if (shared.BuildSucceeded && shared.Counts.Found)
                 {
-                    log.AppendLine($"-> shared: build ok, tests {(shared.TestsSucceeded ? "passed" : "failed")}, {shared.Counts.Total} tests, {shared.Counts.Skipped} skipped, {shared.Counts.Failed} failed");
-                    return shared with { Build = null, Test = null, FromCache = true, BaseSource = SharedSource };
+                    // What the other task stored may cover more or less than this plan: its entry is read again for it.
+                    var after = Serve(file, tree, plan).Hit ?? (shared.Runs is { } ran && ran.SequenceEqual(BaseCoverage.PartsOf(config.Commands.Test, plan)) ? shared : null);
+                    if (after is not null)
+                    {
+                        log.AppendLine($"-> shared: build ok, tests {(after.TestsSucceeded ? "passed" : "failed")}, {after.Counts.Total} tests, {after.Counts.Skipped} skipped, {after.Counts.Failed} failed");
+                        return after with { Build = null, Test = null, FromCache = true, BaseSource = SharedSource, Waited = waited, WaitStarted = waitStarted };
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -654,22 +649,39 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             }
 
             var own = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            Store(tree, own, "base", log);
             return own with { Waited = waited, WaitStarted = waitStarted, BaseSource = FreshSource };
         }
 
         try
         {
             // A run that finished between the cache read above and this point has stored its result already.
-            if (FromCache(file, tree, testKey, baseCommit, log) is { } late)
+            var late = Serve(file, tree, plan);
+            if (late.Hit is { } lateHit)
             {
-                mine.SetResult(late);
-                return late with { BaseSource = CacheSource(tree) };
+                LogReuse(log, "gate-base", baseCommit, file, late);
+                mine.SetResult(lateHit);
+                return lateHit with { BaseSource = CacheSource(tree) };
             }
 
-            var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
-            Store(tree, testKey, run, "base", log);
-            mine.SetResult(run);
-            return run with { BaseSource = FreshSource };
+            // Only what the stored runs do not cover is run (ADR 0280); the parts they cover are read from the entry.
+            var partial = late.Entry is not null && late.Uncovered.Count < late.Parts.Count ? PlanForUncovered(plan, late) : null;
+            if (partial is not null)
+            {
+                log.AppendLine($"== gate-base ({Short(baseCommit)}): {late.Parts.Count - late.Uncovered.Count} of {late.Parts.Count} projects from the cache (made {late.Entry!.CreatedAt:u}); running the other {late.Uncovered.Count}: {string.Join(", ", late.Uncovered.Select(u => u.Project))}");
+            }
+
+            var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: partial ?? plan).ConfigureAwait(false);
+            var merged = Store(tree, run, "base", log);
+            var result = run;
+            if (partial is not null && merged is not null && ServeFrom(merged, plan).Hit is { } whole)
+            {
+                // The run covers the missing parts; the result is the whole plan, joined from the entry.
+                result = whole with { Build = run.Build, Test = run.Test, FromCache = false, Plan = run.Plan, TestsSucceeded = whole.TestsSucceeded && run.TestsSucceeded };
+            }
+
+            mine.SetResult(result);
+            return result with { BaseSource = FreshSource };
         }
         catch (Exception ex)
         {
@@ -695,20 +707,21 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         var tree = await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false);
-        var testKey = TestKey(plan);
-        var file = CacheFile(tree, testKey);
-        if (ReadCache(file) is not { BuildSucceeded: true, TestsSucceeded: true } cached || cached.HeadCommit != headCommit)
+        var file = CacheFile(tree);
+        if (ReadValid(file, tree) is not { BuildSucceeded: true, TestsSucceeded: true } cached || cached.HeadCommit != headCommit)
         {
             return null;
         }
 
-        var hit = FromCache(file, tree, testKey, headCommit, log, "gate-head");
-        if (hit is not null)
+        var served = ServeFrom(cached, plan);
+        if (served.Hit is not { TestsSucceeded: true } hit)
         {
-            GateProgress.Current?.Note($"gate-head ({Short(headCommit)}) reused the cached build and test result of the same head commit; the tests were not run again");
+            return null;
         }
 
-        return hit is null ? null : hit with { Plan = plan };
+        LogReuse(log, "gate-head", headCommit, file, served);
+        GateProgress.Current?.Note($"gate-head ({Short(headCommit)}) reused the cached build and test result of the same head commit; the tests were not run again");
+        return hit with { Plan = plan };
     }
 
     /// <summary>
@@ -733,24 +746,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         return hit;
     }
 
-    private CheckoutRun? FromCache(string file, string tree, string testKey, string baseCommit, StringBuilder log, string label = "gate-base")
-    {
-        var cached = ReadCache(file);
-        if (cached is null
-            || cached.Tree != tree
-            || cached.Build != config.Commands.Build.Trim()
-            || cached.Test != testKey.Trim()
-            || cached.ToolVersion != ToolVersion)
-        {
-            return null;
-        }
-
-        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
-        log.AppendLine($"== {label} ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
-        log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
-        return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true, FlakyTests: cached.FlakyTests ?? []);
-    }
-
     /// <summary>Base runs in progress in this process, by cache file, so tasks with the same base share one.</summary>
     private static readonly ConcurrentDictionary<string, Task<CheckoutRun>> BaseRuns = new(StringComparer.OrdinalIgnoreCase);
 
@@ -765,29 +760,11 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             return;
         }
 
-        Store(await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false), TestKey(run.Plan), run, "branch", log, headCommit);
+        Store(await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false), run, "branch", log, headCommit);
     }
 
-    private void Store(string tree, string testKey, CheckoutRun run, string what, StringBuilder log, string? headCommit = null)
-    {
-        // Only a complete result is kept: a failed build or uncounted tests may be a passing problem.
-        if (!run.BuildSucceeded || !run.Counts.Found || run.Test is { TimedOut: true })
-        {
-            return;
-        }
-
-        var file = CacheFile(tree, testKey);
-        var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
-            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
-        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit, FlakyTests = run.FlakyTests is { Count: > 0 } ? run.FlakyTests : null };
-        if (WriteCache(file, entry))
-        {
-            log.AppendLine($"-> {what} result cached in {file}");
-        }
-    }
-
-    private string CacheFile(string tree, string testKey) =>
-        Path.Combine(BaseCacheFolder!, BaseCacheKey(tree, config.Commands.Build, testKey, ToolVersion) + ".json");
+    private string CacheFile(string tree) =>
+        Path.Combine(BaseCacheFolder!, BaseCacheKey(tree, config.Commands.Build, ToolVersion) + ".json");
 
     private static BaseCacheEntry? ReadCache(string file)
     {
@@ -833,7 +810,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         int Version,
         string Tree,
         string Build,
-        string Test,
         string ToolVersion,
         bool BuildSucceeded,
         bool TestsSucceeded,
@@ -854,6 +830,15 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         /// <summary>The tests that passed only on a rerun in this run; null for none and for an older entry.</summary>
         public IReadOnlyList<string>? FlakyTests { get; init; }
+
+        /// <summary>The test runs this entry holds: project, filter and end-to-end setting of each (ADR 0280).</summary>
+        public IReadOnlyList<CachedRun>? Runs { get; init; }
+
+        /// <summary>Each test with its project and categories (ADR 0280); null when a run had no readable test list, so only equal runs are served.</summary>
+        public IReadOnlyList<CachedTest>? Tests { get; init; }
+
+        /// <summary>The test project paths of the tree, when a plan knew them all; lets a whole-suite plan run only the projects no stored run covers.</summary>
+        public IReadOnlyList<string>? TestProjects { get; init; }
     }
 
     /// <summary>
@@ -936,7 +921,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 {
                     // Docs only: the build ran, no test runs. Zero tests on both sides, counted, so no count or pass finding.
                     log.AppendLine($"== {label}: {plan.Description}");
-                    return new CheckoutRun(true, true, new TrxCounts(1, 0, 0, 0), build, null, config.Commands.Test, Plan: plan);
+                    return new CheckoutRun(true, true, new TrxCounts(1, 0, 0, 0), build, null, config.Commands.Test, Plan: plan)
+                    {
+                        Runs = BaseCoverage.PartsOf(config.Commands.Test, plan),
+                    };
                 }
 
                 if (plan is { IsAffected: true } && !IsDotnetTest(config.Commands.Test))
@@ -990,14 +978,20 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     var rerun = await RetryFailedAsync(label, results, started, counts, log, InCheckout(path), ct, changedPaths: changedPaths).ConfigureAwait(false);
                     if (rerun.Passed)
                     {
-                        return new CheckoutRun(true, true, counts with { Failed = 0, FailedNames = [] }, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky);
+                        return new CheckoutRun(true, true, counts with { Failed = 0, FailedNames = [] }, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky)
+                        {
+                            Runs = BaseCoverage.PartsOf(config.Commands.Test, plan),
+                        };
                     }
 
                     if (rerun.Flaky.Count > 0)
                     {
                         // Some failed tests were flaky, the others failed in every rerun: only those stand against the branch.
                         counts = counts with { Failed = rerun.Remaining.Count, FailedNames = rerun.Remaining };
-                        return new CheckoutRun(true, false, counts, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky);
+                        return new CheckoutRun(true, false, counts, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky)
+                        {
+                            Runs = BaseCoverage.PartsOf(config.Commands.Test, plan),
+                        };
                     }
                 }
 
@@ -1008,7 +1002,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     counts = counts with { FailedNames = null };
                 }
 
-                return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
+                return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan)
+                {
+                    Runs = BaseCoverage.PartsOf(config.Commands.Test, plan),
+                };
             }
             finally
             {
@@ -1297,7 +1294,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var details = new List<FailedTestDetail>();
         var succeeded = true;
         ProcessResult? last = null;
-        var projects = new List<(string Folder, string Command)>();
+        var projects = new List<(string Folder, string Command, string Name)>();
+        var tests = new Dictionary<(string, string), CachedTest>();
+        var testsComplete = true;
         foreach (var project in plan.TestProjects)
         {
             if (!File.Exists(Path.Combine(path, project)))
@@ -1309,7 +1308,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var folder = Path.Combine(results, $"p{projects.Count}");
             Directory.CreateDirectory(folder);
             projects.Add((folder, TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase),
-                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null), folder)!));
+                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null), folder)!, BaseCoverage.ProjectName(project)));
         }
 
         var ran = projects.Count;
@@ -1326,7 +1325,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var runs = await RunProjectsAsync(path, label, projects.Select(p => p.Command).ToList(), ct).ConfigureAwait(false);
         for (var i = 0; i < projects.Count; i++)
         {
-            var (folder, command) = projects[i];
+            var (_, command, _) = projects[i];
             var (test, started) = runs[i];
             log.AppendLine($"== {label}: {command}");
             if (test is null)
@@ -1354,6 +1353,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             succeeded &= test!.Succeeded;
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);
+            TrxCounts.CollectTests(tests, ref testsComplete, counts, projects[i].Name);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
             TrxCounts.CollectDetails(details, counts);
             // A project that failed without a failed test (crash), or was aborted, has failures nobody can name.
@@ -1378,9 +1378,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 Names = namesComplete && found ? [.. names] : null,
                 FailedNames = failedComplete && found ? [.. failedNames] : null,
                 FailedDetails = details.Count > 0 ? details : null,
+                Tests = testsComplete && found ? [.. tests.Values] : null,
             };
         return new CheckoutRun(true, succeeded, summed,
-            build, last, config.Commands.Test, Plan: plan);
+            build, last, config.Commands.Test, Plan: plan)
+        {
+            Runs = BaseCoverage.PartsOf(config.Commands.Test, plan),
+            AllTestProjects = [.. plan.TestProjects.Concat(plan.SkippedTestProjects).Distinct(StringComparer.OrdinalIgnoreCase)],
+        };
     }
 
     /// <summary>

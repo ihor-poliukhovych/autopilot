@@ -360,11 +360,11 @@ public sealed class GateFactsCollectorTests
             new(repo.Git, c, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = version };
 
         var first = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
-        var key = GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1.0.0");
+        var key = GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "1.0.0");
         var cacheFile = Path.Combine(cache.Path, key + ".json");
         var second = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
         var otherVersion = await Collector(config, "1.0.1").CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
-        var otherTest = await Collector(config with { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test --no-build" } })
+        var otherBuild = await Collector(config with { Commands = new CommandsConfig { Build = "echo built again", Test = "dotnet test" } })
             .CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
 
         Assert.True(File.Exists(cacheFile));
@@ -377,7 +377,8 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, second.Tests.TestCountBefore);
         Assert.True(second.Tests.TestCountsKnown);
         Assert.DoesNotContain("reused the cached result", otherVersion.Tests.Log, StringComparison.Ordinal);
-        Assert.DoesNotContain("reused the cached result", otherTest.Tests.Log, StringComparison.Ordinal);
+        Assert.DoesNotContain("reused the cached result", otherBuild.Tests.Log, StringComparison.Ordinal);
+        // One entry per tree, build command and tool version: the base and the head are the same tree here.
         Assert.Equal(3, Directory.GetFiles(cache.Path, "*.json").Length);
     }
 
@@ -613,37 +614,45 @@ public sealed class GateFactsCollectorTests
     [Fact]
     public void Cache_key_changes_with_every_input()
     {
-        var key = GateFactsCollector.BaseCacheKey("abc", "build", "test", "1");
+        var key = GateFactsCollector.BaseCacheKey("abc", "build", "1");
 
-        Assert.Equal(key, GateFactsCollector.BaseCacheKey(" abc ", "build ", " test", "1"));
-        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abd", "build", "test", "1"));
-        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build2", "test", "1"));
-        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build", "test2", "1"));
-        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build", "test", "2"));
+        Assert.Equal(key, GateFactsCollector.BaseCacheKey(" abc ", "build ", "1"));
+        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abd", "build", "1"));
+        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build2", "1"));
+        Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build", "2"));
         Assert.Matches("^[0-9a-f]{32}$", key);
     }
 
     [Fact]
-    public void Test_key_tells_a_run_with_end_to_end_classes_from_one_without()
+    public void Coverage_tells_a_run_with_end_to_end_classes_from_one_without_and_a_whole_project_from_a_filtered_one()
     {
         var without = new TestPlan(true, ["tests/A.Tests/A.Tests.csproj"], "affected");
         var with = without with { UnfilteredTestProjects = ["tests/A.Tests/A.Tests.csproj"] };
+        var filtered = without with { TestFilters = new Dictionary<string, string> { ["tests/A.Tests/A.Tests.csproj"] = "FullyQualifiedName~Foo" } };
+        var noE2E = BaseCoverage.PartsOf("dotnet test", without).Single();
+        var withE2E = BaseCoverage.PartsOf("dotnet test", with).Single();
+        var some = BaseCoverage.PartsOf("dotnet test", filtered).Single();
 
-        Assert.NotEqual(GateFactsCollector.TestKeyFor("dotnet test", without), GateFactsCollector.TestKeyFor("dotnet test", with));
-        Assert.EndsWith("#e2e", GateFactsCollector.TestKeyFor("dotnet test", with), StringComparison.Ordinal);
-        Assert.Equal("dotnet test #affected: tests/A.Tests/A.Tests.csproj", GateFactsCollector.TestKeyFor("dotnet test", without));
+        Assert.Equal(new CachedRun("A.Tests", null, false), noE2E);
+        Assert.True(BaseCoverage.Covers(withE2E, noE2E, true));
+        Assert.False(BaseCoverage.Covers(noE2E, withE2E, true));
+        Assert.True(BaseCoverage.Covers(noE2E, some, true));
+        Assert.False(BaseCoverage.Covers(some, noE2E, true));
+        Assert.True(BaseCoverage.Covers(new CachedRun(BaseCoverage.WholeCommand, null, true), withE2E, true));
+        Assert.False(BaseCoverage.Covers(new CachedRun(BaseCoverage.WholeCommand, null, true), withE2E, false));
+        Assert.Null(BaseCoverage.TryParseFilter("Foo"));
     }
 
     [Fact]
-    public void Cache_key_is_the_v4_text_so_a_v3_entry_is_never_used()
+    public void Cache_key_is_the_v5_text_so_an_older_entry_is_never_used()
     {
         static string Key(string version) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes($"{version}\nabc\nbuild\ntest\n1")))[..32];
+            System.Text.Encoding.UTF8.GetBytes($"{version}\nabc\nbuild\n1")))[..32];
 
-        var key = GateFactsCollector.BaseCacheKey("abc", "build", "test", "1");
+        var key = GateFactsCollector.BaseCacheKey("abc", "build", "1");
 
-        Assert.Equal(Key("gate-base/v4"), key);
-        Assert.NotEqual(Key("gate-base/v3"), key);
+        Assert.Equal(Key("gate-base/v5"), key);
+        Assert.NotEqual(Key("gate-base/v4"), key);
     }
 
     private static string FailedTrx(int total, params string[] failed) => Trx(total, 0, failed.Length).Replace(
@@ -736,7 +745,7 @@ public sealed class GateFactsCollectorTests
         // The filtered run is no full base result: no counts, no tests.count drop finding, nothing cached for the base tree.
         Assert.False(input.Tests.TestCountsKnown);
         Assert.DoesNotContain(MergeGate.Evaluate(input, config).Findings, f => f.RuleId == "tests.count");
-        Assert.False(File.Exists(Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1") + ".json")));
+        Assert.False(File.Exists(Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "1") + ".json")));
     }
 
     [Fact]
@@ -863,7 +872,7 @@ public sealed class GateFactsCollectorTests
         }
 
         // An entry without names, as one written for a report that carries none.
-        var file = Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1") + ".json");
+        var file = Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "1") + ".json");
         var entry = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
         // The failed names are stored and read back.
         Assert.Empty(entry["failedNames"]!.AsArray());
@@ -885,6 +894,164 @@ public sealed class GateFactsCollectorTests
         var table = Autopilot.Core.Local.GateReport.Create(unnamed, MergeGate.Evaluate(unnamed, config), config).FactsTable();
         Assert.Contains("| Tests added | unknown |", table);
         Assert.Contains("| Tests removed | unknown |", table);
+    }
+
+    // ADR 0280: four tests in two test projects, one of them an end-to-end test; every fake test run writes this report.
+    private static string PooledTrx() => Trx(4, 0).Replace("</TestRun>", """
+        <TestDefinitions>
+          <UnitTest id="a1" name="One"><TestMethod codeBase="C:\out\LibTests.dll" className="LibTests.AThing" name="One" /></UnitTest>
+          <UnitTest id="a2" name="Slow"><TestCategory><TestCategoryItem TestCategory="E2E" /></TestCategory><TestMethod codeBase="C:\out\LibTests.dll" className="LibTests.AThing" name="Slow" /></UnitTest>
+          <UnitTest id="b1" name="Rule"><TestMethod codeBase="C:\out\OtherTests.dll" className="OtherTests.Conventions" name="Rule" /></UnitTest>
+          <UnitTest id="b2" name="Thing"><TestMethod codeBase="C:\out\OtherTests.dll" className="OtherTests.Other" name="Thing" /></UnitTest>
+        </TestDefinitions>
+        <Results>
+          <UnitTestResult testName="LibTests.AThing.One" testId="a1" outcome="Passed" />
+          <UnitTestResult testName="LibTests.AThing.Slow" testId="a2" outcome="Passed" />
+          <UnitTestResult testName="OtherTests.Conventions.Rule" testId="b1" outcome="Passed" />
+          <UnitTestResult testName="OtherTests.Other.Thing" testId="b2" outcome="Passed" />
+        </Results></TestRun>
+        """, StringComparison.Ordinal);
+
+    private static bool RanOnBase(GateInput input) =>
+        input.Tests.Log.Split('\n').Any(l => l.StartsWith("== gate-base", StringComparison.Ordinal) && (l.Contains("--logger trx", StringComparison.Ordinal) || l.Contains("echo x", StringComparison.Ordinal)));
+
+    [Fact]
+    public async Task A_full_suite_base_result_serves_the_per_project_plan_and_a_name_filtered_plan_of_the_same_tree()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        var files = TwoProjectFiles();
+        files["result.trx"] = PooledTrx();
+        using var repo = await TestRepo.CreateAsync(files);
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var builds = cache.Combine("builds.txt");
+        AutopilotConfig Config(string scope, params AlwaysRunTest[] always) => new()
+        {
+            Gate = new GateConfig { Scope = scope, AlwaysRunTests = always },
+            Commands = new CommandsConfig { Build = $"echo x>> \"{builds}\"", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+        GateFactsCollector Collector(AutopilotConfig c) => new(repo.Git, c, repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base"), ToolVersion = "1" };
+        async Task<string> HeadChangingAsync(string name, params string[] paths)
+        {
+            await repo.GitAsync("checkout", "-q", "-b", name, "main");
+            foreach (var path in paths)
+            {
+                repo.Write(path, "class C { int x" + name + "; }\n");
+            }
+
+            return (await repo.Git.CommitAllAsync(repo.Root, name))!;
+        }
+
+        // The whole suite of the solution is stored for the base tree: the base and the head are built and tested.
+        var full = await Collector(Config("full")).CollectAsync("001", baseCommit, await HeadChangingAsync("one", "src/Lib/a.cs"), NoEvidence, CancellationToken.None);
+        Assert.Equal(2, File.ReadAllLines(builds).Length);
+        Assert.Equal(4, full.Tests.TestCountBefore);
+
+        // A plan of every test project (no end-to-end classes) is read from it: the log says so, and the base is neither built nor tested.
+        var perProject = await Collector(Config("affected")).CollectAsync("002", baseCommit,
+            await HeadChangingAsync("two", "src/Lib/a.cs", "src/Other/b.cs"), NoEvidence, CancellationToken.None);
+        Assert.Contains("gate scope: affected (2 of 2 test projects", perProject.Tests.Log, StringComparison.Ordinal);
+        Assert.Contains("== gate-base (" + baseCommit[..12] + "): 2 of 2 projects from the cache (made ", perProject.Tests.Log, StringComparison.Ordinal);
+        Assert.False(RanOnBase(perProject), perProject.Tests.Log);
+        Assert.Equal(3, File.ReadAllLines(builds).Length); // only the head
+        Assert.Equal(3, perProject.Tests.TestCountBefore); // the end-to-end test is not part of the plan
+
+        // A plan with a name filter on one project: the base verdict and counts come from the stored tests of that filter.
+        var filtered = await Collector(Config("affected", new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }))
+            .CollectAsync("003", baseCommit, await HeadChangingAsync("three", "src/Lib/a.cs"), NoEvidence, CancellationToken.None);
+        Assert.False(RanOnBase(filtered), filtered.Tests.Log);
+        Assert.Contains("2 of 2 projects from the cache", filtered.Tests.Log, StringComparison.Ordinal);
+        Assert.Equal(2, filtered.Tests.TestCountBefore);
+        Assert.Equal(["LibTests.AThing.One", "OtherTests.Conventions.Rule"], filtered.Tests.TestNamesBefore!);
+        Assert.Equal(4, File.ReadAllLines(builds).Length);
+    }
+
+    [Fact]
+    public async Task A_scoped_base_result_does_not_serve_the_full_suite_so_only_the_missing_project_runs_and_the_entry_holds_both()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        var files = TwoProjectFiles();
+        files["result.trx"] = PooledTrx();
+        using var repo = await TestRepo.CreateAsync(files);
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var config = (string scope) => new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = scope },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+        GateFactsCollector Collector(string scope) => new(repo.Git, config(scope), repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base"), ToolVersion = "1" };
+
+        // A scoped run of LibTests with its end-to-end classes (the change adds a test class with the E2E trait).
+        await repo.GitAsync("checkout", "-q", "-b", "one", "main");
+        repo.Write("tests/LibTests/SlowTests.cs", "[Trait(\"Category\", \"E2E\")]\npublic class SlowTests {}\n");
+        var scoped = await Collector("affected").CollectAsync("001", baseCommit, (await repo.Git.CommitAllAsync(repo.Root, "slow"))!, NoEvidence, CancellationToken.None);
+        Assert.Contains("1 of 2 test projects: tests/LibTests/LibTests.csproj", scoped.Tests.Log, StringComparison.Ordinal);
+
+        // The full suite of the same tree: LibTests is read from the entry, OtherTests alone runs.
+        await repo.GitAsync("checkout", "-q", "-b", "two", "main");
+        repo.Write("src/Lib/a.cs", "class A { int y; }\n");
+        var full = await Collector("full").CollectAsync("002", baseCommit, (await repo.Git.CommitAllAsync(repo.Root, "lib"))!, NoEvidence, CancellationToken.None);
+
+        var baseLines = full.Tests.Log.Split('\n').Where(l => l.StartsWith("== gate-base", StringComparison.Ordinal)).ToList();
+        Assert.Contains(baseLines, l => l.Contains("1 of 2 projects from the cache (made ", StringComparison.Ordinal) && l.Contains("running the other 1: OtherTests", StringComparison.Ordinal));
+        Assert.Contains(baseLines, l => l.Contains("\"tests/OtherTests/OtherTests.csproj\"", StringComparison.Ordinal) && l.Contains("--logger trx", StringComparison.Ordinal));
+        Assert.DoesNotContain(baseLines, l => l.Contains("LibTests.csproj\"", StringComparison.Ordinal) && l.Contains("--logger trx", StringComparison.Ordinal));
+        Assert.Equal(8, full.Tests.TestCountBefore); // both projects, 4 tests each from the fake
+        var file = Path.Combine(cache.Combine("gate-base"), GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "1") + ".json");
+        var entry = System.Text.Json.JsonSerializer.Deserialize<GateFactsCollector.BaseCacheEntry>(File.ReadAllText(file), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        Assert.Equal(["LibTests", "OtherTests"], entry.Runs!.Select(r => r.Project).Order(StringComparer.Ordinal).ToList());
+        Assert.All(entry.Runs!, r => Assert.True(r.IncludesE2E));
+        Assert.Equal(8, entry.Tests!.Count);
+        Assert.Contains(entry.Tests!, t => t.Project == "LibTests" && t.Name == "LibTests.AThing.Slow" && t.Category == "E2E");
+    }
+
+    [Fact]
+    public async Task A_full_branch_result_stored_before_the_merge_is_the_base_of_the_next_task()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var builds = cache.Combine("builds.txt");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = $"echo x>> \"{builds}\"", Test = "dotnet test \"Autopilot.slnx\"" } };
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base"), ToolVersion = "1" };
+        var main = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "task", "main");
+        repo.Write("new.txt", "new");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "change"))!;
+        await Collector().CollectAsync("001", main, head, NoEvidence, CancellationToken.None);
+        Assert.Equal(2, File.ReadAllLines(builds).Length);
+
+        // The merge makes a commit with the tree of the branch.
+        await repo.GitAsync("checkout", "-q", "main");
+        await repo.GitAsync("merge", "-q", "--no-ff", "-m", "merge", "task");
+        var merged = await repo.Git.GetCommitAsync("main");
+        Assert.NotEqual(head, merged);
+        await repo.GitAsync("checkout", "-q", "-b", "next", "main");
+        repo.Write("next.txt", "next");
+        var next = (await repo.Git.CommitAllAsync(repo.Root, "next"))!;
+
+        var second = await Collector().CollectAsync("002", merged, next, NoEvidence, CancellationToken.None);
+
+        Assert.Contains($"== gate-base ({merged[..12]}): the whole test run from the cache (made ", second.Tests.Log, StringComparison.Ordinal);
+        Assert.False(RanOnBase(second), second.Tests.Log);
+        Assert.Equal(3, File.ReadAllLines(builds).Length); // only the next head was built
+        Assert.Equal(3, second.Tests.TestCountBefore);
     }
 
     [Fact]

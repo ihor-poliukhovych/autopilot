@@ -60,6 +60,31 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     public IReadOnlyList<ReportedTest>? Reported { get; init; }
 
     /// <summary>
+    /// Each test with its project, categories and result counts, for the base cache (ADR 0280). Null when a counted report names no
+    /// test, so nothing can be picked from it, never "none" for that.
+    /// </summary>
+    public IReadOnlyList<CachedTest>? Tests { get; init; }
+
+    /// <summary>Joins the tests of one more file into a running set; <paramref name="complete"/> turns false when the file has none.</summary>
+    internal static void CollectTests(Dictionary<(string, string), CachedTest> all, ref bool complete, TrxCounts file, string? project = null)
+    {
+        if (file.Tests is null)
+        {
+            complete &= file.Total == 0;
+            return;
+        }
+
+        foreach (var test in file.Tests)
+        {
+            var one = project is null ? test : test with { Project = project };
+            var key = (one.Project.ToUpperInvariant(), one.Name);
+            all[key] = all.TryGetValue(key, out var seen)
+                ? seen with { Cases = seen.Cases + one.Cases, Skipped = seen.Skipped + one.Skipped, Failed = seen.Failed + one.Failed, Category = seen.Category ?? one.Category }
+                : one;
+        }
+    }
+
+    /// <summary>
     /// The project one report file belongs to (the project field of a JUnit report). Set on a single file's counts only;
     /// the sum of a run names its projects in <see cref="ProjectTotals"/>.
     /// </summary>
@@ -174,6 +199,8 @@ public static class TrxTestCounts
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
         var details = new List<FailedTestDetail>();
+        var tests = new Dictionary<(string, string), CachedTest>();
+        var testsComplete = true;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -182,6 +209,7 @@ public static class TrxTestCounts
             }
 
             var counts = ReadFile(file);
+            TrxCounts.CollectTests(tests, ref testsComplete, counts);
             TrxCounts.Collect(names, ref complete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
             TrxCounts.CollectDetails(details, counts);
@@ -196,6 +224,7 @@ public static class TrxTestCounts
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
             FailedDetails = details.Count > 0 ? details : null,
+            Tests = testsComplete && files > 0 ? [.. tests.Values.OrderBy(t => t.Project, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)] : null,
         };
     }
 
@@ -299,6 +328,8 @@ public static class TrxTestCounts
         var failed = (Attribute(counters, "failed") ?? 0) + (Attribute(counters, "error") ?? 0);
         // The class of each test definition: MSTest and NUnit name a result by its method only.
         var classes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var origins = new Dictionary<string, (string Project, string? Category)>(StringComparer.OrdinalIgnoreCase);
+        var cached = new Dictionary<string, CachedTest>(StringComparer.Ordinal);
         foreach (var definition in document.Descendants().Where(e => e.Name.LocalName == "UnitTest"))
         {
             var id = definition.Attribute("id")?.Value;
@@ -307,6 +338,15 @@ public static class TrxTestCounts
             {
                 // An old writer adds the assembly after a comma.
                 classes[id] = className.Split(',')[0].Trim();
+            }
+
+            if (id is not null)
+            {
+                var codeBase = definition.Elements().FirstOrDefault(e => e.Name.LocalName == "TestMethod")?.Attribute("codeBase")?.Value;
+                var categories = definition.Descendants().Where(e => e.Name.LocalName == "TestCategoryItem")
+                    .Select(e => e.Attribute("TestCategory")?.Value).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().ToList();
+                origins[id] = (string.IsNullOrWhiteSpace(codeBase) ? string.Empty : Path.GetFileNameWithoutExtension(codeBase.Replace('\\', '/')),
+                    categories.Count > 0 ? string.Join(',', categories) : null);
             }
         }
 
@@ -327,6 +367,14 @@ public static class TrxTestCounts
                         ? owner + "."
                         : string.Empty;
                     names.Add(prefix + full);
+                    var origin = testId is not null && origins.TryGetValue(testId, out var found) ? found : (Project: string.Empty, Category: (string?)null);
+                    var result1 = result.Attribute("outcome")?.Value;
+                    var one = new CachedTest(prefix + full, origin.Project, origin.Category, 1,
+                        string.Equals(result1, "NotExecuted", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+                        string.Equals(result1, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(result1, "Error", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+                    cached[one.Name] = cached.TryGetValue(one.Name, out var before)
+                        ? before with { Cases = before.Cases + 1, Skipped = before.Skipped + one.Skipped, Failed = before.Failed + one.Failed }
+                        : one;
                     if (result.Attribute("outcome")?.Value is { } outcome
                         && (outcome.Equals("Failed", StringComparison.OrdinalIgnoreCase) || outcome.Equals("Error", StringComparison.OrdinalIgnoreCase)))
                     {
@@ -352,6 +400,8 @@ public static class TrxTestCounts
             Names = names.Count > 0 || total == 0 ? [.. names] : null,
             FailedNames = allNamed ? [.. failedNames] : null,
             FailedDetails = details.Count > 0 ? details : null,
+            // The counters, not the results, give the totals: a file whose results differ from them has no usable test list.
+            Tests = (names.Count > 0 || total == 0) && cached.Values.Sum(t => t.Cases) == total ? [.. cached.Values] : null,
         };
     }
 

@@ -188,12 +188,12 @@ public sealed class GateScopeSelectorWebTests
     }
 
     [Fact]
-    public void The_base_result_of_a_narrow_web_run_has_its_own_cache_key()
+    public void The_base_result_of_a_narrow_web_run_needs_its_own_filtered_part()
     {
         var narrow = Select(Css());
         var whole = GateScopeSelector.Select("affected", [Css()], Graph());
 
-        Assert.NotEqual(GateFactsCollector.TestKeyFor("dotnet test", whole), GateFactsCollector.TestKeyFor("dotnet test", narrow));
+        Assert.NotEqual(BaseCoverage.PartsOf("dotnet test", whole), BaseCoverage.PartsOf("dotnet test", narrow));
     }
 
     // The two tasks of issue 940.

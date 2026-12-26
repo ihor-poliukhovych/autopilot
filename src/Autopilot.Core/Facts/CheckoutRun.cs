@@ -34,6 +34,12 @@ public sealed record CheckoutRun(
     /// <summary>True when the round stopped after the always-run entries: the counts cover only those tests.</summary>
     public bool EarlyStop { get; init; }
 
+    /// <summary>The parts (test projects with their filter and end-to-end setting) this run tested, for the base cache (ADR 0280); null when it is not storable.</summary>
+    public IReadOnlyList<CachedRun>? Runs { get; init; }
+
+    /// <summary>The test project paths of the checkout when the plan knew them all; null otherwise.</summary>
+    public IReadOnlyList<string>? AllTestProjects { get; init; }
+
     /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
     public IReadOnlyList<string>? TestNames => Counts.Names;
 }
