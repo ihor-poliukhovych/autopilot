@@ -188,12 +188,18 @@ public sealed class GateScopeSelectorWebTests
     }
 
     [Fact]
-    public void The_base_result_of_a_narrow_web_run_needs_its_own_filtered_part()
+    public void The_base_result_of_a_narrow_web_run_never_serves_the_whole_plan()
     {
-        var narrow = Select(Css());
-        var whole = GateScopeSelector.Select("affected", [Css()], Graph());
+        var narrow = BaseCoverage.PartsOf("dotnet test", Select(Css()));
+        var whole = BaseCoverage.PartsOf("dotnet test", GateScopeSelector.Select("affected", [Css()], Graph()));
+        var stored = narrow.Select(part => new StoredRun(part, true, 1, 1, 0, 0, DateTimeOffset.UnixEpoch)
+        {
+            Tests = [new CachedTest("A.B", "A.B", part.Project)],
+        }).ToList();
 
-        Assert.NotEqual(BaseCoverage.PartsOf("dotnet test", whole), BaseCoverage.PartsOf("dotnet test", narrow));
+        Assert.NotEqual(whole, narrow);
+        Assert.All(whole, need => Assert.All(stored, run => Assert.Null(BaseCoverage.Cover(run, need))));
+        Assert.All(BaseCoverage.PartsOf("dotnet test", null), need => Assert.All(stored, run => Assert.Null(BaseCoverage.Cover(run, need))));
     }
 
     // The two tasks of issue 940.

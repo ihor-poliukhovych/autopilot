@@ -60,13 +60,14 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     public IReadOnlyList<ReportedTest>? Reported { get; init; }
 
     /// <summary>
-    /// Each test with its project, categories and result counts, for the base cache (ADR 0280). Null when a counted report names no
-    /// test, so nothing can be picked from it, never "none" for that.
+    /// Each test with its fully qualified name and result counts, for the base cache (ADR 0281); <see cref="CachedTest.Project"/>
+    /// holds the assembly path the report gives, until the collector maps it to the test project. Null when a counted report names
+    /// no test, so nothing can be picked from it, never "none" for that.
     /// </summary>
     public IReadOnlyList<CachedTest>? Tests { get; init; }
 
     /// <summary>Joins the tests of one more file into a running set; <paramref name="complete"/> turns false when the file has none.</summary>
-    internal static void CollectTests(Dictionary<(string, string), CachedTest> all, ref bool complete, TrxCounts file, string? project = null)
+    internal static void CollectTests(Dictionary<(string, string, string?), CachedTest> all, ref bool complete, TrxCounts file)
     {
         if (file.Tests is null)
         {
@@ -76,12 +77,17 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
 
         foreach (var test in file.Tests)
         {
-            var one = project is null ? test : test with { Project = project };
-            var key = (one.Project.ToUpperInvariant(), one.Name);
-            all[key] = all.TryGetValue(key, out var seen)
-                ? seen with { Cases = seen.Cases + one.Cases, Skipped = seen.Skipped + one.Skipped, Failed = seen.Failed + one.Failed, Category = seen.Category ?? one.Category }
-                : one;
+            Add(all, test);
         }
+    }
+
+    /// <summary>Adds the results of one test to those of the same project and names.</summary>
+    internal static void Add(Dictionary<(string, string, string?), CachedTest> all, CachedTest one)
+    {
+        var key = (one.Project, one.Name, one.FullyQualifiedName);
+        all[key] = all.TryGetValue(key, out var seen)
+            ? seen with { Cases = seen.Cases + one.Cases, Skipped = seen.Skipped + one.Skipped, Failed = seen.Failed + one.Failed }
+            : one;
     }
 
     /// <summary>
@@ -145,7 +151,7 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
 /// For <c>dotnet test</c> the collector adds a TRX logger and a results folder that only the harness
 /// writes to, then reads every TRX file in it.
 /// </summary>
-public static class TrxTestCounts
+public static partial class TrxTestCounts
 {
     /// <summary>
     /// Returns the test command with <c>--logger trx --results-directory "&lt;folder&gt;"</c> added, or null
@@ -199,7 +205,7 @@ public static class TrxTestCounts
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
         var details = new List<FailedTestDetail>();
-        var tests = new Dictionary<(string, string), CachedTest>();
+        var tests = new Dictionary<(string, string, string?), CachedTest>();
         var testsComplete = true;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
@@ -299,10 +305,24 @@ public static class TrxTestCounts
         }
 
         // A filter of the command (the end-to-end exclusion of an affected run, ADR 0165) gives way: the named tests are run, not the filter.
-        var bare = System.Text.RegularExpressions.Regex.Replace(testCommand.Trim(), "\\s--filter\\s+(\"[^\"]*\"|\\S+)", string.Empty);
+        var bare = FilterOption().Replace(testCommand.Trim(), string.Empty);
         var command = $"{bare} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
         return command.Length > CommandLineLimit.MaxCommandLength ? null : command;
     }
+
+    /// <summary>The values of the <c>--filter</c> options of a command, in any spelling, without their quotes.</summary>
+    public static IReadOnlyList<string> FilterValues(string testCommand)
+    {
+        ArgumentNullException.ThrowIfNull(testCommand);
+        return [.. FilterOption().Matches(testCommand).Select(m => m.Groups["value"].Value.Trim('"'))];
+    }
+
+    /// <summary>The command with each <c>--filter=X</c> or <c>--filter:X</c> written as <c>--filter X</c>.</summary>
+    internal static string WithSpacedFilter(string testCommand) => FilterOption().Replace(testCommand, " --filter ${value}");
+
+    [System.Text.RegularExpressions.GeneratedRegex("\\s--filter(?:\\s+|=|:)(?<value>\"[^\"]*\"|\\S+)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial System.Text.RegularExpressions.Regex FilterOption();
 
     public static TrxCounts ReadFile(string path)
     {
@@ -328,8 +348,8 @@ public static class TrxTestCounts
         var failed = (Attribute(counters, "failed") ?? 0) + (Attribute(counters, "error") ?? 0);
         // The class of each test definition: MSTest and NUnit name a result by its method only.
         var classes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var origins = new Dictionary<string, (string Project, string? Category)>(StringComparer.OrdinalIgnoreCase);
-        var cached = new Dictionary<string, CachedTest>(StringComparer.Ordinal);
+        var origins = new Dictionary<string, (string CodeBase, string? FullyQualifiedName)>(StringComparer.OrdinalIgnoreCase);
+        var cached = new Dictionary<(string, string, string?), CachedTest>();
         foreach (var definition in document.Descendants().Where(e => e.Name.LocalName == "UnitTest"))
         {
             var id = definition.Attribute("id")?.Value;
@@ -340,13 +360,15 @@ public static class TrxTestCounts
                 classes[id] = className.Split(',')[0].Trim();
             }
 
-            if (id is not null)
+            if (id is not null && definition.Elements().FirstOrDefault(e => e.Name.LocalName == "TestMethod") is { } method)
             {
-                var codeBase = definition.Elements().FirstOrDefault(e => e.Name.LocalName == "TestMethod")?.Attribute("codeBase")?.Value;
-                var categories = definition.Descendants().Where(e => e.Name.LocalName == "TestCategoryItem")
-                    .Select(e => e.Attribute("TestCategory")?.Value).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().ToList();
-                origins[id] = (string.IsNullOrWhiteSpace(codeBase) ? string.Empty : Path.GetFileNameWithoutExtension(codeBase.Replace('\\', '/')),
-                    categories.Count > 0 ? string.Join(',', categories) : null);
+                // Only for xunit are the class and method of a definition the name a filter is matched against: a display name
+                // changes the name of the result, not these two.
+                var qualified = method.Attribute("adapterTypeName")?.Value.StartsWith("executor://xunit/", StringComparison.OrdinalIgnoreCase) == true
+                    && !string.IsNullOrWhiteSpace(className) && method.Attribute("name")?.Value is { Length: > 0 } methodName
+                    ? $"{classes[id]}.{methodName}"
+                    : null;
+                origins[id] = (method.Attribute("codeBase")?.Value ?? string.Empty, qualified);
             }
         }
 
@@ -367,14 +389,11 @@ public static class TrxTestCounts
                         ? owner + "."
                         : string.Empty;
                     names.Add(prefix + full);
-                    var origin = testId is not null && origins.TryGetValue(testId, out var found) ? found : (Project: string.Empty, Category: (string?)null);
-                    var result1 = result.Attribute("outcome")?.Value;
-                    var one = new CachedTest(prefix + full, origin.Project, origin.Category, 1,
-                        string.Equals(result1, "NotExecuted", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
-                        string.Equals(result1, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(result1, "Error", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
-                    cached[one.Name] = cached.TryGetValue(one.Name, out var before)
-                        ? before with { Cases = before.Cases + 1, Skipped = before.Skipped + one.Skipped, Failed = before.Failed + one.Failed }
-                        : one;
+                    var origin = testId is not null && origins.TryGetValue(testId, out var found) ? found : (CodeBase: string.Empty, FullyQualifiedName: (string?)null);
+                    var kind = result.Attribute("outcome")?.Value;
+                    TrxCounts.Add(cached, new CachedTest(prefix + full, origin.FullyQualifiedName, origin.CodeBase, 1,
+                        string.Equals(kind, "NotExecuted", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+                        string.Equals(kind, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(kind, "Error", StringComparison.OrdinalIgnoreCase) ? 1 : 0));
                     if (result.Attribute("outcome")?.Value is { } outcome
                         && (outcome.Equals("Failed", StringComparison.OrdinalIgnoreCase) || outcome.Equals("Error", StringComparison.OrdinalIgnoreCase)))
                     {

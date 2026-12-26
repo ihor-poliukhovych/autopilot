@@ -1,51 +1,61 @@
-using System.Globalization;
+using System.Text.RegularExpressions;
 using Autopilot.Core.Gate;
 
 namespace Autopilot.Core.Facts;
 
 /// <summary>
-/// One test stored in a base cache entry (ADR 0280): its full name without theory arguments, the test project it ran in (the
-/// project file name without its extension, or the assembly name a report gives), its categories joined by a comma (null when
-/// unknown), and how many results, skipped results and failed results it had.
+/// One test of a stored run (ADR 0281): the name the report gives it without theory arguments, its fully qualified name (null
+/// when the report does not tell it for certain, so no filter is evaluated on it), the repo-relative path of its test project
+/// (empty when unknown) and how many results, skipped results and failed results it had.
 /// </summary>
-public sealed record CachedTest(string Name, string Project, string? Category, int Cases = 1, int Skipped = 0, int Failed = 0);
+public sealed record CachedTest(string Name, string? FullyQualifiedName, string Project, int Cases = 1, int Skipped = 0, int Failed = 0);
 
 /// <summary>
-/// A test run that is stored in a base cache entry, or a part a gate plan needs: the test project (its file name without the
-/// extension, <see cref="BaseCoverage.WholeCommand"/> for the whole configured test command), the name filter the run had (null for
+/// A part of a gate plan, and what a stored run ran: the repo-relative path of the test project
+/// (<see cref="BaseCoverage.WholeCommand"/> for the whole configured test command), the plan's filter of that project (null for
 /// none) and whether end-to-end classes ran in it (ADR 0165).
 /// </summary>
 public sealed record CachedRun(string Project, string? Filter, bool IncludesE2E);
 
-/// <summary>What stored runs cover of a plan (ADR 0280), and the filter language that picks the tests of a part.</summary>
+/// <summary>The complete result of one run of one part, as a base cache entry holds it (ADR 0281).</summary>
+public sealed record StoredRun(CachedRun Part, bool TestsSucceeded, int TrxFiles, int Total, int Skipped, int Failed, DateTimeOffset CreatedAt)
+{
+    /// <summary>The names of the tests that ran (ADR 0088); null when they were not readable.</summary>
+    public IReadOnlyList<string>? TestNames { get; init; }
+
+    /// <summary>The names of the failed tests; null when unknown.</summary>
+    public IReadOnlyList<string>? FailedNames { get; init; }
+
+    /// <summary>The tests that passed only on a rerun in this run; null for none.</summary>
+    public IReadOnlyList<string>? FlakyTests { get; init; }
+
+    /// <summary>The head commit whose own gate run made this result (task 1001); null for a base result.</summary>
+    public string? HeadCommit { get; init; }
+
+    /// <summary>Each test with its project; null when a part cannot be picked from them, so the run serves only an equal part.</summary>
+    public IReadOnlyList<CachedTest>? Tests { get; init; }
+}
+
+/// <summary>
+/// What a stored run covers of a plan (ADR 0281). Every doubt means "not covered": a missed hit costs a test run, a wrong one
+/// compares the branch with a wrong base.
+/// </summary>
 public static class BaseCoverage
 {
-    /// <summary>The project name of a run of the whole configured test command (a solution, or every project).</summary>
+    /// <summary>The project of a run of the whole configured test command.</summary>
     public const string WholeCommand = "*";
 
-    /// <summary>The project name of the part of a plan that only builds.</summary>
+    /// <summary>The project of the part of a plan that only builds.</summary>
     public const string BuildOnlyPart = "#build-only";
-
-    public const string E2E = "E2E";
-
-    /// <summary>The project of a test project path: its file name without the extension.</summary>
-    public static string ProjectName(string path) => Path.GetFileNameWithoutExtension(path.Trim().Replace('\\', '/'));
-
-    /// <summary>The value of a <c>--filter</c> the test command already has; null for none.</summary>
-    public static string? CommandFilter(string testCommand)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(testCommand, "\\s--filter\\s+(\"([^\"]*)\"|(\\S+))",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        return match.Success ? (match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value).Trim() : null;
-    }
 
     /// <summary>
     /// The parts a plan needs. A plan that runs the whole command is one part; an affected plan has one part per test project
-    /// with its filter and its end-to-end setting; a build-only plan has a part no test run can cover.
+    /// with its filter and its end-to-end setting.
     /// </summary>
     public static IReadOnlyList<CachedRun> PartsOf(string testCommand, TestPlan? plan)
     {
-        var commandFilter = CommandFilter(testCommand);
+        // A command that leaves the end-to-end classes out itself does so in every run of it.
+        var excluded = TrxTestCounts.FilterValues(testCommand) is [GateFactsCollector.SlowTestFilter];
         if (plan is { BuildOnly: true })
         {
             return [new CachedRun(BuildOnlyPart, null, false)];
@@ -53,54 +63,67 @@ public static class BaseCoverage
 
         if (plan is not { IsAffected: true })
         {
-            return [new CachedRun(WholeCommand, commandFilter, true)];
+            return [new CachedRun(WholeCommand, null, !excluded)];
         }
 
-        return [.. plan.TestProjects.Select(project =>
-        {
-            var classFilter = plan.TestFilters.TryGetValue(project, out var f) ? f : null;
-            var filter = commandFilter is null ? classFilter : classFilter is null ? commandFilter : $"({commandFilter})&({classFilter})";
-            return new CachedRun(ProjectName(project), filter, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase));
-        })];
+        return [.. plan.TestProjects.Select(project => new CachedRun(
+            project.Replace('\\', '/'),
+            plan.TestFilters.TryGetValue(project, out var filter) ? filter : null,
+            !excluded && plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase)))];
     }
 
     /// <summary>
-    /// True when <paramref name="stored"/> has every test <paramref name="need"/> asks for. A run of the whole command covers any
-    /// project; a run of a project without a filter covers any filter on it; a run with end-to-end classes covers a plan that
-    /// leaves them out, and a run that left them out never covers a plan that needs them. Without the stored tests
-    /// (<paramref name="hasTests"/> false) only an equal run counts, because nothing can pick tests from it.
+    /// The result <paramref name="run"/> gives for <paramref name="need"/>; null when it does not cover it. An equal part is
+    /// served as it was stored. Besides that only one test project can be picked, from a run of it (or of the whole command)
+    /// that had no filter of the plan and the same end-to-end setting: the reports do not name the categories of every test
+    /// framework, so the end-to-end tests of a run cannot be told apart. A filter is evaluated on fully qualified names only, and
+    /// a selection without any test is no result.
     /// </summary>
-    public static bool Covers(CachedRun stored, CachedRun need, bool hasTests)
+    public static StoredRun? Cover(StoredRun run, CachedRun need)
     {
-        if (!hasTests || need.Project is BuildOnlyPart)
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(need);
+        if (run.Part == need)
         {
-            return stored == need;
+            return run;
         }
 
-        var project = need.Project == WholeCommand
-            ? stored.Project == WholeCommand
-            : stored.Project == WholeCommand || string.Equals(stored.Project, need.Project, StringComparison.OrdinalIgnoreCase);
-        return project
-            && (stored.Filter is null || string.Equals(stored.Filter, need.Filter, StringComparison.Ordinal))
-            && (stored.IncludesE2E || !need.IncludesE2E);
-    }
-
-    /// <summary>The tests of <paramref name="tests"/> that <paramref name="part"/> runs; null when its filter cannot be read.</summary>
-    public static IReadOnlyList<CachedTest>? Select(IEnumerable<CachedTest> tests, CachedRun part)
-    {
-        Func<CachedTest, bool>? filter = null;
-        if (part.Filter is not null && (filter = TryParseFilter(part.Filter)) is null)
+        if (need.Project is WholeCommand or BuildOnlyPart || run.Tests is null || run.Part.Filter is not null
+            || run.Part.IncludesE2E != need.IncludesE2E || (run.Part.Project != WholeCommand && run.Part.Project != need.Project))
         {
             return null;
         }
 
-        return [.. tests.Where(t => (part.Project == WholeCommand || string.Equals(t.Project, part.Project, StringComparison.OrdinalIgnoreCase))
-            && (part.IncludesE2E || !Categories(t).Contains(E2E, StringComparer.OrdinalIgnoreCase))
-            && (filter is null || filter(t)))];
-    }
+        var tests = run.Tests.Where(t => t.Project == need.Project).ToList();
+        if (need.Filter is not null)
+        {
+            if (TryParseFilter(need.Filter) is not { } matches || tests.Any(t => t.FullyQualifiedName is null))
+            {
+                return null;
+            }
 
-    private static string[] Categories(CachedTest test) =>
-        string.IsNullOrEmpty(test.Category) ? [] : test.Category.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            tests = [.. tests.Where(t => matches(t.FullyQualifiedName!))];
+        }
+
+        if (tests.Count == 0)
+        {
+            return null;
+        }
+
+        var names = tests.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return run with
+        {
+            Part = need,
+            TestsSucceeded = tests.All(t => t.Failed == 0),
+            TrxFiles = 1,
+            Total = tests.Sum(t => t.Cases),
+            Skipped = tests.Sum(t => t.Skipped),
+            Failed = tests.Sum(t => t.Failed),
+            TestNames = [.. names.Order(StringComparer.Ordinal)],
+            FailedNames = run.FailedNames?.Where(n => names.Contains(WithoutArguments(n))).ToList(),
+            Tests = tests,
+        };
+    }
 
     /// <summary>The name of a failed test without the arguments of a theory case.</summary>
     public static string WithoutArguments(string name)
@@ -110,181 +133,93 @@ public static class BaseCoverage
     }
 
     /// <summary>
-    /// Reads a <c>dotnet test --filter</c> expression: <c>FullyQualifiedName</c>, <c>Name</c>, <c>DisplayName</c>, <c>Category</c> or
-    /// <c>TestCategory</c> with <c>=</c>, <c>!=</c>, <c>~</c> or <c>!~</c>, joined by <c>&amp;</c> and <c>|</c> with parentheses.
-    /// Null for anything else, so a filter this does not understand never claims to be covered.
+    /// Reads the part of the <c>dotnet test --filter</c> language that stored names can answer as vstest does:
+    /// <c>FullyQualifiedName</c> with <c>=</c>, <c>!=</c>, <c>~</c> or <c>!~</c> (case ignored), joined by <c>&amp;</c> and <c>|</c>
+    /// with parentheses. Null for anything else: another property, a bare value, white space or a <c>%</c> escape.
     /// </summary>
-    public static Func<CachedTest, bool>? TryParseFilter(string filter)
+    public static Func<string, bool>? TryParseFilter(string filter)
     {
+        ArgumentNullException.ThrowIfNull(filter);
+        if (filter.Any(c => char.IsWhiteSpace(c) || c == '%'))
+        {
+            return null;
+        }
+
+        var at = 0;
         try
         {
-            var reader = new FilterReader(filter);
-            var result = reader.Or();
-            return reader.AtEnd ? result : null;
+            var result = Or();
+            return at == filter.Length ? result : null;
         }
         catch (FormatException)
         {
             return null;
         }
-    }
 
-    private sealed class FilterReader(string text)
-    {
-        private int _at;
+        bool Take(char c)
+        {
+            if (at < filter.Length && filter[at] == c)
+            {
+                at++;
+                return true;
+            }
 
-        public bool AtEnd => _at >= text.Length;
+            return false;
+        }
 
-        public Func<CachedTest, bool> Or()
+        Func<string, bool> Or()
         {
             var left = And();
-            while (Peek() == '|')
+            while (Take('|'))
             {
-                _at++;
-                var l = left;
-                var right = And();
-                left = t => l(t) || right(t);
+                var (l, r) = (left, And());
+                left = name => l(name) || r(name);
             }
 
             return left;
         }
 
-        private Func<CachedTest, bool> And()
+        Func<string, bool> And()
         {
             var left = Primary();
-            while (Peek() == '&')
+            while (Take('&'))
             {
-                _at++;
-                var l = left;
-                var right = Primary();
-                left = t => l(t) && right(t);
+                var (l, r) = (left, Primary());
+                left = name => l(name) && r(name);
             }
 
             return left;
         }
 
-        private Func<CachedTest, bool> Primary()
+        Func<string, bool> Primary()
         {
-            if (Peek() == '(')
+            if (Take('('))
             {
-                _at++;
                 var inner = Or();
-                if (Peek() != ')')
+                return Take(')') ? inner : throw new FormatException("missing )");
+            }
+
+            var term = new System.Text.StringBuilder();
+            while (at < filter.Length && filter[at] is not ('(' or ')' or '&' or '|'))
+            {
+                if (filter[at] == '\\' && at + 1 < filter.Length)
                 {
-                    throw new FormatException("missing )");
+                    at++;
                 }
 
-                _at++;
-                return inner;
+                term.Append(filter[at++]);
             }
 
-            var start = _at;
-            var value = new System.Text.StringBuilder();
-            while (_at < text.Length && text[_at] is not ('(' or ')' or '&' or '|'))
+            var match = Regex.Match(term.ToString(), "^FullyQualifiedName(!?)([=~])(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            if (!match.Success)
             {
-                if (text[_at] == '\\' && _at + 1 < text.Length)
-                {
-                    _at++;
-                }
-
-                value.Append(text[_at]);
-                _at++;
+                throw new FormatException("not a condition on the fully qualified name");
             }
 
-            return Term(value.ToString().Trim(), start);
+            var negated = match.Groups[1].Length > 0;
+            var equals = match.Groups[2].Value == "=";
+            var value = match.Groups[3].Value;
+            return name => (equals ? string.Equals(name, value, StringComparison.OrdinalIgnoreCase) : name.Contains(value, StringComparison.OrdinalIgnoreCase)) != negated;
         }
-
-        private char? Peek()
-        {
-            while (_at < text.Length && char.IsWhiteSpace(text[_at]))
-            {
-                _at++;
-            }
-
-            return _at < text.Length ? text[_at] : null;
-        }
-
-        private static Func<CachedTest, bool> Term(string term, int start)
-        {
-            var op = term.IndexOfAny(['=', '~', '!']);
-            if (op <= 0)
-            {
-                throw new FormatException($"no operator at {start.ToString(CultureInfo.InvariantCulture)}");
-            }
-
-            var negated = term[op] == '!';
-            var kind = negated ? (op + 1 < term.Length ? term[op + 1] : ' ') : term[op];
-            if (kind is not ('=' or '~'))
-            {
-                throw new FormatException("unknown operator");
-            }
-
-            var property = term[..op].Trim();
-            var value = term[(op + (negated ? 2 : 1))..].Trim();
-            bool Matches(string text) => kind == '='
-                ? string.Equals(text, value, StringComparison.OrdinalIgnoreCase)
-                : text.Contains(value, StringComparison.OrdinalIgnoreCase);
-
-            if (property.Equals("FullyQualifiedName", StringComparison.OrdinalIgnoreCase) || property.Equals("DisplayName", StringComparison.OrdinalIgnoreCase))
-            {
-                return t => Matches(t.Name) != negated;
-            }
-
-            if (property.Equals("Name", StringComparison.OrdinalIgnoreCase))
-            {
-                return t => Matches(t.Name[(t.Name.LastIndexOf('.') + 1)..]) != negated;
-            }
-
-            if (property.Equals("Category", StringComparison.OrdinalIgnoreCase) || property.Equals("TestCategory", StringComparison.OrdinalIgnoreCase))
-            {
-                return t => Categories(t).Any(Matches) != negated;
-            }
-
-            throw new FormatException("unknown property " + property);
-        }
-    }
-
-    /// <summary>
-    /// The entry after one more run of the same tree was added (ADR 0280): runs another run covers are replaced, tests are joined by
-    /// project and name, and the totals are those of all stored tests. <paramref name="existing"/> null makes a new entry. Null when
-    /// the run cannot be added (it has no test list but the entry has one, and it covers less than the whole command).
-    /// </summary>
-    public static GateFactsCollector.BaseCacheEntry? Merge(GateFactsCollector.BaseCacheEntry? existing, GateFactsCollector.BaseCacheEntry made)
-    {
-        if (existing is null || existing.Tests is null || made.Tests is null)
-        {
-            if (existing?.Tests is not null && made.Tests is null && !(made.Runs?.Any(r => r.Project == WholeCommand && r.Filter is null) ?? false))
-            {
-                return null;
-            }
-
-            return made;
-        }
-
-        var runs = (existing.Runs ?? []).Where(old => !(made.Runs ?? []).Any(r => Covers(r, old, true))).Concat(made.Runs ?? []).ToList();
-        var tests = new Dictionary<(string, string), CachedTest>();
-        foreach (var test in existing.Tests.Concat(made.Tests))
-        {
-            tests[(test.Project.ToUpperInvariant(), test.Name)] = test;
-        }
-
-        var all = tests.Values.OrderBy(t => t.Project, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ToList();
-        var failedNames = existing.FailedNames is { } a && made.FailedNames is { } b ? a.Union(b, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList() : null;
-        var flaky = (existing.FlakyTests ?? []).Union(made.FlakyTests ?? [], StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        return made with
-        {
-            Runs = runs,
-            Tests = all,
-            TrxFiles = existing.TrxFiles + made.TrxFiles,
-            Total = all.Sum(t => t.Cases),
-            Skipped = all.Sum(t => t.Skipped),
-            Failed = all.Sum(t => t.Failed),
-            BuildSucceeded = existing.BuildSucceeded && made.BuildSucceeded,
-            TestsSucceeded = existing.TestsSucceeded && made.TestsSucceeded,
-            TestNames = [.. all.Select(t => t.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-            FailedNames = failedNames,
-            HeadCommit = made.HeadCommit ?? existing.HeadCommit,
-            FlakyTests = flaky.Count > 0 ? flaky : null,
-            TestProjects = (existing.TestProjects ?? []).Union(made.TestProjects ?? [], StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList(),
-        };
     }
 }

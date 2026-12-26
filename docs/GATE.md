@@ -35,10 +35,12 @@ that the branch grew.
 - Build and test results from **clean checkouts** of the base commit and of the agent
   branch, made by the gate, not the agent's own worktree.
 - The base commit's result is cached in `.autopilot/out/cache/gate-base/<key>.json`. The
-  key is a hash of the base commit, the build and test command lines and the tool
-  version, so changing any of them makes a new key. The gate log says when it reused a
-  cached result. Only a complete result (build passed, tests counted) is cached; delete
-  the folder to force a fresh run.
+  key is a hash of the base tree, the build and test command lines and the tool
+  version, so changing any of them makes a new key. The entry holds the result of each part
+  that ran (the whole command, or one test project of an affected run), and a plan is served
+  only when every part of it is certainly covered; otherwise the tests run (ADR 0281). The
+  gate log says what came from the cache. Only a complete result (build passed, tests counted,
+  the run finished) is cached; delete the folder to force a fresh run.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
