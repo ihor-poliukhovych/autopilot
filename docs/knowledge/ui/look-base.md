@@ -3,11 +3,35 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-12-06
-sources: [570, 344, 770, 771]
+updated: 2026-12-26
+sources: [570, 344, 770, 771, 1215]
 roles: [implementer, reviewer]
 ---
 # The new look: the shared base
+
+## Links and state pills (task 1215)
+
+One look on every page; tokens and their values are unchanged (`PaletteTests` pin them).
+
+**Four kinds of link**
+- A record name (a task, a project) is `a.rec`: the text colour, no underline at rest, underline on hover and on
+  `:focus-visible`, the 2px blue ring kept. A title that is plain text in a clickable row gets the same underline from
+  the row's hover and focus.
+- An action in a list (Open log, Gate report ↓, Put back, Answer) is `--link`, never underlined; hover and focus show
+  a `--sel` tint. `.toast.undo .bt.g` is not a list action and stays.
+- A link in running text (`.md a`, `p a`) is always underlined.
+- A link to another site (`target="_blank"`) ends its label with ` ↗`, once.
+
+**State pills.** `.pill` is the one class for a text state: `--pc` colour on 14% of itself (`color-mix`), 22px
+(24px on a phone), 600 11.5px, no border. It never uses the `--*-soft` tokens. Tones: `ok` green (good), `warn`
+amber (asks for attention; fill from `--amber`, text `--amber-text`), `bad` red (late or failed), `agent` violet
+(made by an agent, for example Merged), `run` blue (running; text `--link`), bare `.pill` grey (neutral). The older
+tone words (`done ready g`, `need human am a parked`, `rd r problem`, `b info`, `mu idle none`) map to these.
+A pill always holds a word (a count may follow it), never only a dot, an icon or a colour; a missing word reads
+"Unknown". A pill is not interactive. Elements keep their own class and `data-part` and add `pill <tone>`;
+`badge()` keeps its class string and `.badge` draws the same pill. Step dots and status dots stay as they are.
+
+**One main button per region** (`.bt.p`): see `actions.md`.
 
 Part 1 of the UI redesign (#570, D-050). Every page builds on this base; the page layouts are parts 2-5
 (#571 Pipeline and its detail panel, #572 Tasks, #573 Inbox, #574 Pool). The design is the Claude Design canvas
