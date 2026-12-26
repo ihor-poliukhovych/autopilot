@@ -35,7 +35,7 @@ public static class PreToolUseHook
         RunAsync(policyFile, stdin, stdout, stderr, ToolPolicyEvaluator.Evaluate, ToolCallCounter.Increment,
             (call, policy) => StallTracker.Check(call, policy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, StallTracker.FileName)),
             (call, policy, allowed) => TestRunGuard.Check(call, policy,
-                Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, TestRunGuard.FileName), DateTimeOffset.UtcNow, allowed));
+                Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, TestRunGuard.FileName), TimeProvider.System.GetUtcNow(), allowed));
 
     /// <summary>
     /// Same as the other overload, with the evaluator, the counter, the stall check and the test run guard injected. Each
@@ -217,7 +217,7 @@ public static class PreToolUseHook
 
             var entry = new JsonObject
             {
-                ["time"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["time"] = TimeProvider.System.GetUtcNow().ToString("O"),
                 ["tool"] = toolName,
                 ["call"] = callNumber,
                 ["decision"] = decision.Allowed ? "allow" : "deny",

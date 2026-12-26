@@ -112,7 +112,7 @@ public static class EvalCommand
         }
 
         var runs = runsValue ?? set.DefaultRuns;
-        var output = EvalReport.CreateOutputFolder(project, DateTimeOffset.Now);
+        var output = EvalReport.CreateOutputFolder(project, TimeProvider.System.GetLocalNow());
         await context.Out.WriteLineAsync($"Running {cases.Count} case(s), {runs} run(s) each. Every run uses the Claude subscription's usage limits.").ConfigureAwait(false);
         var runner = new EvalRunner(new EvalRunnerOptions
         {

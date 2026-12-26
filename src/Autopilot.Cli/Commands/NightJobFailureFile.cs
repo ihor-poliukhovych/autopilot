@@ -29,7 +29,7 @@ internal static class NightJobFailureFile
         catch (Exception ex) when (scheduled && ex is not OperationCanceledException)
         {
             ScheduleFailureMarkers.Write(Autopilot.Core.Workspace.Workspace.ResolveRoot(parse.GetValue(options.Workspace)),
-                parse.GetValue(options.Project) ?? string.Empty, jobId, new ScheduleFailure(DateTimeOffset.UtcNow, AppVersion.Current().Display, ex.Message));
+                parse.GetValue(options.Project) ?? string.Empty, jobId, new ScheduleFailure(TimeProvider.System.GetUtcNow(), AppVersion.Current().Display, ex.Message));
             throw;
         }
 

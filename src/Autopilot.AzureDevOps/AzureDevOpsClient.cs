@@ -568,7 +568,7 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
         TimeSpan? wait = retryAfter?.Delta;
         if (wait is null && retryAfter?.Date is { } date)
         {
-            wait = date - DateTimeOffset.UtcNow;
+            wait = date - TimeProvider.System.GetUtcNow();
         }
 
         wait ??= TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));

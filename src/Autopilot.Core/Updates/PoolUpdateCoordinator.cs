@@ -70,7 +70,7 @@ public sealed class PoolUpdateOptions
 {
     public Func<int, bool> IsProcessAlive { get; init; } = ProjectRunLock.IsAlive;
 
-    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Now { get; init; } = () => TimeProvider.System.GetUtcNow();
 
     public required IJobLauncher Launcher { get; init; }
 

@@ -296,12 +296,12 @@ public static class KbCommand
                     File.Copy(inRepo, inStore);
                 }
 
-                var saved = KbProposalApplier.Accept(store, storeRoot, id, DateOnly.FromDateTime(DateTime.Now));
+                var saved = KbProposalApplier.Accept(store, storeRoot, id, DateOnly.FromDateTime(TimeProvider.System.GetLocalNow().DateTime));
                 await context.Out.WriteLineAsync($"Accepted proposal {id}: {saved.TargetPath} saved in the workspace.").ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
-            var done = KbProposalApplier.Accept(store, target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now), dataFolder: target.DataFolder);
+            var done = KbProposalApplier.Accept(store, target.RepoRoot, id, DateOnly.FromDateTime(TimeProvider.System.GetLocalNow().DateTime), dataFolder: target.DataFolder);
             await context.Out.WriteLineAsync($"Accepted proposal {id}: {done.TargetPath} changed (not committed).").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

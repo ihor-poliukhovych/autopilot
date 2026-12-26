@@ -36,7 +36,7 @@ public sealed class SelfUpdateHostOptions
 
     public Func<int, bool> IsProcessAlive { get; init; } = ProjectRunLock.IsAlive;
 
-    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Now { get; init; } = () => TimeProvider.System.GetUtcNow();
 }
 
 /// <summary>The real <see cref="ISelfUpdateHost"/>: git, <c>gh</c>, <c>dotnet publish</c>, the pool coordinator, WMI process start.</summary>

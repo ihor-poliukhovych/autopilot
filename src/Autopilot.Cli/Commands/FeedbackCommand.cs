@@ -81,13 +81,13 @@ public static class FeedbackCommand
             FeedbackReport report;
             try
             {
-                if (store.List().Count(r => r.CreatedAt > DateTimeOffset.UtcNow.AddHours(-1)) >= FeedbackAudit.MaxPreviewsPerHour)
+                if (store.List().Count(r => r.CreatedAt > TimeProvider.System.GetUtcNow().AddHours(-1)) >= FeedbackAudit.MaxPreviewsPerHour)
                 {
                     throw new FeedbackException($"Rate limit: at most {FeedbackAudit.MaxPreviewsPerHour} previews per hour. Try again later.");
                 }
 
                 report = new FeedbackService(store, context.FeedbackAdapter).Preview(
-                    parse.GetValue(kind), parse.GetValue(title), body, parse.GetValue(task), parse.GetValue(external), attachments, DateTimeOffset.UtcNow);
+                    parse.GetValue(kind), parse.GetValue(title), body, parse.GetValue(task), parse.GetValue(external), attachments, TimeProvider.System.GetUtcNow());
             }
             catch (FeedbackException ex)
             {
@@ -141,7 +141,7 @@ public static class FeedbackCommand
                     }
                 }
 
-                var now = DateTimeOffset.UtcNow;
+                var now = TimeProvider.System.GetUtcNow();
                 if (audit.SendsInLastHour(now) >= FeedbackAudit.MaxSendsPerHour)
                 {
                     throw new FeedbackException($"Rate limit: at most {FeedbackAudit.MaxSendsPerHour} reports per hour. Try again later.");
