@@ -690,6 +690,7 @@ public sealed class PoolUnattendedTests : IDisposable
     [InlineData("settings")]
     [InlineData("secrets")]
     [InlineData("paid")]
+    [InlineData(Autopilot.Core.Net.LinkTrust.Topic)] // ADR 0275: only a person trusts a site
     public async Task In_autopilot_mode_an_always_a_person_category_gets_no_default(string topic)
     {
         AutopilotModeOn();

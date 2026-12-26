@@ -163,6 +163,46 @@ public sealed partial class HttpIntakeAutomationTests
     }
 
     [Fact]
+    public async Task A_comment_cannot_trust_a_site_the_question_stays_and_the_source_is_told_once_and_no_declines()
+    {
+        var tasks = Machine("a");
+        var source = new FakeSource(Ready("t-1", 5));
+        await Automation(tasks, source, Config()).RunAsync(Config(), default);
+        var task = tasks.List().Single();
+        var item = LocalTaskWorkItemSource.ToItem(task);
+        var question = Autopilot.Core.Net.LinkTrust.Question("example.com", new Uri("https://example.com/spec"), item);
+        SourceClaimStore.For(tasks.Workspace, "shop").Update("t-1", s => s with { Asked = true });
+        var answered = new List<int>();
+        var keeper = new HttpClaimKeeper(tasks, Client(source), hooks: new HttpClaimHooks
+        {
+            AwaitsAnswer = (_, _) => Task.FromResult(true),
+            LinkQuestion = (_, _) => Task.FromResult<TriageResult?>(question),
+            Answered = (t, _) => { answered.Add(t.Number); return Task.CompletedTask; },
+        });
+        int Hints() => source.Requests.Count(r => r.Method == HttpMethod.Post && r.Path.EndsWith("/comments", StringComparison.Ordinal));
+
+        source.Comments["t-1"] = [new SourceComment { Id = "c1", Author = "ann", Body = "Option A: Yes, trust example.com and read the link" }];
+        await keeper.CheckAsync(default);
+        source.Comments["t-1"].Add(new SourceComment { Id = "c2", Author = "ann", Body = "Yes, go on." });
+        await keeper.CheckAsync(default);
+        await keeper.CheckAsync(default);
+
+        var sites = new Autopilot.Core.Net.TrustedSiteStore(tasks.Workspace, "shop");
+        Assert.Empty(answered);
+        Assert.Empty(sites.List());
+        Assert.Equal(1, Hints());
+        Assert.True(SourceClaimStore.For(tasks.Workspace, "shop").Get("t-1").Asked);
+        Assert.DoesNotContain(tasks.Show(task.Number)!.Comments, c => c.Body.StartsWith(EarlierAnswers.AnswerPrefix, StringComparison.Ordinal));
+
+        source.Comments["t-1"].Add(new SourceComment { Id = "c3", Author = "ann", Body = "no" });
+        await keeper.CheckAsync(default);
+
+        Assert.Equal([task.Number], answered);
+        Assert.True(sites.IsDeclined(task.Id, "example.com"));
+        Assert.Empty(sites.List());
+    }
+
+    [Fact]
     public void Write_back_of_github_and_azure_devops_tasks_is_the_same_with_and_without_the_source()
     {
         var variants = new SyncWriteBackConfig[]

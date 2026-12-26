@@ -14,6 +14,9 @@ public sealed class HttpClaimHooks
     /// <summary>True when the task waits for a person's answer (its triage is needs-human).</summary>
     public Func<LocalTask, CancellationToken, Task<bool>>? AwaitsAnswer { get; init; }
 
+    /// <summary>The open "Do you trust this site?" question of the task (ADR 0275), or null when it waits for something else.</summary>
+    public Func<LocalTask, CancellationToken, Task<TriageResult?>>? LinkQuestion { get; init; }
+
     /// <summary>Called after an answer was recorded: triages the task again, as <c>task answer</c> does.</summary>
     public Func<LocalTask, CancellationToken, Task>? Answered { get; init; }
 

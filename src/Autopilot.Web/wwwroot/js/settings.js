@@ -12,6 +12,7 @@ import { notifyPanel } from './notifypanel.js';
 import { syncLogBlock } from './synclog.js';
 import { settingsHistoryBlock } from './settingshistory.js';
 import { settingsDeployedBlock } from './settingsdeployed.js';
+import { settingsTrustedSitesBlock } from './settingstrusted.js';
 import { intakePanel } from './intakepanel.js';
 import { adoIntakePanel } from './adointakepanel.js';
 import { httpIntakePanel } from './httpintakepanel.js';
@@ -454,6 +455,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       area.value = model.rawJson();
       result.append(h('p', { class: 'hint' }, 'Applied. Press Save to keep it.'));
     });
+    body.append(settingsTrustedSitesBlock(key));
     body.append(settingsDeployedBlock(key));
     body.append(settingsHistoryBlock(key));
     body.append(rare, h('details', { class: 'set-more set-raw', 'data-advanced': 'raw' }, h('summary', {}, 'Raw JSON'),

@@ -26,11 +26,13 @@ public sealed record SignalDismissBody(string? Kind, string? Head = null);
 /// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
 public sealed record MasterReviewBody(string? Id);
 
+public sealed record TrustedSiteBody(string? Host);
+
 /// <summary>Who confirms an acceptance test removal (ADR 0257): the pool master states its reason; empty means a person.</summary>
 public sealed record ConfirmRemovalBody(bool ByMaster = false, string? Reason = null);
 
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
-public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null);
+public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null, string? Host = null);
 
 public sealed record IdBody(string? Id);
 
@@ -400,13 +402,14 @@ internal static class Endpoints
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
         tasks.MapPost("/{id}/investigate", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartInvestigate(p.Get(key), id)));
-        tasks.MapPost("/{number:int}/answer", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        tasks.MapPost("/{number:int}/answer", async (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
+            await TaskOperations.ApplyLinkTrustAsync(p.Get(key), number, b.Option, b.Text, b.Host, ct);
             t.Answer(p.Get(key), number, b.Text ?? string.Empty);
-            return t.DetailAsync(p.Get(key), number, ct);
+            return await t.DetailAsync(p.Get(key), number, ct);
         });
         tasks.MapPost("/{number:int}/answer-and-continue", (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
-            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true));
+            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true, b.Host));
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -668,6 +671,21 @@ internal static class Endpoints
                     var read = reads.FirstOrDefault(r => string.Equals(r.Environment, env, StringComparison.OrdinalIgnoreCase));
                     return new { environment = env, commit = read?.Commit, shortCommit = read is null ? null : read.Commit[..Math.Min(7, read.Commit.Length)], readAt = read?.ReadAt };
                 }).ToList();
+        });
+
+        // ----- settings: the sites a person trusts for links in tasks (ADR 0275). Only a person writes this list: here and in the Inbox answer. -----
+        project.MapGet("/settings/trusted-sites", (string key, ProjectScopes p) =>
+            new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key).List());
+        project.MapPost("/settings/trusted-sites", (string key, TrustedSiteBody b, ProjectScopes p) =>
+        {
+            var sites = new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key);
+            return sites.Add(b.Host ?? string.Empty) ? sites.List() : throw new ArgumentException("Give a host name such as example.com, without https:// or a path.");
+        });
+        project.MapDelete("/settings/trusted-sites/{host}", (string key, string host, ProjectScopes p) =>
+        {
+            var sites = new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key);
+            sites.Remove(host);
+            return sites.List();
         });
 
         // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----

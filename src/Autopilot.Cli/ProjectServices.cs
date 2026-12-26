@@ -111,6 +111,7 @@ public static class ProjectServices
             AcquireTriageLock = acquireTriageLock,
             AutopilotMode = tasks is null ? null : () => Autopilot.Core.Pool.IntakePoolReview.Active(config.Pool, new Autopilot.Core.Pool.PoolStateStore(tasks.Workspace, tasks.ProjectKey)),
             ReadTaskRelease = readTaskRelease,
+            TrustedSites = tasks is null ? null : new Autopilot.Core.Net.TrustedSiteStore(tasks.Workspace, tasks.ProjectKey),
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),

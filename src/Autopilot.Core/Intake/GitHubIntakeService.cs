@@ -139,7 +139,7 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
         var name = $"{repository.Trim()}#{issue.Number.ToString(CultureInfo.InvariantCulture)}";
         var url = SafeUrl(issue.Url) ?? $"https://github.com/{repository.Trim()}/issues/{issue.Number.ToString(CultureInfo.InvariantCulture)}";
         var text = IssueText.Body(issue.Body);
-        var source = $"From GitHub issue {name}: {url}";
+        var source = ImportSourceLine.GitHubIssue(name, url);
         var body = text.Length == 0 ? source : source + "\n\n" + text;
         var isBug = issue.Labels.Contains("bug", StringComparer.OrdinalIgnoreCase);
         List<string> labels = [FromGithubLabel, isBug ? BugLabel : IdeaLabel];
