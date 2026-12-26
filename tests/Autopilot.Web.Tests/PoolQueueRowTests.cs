@@ -80,4 +80,15 @@ public sealed class PoolQueueRowTests
         Assert.Contains("/tasks/${encodeURIComponent(id)}/triage", js);
     }
 
+    [Fact]
+    public void The_final_PR_is_a_plain_link_and_the_header_list_is_gone()
+    {
+        // Task 1257 replaced the meta list (pool-meta) with Settings in effect rows; the final PR stays a plain link.
+        var js = WwwrootFiles.Read("js/pool.js");
+        Assert.DoesNotContain("pool-meta", js);
+        var pr = WwwrootFiles.Read("js/poolintegration.js");
+        Assert.Contains("h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl", pr);
+        Assert.Contains("'Final PR (draft) ↗'", pr);
+        Assert.DoesNotContain("](", pr[pr.IndexOf("finalPrControl", StringComparison.Ordinal)..pr.IndexOf("mergedTasks", StringComparison.Ordinal)]);
+    }
 }

@@ -1254,6 +1254,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-account-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
 .pool-account.warn .pool-account-out, .pool-account.warn .pool-account-out b { color: var(--amber-text); font-weight: 700; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
+.pool-pipeline { color: var(--text); font-weight: 600; }
 
 /* Pipeline choice (task 459): one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
 .pipeline-choice { display: grid; gap: var(--sp-8); }

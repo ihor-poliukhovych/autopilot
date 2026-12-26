@@ -782,7 +782,7 @@ export async function render({ view, key, rest = [] }) {
     put(facts, panelHead('Settings in effect', null, change),
       h('dl', { class: 'facts' },
         status.release ? row('Release of the run', releaseName(status.release)) : null,
-        pipelineName ? [h('dt', {}, 'Pipeline'), h('dd', { 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, pipelineName)] : null,
+        pipelineName ? [h('dt', {}, 'Pipeline'), h('dd', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, pipelineName)] : null,
         row('Slots', `${s.concurrency} of ${s.maxConcurrency}`),
         row('Retries', String(s.retries ?? 0)),
         row('File overlap', [overlap, s.overlap === 'serial-list' && s.serialPaths?.length ? ` · ${s.serialPaths.join(', ')}` : ''].join('')),
