@@ -1,5 +1,6 @@
 import { get, post, del } from './api.js';
 import { h, clear } from './dom.js';
+import { btn } from './buttons.js';
 
 /** ADR 0275: the sites a person trusts for links in tasks. Only a person writes this list (here and in the Inbox answer). */
 export function settingsTrustedSitesBlock(key) {
@@ -17,7 +18,7 @@ export function settingsTrustedSitesBlock(key) {
     for (const host of hosts) {
       list.append(h('div', { class: 'row', 'data-trusted-host': host },
         h('strong', { class: 'mono' }, host),
-        h('button', { type: 'button', class: 'btn', onclick: () => run(del(`${base}/${encodeURIComponent(host)}`)) }, 'Remove')));
+        btn({ label: 'Remove', kind: 'danger', onclick: () => run(del(`${base}/${encodeURIComponent(host)}`)) })));
     }
   };
   const run = promise => {
@@ -31,6 +32,6 @@ export function settingsTrustedSitesBlock(key) {
     h('div', { class: 'purpose' }, 'Autopilot opens a link in a task before triage only when its exact site is listed here. A subdomain is a different site.'),
     list,
     h('div', { class: 'row' }, input,
-      h('button', { type: 'button', class: 'btn', onclick: () => { const host = input.value.trim(); if (host) { run(post(base, { host })); input.value = ''; } } }, 'Add')),
+      btn({ label: 'Add', onclick: () => { const host = input.value.trim(); if (host) { run(post(base, { host })); input.value = ''; } } })),
     problem);
 }
