@@ -3,24 +3,62 @@
 
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 
-const minutes = ms => Math.max(0, Math.round(ms / 60000));
 const sentence = text => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (text.endsWith('.') ? '' : '.') : null);
 
-/** "Self-check 5 min ago: ok. Next in 15 min." Null while Autopilot mode is off. */
-export function selfCheckLine(status, now = new Date()) {
+/** A span of time in steps, no "ago": "just now" under a minute, "5 min", "3 h", "5 days" (task 1257). Never "8356 min". */
+function span(ms) {
+  const m = Math.floor(Math.max(0, ms) / 60000);
+  if (m < 1) return { now: true, text: 'just now' };
+  if (m < 60) return { text: `${m} min` };
+  const h = Math.floor(m / 60);
+  if (h < 24) return { text: `${h} h` };
+  const d = Math.floor(h / 24);
+  return { text: `${d} ${d === 1 ? 'day' : 'days'}` };
+}
+
+/** "just now", "5 min ago", "3 h ago", "1 day ago", "5 days ago" from milliseconds. */
+export function ageText(ms) {
+  const s = span(ms);
+  return s.now ? s.text : `${s.text} ago`;
+}
+
+/** The same steps for what is ahead: "next in 16 min", "2 h". Under a minute reads "less than 1 min". */
+export function inText(ms) {
+  const s = span(ms);
+  return s.now ? 'less than 1 min' : s.text;
+}
+
+/**
+ * The row "Last self-check" of Settings in effect (task 1257): { text, tone: 'quiet' | 'warn', verdict, next } or null while
+ * Autopilot mode is off. next: the end of text that says when the next check comes (the page greys it), when it says so. stripped: the problem or warning is drawn as the strip at the top of the card, which carries the reason, so the
+ * row only says the verdict. runStart: when the pool run started (a Date) or null. An old check right after a run started is
+ * normal (the first check comes after one interval): quiet. Amber only when the run has lived longer than two intervals without one.
+ */
+export function selfCheckRow(status, { now = new Date(), stripped = false, runStart = null } = {}) {
   const sc = status?.selfCheck;
   if (!sc) return null;
+  const verdict = sc.last?.verdict ?? 'none';
+  const quiet = text => ({ text, tone: 'quiet', verdict });
   // No run and an empty queue: nothing is expected to run, so an old verdict is not repeated and nothing looks down (#524).
-  if (sc.idle) return 'The pool is idle: no run, empty queue. The self-check runs again with the next run.';
-  if (!sc.last) return `Self-check every ${sc.intervalMinutes} min: none yet.`;
-  const ago = minutes(now - new Date(sc.last.at));
-  // The reason of an old check ("no merge for 6 h") is frozen at its time, so it is not repeated.
-  const old = outdated(sc, now);
-  const verdict = sc.last.verdict === 'ok' || !sc.last.reason || old ? sc.last.verdict : `${sc.last.verdict}, ${sc.last.reason}`;
-  const next = sc.stale
-    ? 'No check since then: the pool may not be running.'
-    : old ? 'Waiting for the next check.' : `Next in ${minutes(new Date(sc.nextAt) - now)} min.`;
-  return `Self-check ${ago} min ago: ${verdict}. ${next}`;
+  if (sc.idle) return quiet('idle, runs again with the next run');
+  if (!sc.last) return quiet(`none yet · every ${sc.intervalMinutes} min`);
+  const age = ageText(now - new Date(sc.last.at));
+  if (outdated(sc, now)) {
+    const alive = status.busy === true || status.poolAlive === true;
+    // Without a start time the server's own judgement counts: it calls a check stale only after two intervals of the run.
+    const young = runStart ? now - runStart <= 2 * sc.intervalMinutes * 60000 : !sc.stale;
+    if (alive && !young) return { text: `${age}, no check since`, tone: 'warn', verdict };
+    if (!alive) return quiet(`${age}, ${sc.last.verdict}`);
+    const soon = ' · next check soon';
+    return { ...quiet(`${age}, ${sc.last.verdict}${soon}`), next: soon };
+  }
+  const ahead = sc.nextAt ? new Date(sc.nextAt) - now : 0;
+  const next = ahead > 0 ? `next in ${inText(ahead)}` : 'next check soon';
+  const tail = ` · ${next}`;
+  if (sc.last.verdict === 'ok') return { ...quiet(`${age}, ok${tail}`), next: tail };
+  if (stripped) return quiet(`${age}, ${sc.last.verdict}`);
+  const reason = sc.last.reason ? `${sc.last.verdict}: ${sc.last.reason}` : sc.last.verdict;
+  return { text: `${age}, ${reason}${tail}`, next: tail, tone: sc.last.verdict === 'warning' ? 'warn' : 'quiet', verdict };
 }
 
 /** The text of the Pool card's link to the task signals in the Inbox (#830); null when there is none. */
@@ -62,7 +100,7 @@ export function selfCheckAction(key, target) {
 
 /**
  * The strip of a warning: { reason, action: { href, label }, at }. Null for ok, a problem, an outdated check, a hidden
- * idle pool, or a warning with no known target (the paused pool, an old line): those stay quiet in the meta row.
+ * idle pool, or a warning with no known target (the paused pool, an old line): those stay in the Last self-check row.
  */
 export function selfCheckWarning(status, key, now = new Date()) {
   const last = status?.selfCheck?.last;

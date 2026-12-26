@@ -167,7 +167,7 @@ public sealed class PipelineChoiceTests
         var pool = Wwwroot("js", "pool.js");
 
         Assert.Contains("/pipelines`", pool, StringComparison.Ordinal);
-        Assert.Contains("Pipeline: ${pipelineName}", pool, StringComparison.Ordinal);
+        Assert.Contains("'Pipeline'", pool, StringComparison.Ordinal);
         Assert.Contains("c.currentName", pool, StringComparison.Ordinal);
     }
 

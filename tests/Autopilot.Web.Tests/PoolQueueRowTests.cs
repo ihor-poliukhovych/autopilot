@@ -81,15 +81,11 @@ public sealed class PoolQueueRowTests
     }
 
     [Fact]
-    public void The_header_line_is_a_list_of_items_that_wrap_between_items_and_the_final_PR_is_a_plain_link()
+    public void The_final_PR_is_a_plain_link_and_the_header_list_is_gone()
     {
+        // Task 1257 replaced the meta list (pool-meta) with Settings in effect rows; the final PR stays a plain link.
         var js = WwwrootFiles.Read("js/pool.js");
-        var css = WwwrootFiles.Read("app.css");
-        Assert.Contains("h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }", js);
-        Assert.DoesNotContain("' · '", js[js.IndexOf("pool-meta", StringComparison.Ordinal)..js.IndexOf("// ----- running now", StringComparison.Ordinal)]);
-        Assert.Matches(@"\.pool-meta\s*\{[^}]*display: flex; flex-wrap: wrap", css);
-        Assert.Matches(@"\.pool-meta > li\s*\{[^}]*white-space: nowrap", css);
-        Assert.Matches(@"\.pool-meta > li:not\(:last-child\)::after\s*\{[^}]*content: ""·""", css);
+        Assert.DoesNotContain("pool-meta", js);
         var pr = WwwrootFiles.Read("js/poolintegration.js");
         Assert.Contains("h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl", pr);
         Assert.Contains("'Final PR (draft) ↗'", pr);
