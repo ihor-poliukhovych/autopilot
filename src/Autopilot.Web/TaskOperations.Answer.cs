@@ -18,6 +18,7 @@ public sealed partial class TaskOperations
     /// </summary>
     public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false)
     {
+        await ApplyLinkTrustAsync(scope, number, option, ct).ConfigureAwait(false);
         if (TrackerCopies(scope) is { } copies)
         {
             return await AnswerTrackerAsync(scope, copies, number, answer, postToTracker, ct).ConfigureAwait(false);
@@ -72,6 +73,31 @@ public sealed partial class TaskOperations
         try { job = StartTriage(scope, id); }
         catch (ConflictException e) { note = e.Message; }
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
+    }
+
+    /// <summary>
+    /// ADR 0275: the answer of a person to the question "Do you trust this site?". Yes saves the host as trusted; No remembers the
+    /// refusal for this task only, so another task with a link to the host asks again. Only this answer and the Settings page write the list.
+    /// </summary>
+    private static async Task ApplyLinkTrustAsync(ProjectScope scope, int number, int? option, CancellationToken ct)
+    {
+        var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (option is not { } picked || await scope.Triage.LoadRecordAsync(id, ct).ConfigureAwait(false) is not { } record
+            || record.Result.Label != Autopilot.Core.TriageLabel.NeedsHuman
+            || Autopilot.Core.Net.LinkTrust.HostOf(record.Result.Topic, record.Result.Reason) is not { } host)
+        {
+            return;
+        }
+
+        var sites = new Autopilot.Core.Net.TrustedSiteStore(scope.Workspace, scope.Project.Key);
+        if (picked == Autopilot.Core.Net.LinkTrust.YesOption)
+        {
+            sites.Add(host);
+        }
+        else if (picked == Autopilot.Core.Net.LinkTrust.NoOption)
+        {
+            sites.Decline(id, host);
+        }
     }
 
     /// <summary>

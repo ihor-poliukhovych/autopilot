@@ -26,6 +26,8 @@ public sealed record SignalDismissBody(string? Kind, string? Head = null);
 /// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
 public sealed record MasterReviewBody(string? Id);
 
+public sealed record TrustedSiteBody(string? Host);
+
 /// <summary>Who confirms an acceptance test removal (ADR 0257): the pool master states its reason; empty means a person.</summary>
 public sealed record ConfirmRemovalBody(bool ByMaster = false, string? Reason = null);
 
@@ -668,6 +670,21 @@ internal static class Endpoints
                     var read = reads.FirstOrDefault(r => string.Equals(r.Environment, env, StringComparison.OrdinalIgnoreCase));
                     return new { environment = env, commit = read?.Commit, shortCommit = read is null ? null : read.Commit[..Math.Min(7, read.Commit.Length)], readAt = read?.ReadAt };
                 }).ToList();
+        });
+
+        // ----- settings: the sites a person trusts for links in tasks (ADR 0275). Only a person writes this list: here and in the Inbox answer. -----
+        project.MapGet("/settings/trusted-sites", (string key, ProjectScopes p) =>
+            new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key).List());
+        project.MapPost("/settings/trusted-sites", (string key, TrustedSiteBody b, ProjectScopes p) =>
+        {
+            var sites = new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key);
+            return sites.Add(b.Host ?? string.Empty) ? sites.List() : throw new ArgumentException("Give a host name such as example.com, without https:// or a path.");
+        });
+        project.MapDelete("/settings/trusted-sites/{host}", (string key, string host, ProjectScopes p) =>
+        {
+            var sites = new Autopilot.Core.Net.TrustedSiteStore(p.Get(key).Workspace, key);
+            sites.Remove(host);
+            return sites.List();
         });
 
         // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----

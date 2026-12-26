@@ -324,7 +324,8 @@ public sealed partial class PoolRunner
 
         var info = await tasks.DescribeAsync(c.Id, c.Ct).ConfigureAwait(false) ?? before;
         IReadOnlyList<string> person = [.. PoolCategories.All, .. config.AlwaysAsk, .. settings.StayHuman?.Value ?? config.Master.StayHuman];
-        if ((category is not null && person.Contains(category, StringComparer.OrdinalIgnoreCase))
+        if (string.Equals(info?.Topic, Autopilot.Core.Net.LinkTrust.Topic, StringComparison.Ordinal)
+            || (category is not null && person.Contains(category, StringComparer.OrdinalIgnoreCase))
             || (info?.Topic is { } topic && person.Contains(topic, StringComparer.OrdinalIgnoreCase)))
         {
             return false;
