@@ -785,11 +785,11 @@ public sealed record McpServerAccess
     /// <summary>The image file types an <see cref="Icon"/> may have (ADR 0283).</summary>
     public static readonly IReadOnlyList<string> IconExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
 
-    /// <summary>A name for the server on the pipeline page. Without one the server name is shown.</summary>
+    /// <summary>A name for the server on the pipeline page (ADR 0283). Without one the server name is shown.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; init; }
 
-    /// <summary>An image file, a path relative to the project's config folder (<c>.autopilot</c>). Without one the first letter of the title is shown.</summary>
+    /// <summary>An image file (png, jpg, jpeg, gif, webp, svg) as a path relative to the project's config folder, shown beside a step that called the server (ADR 0283). An absolute path, a path out of the folder and other file types are refused. Without one the first letter of the title is shown.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; init; }
 }
