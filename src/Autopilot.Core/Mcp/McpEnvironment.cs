@@ -34,5 +34,5 @@ public static partial class McpEnvironment
 
     /// <summary>The variable names a server's env block gets (names only, sorted).</summary>
     public static IReadOnlyList<string> NamesOf(McpServerSpec spec) =>
-        spec.Env is { Count: > 0 } env ? [.. env.Keys.Order(StringComparer.Ordinal)] : [];
+        [.. (spec.Env?.Keys ?? Enumerable.Empty<string>()).Concat(spec.Context?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 }
