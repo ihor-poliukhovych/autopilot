@@ -51,7 +51,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? one + 's'}`;
 const short = minutes => (minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`);
 // Pill tones of poolstatus.js as states of the shared status dot.
 const DOT_OF = { run: 'now', ok: 'ok', need: 'human', warn: 'wait', bad: 'wait', idle: '' };
-const CHIP_OF = { run: 'chip run', ok: 'chip ok', need: 'chip warn', warn: 'chip warn', bad: 'chip bad', idle: 'chip' };
+const CHIP_OF = { run: 'chip pill run', ok: 'chip pill ok', need: 'chip pill warn', warn: 'chip pill warn', bad: 'chip pill bad', idle: 'chip pill' };
 
 // ---- small shared pieces ----
 
@@ -338,7 +338,7 @@ export async function render({ view, key, rest = [] }) {
     put(top,
       h('div', { class: 'pool-state', 'data-state': line.state },
         h('h1', {}, 'Pool'),
-        quiet ? null : h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
+        quiet ? null : h('span', { class: CHIP_OF[p.tone] ?? 'chip pill', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), (p.text || 'Unknown') + sub),
         quiet ? null : h('span', { class: 'pool-say', 'data-part': 'pool-say', 'data-state': line.state }, line.text)),
       h('div', { class: 'pool-actions', 'data-part': 'pool-actions' },
         line.links.map(linkOf),
@@ -663,7 +663,7 @@ export async function render({ view, key, rest = [] }) {
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
         h('span', { class: 'ttl', title: row.title }, row.title)),
       // Task 1133: a parked dependent names the task it waits on, as a link to it.
-      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' },
+      h('span', { class: 'pool-q-note pool-q-chip pill ' + v.tone, 'data-part': 'pool-q-chip' },
         v.waitsFor && note === `Waits for #${v.waitsFor}`
           ? ['Waits for ', h('a', { class: 'id', 'data-part': 'pool-q-waits-link', href: pipelineTaskHref(key, v.waitsFor) }, '#' + v.waitsFor)]
           : note),
@@ -801,7 +801,7 @@ export async function render({ view, key, rest = [] }) {
     const limit = h('input', { type: 'number', min: 1, step: 1, placeholder: 'all', class: 'pool-num', 'aria-label': 'Most tasks to try, empty for all' });
     const words = waitLine(status) || [c.ready && `${c.ready} ready`, c.waits && `${c.waits} wait${c.waits === 1 ? 's' : ''} for another`, c.notTriaged && `${c.notTriaged} not triaged`, c.needsAnswer && `${c.needsAnswer} ${c.needsAnswer === 1 ? 'needs' : 'need'} an answer`, c.parked && `${c.parked} waiting for you`].filter(Boolean).join(', ');
     const row = (label, ...content) => [h('dt', {}, label), h('dd', {}, ...content)];
-    const chip = text => h('span', { class: 'pool-chip' }, text);
+    const chip = text => h('span', { class: 'pool-chip pill' }, text || 'Unknown');
     // The branch the run would use follows the release picked in the dialog.
     const branchCell = h('div', { 'data-part': 'run-branch' });
     let runRelease = null;

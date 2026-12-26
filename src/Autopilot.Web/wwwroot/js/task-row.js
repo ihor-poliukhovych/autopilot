@@ -102,7 +102,7 @@ export function taskCard(o) {
     h('div', { class: 'cc-when' }, running ? 'now' : age),
     h('div', { class: 'cc-title' }, title),
     h('div', { class: 'cc-steps' }, hasDots ? stepDots(card, running, { waitsFor }) : null),
-    pill ? h('span', { class: `cc-act${pill.tone ? ' ' + pill.tone : ''}`, 'data-part': 'next-action' }, pill.text) : null);
+    pill ? h('span', { class: `cc-act${pill.tone ? ' ' + pill.tone : ''}`, 'data-part': 'next-action' }, pill.text || 'Unknown') : null);
 }
 
 /**

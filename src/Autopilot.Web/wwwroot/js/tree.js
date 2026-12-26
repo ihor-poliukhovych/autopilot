@@ -92,7 +92,7 @@ function inside(node, ids = new Set()) {
 
 function tags(node) {
   const out = [];
-  if (node.parked) out.push(h('span', { class: 'tree-tag tag-parked' }, 'parked'));
+  if (node.parked) out.push(h('span', { class: 'tree-tag tag-parked pill warn' }, 'parked'));
   const dep = node.dependsOn;
   if (dep && (!Array.isArray(dep) || dep.length)) out.push(h('span', { class: 'tree-tag tag-depends', title: 'Depends on another task' }, Array.isArray(dep) ? `depends on ${dep.map(d => '#' + d).join(', ')}` : 'depends on'));
   return out;
