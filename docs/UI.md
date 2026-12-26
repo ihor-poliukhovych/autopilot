@@ -247,8 +247,11 @@ After setup the Settings page shows the same sections, each with its own *Check*
 
 `src/Autopilot.Web` is a class library with a minimal API. `WebUi.Build` takes a `WebUiOptions`;
 tests build it with an in-memory server and fakes for the checker, the process launcher, the process
-killer and the scheduler. Endpoints (in `Endpoints.cs`) call one service method each; the logic
+killer and the scheduler. Most endpoints (in `Endpoints.cs`) call one service method; the logic
 lives in `SetupService`, `TaskOperations`, `PoolOperations`, `RunOperations` and the core services.
+Some routes keep their logic inline in `Endpoints.cs`: the project rename (name check), the task
+steps read (it joins the pool state, run folder and stored steps), the usage insights, the deployed
+commits and the workspace history, the run and mockup pages, and the publish of all drafts.
 The command line project supplies the parts the library cannot reference (the `doctor` checks, the
 defaults for a folder, the tracker modules) through `ISetupChecker`, `IAzureDevOpsProbe` and
 `IWorkItemSourceFactory`. The pages are plain ES modules in `wwwroot/`, embedded in the assembly.

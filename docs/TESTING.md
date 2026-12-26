@@ -3,6 +3,13 @@
 These rules keep the suite stable on a computer that runs several agents, each with its own test run.
 The reasons are in [why tests were unstable](knowledge/testing/why-tests-were-unstable.md).
 
+## Names and fakes
+
+- **A test name is a sentence** that says what happens, with underscores for spaces:
+  `Two_adrs_of_the_task_get_two_free_numbers`.
+- **Fakes are written by hand.** The suite uses no mocking library: a fake is a small class in the test project that
+  implements the interface.
+
 ## Time
 
 - **A test never asserts elapsed time.** No `Stopwatch` limit and no "finished in under N ms": a busy computer is
