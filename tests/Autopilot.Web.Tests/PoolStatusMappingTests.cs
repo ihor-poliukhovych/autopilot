@@ -184,6 +184,19 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void A_settings_file_changed_after_the_run_started_gives_the_page_a_note_of_its_own()
+    {
+        var changed = Eval("m.settingsChangedNote({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: true })");
+        var unchanged = Eval("m.settingsChangedNote({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: false })");
+        var chips = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [], settingsChangedAfterStart: true }).chips.map(c => c.text)");
+        if (changed is null || unchanged is null || chips is null) return;
+        Assert.StartsWith("autopilot.json changed after this pool run started", changed.Value.GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, unchanged.Value.ValueKind);
+        // the Pool page shows only the first chip, so the note must not depend on the chips
+        Assert.Equal(["working"], chips.Value.EnumerateArray().Select(c => c.GetString()!));
+    }
+
+    [Fact]
     public void The_pill_says_not_running_when_no_run_holds_the_project()
     {
         var idle = Eval("m.statePill({ status: 'Running' }, false).text");

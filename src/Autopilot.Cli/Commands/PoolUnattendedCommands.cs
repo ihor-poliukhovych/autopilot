@@ -582,7 +582,8 @@ internal static class PoolUnattendedCommands
         var command = new Command("status", "Who is working on what, what waits and why, the pause, parked tasks and the master's decisions.") { json };
         command.SetAction(async (parse, _) =>
         {
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key) { ProcessStartedAt = context.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
             var slots = state.Slots().ToList();
@@ -606,7 +607,9 @@ internal static class PoolUnattendedCommands
             var waiting = runAlive ? [] : new PoolService(workspace, project.Key).List().Select(e => e.AddedAt).ToList();
             var noRunLine = PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : waiting.Min());
             var oldBeat = runAlive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
-            var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
+            var runStart = new PoolRunEventStore(workspace, project.Key).LatestOfKind(PoolRunEvent.Start)?.At;
+            var settingsChanged = PoolSettingsNotice.ChangedAfterStart(runAlive, runStart, ConfigLoader.ConfigPath(target.RepoRoot, target.DataFolder));
+            var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine, settingsChangedAfterStart = settingsChanged };
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, run, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
@@ -624,6 +627,11 @@ internal static class PoolUnattendedCommands
             if (noRunLine is not null)
             {
                 await context.Out.WriteLineAsync(noRunLine).ConfigureAwait(false);
+            }
+
+            if (settingsChanged)
+            {
+                await context.Out.WriteLineAsync("Note: " + PoolSettingsNotice.Text).ConfigureAwait(false);
             }
 
             await context.Out.WriteLineAsync(pause is null ? "Not paused." : $"Paused: {pause.Reason}" + (pause.RetryAt is { } at ? $" (retry after {at.ToLocalTime():yyyy-MM-dd HH:mm})" : string.Empty)).ConfigureAwait(false);

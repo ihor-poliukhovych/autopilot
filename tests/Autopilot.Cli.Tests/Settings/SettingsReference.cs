@@ -25,6 +25,9 @@ internal static partial class SettingsReference
             .Append("(ADR 0186). A test fails while the file differs from the records.\n\n");
         sb.Append("**Status.** *acts*: code reads the setting. *planned*: the setting is stored and checked, but nothing acts on it yet; ")
             .Append("the Settings page hides it. Keys inside a list are written `list[].key`.\n\n");
+        sb.Append("**A running pool and a changed file.** A running pool reads only the `pool` settings (for example `pool.concurrency`) again before each task. ")
+            .Append("A change to `gate` (for example `gate.testPaths`) or to any other setting applies from the next pool run. ")
+            .Append("`autopilot pool status` and the Pool page say so when the file changed after the run started.\n\n");
         sb.Append("| Setting | Type | Default | Status | What it does |\n|---|---|---|---|---|\n");
 
         foreach (var entry in SettingsInventory.All)
