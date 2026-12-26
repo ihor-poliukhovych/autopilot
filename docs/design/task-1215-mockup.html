@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1215: links and state pills, one rule on every page</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (values unchanged). Scoped to .light / .dark so both show side by side. */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+}
+.light, .dark {
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans); font-feature-settings: "tnum";
+  padding: 20px 24px 28px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #8a8886; }
+.frame-title { font: 700 12px/1 system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+h2 { font-size: 15px; font-weight: 800; margin: 18px 0 8px; }
+h2:first-of-type { margin-top: 0; }
+.note { font-size: 12px; color: var(--faint); margin: 0 0 8px; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* ---- From app.css, unchanged ---- */
+a { color: var(--link); text-decoration: none; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt:hover { background: var(--raised); }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.p:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--unlit); flex: none; }
+.dot.ok { background: var(--green); border-color: var(--green); }
+.dot.now { border-color: var(--blue); }
+.dot.wait { background: var(--red); border-color: var(--red); }
+.dot.human { background: var(--amber); border-color: var(--amber); }
+.steps { display: inline-flex; align-items: center; gap: 0; }
+.steps .dot + .dot { margin-left: 10px; position: relative; }
+
+/* ---- NEW in this task (goes into the shared base of app.css) ---- */
+
+/* The state pill: the colour on 14% of itself, always with a word. */
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: var(--radius-pill);
+  font: 600 11.5px/1 var(--sans); white-space: nowrap; border: 0;
+  --pc: var(--muted); color: var(--pc); background: color-mix(in srgb, var(--pc) 14%, transparent); }
+.pill.ok { --pc: var(--green); }
+.pill.warn { --pc: var(--amber); color: var(--amber-text); }
+.pill.bad { --pc: var(--red); }
+.pill.agent { --pc: var(--violet); }
+.pill.run { --pc: var(--blue); color: var(--link); }
+
+/* The name of a record (task, project): the colour of the text, underlined on hover and keyboard focus. */
+a.rec { color: var(--text); text-decoration: none; text-underline-offset: 2px; }
+a.rec:hover, a.rec:focus-visible { text-decoration: underline; }
+
+/* An action in a list: --link, never underlined. Hover shows a tint instead. */
+.act-link { color: var(--link); text-decoration: none; font-weight: 600; font-size: 12.5px; border-radius: 4px; padding: 2px 4px; margin: -2px -4px; }
+.act-link:hover, .act-link:focus-visible { text-decoration: none; background: var(--sel); }
+
+/* A link inside running text: always underlined. */
+.md a, p a { text-decoration: underline; text-underline-offset: 2px; }
+
+/* A link to another site: the arrow after the label. */
+.ext::after { content: " \2197"; }
+
+/* ---- Mockup layout only (stands in for the page layouts, which do not change) ---- */
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+.row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto auto; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-body); }
+.row:last-child { border-bottom: 0; }
+.id { font-family: var(--mono); color: var(--muted); font-size: 12.5px; }
+.ttl { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.head h3 { margin: 0; font-size: 13px; font-weight: 800; }
+.head .end { margin-left: auto; display: flex; gap: 8px; }
+.gate { padding: 10px 12px; display: grid; gap: 6px; font-size: var(--fs-body); }
+.gate .gl { display: flex; align-items: center; gap: 10px; }
+.gate .gl span:first-child { width: 110px; color: var(--muted); }
+.md { padding: 10px 12px; font-size: var(--fs-body); }
+.md p { margin: 0 0 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+.phone-wrap { padding: 20px; background: #8a8886; display: flex; gap: 20px; flex-wrap: wrap; }
+.phone { width: 375px; border-radius: 12px; overflow: hidden; outline: 1px solid rgba(0,0,0,.2); }
+.phone .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t p" "m a"; row-gap: 6px; min-height: 44px; }
+.phone .row .t { grid-area: t; min-width: 0; display: flex; gap: 8px; align-items: baseline; }
+.phone .row .p { grid-area: p; }
+.phone .row .m { grid-area: m; }
+.phone .row .a { grid-area: a; }
+.phone a.rec, .phone .act-link { display: inline-flex; align-items: center; min-height: 44px; }
+.phone .act-link { padding: 0 8px; margin: 0 -8px; }
+.phone .bt { height: 44px; min-height: 44px; }
+.phone .pill { height: 24px; }
+</style>
+</head>
+<body>
+
+<div class="grid">
+<!-- ===================== LIGHT ===================== -->
+<section class="light" aria-label="Light theme">
+  <p class="frame-title">Light · desktop</p>
+
+  <h2>Pipeline</h2>
+  <div class="panel">
+    <div class="head"><h3>Tasks in flight</h3><div class="end"><button class="bt" type="button">Clear filters</button><button class="bt p" type="button">New task</button></div></div>
+    <div class="row"><span class="id">#204</span><a class="rec ttl" href="#t204">Rename the export setting</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot now"></i><i class="dot"></i></span><span class="pill run">Running</span><a class="act-link" href="#log">Open log</a></div>
+    <div class="row"><span class="id">#198</span><a class="rec ttl" href="#t198" style="text-decoration:underline">Add a filter for archived items <span class="note">(hover)</span></a><span class="steps"><i class="dot ok"></i><i class="dot human"></i><i class="dot"></i><i class="dot"></i></span><span class="pill warn">Needs you</span><a class="act-link" href="#answer">Answer</a></div>
+    <div class="row"><span class="id">#191</span><a class="rec ttl" href="#t191">Fix the date in the weekly summary</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot wait"></i><i class="dot"></i></span><span class="pill bad">Failed</span><a class="act-link" href="#gate">Gate report ↓</a></div>
+    <div class="row"><span class="id">#187</span><a class="rec ttl" href="#t187">Show the size of each file</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot ok"></i><i class="dot ok"></i></span><span class="pill agent">Merged</span><a class="act-link ext" href="#pr">Draft PR</a></div>
+  </div>
+
+  <h2>Run gate report (Pipeline detail panel)</h2>
+  <div class="panel">
+    <div class="gate">
+      <div class="gl"><span>Build</span><span class="pill ok">Passed</span></div>
+      <div class="gl"><span>Tests</span><span class="pill bad">Failed · 2 of 412</span></div>
+      <div class="gl"><span>Review</span><span class="pill agent">Agent review</span></div>
+      <div class="gl"><span>Coverage</span><span class="pill">Skipped</span></div>
+    </div>
+  </div>
+
+  <h2>Tasks</h2>
+  <div class="panel">
+    <div class="row"><span class="id">#212</span><a class="rec ttl" href="#t212">Group the settings by area</a><span></span><span class="pill ok">Ready</span><a class="act-link" href="#q">Add to the pool</a></div>
+    <div class="row"><span class="id">#211</span><a class="rec ttl" href="#t211" style="text-decoration:underline;outline:2px solid var(--blue);outline-offset:2px">Keyboard focus on a name</a><span></span><span class="pill warn">Needs a person</span><a class="act-link" href="#tr">Triage again</a></div>
+    <div class="row"><span class="id">#209</span><a class="rec ttl" href="#t209">Write the help page for import</a><span></span><span class="pill">Not triaged</span><a class="act-link" href="#tr">Triage</a></div>
+  </div>
+
+  <h2>Pool</h2>
+  <div class="panel">
+    <div class="head"><h3>Pool</h3><span class="pill run">Running · 2 working</span><div class="end"><button class="bt" type="button">Pause</button></div></div>
+    <div class="row"><span class="id">slot 1</span><a class="rec ttl" href="#t204">Rename the export setting</a><span></span><span class="pill run">Running</span><a class="act-link" href="#log">Open log</a></div>
+    <div class="row"><span class="id">queue</span><a class="rec ttl" href="#t215">Sort the list by owner</a><span></span><span class="pill">Queued</span><a class="act-link" href="#back">Put back</a></div>
+    <div class="row"><span class="id">queue</span><a class="rec ttl" href="#t216">Show the last sync time</a><span></span><span class="pill warn">Parked</span><a class="act-link" href="#r">Retry</a></div>
+  </div>
+
+  <h2>Running text and projects</h2>
+  <div class="panel">
+    <div class="md"><p>The gate rejected attempt 2. Read the <a href="#gate">gate report</a> and the <a class="ext" href="#doc">style guide</a> before you retry.</p></div>
+    <div class="row"><span class="id">project</span><a class="rec ttl" href="#p">Sample project</a><span></span><span class="pill ok">Up to date</span><a class="act-link" href="#open">Open</a></div>
+  </div>
+
+  <h2>All tones</h2>
+  <div class="panel"><div class="legend">
+    <span class="pill ok">Done</span><span class="pill warn">Needs you</span><span class="pill bad">Late</span><span class="pill agent">By an agent</span><span class="pill run">Running</span><span class="pill">Closed</span>
+  </div></div>
+</section>
+
+<!-- ===================== DARK ===================== -->
+<section class="dark" aria-label="Dark theme">
+  <p class="frame-title">Dark · desktop</p>
+
+  <h2>Pipeline</h2>
+  <div class="panel">
+    <div class="head"><h3>Tasks in flight</h3><div class="end"><button class="bt" type="button">Clear filters</button><button class="bt p" type="button">New task</button></div></div>
+    <div class="row"><span class="id">#204</span><a class="rec ttl" href="#t204">Rename the export setting</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot now"></i><i class="dot"></i></span><span class="pill run">Running</span><a class="act-link" href="#log">Open log</a></div>
+    <div class="row"><span class="id">#198</span><a class="rec ttl" href="#t198" style="text-decoration:underline">Add a filter for archived items <span class="note">(hover)</span></a><span class="steps"><i class="dot ok"></i><i class="dot human"></i><i class="dot"></i><i class="dot"></i></span><span class="pill warn">Needs you</span><a class="act-link" href="#answer">Answer</a></div>
+    <div class="row"><span class="id">#191</span><a class="rec ttl" href="#t191">Fix the date in the weekly summary</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot wait"></i><i class="dot"></i></span><span class="pill bad">Failed</span><a class="act-link" href="#gate">Gate report ↓</a></div>
+    <div class="row"><span class="id">#187</span><a class="rec ttl" href="#t187">Show the size of each file</a><span class="steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot ok"></i><i class="dot ok"></i></span><span class="pill agent">Merged</span><a class="act-link ext" href="#pr">Draft PR</a></div>
+  </div>
+
+  <h2>Run gate report (Pipeline detail panel)</h2>
+  <div class="panel">
+    <div class="gate">
+      <div class="gl"><span>Build</span><span class="pill ok">Passed</span></div>
+      <div class="gl"><span>Tests</span><span class="pill bad">Failed · 2 of 412</span></div>
+      <div class="gl"><span>Review</span><span class="pill agent">Agent review</span></div>
+      <div class="gl"><span>Coverage</span><span class="pill">Skipped</span></div>
+    </div>
+  </div>
+
+  <h2>Tasks</h2>
+  <div class="panel">
+    <div class="row"><span class="id">#212</span><a class="rec ttl" href="#t212">Group the settings by area</a><span></span><span class="pill ok">Ready</span><a class="act-link" href="#q">Add to the pool</a></div>
+    <div class="row"><span class="id">#211</span><a class="rec ttl" href="#t211" style="text-decoration:underline;outline:2px solid var(--blue);outline-offset:2px">Keyboard focus on a name</a><span></span><span class="pill warn">Needs a person</span><a class="act-link" href="#tr">Triage again</a></div>
+    <div class="row"><span class="id">#209</span><a class="rec ttl" href="#t209">Write the help page for import</a><span></span><span class="pill">Not triaged</span><a class="act-link" href="#tr">Triage</a></div>
+  </div>
+
+  <h2>Pool</h2>
+  <div class="panel">
+    <div class="head"><h3>Pool</h3><span class="pill run">Running · 2 working</span><div class="end"><button class="bt" type="button">Pause</button></div></div>
+    <div class="row"><span class="id">slot 1</span><a class="rec ttl" href="#t204">Rename the export setting</a><span></span><span class="pill run">Running</span><a class="act-link" href="#log">Open log</a></div>
+    <div class="row"><span class="id">queue</span><a class="rec ttl" href="#t215">Sort the list by owner</a><span></span><span class="pill">Queued</span><a class="act-link" href="#back">Put back</a></div>
+    <div class="row"><span class="id">queue</span><a class="rec ttl" href="#t216">Show the last sync time</a><span></span><span class="pill warn">Parked</span><a class="act-link" href="#r">Retry</a></div>
+  </div>
+
+  <h2>Running text and projects</h2>
+  <div class="panel">
+    <div class="md"><p>The gate rejected attempt 2. Read the <a href="#gate">gate report</a> and the <a class="ext" href="#doc">style guide</a> before you retry.</p></div>
+    <div class="row"><span class="id">project</span><a class="rec ttl" href="#p">Sample project</a><span></span><span class="pill ok">Up to date</span><a class="act-link" href="#open">Open</a></div>
+  </div>
+
+  <h2>All tones</h2>
+  <div class="panel"><div class="legend">
+    <span class="pill ok">Done</span><span class="pill warn">Needs you</span><span class="pill bad">Late</span><span class="pill agent">By an agent</span><span class="pill run">Running</span><span class="pill">Closed</span>
+  </div></div>
+</section>
+</div>
+
+<!-- ===================== PHONE 375px ===================== -->
+<div class="phone-wrap">
+  <section class="light phone" aria-label="Phone, light">
+    <p class="frame-title">375px · light</p>
+    <div class="panel">
+      <div class="row"><span class="t"><span class="id">#204</span><a class="rec ttl" href="#t204">Rename the export setting</a></span><span class="p pill run">Running</span><span class="m steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot now"></i><i class="dot"></i></span><a class="a act-link" href="#log">Open log</a></div>
+      <div class="row"><span class="t"><span class="id">#198</span><a class="rec ttl" href="#t198">Add a filter for archived items</a></span><span class="p pill warn">Needs you</span><span class="m steps"><i class="dot ok"></i><i class="dot human"></i><i class="dot"></i><i class="dot"></i></span><a class="a act-link" href="#answer">Answer</a></div>
+      <div class="row"><span class="t"><span class="id">#191</span><a class="rec ttl" href="#t191">Fix the date in the weekly summary</a></span><span class="p pill bad">Failed</span><span class="m steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot wait"></i><i class="dot"></i></span><a class="a act-link" href="#gate">Gate report ↓</a></div>
+    </div>
+    <div class="panel" style="margin-top:10px"><div class="md"><p>Read the <a href="#gate">gate report</a> and the <a class="ext" href="#doc">style guide</a>.</p></div></div>
+  </section>
+  <section class="dark phone" aria-label="Phone, dark">
+    <p class="frame-title">375px · dark</p>
+    <div class="panel">
+      <div class="row"><span class="t"><span class="id">#204</span><a class="rec ttl" href="#t204">Rename the export setting</a></span><span class="p pill run">Running</span><span class="m steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot now"></i><i class="dot"></i></span><a class="a act-link" href="#log">Open log</a></div>
+      <div class="row"><span class="t"><span class="id">#198</span><a class="rec ttl" href="#t198">Add a filter for archived items</a></span><span class="p pill warn">Needs you</span><span class="m steps"><i class="dot ok"></i><i class="dot human"></i><i class="dot"></i><i class="dot"></i></span><a class="a act-link" href="#answer">Answer</a></div>
+      <div class="row"><span class="t"><span class="id">#191</span><a class="rec ttl" href="#t191">Fix the date in the weekly summary</a></span><span class="p pill bad">Failed</span><span class="m steps"><i class="dot ok"></i><i class="dot ok"></i><i class="dot wait"></i><i class="dot"></i></span><a class="a act-link" href="#gate">Gate report ↓</a></div>
+    </div>
+    <div class="panel" style="margin-top:10px"><div class="md"><p>Read the <a href="#gate">gate report</a> and the <a class="ext" href="#doc">style guide</a>.</p></div></div>
+  </section>
+</div>
+
+</body>
+</html>

@@ -41,7 +41,7 @@ export function TriageCard({ triage = null, textChangedAt, text, dirty = false, 
     if (t) {
       const ready = t.verdict === 'agent-ready';
       el.append(h('div', { class: 'te-verdict-row' },
-        h('span', { class: 'chip te-verdict ' + (ready ? 'ok' : 'warn') }, t.verdict),
+        h('span', { class: 'chip te-verdict ' + (ready ? 'ok' : 'warn') }, t.verdict || 'Unknown'),
         t.risk ? h('span', { class: 'te-risk' }, `risk: ${t.risk}`) : null,
         t.triagedAt ? h('span', { class: 'te-triaged-at' }, `triaged ${ago(t.triagedAt)}`) : null));
       const reasons = h('ul', { class: 'te-reasons' });

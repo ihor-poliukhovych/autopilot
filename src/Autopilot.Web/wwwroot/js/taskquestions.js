@@ -117,7 +117,7 @@ export function gateChecks(detail, baseText) {
   const checks = [];
   const verdict = String(g.outcome || '').toLowerCase();
   const passed = verdict.includes('pass');
-  checks.push(lineOf('Verdict', !passed, h('b', {}, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''));
+  checks.push(lineOf('Verdict', !passed, h('b', { class: `pill ${passed ? 'ok' : 'bad'}`, 'data-part': 'gate-verdict' }, g.outcome || 'Unknown'), g.highRisk ? ' · high risk: needs a person' : ''));
   const buildOk = g.buildSucceeded !== false;
   const testsOk = g.testsSucceeded !== false;
   checks.push(lineOf('Tests', !buildOk || !testsOk,

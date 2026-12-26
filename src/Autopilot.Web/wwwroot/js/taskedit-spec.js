@@ -47,7 +47,7 @@ export function specPanel({ spec, projectKey, id, addToPool, onAdded } = {}) {
     finally { button.disabled = false; }
   });
   const foot = h('div', { class: 'te-spec-foot' });
-  if (s.isUi && !s.hasMockup) foot.append(h('span', { class: 'chip warn', 'data-part': 'te-spec-nomockup' }, 'No mockup yet'));
+  if (s.isUi && !s.hasMockup) foot.append(h('span', { class: 'chip pill warn', 'data-part': 'te-spec-nomockup' }, 'No mockup yet'));
   foot.append(button);
   if (s.isUi && !s.hasMockup) foot.append(h('span', { class: 'te-spec-hint muted' }, 'The Spec step makes the mockup first.'));
   el.append(foot);

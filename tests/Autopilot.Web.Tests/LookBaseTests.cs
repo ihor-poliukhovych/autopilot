@@ -255,4 +255,55 @@ public sealed class LookBaseTests
         Assert.Contains("height: 30px", Rule(css, ".live"));
         Assert.Contains("animation: live-spin .8s linear infinite", Rule(css, ".live .refresh.loading svg"));
     }
+
+    [Fact]
+    public void Pill_is_one_class_with_a_14_percent_tint_and_six_tones_and_no_soft_token()
+    {
+        var css = Css();
+        var pill = Rule(css, ".pill, .pill.pill");
+        Assert.Contains("color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent)", pill);
+        Assert.Contains("border-radius: var(--radius-pill)", pill);
+        Assert.Contains("height: 22px", pill);
+        Assert.DoesNotContain("-soft", pill);
+        Assert.Contains("--pc: var(--green)", Rule(css, ".pill.ok, .pill.done, .pill.ready, .pill.g"));
+        Assert.Contains("--pc: var(--amber-text); --pf: var(--amber)", Rule(css, ".pill.warn, .pill.need, .pill.human, .pill.am, .pill.a, .pill.parked"));
+        Assert.Contains("--pc: var(--red)", Rule(css, ".pill.bad, .pill.rd, .pill.r, .pill.problem"));
+        Assert.Contains("--pc: var(--violet)", Rule(css, ".pill.agent"));
+        Assert.Contains("--pc: var(--link); --pf: var(--blue)", Rule(css, ".pill.run, .pill.b, .pill.info"));
+        Assert.Contains("--pc: var(--muted)", pill);
+    }
+
+    [Fact]
+    public void Record_name_underlines_on_hover_and_focus_running_text_always_and_list_actions_never()
+    {
+        var css = Css();
+        var rec = Rule(css, "a.rec");
+        Assert.Contains("color: var(--text)", rec);
+        Assert.Contains("text-decoration: none", rec);
+        Assert.Contains("text-decoration: underline", Rule(css, "a.rec:hover, a.rec:focus-visible"));
+        Assert.Contains("text-decoration: underline", Rule(css, ".md a, p a"));
+        var action = Rule(css, ".plist .lnk:hover, .plist button.link:hover:not(:disabled), .plist .lnk:focus-visible, .plist button.link:focus-visible, .pool-dash .leg a:hover, .pool-dash .leg a:focus-visible, a.pool-chip:hover, a.pool-chip:focus-visible");
+        Assert.Contains("text-decoration: none", action);
+        Assert.Contains("background: var(--sel)", action);
+    }
+
+    [Fact]
+    public void State_elements_of_the_pages_are_drawn_with_the_pill_class_and_a_word()
+    {
+        string[] js =
+        [
+            "tasks-table.js: tt-tri pill", "pool.js: pool-chip pill", "pool.js: pool-q-chip pill",
+            "pool.js: chip pill run", "tree.js: tag-parked pill warn", "acceptance.js: st pill", "taskquestions.js: pill ${passed",
+            "pipeline.js: pill ${state === 's-ok'", "app.css: .stg.done { --pc: var(--violet)",
+            "task-row.js: tt-need pill warn",
+            // external links end with one arrow (two labels pinned by older tests get it from CSS)
+            "pipeline.js: 'link ↗'", "update.js: What\\'s new ↗", "app.css: a[data-action=\"open-pr\"]::after", "app.css: a.te-tracker-link::after",
+        ];
+        foreach (var entry in js)
+        {
+            var parts = entry.Split(": ", 2);
+            Assert.Contains(parts[1], WwwrootFiles.Read(parts[0].EndsWith(".css") ? parts[0] : "js/" + parts[0]));
+        }
+        Assert.Contains("'Unknown'", WwwrootFiles.Read("js/pool.js"));
+    }
 }

@@ -15,7 +15,7 @@ export function investigationPanel({ investigation, projectKey, id, start, onSta
   const chips = [];
   if (v.isQuestion) chips.push(h('span', { class: 'chip', 'data-part': 'te-inv-kind' }, 'Question'));
   if (v.hasReport && outcome) chips.push(h('span', { class: 'chip', 'data-part': 'te-inv-outcome' }, outcome));
-  if (v.stale) chips.push(h('span', { class: 'chip warn', 'data-part': 'te-inv-stale' }, 'The text changed after this report'));
+  if (v.stale) chips.push(h('span', { class: 'chip pill warn', 'data-part': 'te-inv-stale' }, 'The text changed after this report'));
   el.append(h('div', { class: 'te-spec-head' }, h('h3', { class: 'te-spec-title' }, 'Investigation'), ...chips));
 
   if (v.hasReport) {
