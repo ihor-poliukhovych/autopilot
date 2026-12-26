@@ -29,7 +29,13 @@ commits and pull requests do in the `id-conventional` style: `#784 fix(gate): ke
 | `src/Autopilot.AzureDevOps` | work items, triage tags and comments, draft pull requests, doctor checks |
 | `src/Autopilot.Web` | the local web UI (`autopilot ui`): a minimal API (`Endpoints.cs`) and the static pages in `wwwroot/` |
 | `src/Autopilot.Diagnostics` | read-only MCP server over JSON Lines logs |
-| `tests/Autopilot.<Name>.Tests` | one test project for each project above; `tests/Shared` is compiled into all of them |
+| `tests/Autopilot.AzureDevOps.Tests` | tests of `Autopilot.AzureDevOps` |
+| `tests/Autopilot.ClaudeCode.Tests` | tests of `Autopilot.ClaudeCode` |
+| `tests/Autopilot.Cli.Tests` | tests of `Autopilot.Cli`: commands and end-to-end runs |
+| `tests/Autopilot.Core.Tests` | tests of `Autopilot.Core`, including the `Conventions` tests |
+| `tests/Autopilot.Diagnostics.Tests` | tests of `Autopilot.Diagnostics` |
+| `tests/Autopilot.Web.Tests` | tests of `Autopilot.Web` |
+| `tests/Shared` | helpers compiled into every test project above (for example `TestWorkspaceIsolation.cs`) |
 
 Folders directly under `src/Autopilot.Core`:
 
