@@ -33,14 +33,17 @@ public static class KnowledgeSearch
         var repo = scope.Project.RepositoryFolder;
         var db = KbIndex.DbPath(ProjectPaths.OutFolder(repo, scope.DataFolder));
         IReadOnlyList<KbSearchHit> hits;
+
+        // The person's knowledge folder (ADR 0274): its non-empty entries are searched too; an empty file is never a hit.
+        var folder = KnowledgeFolderPages.Configured(scope) is { } configured ? FolderKnowledge.Load(configured).Entries : [];
         lock (Gate)
         {
-            KbIndex.Build(repo, db);
+            KbIndex.Build(repo, db, extraEntries: folder.Count == 0 ? null : folder);
             // More chunks than results: several chunks of one entry fold into one result.
             hits = KbIndex.Search(db, query, wantedKind, null, take * 4, Open, Close);
         }
 
-        var titles = KnowledgeScanner.Scan(repo).Entries
+        var titles = KnowledgeScanner.Scan(repo).Entries.Concat(folder)
             .GroupBy(e => e.Path, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Title, StringComparer.Ordinal);
         var results = hits
             .Where(h => titles.ContainsKey(h.Path))

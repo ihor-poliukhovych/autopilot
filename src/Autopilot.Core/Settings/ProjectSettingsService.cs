@@ -42,8 +42,19 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
     }
 
     // With the workspace known (key and project list) the related projects are checked against it too.
-    private IReadOnlyList<string> Validate(AutopilotConfig config) =>
-        ConfigLoader.Validate(config, ownKey, ownKey is null ? null : knownProjects?.Invoke());
+    private IReadOnlyList<string> Validate(AutopilotConfig config)
+    {
+        var problems = ConfigLoader.Validate(config, ownKey, ownKey is null ? null : knownProjects?.Invoke()).ToList();
+
+        // The checks against the repository, its worktrees and its data folder (ConfigLoader does not know them).
+        if (Autopilot.Core.Knowledge.FolderKnowledge.Problem(config.Kb?.Folder, repositoryRoot, dataFolder: dataFolder) is { } folderProblem
+            && !problems.Contains($"kb.folder: {folderProblem}"))
+        {
+            problems.Add($"kb.folder: {folderProblem}");
+        }
+
+        return problems;
+    }
 
     /// <summary>The problems the file would have after <paramref name="change"/> is merged onto it. Nothing is written.</summary>
     public IReadOnlyList<string> Check(JsonObject change)

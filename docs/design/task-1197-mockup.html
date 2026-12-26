@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1197: a knowledge folder of your choice (mockup)</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and the dark block), scoped to a frame so both show at once. */
+.t-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06); color-scheme: light;
+}
+.t-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25); color-scheme: dark;
+}
+.t-light, .t-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-2: 2px; --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 32px;
+  --radius-panel: 8px; --radius-control: 6px; --radius: 8px; --radius-sm: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-lg: 15px; --fs-xl: 20px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px; --left-col: 340px;
+  background: var(--page); color: var(--text); font: 14px/1.4 var(--sans);
+}
+/* the phone frame applies the touch rule of app.css: @media (pointer: coarse), (max-width: 640px) */
+.phone { --fs-body: 14px; --h-control: 44px; width: 375px; }
+
+body { margin: 0; padding: 24px; background: #8a8886; font-family: system-ui, sans-serif; }
+.sheet-title { color: #fff; font: 700 18px/1.3 system-ui, sans-serif; margin: 32px 0 8px; }
+.sheet-note { color: #fff; font: 13px/1.4 system-ui, sans-serif; margin: 0 0 12px; max-width: 900px; }
+.frame { border-radius: 10px; overflow: hidden; margin-bottom: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.frame-pad { padding: 16px; }
+.pair { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+
+/* shared classes of app.css, as they are */
+.muted { color: var(--muted); } .small { font-size: var(--fs-sm); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); box-shadow: var(--shadow); margin: 0 0 var(--s4); }
+.stack > * + * { margin-top: var(--s3); }
+.row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.purpose { background: var(--sel); border-radius: var(--radius-sm); padding: .6rem .8rem; }
+.hint { color: var(--muted); font-size: var(--fs-sm); margin: .15rem 0 0; }
+.banner { padding: var(--s3) var(--s4); border-radius: var(--radius-sm); margin: 0; background: var(--amber-soft); color: var(--text); border: 1px solid var(--amber-text); }
+.banner.bad { background: var(--red-soft); border-color: var(--red); }
+.banner.ok { background: var(--green-soft); border-color: var(--green); }
+.badge { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .55rem; border-radius: var(--radius-pill); font-size: var(--fs-label); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+h3 { margin: 0; font-size: var(--fs-lg); }
+input.mono { font: 13px var(--mono); }
+input[type=text] { box-sizing: border-box; height: var(--h-control); padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--text); width: 100%; }
+input[type=text]:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+input[aria-invalid="true"] { border-color: var(--red); }
+.field-err { color: var(--red); font-size: var(--fs-sm); font-weight: 600; margin: 4px 0 0; }
+code { font-family: var(--mono); font-size: 12px; }
+
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt.i { width: 28px; padding: 0; }
+.bt:disabled { opacity: .45; cursor: not-allowed; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .bt.i { width: var(--h-touch); }
+
+/* Settings page band */
+.set-band { margin: 0 0 4px; font-size: var(--fs-xl); }
+.set-sentence { margin: 0 0 16px; color: var(--muted); }
+
+/* Knowledge page */
+.kb-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: var(--fs-body); }
+.kb-bar .stats b { margin-right: 4px; }
+.kb-bar .stats .hot, .kb-bar .stats .hot b { color: var(--amber-text); }
+.kb-actions { display: inline-flex; align-items: center; gap: var(--sp-6); flex-wrap: wrap; }
+.kb-layout { display: grid; grid-template-columns: var(--left-col) minmax(0, 1fr); gap: 10px; }
+.kb-tree-card { padding: 0; overflow: hidden; margin: 0; }
+.kb-search { margin: 8px; }
+.kb-nav { display: flex; align-items: center; gap: var(--sp-8); width: calc(100% - 12px); margin: var(--sp-6); padding: 0 var(--sp-10); height: 34px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text); font: 600 var(--fs-body)/1 var(--sans); text-align: left; }
+.kb-nav-label { flex: 1; }
+.kb-nav-count { font: 600 11px/1 var(--mono); padding: 3px 7px; border-radius: var(--radius-pill); background: var(--amber-soft); color: var(--amber-text); }
+.kb-tree { --tree-indent: 30px; border-top: 1px solid var(--line-soft); }
+.tree-row { position: relative; display: flex; align-items: center; gap: var(--sp-6); min-height: var(--h-control); height: var(--h-control); box-sizing: border-box; padding: 0 var(--sp-8) 0 calc(var(--sp-8) + var(--depth, 0) * var(--tree-indent)); font-size: var(--fs-body); border-left: 3px solid transparent; cursor: pointer; min-width: 0; }
+.tree-row::before { content: ""; position: absolute; left: calc(var(--sp-8) + 7px); top: 0; bottom: 0; width: calc(var(--depth, 0) * var(--tree-indent)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--tree-indent)); opacity: .6; }
+.tree-row.selected { border-left-color: var(--blue); background: var(--sel); }
+.tree-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.tree-icon { flex: 0 0 auto; color: var(--muted); display: inline-flex; }
+.tree-group .tree-icon { color: var(--blue); }
+.tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-tree .tree-group .tree-title { font-size: var(--fs-label); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tree-count { flex: 0 0 auto; min-width: 18px; text-align: center; font-size: var(--fs-label); color: var(--muted); background: var(--line-soft); border-radius: var(--radius-pill); padding: 0 var(--sp-6); }
+.tree-tag { flex: 0 0 auto; font-size: var(--fs-label); line-height: 1.5; padding: 0 var(--sp-6); border-radius: var(--radius-pill); background: var(--line-soft); color: var(--muted); white-space: nowrap; }
+.tree-row.is-empty .tree-title { color: var(--muted); }
+.kb-ws-info { padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); display: grid; gap: var(--sp-4); }
+.kb-ws-info p { margin: 0; overflow-wrap: anywhere; }
+.kb-ws-warn { color: var(--amber-text); }
+.tw { width: 12px; font-size: 11px; color: var(--muted); flex: none; }
+svg.ic { width: 14px; height: 14px; }
+.phone .tree-row { min-height: var(--h-touch); height: var(--h-touch); }
+
+.kb-entry { padding: var(--sp-12) var(--sp-16); margin: 0; }
+.kb-entry-head { display: grid; gap: var(--sp-4); padding-bottom: var(--sp-10); border-bottom: 1px solid var(--line-soft); }
+.kb-entry-title { display: flex; align-items: flex-start; gap: var(--sp-8); margin-top: var(--sp-4); }
+.kb-entry-title h1 { flex: 1; margin: 0; font-size: var(--fs-xl); line-height: 1.25; overflow-wrap: anywhere; }
+.kb-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+.kb-kind { font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 var(--sp-8); border-radius: var(--radius-pill); background: var(--blue-soft); color: var(--link); }
+.kb-path { font-size: 11.5px; color: var(--faint); overflow-wrap: anywhere; }
+.kb-facts { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.kb-nb { display: flex; align-items: center; gap: var(--sp-10); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--raised) 55%, var(--surface)); margin-top: var(--sp-12); }
+.kb-nb-txt { flex: 1; min-width: 0; display: grid; gap: var(--sp-2); }
+.kb-nb-txt > b { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-body); }
+.kb-nb-why { font-size: var(--fs-sm); color: var(--muted); }
+.kb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.kb-nb.info .kb-dot { background: var(--violet); }
+.kb-body { padding: var(--sp-8) 0; line-height: 1.55; }
+.kb-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<p class="sheet-title">1. Settings › Context and skills: the new card (light)</p>
+<p class="sheet-note">A new card after "Where knowledge is kept" (<code>data-part="kb-folder"</code>). It writes <code>kb.folder</code> into the draft; the page's own Save bar saves it, as for every other setting. Three states are drawn: not set, set and readable, and a path that is not absolute.</p>
+<div class="frame t-light"><div class="frame-pad">
+  <h2 class="set-band">Context and skills</h2>
+  <p class="set-sentence">The documents and repository agent files the agent may read before it works.</p>
+  <div class="pair">
+    <section class="card stack" style="flex:1 1 360px">
+      <h3>Your knowledge folder</h3>
+      <div class="purpose">A folder on this computer with Markdown files. Its entries are shown on the Knowledge page and given to the agents after the project's own entries. Agents only read it; only you can set it here.</div>
+      <div>
+        <label for="f1" class="small"><b>Folder (a full path)</b></label>
+        <input id="f1" type="text" class="mono" placeholder="C:\Users\me\notes or /home/me/notes" value="">
+        <p class="hint">Not set: the project uses only its own knowledge and the workspace home folder.</p>
+      </div>
+    </section>
+    <section class="card stack" style="flex:1 1 360px">
+      <h3>Your knowledge folder</h3>
+      <div class="purpose">A folder on this computer with Markdown files. Its entries are shown on the Knowledge page and given to the agents after the project's own entries. Agents only read it; only you can set it here.</div>
+      <div>
+        <label for="f2" class="small"><b>Folder (a full path)</b></label>
+        <input id="f2" type="text" class="mono" value="D:\notes\team-knowledge">
+        <p class="hint">Found 14 files in 4 folders; 3 files are empty and are not given to agents.</p>
+      </div>
+      <div class="row"><button class="bt g" type="button">Clear</button></div>
+    </section>
+    <section class="card stack" style="flex:1 1 360px">
+      <h3>Your knowledge folder</h3>
+      <div class="purpose">A folder on this computer with Markdown files. Its entries are shown on the Knowledge page and given to the agents after the project's own entries. Agents only read it; only you can set it here.</div>
+      <div>
+        <label for="f3" class="small"><b>Folder (a full path)</b></label>
+        <input id="f3" type="text" class="mono" value="notes\team" aria-invalid="true" aria-describedby="f3e">
+        <p class="field-err" id="f3e">The folder must be a full path, for example C:\Users\me\notes or /home/me/notes.</p>
+      </div>
+      <div class="row"><button class="bt g" type="button">Clear</button></div>
+    </section>
+  </div>
+  <section class="card stack" style="max-width:740px">
+    <h3>Your knowledge folder</h3>
+    <div>
+      <label for="f4" class="small"><b>Folder (a full path)</b></label>
+      <input id="f4" type="text" class="mono" value="E:\usb\notes">
+    </div>
+    <div class="banner" role="status">The folder E:\usb\notes was not found. You can still save it: the Knowledge page warns, and runs go on without it.</div>
+  </section>
+</div></div>
+
+<p class="sheet-title">2. Knowledge page, desktop (light): the folder group with an empty file selected</p>
+<p class="sheet-note">The group "Knowledge folder" sits after Workspace and before the kind groups. Under its row: what it is, the path and the content hash. Subfolders keep their tree; an empty subfolder and a 0-byte file carry the <code>tree-tag</code> "empty". The reader is read only: the pencil is disabled with its reason.</p>
+<div class="frame t-light"><div class="frame-pad">
+  <div class="kb-bar">
+    <div class="stats"><b>57</b>entries · <span class="hot"><b>2</b>proposals wait for you</span></div>
+    <div class="kb-actions"><button class="bt g" type="button">Analyze the repository…</button><button class="bt" type="button">Add skill</button><button class="bt p" type="button">New entry</button></div>
+  </div>
+  <div class="kb-layout">
+    <section class="card kb-tree-card">
+      <div class="kb-search"><input type="text" placeholder="Search knowledge" aria-label="Search knowledge"></div>
+      <button class="kb-nav" type="button" aria-pressed="false"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">2</span></button>
+      <div class="kb-tree" role="tree" aria-label="Knowledge entries">
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="false" tabindex="-1"><span class="tw">▸</span><span class="tree-title">System</span><span class="tree-count">3</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="false" tabindex="-1"><span class="tw">▸</span><span class="tree-title">Workspace</span><span class="tree-count">2</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="true" tabindex="-1" data-kind="folder"><span class="tw">▾</span><span class="tree-title">Knowledge folder</span><span class="tree-count">14</span></div>
+        <div class="kb-ws-info" data-part="kb-folder-info">
+          <p class="muted small">Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.</p>
+          <p class="small"><span class="muted">Folder </span><code>D:\notes\team-knowledge</code></p>
+          <p class="small"><span class="muted">Content hash </span><code>3f9a0c21d7e4</code></p>
+        </div>
+        <div class="tree-row" role="treeitem" aria-expanded="true" style="--depth:1"><span class="tw">▾</span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">rules</span></div>
+        <div class="tree-row" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">Naming of branches and commits</span></div>
+        <div class="tree-row" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">Review checklist</span></div>
+        <div class="tree-row is-empty selected" role="treeitem" aria-selected="true" tabindex="0" style="--depth:2" aria-label="error-handling.md, empty"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">error-handling.md</span><span class="tree-tag" title="0 bytes: not given to agents">empty</span></div>
+        <div class="tree-row" role="treeitem" aria-expanded="true" style="--depth:1"><span class="tw">▾</span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">glossary</span></div>
+        <div class="tree-row" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">Terms of the order domain</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:2" aria-label="units.md, empty"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">units.md</span><span class="tree-tag" title="0 bytes: not given to agents">empty</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:1" aria-label="drafts, empty folder"><span class="tw"></span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">drafts</span><span class="tree-tag" title="No .md files in this folder">empty</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="false" tabindex="-1"><span class="tw">▸</span><span class="tree-title">Decisions</span><span class="tree-count">41</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="false" tabindex="-1"><span class="tw">▸</span><span class="tree-title">Rules</span><span class="tree-count">12</span></div>
+      </div>
+    </section>
+    <section class="card kb-entry">
+      <div class="kb-entry-head">
+        <div class="kb-entry-meta"><span class="kb-kind">note</span><span class="badge">empty</span></div>
+        <div class="kb-entry-title"><h1>error-handling.md</h1>
+          <button class="bt i" type="button" disabled aria-label="Edit (not available)" title="Autopilot only reads this folder. Edit the file in your own editor, then reload the page.">✎</button></div>
+        <p class="kb-facts">0 bytes · in your knowledge folder</p>
+        <code class="kb-path">D:\notes\team-knowledge\rules\error-handling.md</code>
+      </div>
+      <div class="kb-nb info">
+        <span class="kb-dot"></span>
+        <div class="kb-nb-txt"><b>This file is empty</b><span class="kb-nb-why">Agents do not get it, in prompts or search. Write in it on disk and reload the page to see it here.</span></div>
+      </div>
+    </section>
+  </div>
+</div></div>
+
+<p class="sheet-title">3. The same, dark, with a filled entry open</p>
+<div class="frame t-dark"><div class="frame-pad">
+  <div class="kb-layout">
+    <section class="card kb-tree-card">
+      <div class="kb-tree" role="tree" aria-label="Knowledge entries">
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="true" data-kind="folder"><span class="tw">▾</span><span class="tree-title">Knowledge folder</span><span class="tree-count">14</span></div>
+        <div class="kb-ws-info">
+          <p class="muted small">Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.</p>
+          <p class="small"><span class="muted">Folder </span><code>D:\notes\team-knowledge</code></p>
+          <p class="small"><span class="muted">Content hash </span><code>3f9a0c21d7e4</code></p>
+        </div>
+        <div class="tree-row" role="treeitem" aria-expanded="true" style="--depth:1"><span class="tw">▾</span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">rules</span></div>
+        <div class="tree-row selected" role="treeitem" aria-selected="true" tabindex="0" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">Review checklist</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">error-handling.md</span><span class="tree-tag">empty</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:1"><span class="tw"></span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">drafts</span><span class="tree-tag">empty</span></div>
+      </div>
+    </section>
+    <section class="card kb-entry">
+      <div class="kb-entry-head">
+        <div class="kb-entry-meta"><span class="kb-kind">rule</span></div>
+        <div class="kb-entry-title"><h1>Review checklist</h1>
+          <button class="bt i" type="button" disabled aria-label="Edit (not available)" title="Autopilot only reads this folder. Edit the file in your own editor, then reload the page.">✎</button></div>
+        <p class="kb-facts">updated 2026-12-20 · in your knowledge folder</p>
+        <code class="kb-path">D:\notes\team-knowledge\rules\review-checklist.md</code>
+      </div>
+      <div class="kb-body">
+        <p>Before a change is ready, check that every new public method has a test and that error messages say what to do next.</p>
+        <ul><li>One behaviour per test.</li><li>No commented-out code.</li></ul>
+      </div>
+    </section>
+  </div>
+</div></div>
+
+<p class="sheet-title">4. A folder that is missing or cannot be read (light and dark)</p>
+<p class="sheet-note">The group is still drawn while <code>kb.folder</code> is set, with the warning (<code>role="alert"</code>) and no rows. A folder with only empty files is drawn like section 2, never like this.</p>
+<div class="pair">
+  <div class="frame t-light" style="flex:1 1 380px"><div class="frame-pad">
+    <section class="card kb-tree-card">
+      <div class="kb-tree">
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="true"><span class="tw">▾</span><span class="tree-title">Knowledge folder</span><span class="tree-count">0</span></div>
+        <div class="kb-ws-info">
+          <p class="muted small">Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.</p>
+          <p class="small"><span class="muted">Folder </span><code>E:\usb\notes</code></p>
+          <p class="small kb-ws-warn" role="alert">The knowledge folder E:\usb\notes was not found. Runs go on without it. Plug in the drive or change the path in Settings › Context and skills.</p>
+        </div>
+      </div>
+    </section>
+  </div></div>
+  <div class="frame t-dark" style="flex:1 1 380px"><div class="frame-pad">
+    <section class="card kb-tree-card">
+      <div class="kb-tree">
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="true"><span class="tw">▾</span><span class="tree-title">Knowledge folder</span><span class="tree-count">0</span></div>
+        <div class="kb-ws-info">
+          <p class="muted small">Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.</p>
+          <p class="small"><span class="muted">Folder </span><code>D:\notes\locked</code></p>
+          <p class="small kb-ws-warn" role="alert">The knowledge folder D:\notes\locked could not be read: access is denied. Runs go on without it.</p>
+        </div>
+      </div>
+    </section>
+  </div></div>
+</div>
+
+<p class="sheet-title">5. Phone, 375px (light list, dark reader)</p>
+<p class="sheet-note">One column. Rows and buttons are 44px. The long path wraps (<code>overflow-wrap: anywhere</code>); nothing scrolls sideways.</p>
+<div class="pair">
+  <div class="frame t-light phone"><div class="frame-pad" style="padding:10px">
+    <section class="card kb-tree-card">
+      <div class="kb-tree">
+        <div class="tree-row tree-group" role="treeitem" aria-expanded="true"><span class="tw">▾</span><span class="tree-title">Knowledge folder</span><span class="tree-count">14</span></div>
+        <div class="kb-ws-info">
+          <p class="muted small">Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.</p>
+          <p class="small"><span class="muted">Folder </span><code>D:\notes\team-knowledge\shared-with-the-whole-team</code></p>
+        </div>
+        <div class="tree-row" role="treeitem" style="--depth:1"><span class="tw">▾</span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">rules</span></div>
+        <div class="tree-row" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">Naming of branches and commits</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:2"><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg></span><span class="tree-title">error-handling.md</span><span class="tree-tag">empty</span></div>
+        <div class="tree-row is-empty" role="treeitem" style="--depth:1"><span class="tw"></span><span class="tree-icon"><svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 3h5l1.5 1.5H15V13H1z"/></svg></span><span class="tree-title">drafts</span><span class="tree-tag">empty</span></div>
+      </div>
+    </section>
+  </div></div>
+  <div class="frame t-dark phone"><div class="frame-pad" style="padding:10px">
+    <button class="bt kb-back" type="button">← Back to the list</button>
+    <section class="card kb-entry">
+      <div class="kb-entry-head">
+        <div class="kb-entry-meta"><span class="kb-kind">note</span><span class="badge">empty</span></div>
+        <div class="kb-entry-title"><h1>error-handling.md</h1>
+          <button class="bt i" type="button" disabled aria-label="Edit (not available)" title="Autopilot only reads this folder.">✎</button></div>
+        <p class="kb-facts">0 bytes · in your knowledge folder</p>
+        <code class="kb-path">D:\notes\team-knowledge\rules\error-handling.md</code>
+      </div>
+      <div class="kb-nb info">
+        <span class="kb-dot"></span>
+        <div class="kb-nb-txt"><b>This file is empty</b><span class="kb-nb-why">Agents do not get it, in prompts or search. Write in it on disk and reload the page to see it here.</span></div>
+      </div>
+    </section>
+  </div></div>
+  <div class="frame t-dark phone"><div class="frame-pad" style="padding:10px">
+    <section class="card stack">
+      <h3>Your knowledge folder</h3>
+      <div class="purpose">A folder on this computer with Markdown files. Its entries are shown on the Knowledge page and given to the agents after the project's own entries. Agents only read it; only you can set it here.</div>
+      <div>
+        <label for="f5" class="small"><b>Folder (a full path)</b></label>
+        <input id="f5" type="text" class="mono" value="D:\notes\team-knowledge">
+        <p class="hint">Found 14 files in 4 folders; 3 files are empty and are not given to agents.</p>
+      </div>
+      <div class="row"><button class="bt g" type="button">Clear</button></div>
+    </section>
+  </div></div>
+</div>
+
+</body>
+</html>

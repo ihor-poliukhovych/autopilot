@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, emptyState } from './dom.js';
+import { h, clear, toast, emptyState, mono } from './dom.js';
 import { waited } from './inbox.js';
 
 // The Needs-you list of the workspace (#/needs): what waits for a person in every project, one action per item. It reads each project's
@@ -27,19 +27,8 @@ export function reasonChip(item) {
 
 const reasonText = item => (item.kind === 'question' ? (item.question?.question || '').split(/\r?\n/).find(l => l.trim()) || item.parkReason : item.parkReason) || '';
 
-const CODE = /`[^`]+`|[\w.-]+(?:[\\/][\w.-]+)+|\b[\w-]+\.(?:cs|csproj|slnx|js|mjs|json|md|css|html|ts|txt)\b/g;
-/** Text as nodes, with code and file names in <code> (monospace). */
-export function mono(text) {
-  const out = [];
-  let last = 0;
-  for (const m of String(text).matchAll(CODE)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(h('code', {}, m[0].replace(/^`|`$/g, '')));
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
-}
+// mono() lives in dom.js, so the Inbox can share it without a cycle (home.js imports inbox.js).
+export { mono };
 
 const GROUP_ORDER = ['Paused', 'Needs an answer', 'Done?', 'Gate rejected', 'Slice failed', 'Merge undone', 'Triage stale', 'Parked'];
 const since = item => { const t = Date.parse(item.createdAt); return Number.isNaN(t) ? Infinity : t; };

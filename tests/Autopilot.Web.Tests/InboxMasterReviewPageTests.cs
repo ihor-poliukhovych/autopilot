@@ -6,12 +6,13 @@ public sealed class InboxMasterReviewPageTests
     private const string Api = """
         export const calls = [];
         const q = (id, title, eligible, extra = {}) => ({ kind: 'question', id, title, createdAt: '2026-12-08T0' + id + ':00:00Z', parkReason: null, masterReviewEligible: eligible, masterReview: null,
-          question: { id, title, question: 'Which one?', stale: false, canAnswer: true, options: ['A', 'B'], recommended: 0, inPool: false }, ...extra });
+          question: { id, title, question: id === '1' ? 'Which `Foo.Bar` one?' : 'Which one?', stale: false, canAnswer: true, options: ['A', 'B'], recommended: 0, inPool: false }, ...extra });
         export const state = {
           items: [q('1', 'First', true), q('2', 'Second', true), q('3', 'Third', false, { masterReview: { outcome: 'left-to-you', reason: 'It is about paid work.', at: '2026-12-08T10:00:00Z' } }),
             q('4', 'Fourth', false, { masterReview: { outcome: 'held', reason: 'waits for the pool master\'s decision window.', at: '2026-12-08T10:00:00Z' } })],
           review: { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true },
-          answered: [{ id: 9, workItemId: '5', title: 'Fifth', kind: 'answer', question: 'Which one?', answer: 'option 1', reason: 'r', createdAt: '2026-12-08T09:00:00Z', outsidePool: true }],
+          answered: [{ id: 9, workItemId: '5', title: 'Fifth', kind: 'answer', question: 'Which one?', answer: 'option 1', reason: 'r', createdAt: '2026-12-08T09:00:00Z', outsidePool: true },
+            { id: 8, workItemId: '6', title: 'Sixth', kind: 'answer', question: 'Which one?', answer: 'option 2', reason: 'r', createdAt: '2026-12-08T08:00:00Z' }],
         };
         export const get = async url => {
           calls.push({ method: 'GET', url });
@@ -74,6 +75,47 @@ public sealed class InboxMasterReviewPageTests
         Assert.Contains(notes, n => n.Contains("mrev", StringComparison.Ordinal) && !n.Contains("held", StringComparison.Ordinal) && n.EndsWith("The master left this to you: It is about paid work.", StringComparison.Ordinal));
         Assert.Contains(notes, n => n.Contains("mrev held", StringComparison.Ordinal) && n.Contains("Not reviewed: ", StringComparison.Ordinal));
         Assert.Equal(["outside the pool"], v.GetProperty("mark").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void An_outside_pool_decision_has_a_cell_of_its_own_with_Undo_in_its_row_at_1024_and_390_px_and_code_is_drawn_as_code()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const cells = id => {
+              const line = find(view, e => has(e, 'dec-line')).find(l => find(l, e => e.tag === 'a' && text(e) === '#' + id).length);
+              return { cls: [...line.set].join(' '), kids: line.kids.map(k => [...(k.set ?? [])].join(' ') || k.tag) };
+            };
+            const first = find(view, e => e.tag === 'li' && has(e, 'open'))[0];
+            const result = {
+              outside: cells('5'), plain: cells('6'),
+              code: find(first, e => e.tag === 'code').map(text),
+              question: text(find(first, e => has(e, 'qt'))[0]),
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, Api);
+        if (r is not { } v) return;
+        var outside = v.GetProperty("outside");
+        Assert.Equal("t w-id op w a bt quiet undo", string.Join(' ', outside.GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
+        Assert.Contains("has-op", outside.GetProperty("cls").GetString(), StringComparison.Ordinal);
+        Assert.Equal("t w-id w a bt quiet undo", string.Join(' ', v.GetProperty("plain").GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
+        Assert.DoesNotContain("has-op", v.GetProperty("plain").GetProperty("cls").GetString(), StringComparison.Ordinal);
+        Assert.Equal(["Foo.Bar"], v.GetProperty("code").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Which Foo.Bar one?", v.GetProperty("question").GetString());
+
+        var css = CssSheet.Load();
+        // desktop (1024 px): five columns without the label, six with it; the label column is its own, Undo is the last (auto) column of the same row
+        Assert.Equal("48px 44px minmax(0, 1fr) minmax(0, max-content) auto", css.Value(".inbox .dec-line", "grid-template-columns"));
+        Assert.Equal("48px 44px max-content minmax(0, 1fr) minmax(0, max-content) auto", css.Value(".inbox .dec-line.has-op", "grid-template-columns"));
+        Assert.Equal("nowrap", css.Value(".inbox .dec .op", "white-space"));
+        // narrow (390 px)
+        const string narrow = "(max-width: 640px)";
+        Assert.Equal("36px 40px minmax(0, 1fr) minmax(0, 9ch) auto", css.Value(".inbox .dec-line", "grid-template-columns", narrow));
+        Assert.Equal("36px 40px minmax(0, 8ch) minmax(0, 1fr) minmax(0, 9ch) auto", css.Value(".inbox .dec-line.has-op", "grid-template-columns", narrow));
+        Assert.Equal("normal", css.Value(".inbox .dec .op", "white-space", narrow));
+        // the weekly lines have inner padding; badges never shrink
+        Assert.Equal("0 16px", css.Value(".inbox .w-why.weekly", "padding"));
+        Assert.Equal("0 0 auto", css.Value(".inbox .kind", "flex"));
     }
 
     [Fact]

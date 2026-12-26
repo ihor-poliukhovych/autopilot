@@ -14,6 +14,7 @@ public static class KbPromptSection
 {
     public const string Heading = "## Knowledge base rules and context";
     public const string HomeHeading = "## Home folder knowledge";
+    public const string FolderHeading = "## Knowledge folder";
     public const string SkillsHeading = "## Skills";
     public const string ChecklistHeading = "## Review checklist";
     public const string AdrHeading = "## Architecture decision records";
@@ -52,12 +53,28 @@ public static class KbPromptSection
             text.AppendLine();
             text.AppendLine("These knowledge base entries are chosen for your role. Follow them; where they conflict with the work item, say so. You cannot change these files.");
             text.AppendLine();
-            foreach (var item in chosen.Items.Where(i => !HomeKnowledge.IsHome(i.Entry)))
+            foreach (var item in chosen.Items.Where(i => !HomeKnowledge.IsHome(i.Entry) && !FolderKnowledge.IsFolder(i.Entry)))
             {
                 text.AppendLine($"<entry path=\"{item.Entry.Path}\" kind=\"{item.Entry.Kind}\" title=\"{item.Entry.Title}\">");
                 text.AppendLine(item.Entry.Body.Replace("\r\n", "\n", StringComparison.Ordinal).Trim());
                 text.AppendLine("</entry>");
                 text.AppendLine();
+            }
+
+            var folderItems = chosen.Items.Where(i => FolderKnowledge.IsFolder(i.Entry)).ToList();
+            if (folderItems.Count > 0)
+            {
+                text.AppendLine($"{FolderHeading} (content hash {HomeKnowledge.Hash(entries.Where(FolderKnowledge.IsFolder))})");
+                text.AppendLine();
+                text.AppendLine("These entries come from a folder the user chose for this project. A project entry overrides one at the same path. You cannot change them.");
+                text.AppendLine();
+                foreach (var item in folderItems)
+                {
+                    text.AppendLine($"<entry path=\"{item.Entry.Path}\" kind=\"{item.Entry.Kind}\" title=\"{item.Entry.Title}\">");
+                    text.AppendLine(item.Entry.Body.Replace("\r\n", "\n", StringComparison.Ordinal).Trim());
+                    text.AppendLine("</entry>");
+                    text.AppendLine();
+                }
             }
 
             var homeItems = chosen.Items.Where(i => HomeKnowledge.IsHome(i.Entry)).ToList();
@@ -213,7 +230,7 @@ public static class KbPromptSection
     /// tree), the entries of the workspace store when <paramref name="workspaceRoot"/> is given (ADR 0118), and the
     /// repository's own agent assets the project opted in to.
     /// </summary>
-    public static async Task<IReadOnlyList<KbEntry>> LoadAsync(GitClient git, string commit, string projectRoot, string? repoAssets, CancellationToken ct, string? workspaceRoot = null, IReadOnlyList<string>? repoAssetFiles = null, bool home = true, string? homeFolder = null, Action<string>? warn = null)
+    public static async Task<IReadOnlyList<KbEntry>> LoadAsync(GitClient git, string commit, string projectRoot, string? repoAssets, CancellationToken ct, string? workspaceRoot = null, IReadOnlyList<string>? repoAssetFiles = null, bool home = true, string? homeFolder = null, Action<string>? warn = null, string? knowledgeFolder = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         var entries = new List<KbEntry>();
@@ -243,6 +260,19 @@ public static class KbPromptSection
         }
 
         entries.AddRange(RepoAssetKnowledge.Build(projectRoot, repoAssets ?? RepoAssets.None, repoAssetFiles));
+
+        // The person's knowledge folder (ADR 0274) comes after the project's entries and before the home folder. A missing or
+        // unreadable folder is a warning line; the run goes on without it. Empty files are not in its entries.
+        if (FolderKnowledge.IsSet(knowledgeFolder))
+        {
+            var folderEntries = FolderKnowledge.Load(knowledgeFolder);
+            if (folderEntries.Warning is not null)
+            {
+                warn?.Invoke(folderEntries.Warning);
+            }
+
+            entries.AddRange(FolderKnowledge.Overlay(entries, folderEntries.Entries));
+        }
 
         // The workspace home folder (ADR 0129) comes last, so the budget counts the project's entries first and a project entry wins.
         var homeEntries = HomeKnowledge.Load(home, homeFolder);

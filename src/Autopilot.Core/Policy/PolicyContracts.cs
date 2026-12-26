@@ -92,7 +92,12 @@ public sealed record ToolPolicy(
     /// Full paths of files the agent may not read or name in a shell command, whatever else allows the folder: the run's
     /// <c>mcp.json</c>, which can hold the expanded <c>env</c> values of a project MCP server (ADR 0245). Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? HiddenFiles = null);
+    IReadOnlyList<string>? HiddenFiles = null,
+    /// <summary>
+    /// The person's knowledge folder (<c>kb.folder</c>, ADR 0274): no write, edit or shell command may touch it or anything inside
+    /// it; reads stay allowed. Taken from the config Autopilot loaded at run start, never from the worktree. Null: none is set.
+    /// </summary>
+    string? KnowledgeFolder = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);

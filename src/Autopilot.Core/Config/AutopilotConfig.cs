@@ -279,6 +279,13 @@ public sealed record KbConfig
 {
     /// <summary><see cref="KbStorage.Repository"/> (default) or <see cref="KbStorage.Workspace"/>.</summary>
     public string Storage { get; init; } = KbStorage.Repository;
+
+    /// <summary>
+    /// A folder of the person's own Markdown notes (a full local path): agents may not write it, the Knowledge page shows it (ADR 0274).
+    /// Null, empty or white space: not set. Only a person sets it, in Settings.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Folder { get; init; }
 }
 
 /// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>

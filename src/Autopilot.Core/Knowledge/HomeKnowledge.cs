@@ -109,6 +109,11 @@ public static class HomeKnowledge
             return path[PathPrefix.Length..];
         }
 
+        if (path.StartsWith(FolderKnowledge.PathPrefix, StringComparison.Ordinal))
+        {
+            return path[FolderKnowledge.PathPrefix.Length..];
+        }
+
         var kb = KnowledgeScanner.DefaultKbPath + "/";
         return path.StartsWith(kb, StringComparison.Ordinal) ? path[kb.Length..] : path;
     }
