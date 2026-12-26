@@ -128,6 +128,7 @@ public sealed partial class PoolOperations
             PoolAlive = alive,
             LeftOver = leftOver,
             HeartbeatOld = oldBeat is not null,
+            SettingsChangedAfterStart = PoolSettingsNotice.ChangedAfterStart(alive, start, view.Path),
             NoRunLine = oldBeat is { } old ? $"Pool run: {PoolStateStore.LiveWithOldBeatText(old.Pid, old.At)}." : alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
