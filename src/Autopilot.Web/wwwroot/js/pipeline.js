@@ -259,13 +259,13 @@ export function liveStages(stages, steps) {
   const live = new Map(((steps && steps.stages) || []).map(s => [s.id || stepIdOf(s.step), s]));
   return stages.map(s => {
     const l = live.get(s.id || stepIdOf(s.step));
-    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [], by: l.by || null, model: l.model || null, runFailed: !!l.runFailed } : s;
+    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [], by: l.by || null, model: l.model || null, runFailed: !!l.runFailed, mcp: l.mcp || null } : s;
   });
 }
 
 /** Each stage and chip with its state: two reads with the same text draw the same step line. */
 export function stepsSignature(steps) {
-  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, s.by || null, s.model || null, !!s.runFailed, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.group, c.verdict, c.label, c.model, c.by, c.href])]));
+  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, s.by || null, s.model || null, !!s.runFailed, (s.mcp || []).map(m => m.text), (s.subSteps || []).map(c => [c.name, c.state, c.round, c.group, c.verdict, c.label, c.model, c.by, c.href, (c.mcp || []).map(m => m.text)])]));
 }
 
 /**
@@ -320,6 +320,17 @@ export function whoBadge(by, model = null) {
   const kind = BADGE_CLASSES.includes(by) ? by : 'other';
   const title = by === 'code' ? 'Done by code' : by === 'human' ? 'Done by a person' : `Model ${model ? shortModel(model) : by}`;
   return h('span', { class: `who ${kind}`, 'data-part': 'who', title }, by.toUpperCase());
+}
+
+/**
+ * The icons of the project MCP servers a step called (ADR 0283): the server's image, or the first letter of its title in a round.
+ * The tooltip and the screen-reader text are the server's `text`: title, allowed calls, denied calls and tool names. Null when none.
+ */
+export function mcpBadges(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  return h('span', { class: 'mcp-badges', 'data-part': 'mcp' }, list.map(m => h('span', { class: 'mcp-badge', 'data-server': m.server, title: m.text, role: 'img', 'aria-label': m.text },
+    m.iconUrl ? h('img', { src: m.iconUrl, alt: '', 'aria-hidden': 'true', loading: 'lazy' }) : h('span', { class: 'mcp-letter', 'aria-hidden': 'true' }, m.letter),
+    h('span', { class: 'mcp-count', 'aria-hidden': 'true' }, String(m.calls)))));
 }
 
 /**
@@ -444,6 +455,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
           ? h('a', { href: x.href, target: '_blank', rel: 'noopener', 'data-action': 'open-pr', onclick: e => e.stopPropagation() }, words)
           : words, state === 'stopped' ? ' · Stopped' : null),
         whoBadge(x.by, x.model),
+        mcpBadges(x.mcp),
         h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
       return li;
     };
@@ -479,7 +491,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
     const ringed = (s.subSteps || []).some(x => x.state === 'waiting');
     return h('li', { class: `stage ${s.person && !ringed ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
-      h('div', { class: 'stage-name' }, s.step, whoBadge(s.by, s.model)),
+      h('div', { class: 'stage-name' }, s.step, whoBadge(s.by, s.model), mcpBadges(s.mcp)),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       list);
   }));

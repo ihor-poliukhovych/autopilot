@@ -106,7 +106,14 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// "Fix round 1". The name stays the key the steps are matched by.</param>
 /// <param name="Href">A link the chip opens (#495): the draft pull request of the Merge step.</param>
 public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null, int? Round = null,
-    string? Model = null, string? Label = null, string? Href = null, string? By = null, int? Group = null, string? Verdict = null, string? Rules = null);
+    string? Model = null, string? Label = null, string? Href = null, string? By = null, int? Group = null, string? Verdict = null, string? Rules = null,
+    long? RunId = null, IReadOnlyList<McpBadge>? Mcp = null);
+
+/// <summary>
+/// The icon of a project MCP server that a step called (ADR 0283). <see cref="Text"/> is the tooltip and the screen-reader text: the title,
+/// the allowed calls, the denied calls and the tool names; never arguments or answers. <see cref="IconUrl"/> is null for the letter badge.
+/// </summary>
+public sealed record McpBadge(string Server, string Title, string Letter, string? IconUrl, int Calls, int Denied, IReadOnlyList<string> Tools, string Text);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "")
@@ -119,6 +126,9 @@ public sealed record PipelineStage(string Step, string? State, IReadOnlyList<Pip
 
     /// <summary>True when the latest triage run failed to run: the step is red, not the amber wait for an answer (#504).</summary>
     public bool RunFailed { get; init; }
+
+    /// <summary>The project MCP servers the step or one of its sub-steps called, summed (ADR 0283); null when none.</summary>
+    public IReadOnlyList<McpBadge>? Mcp { get; init; }
 }
 
 public static class PipelineSteps

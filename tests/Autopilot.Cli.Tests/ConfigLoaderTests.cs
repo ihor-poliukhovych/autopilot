@@ -51,6 +51,25 @@ public sealed class ConfigLoaderTests
         Assert.Empty(ConfigLoader.Validate(good));
     }
 
+    [Theory]
+    [InlineData("/etc/logo.png")]
+    [InlineData("C:\\icons\\logo.png")]
+    [InlineData("../logo.png")]
+    [InlineData("icons/../../logo.png")]
+    [InlineData("icons/logo.exe")]
+    [InlineData("icons/logo")]
+    public void An_mcp_icon_that_is_absolute_leaves_the_config_folder_or_is_not_an_image_is_refused_naming_the_value(string icon)
+    {
+        var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "logs", Icon = icon }] };
+
+        var problem = Assert.Single(ConfigLoader.Validate(config));
+
+        Assert.Contains($"\"{icon}\"", problem, StringComparison.Ordinal);
+        var ok = ConfigLoader.Parse("""{ "mcp": [ { "server": "logs", "title": "Logs", "icon": "icons/./logs.SVG" }, { "server": "db" } ] }""");
+        Assert.Empty(ConfigLoader.Validate(ok));
+        Assert.Equal(("Logs", "icons/./logs.SVG", null), (ok.Mcp![0].Title, ok.Mcp[0].Icon, ok.Mcp[1].Icon));
+    }
+
     [Fact]
     public async Task The_remote_is_the_file_then_the_module_then_the_tracked_remote_then_origin_and_only_a_chosen_one_is_saved()
     {

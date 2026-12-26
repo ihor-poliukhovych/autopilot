@@ -781,6 +781,17 @@ public sealed record McpServerAccess
 
     /// <summary>Step (<see cref="Steps"/>) to the tool names that step may call.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Tools { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>The image file types an <see cref="Icon"/> may have (ADR 0283).</summary>
+    public static readonly IReadOnlyList<string> IconExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
+
+    /// <summary>A name for the server on the pipeline page. Without one the server name is shown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+
+    /// <summary>An image file, a path relative to the project's config folder (<c>.autopilot</c>). Without one the first letter of the title is shown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Icon { get; init; }
 }
 
 public sealed record ReviewGuideConfig

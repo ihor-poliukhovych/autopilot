@@ -99,6 +99,8 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `mcp` | list |  | acts | MCP servers of the project's own .mcp.json (in its workspace folder, the one that wins) or the repository's .mcp.json that its agents may use, with the exact tools each step may call (ADR 0174, 0280). |
 | `mcp[].server` | string | `""` | acts | The name of a server of the project's .mcp.json. |
 | `mcp[].tools` | map | `{}` | acts | Step (Steps) to the tool names that step may call. |
+| `mcp[].title` | string |  | acts | A name for the server on the pipeline page (ADR 0283). Without one the server name is shown. |
+| `mcp[].icon` | string |  | acts | An image file (png, jpg, jpeg, gif, webp, svg), a path relative to the project's config folder, shown beside a step that called the server (ADR 0283). Absolute paths, `..` out of the folder and other file types are refused. Without one the first letter of the title is shown. |
 | `merge` | object |  | planned | Who merges. Planned: Only "human" exists and nothing branches on it: the agent never merges. |
 | `merge.by` | string | `"human"` | planned | Planned: Only "human" exists and it is only checked when the file is read. |
 | `model` | string | `null` | acts | Project-wide model for every role (a known model id). |
