@@ -77,7 +77,7 @@ public static class UiCommand
                 {
                     try
                     {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(started.SignInAddress ?? started.Address) { UseShellExecute = true });
+                        Autopilot.Core.Process.ProcessStarter.Start(new System.Diagnostics.ProcessStartInfo(started.SignInAddress ?? started.Address) { UseShellExecute = true });
                     }
                     catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
                     {

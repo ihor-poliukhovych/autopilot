@@ -128,6 +128,11 @@ A change that sets a new rule for the code adds it here, with the reason.
 - **Time comes from `TimeProvider`.** Code that needs the time takes one, and tests pass `TestClock.At(...)`. Why: tests
   never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)). A few older places still read
   `DateTimeOffset.UtcNow`; do not copy them.
+- **Programs start through `ProcessStarter` (or `ProcessRunner`).** Do not write `Process.Start` or `new Process` in
+  another file; prepare the `ProcessStartInfo` (timeout, redirection, encoding, environment stay with the caller) and
+  call `Autopilot.Core.Process.ProcessStarter.Start`. Why: a change to how programs start is made in one place. The
+  convention test `ProcessStartConventionTests` fails and names a file that starts one directly; its exception list
+  (with a reason per file) only shrinks.
 - **The workspace database is SQLite, with hand-written, forward-only migrations** in `Workspace/Migrations/` (ADR 0201).
   Why: users keep their workspaces and skip versions, so a released migration is never edited ("Release checklist").
 - **Request bodies of routes are records named `...Body`** (`AnswerBody`, `TaskBody`). Why: one clear shape per route.

@@ -176,7 +176,7 @@ public sealed class SystemMachineLoad : IMachineLoad
 
     private static string? Run(string file, string arguments)
     {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true });
+        using var process = Autopilot.Core.Process.ProcessStarter.Start(new System.Diagnostics.ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true });
         if (process is null)
         {
             return null;

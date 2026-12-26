@@ -152,7 +152,7 @@ public static partial class DoctorCommand
         System.Diagnostics.Process? process = null;
         try
         {
-            process = System.Diagnostics.Process.Start(info);
+            process = Autopilot.Core.Process.ProcessStarter.Start(info);
             if (process is null)
             {
                 return new McpProbeResult("the process could not be started", Skip: true);
