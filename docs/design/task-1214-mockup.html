@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Task 1214 mockup: the Inbox says what to decide</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --surface:#fff; --line:#e3e6ea; --text:#1b1f24; --muted:#5b6571; --blue:#1f6feb; --amber:#b7791f; --amber-soft:#fff6e0; --red:#c62828; --violet:#6f42c1; --green:#1a7f37; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
+  h1 { font-size:18px; margin:0 0 4px; } .note { color:var(--muted); font-size:12.5px; margin:0 0 16px; }
+  .cols { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:14px; align-items:start; max-width:1180px; }
+  .panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .head { display:flex; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:#fafbfc; }
+  .head h3 { margin:0; font-size:15px; } .head .n { color:var(--muted); font-family:monospace; }
+  .seg { margin-left:auto; display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; font-size:12px; }
+  .seg span { padding:3px 9px; } .seg .on { background:#eef3fd; font-weight:600; }
+  .row { padding:12px 16px; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:0; }
+  .line { display:flex; gap:8px; align-items:center; }
+  .ring { width:11px; height:11px; border-radius:50%; border:2.5px solid var(--amber); flex:none; }
+  .ring.red { border-color:var(--red); }
+  .chip { padding:0 7px; border:1px solid var(--amber); color:var(--amber); border-radius:10px; font-size:11.5px; }
+  .chip.red { border-color:var(--red); color:var(--red); }
+  .id { font-family:monospace; } .title { font-weight:600; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .age { font-family:monospace; font-size:11.5px; font-weight:600; color:var(--amber); } .age.red { color:var(--red); }
+  .say { margin:6px 0 0 19px; font-size:14px; }
+  .say b { font-weight:600; }
+  details { margin:6px 0 0 19px; font-size:12.5px; color:var(--muted); }
+  details summary { cursor:pointer; color:var(--blue); }
+  code { display:block; white-space:pre-wrap; background:#f3f4f6; padding:3px 6px; border-radius:4px; margin:3px 0; color:var(--text); }
+  .acts { display:flex; gap:8px; margin:10px 0 0 19px; flex-wrap:wrap; align-items:center; }
+  .bt { border:1px solid var(--line); background:var(--surface); border-radius:6px; padding:5px 12px; font:inherit; font-size:13px; }
+  .bt.p { background:var(--blue); border-color:var(--blue); color:#fff; } .bt.q { border-color:transparent; color:var(--muted); }
+  .note-field { margin:8px 0 0 19px; display:flex; gap:8px; } .note-field input { flex:1; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .group { border-top:1px solid var(--line); background:var(--amber-soft); }
+  .group > .gh { padding:10px 16px; font-weight:600; display:flex; gap:8px; align-items:center; }
+  .group .row { background:var(--surface); border-left:3px solid var(--amber); margin-left:16px; }
+  .dec { padding:8px 16px; border-top:1px solid var(--line); font-size:12.5px; }
+  .dec .l { display:flex; gap:10px; } .dec .t { color:var(--muted); font-family:monospace; width:44px; } .dec .a { flex:1; }
+  .dec .full { margin:6px 0 0 54px; color:var(--muted); }
+  .weekly { padding:8px 16px; font-size:12.5px; color:var(--muted); display:flex; gap:10px; align-items:center; }
+  .label { font-size:11px; text-transform:uppercase; color:var(--muted); margin:18px 0 6px; letter-spacing:.04em; }
+</style>
+</head>
+<body>
+<h1>Inbox: say in plain words what to decide</h1>
+<p class="note">Mockup for task 1214 (issue #904). Amber means "waits for your decision", red only a failure or a task that stands still. One blue button per card. Code, files and ADRs sit under "Details", closed. Cards with the same changed check are shown together; each task is still approved on its own, and nothing approves a whole group at once. The gate does not change.</p>
+
+<div class="cols">
+  <section class="panel">
+    <div class="head"><h3>Waits for you</h3><span class="n">6</span>
+      <span class="seg" role="group" aria-label="Order"><span class="on">Oldest first</span><span>Newest first</span></span></div>
+
+    <div class="row">
+      <div class="line"><span class="ring red"></span><span class="chip red">Stopped</span><span class="title">The pool is paused</span><span class="age red">2h 10m</span></div>
+      <p class="say">The Claude account hit its usage limit, so nothing runs. Add a sign-in or wait for the reset.</p>
+      <div class="acts"><button class="bt p">Add a sign-in</button></div>
+    </div>
+
+    <div class="group">
+      <div class="gh"><span class="ring"></span>4 tasks changed the same check in PoolResourceGateTests</div>
+      <div style="padding:0 16px 8px 35px"><details><summary>Details: the changed check (once for the group)</summary>
+        <code>tests/PoolResourceGateTests.cs: Assert.Equal(2, limit);</code><code>→ Assert.Equal(3, limit);</code></details></div>
+      <div class="row">
+        <div class="line"><span class="ring"></span><span class="chip">Parked</span><span class="id">#1201</span><span class="title">Raise the CPU limit</span><span class="age">3h 02m</span></div>
+        <p class="say">The gate held this task because it edits an existing assertion. Decide whether this change is wanted.</p>
+        <div class="acts"><button class="bt p">Send back with a note</button><button class="bt">Approve these assertion changes</button><button class="bt q">⋯</button></div>
+      </div>
+      <div class="row">
+        <div class="line"><span class="ring"></span><span class="chip">Parked</span><span class="id">#1207</span><span class="title">Resource gate for tests</span><span class="age">2h 40m</span></div>
+        <p class="say">The gate held this task because it edits an existing assertion. Decide whether this change is wanted.</p>
+        <div class="acts"><button class="bt p">Send back with a note</button><button class="bt">Approve these assertion changes</button><button class="bt q">⋯</button></div>
+        <div class="note-field"><input placeholder="Note for the agent" value="Keep the old limit."><button class="bt">Send</button></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="line"><span class="ring"></span><span class="chip">Question</span><span class="id">#297</span><span class="title">Decisions page</span><span class="age">1h 05m</span></div>
+      <p class="say"><b>Recommended: split it into three</b>, because each part can be reviewed alone. Decide whether to ship it as one item or split it.</p>
+      <details><summary>Details</summary>The full question, with ADR 0028 and the files it touches.</details>
+      <div class="acts"><button class="bt p">Save and continue</button><button class="bt q">Only save the answer</button><button class="bt q">⋯</button></div>
+    </div>
+
+    <div class="row">
+      <div class="line"><span class="ring"></span><span class="chip">Schedule</span><span class="title">Schedule Daily review stopped: out of time</span><span class="age">45m</span></div>
+      <div class="acts"><button class="bt p">Dismiss</button></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="head"><h3>Answered by the master</h3><span class="n">3</span></div>
+    <div class="weekly">Week of 2026-12-21: the master answered 14, left 3 to you (security 2, paid 1) <button class="bt q">Show more</button></div>
+    <div class="dec"><div class="l"><span class="t">15:28</span><span class="id">#524</span><span class="a">Task problem, not Autopilot</span></div></div>
+    <div class="dec"><div class="l"><span class="t">14:02</span><span class="id">#512</span><span class="a">Split into three, one slice each</span></div>
+      <div class="full">Question: Should this ship as one item or be split?<br>Reason: the parts touch different pages.<br><button class="bt">Undo</button></div></div>
+    <div class="dec"><div class="l"><span class="t">11:40</span><span class="id">#498</span><span class="a">Keep it as one item</span></div></div>
+  </section>
+</div>
+
+<p class="label">The same card on a phone width keeps the sentence, the one blue button and a closed "Details".</p>
+</body>
+</html>
