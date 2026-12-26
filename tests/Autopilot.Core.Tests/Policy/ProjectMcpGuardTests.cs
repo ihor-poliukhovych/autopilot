@@ -145,6 +145,42 @@ public sealed class ProjectMcpGuardTests : IDisposable
         Allowed("Grep", new { pattern = "x" });
     }
 
+    [Theory]
+    [InlineData("**/{mcp.json,zz/q}")]
+    [InlineData("{**/,}mcp.json")]
+    [InlineData("**/{a/b,mcp.json}")]
+    [InlineData("mcp.json")]
+    [InlineData("MCP.JSON")]
+    [InlineData("*")]
+    [InlineData("**")]
+    [InlineData("**/*")]
+    [InlineData("*.*")]
+    [InlineData("*.json")]
+    [InlineData("*.JSON")]
+    [InlineData("*.{md,json}")]
+    [InlineData("*.j*")]
+    [InlineData("*.jso?")]
+    [InlineData("*.[j]son")]
+    [InlineData("mc?.json")]
+    [InlineData("mcp.{json}")]
+    [InlineData("!*.md")]
+    [InlineData("*.md *.json")]
+    [InlineData("*.md,mcp.json")]
+    [InlineData("a\\b.md")]
+    [InlineData("{runs,x}/*.md")]
+    [InlineData("runs/")]
+    public void A_search_of_the_out_folder_with_any_other_glob_is_denied(string glob) =>
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = Out, glob });
+
+    [Theory]
+    [InlineData("*.md")]
+    [InlineData("*.log")]
+    [InlineData("**/*.{md,jsonl}")]
+    [InlineData("runs/**/*.md")]
+    [InlineData("*/run.log")]
+    public void A_search_of_the_out_folder_with_a_safe_glob_is_allowed(string glob) =>
+        Allowed("Grep", new { pattern = "x", path = Out, glob });
+
     [Fact]
     public async Task A_scheduled_request_names_its_out_folder_as_a_folder_of_run_configs()
     {

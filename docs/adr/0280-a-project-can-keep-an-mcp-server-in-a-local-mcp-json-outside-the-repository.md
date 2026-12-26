@@ -26,7 +26,9 @@ approved the design, including the deny rule below and the one change it needs i
   mcp.json (checked with Claude Code 2.1.332: a stdio server given a `cwd` through `--mcp-config` started in the folder of the run).
   So a command, argument or `--name=value` of the project's file that names a file or folder next to it becomes a full path; a
   server is left out, with a reason, when one looks like a relative path and nothing is there, when the script of an interpreter is
-  not there, or when the entry has a `cwd`. No `cwd` is written into a run's mcp.json, for either file. What a program looks up by
+  not there, or when the entry has a `cwd`. A shell (`cmd`, `bash`, `sh`, `zsh`, `dash`, `pwsh`, `powershell`) is kept only when
+  what it runs is the full path of a file that exists. A bare command is written as the full path that `PATH` gives, skipping
+  empty and relative entries. No `cwd` is written into a run's mcp.json, for either file. What a program looks up by
   itself (`python -m`, `npx`, a relative path in `env`) is not covered; `docs/MCP.md` says so.
 - **Fail closed.** A project file that cannot be read or parsed, or has no `mcpServers` object, blocks every listed name: the
   repository's server of that name is not used instead. A broken entry blocks its own name. A server a schedule picks and the `mcp`

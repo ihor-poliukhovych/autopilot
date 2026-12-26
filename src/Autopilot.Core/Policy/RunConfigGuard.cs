@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Autopilot.Core.Policy;
 
@@ -7,7 +8,7 @@ namespace Autopilot.Core.Policy;
 /// (<see cref="ToolPolicy.RunConfigFolders"/>) must not read, search or write the mcp.json of any run there. A search returns text of
 /// whatever it walks, so a Grep of a folder that may hold such a file needs a filter that cannot match it.
 /// </summary>
-internal static class RunConfigGuard
+internal static partial class RunConfigGuard
 {
     private const string FileName = "mcp.json";
 
@@ -73,14 +74,21 @@ internal static class RunConfigGuard
 
         // Inside the out folder a run can start at any moment; above it (the whole repository) only what is there now counts.
         return inside || above.Any(r => HoldsConfig(r.Folder))
-            ? $"a search of this folder can return the text of a run's mcp.json; add a glob that cannot match it, such as \"*.md\" or \"*.jsonl\": {Rule}"
+            ? $"a search of this folder can return the text of a run's mcp.json; add a glob such as \"*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}"
             : null;
     }
 
     private static string? Text(JsonElement input, string field) =>
         input.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } text ? text : null;
 
-    /// <summary>True when the filter of a Grep cannot match a file named mcp.json. A glob, when given, wins over the type.</summary>
+    /// <summary>A folder part of plain names, <c>*</c> and <c>**</c>, then a plain file name, <c>*.ext</c> or <c>*.{ext,ext}</c>.</summary>
+    [GeneratedRegex(@"^(?:(?:\*\*|\*|[A-Za-z0-9._-]+)/)*(?:(?<name>[A-Za-z0-9._-]+)|\*\.(?<ext>[A-Za-z0-9]+)|\*\.\{(?<ext>[A-Za-z0-9]+)(?:,(?<ext>[A-Za-z0-9]+))*\})\z")]
+    private static partial Regex SimpleGlob();
+
+    /// <summary>
+    /// True when the filter of a Grep cannot match a file named mcp.json. Only simple shapes of a glob are known to be safe; every
+    /// other one counts as able to. A glob, when given, wins over the type.
+    /// </summary>
     private static bool Excludes(string? glob, string? type)
     {
         if (glob is null)
@@ -88,31 +96,15 @@ internal static class RunConfigGuard
             return type is not null && SafeTypes.Contains(type);
         }
 
-        var globs = new List<string>();
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i <= glob.Length; i++)
+        var match = SimpleGlob().Match(glob);
+        if (!match.Success)
         {
-            if (i == glob.Length || (depth == 0 && glob[i] is ' ' or ','))
-            {
-                if (i > start)
-                {
-                    globs.Add(glob[start..i]);
-                }
-
-                start = i + 1;
-            }
-            else if (glob[i] == '{')
-            {
-                depth++;
-            }
-            else if (glob[i] == '}')
-            {
-                depth--;
-            }
+            return false;
         }
 
-        return globs.Count > 0 && globs.All(g => !g.StartsWith('!') && !PolicyPath.CanBe(g.Replace('\\', '/').Split('/')[^1], FileName));
+        return match.Groups["name"].Success
+            ? !match.Groups["name"].Value.TrimEnd('.').Equals(FileName, StringComparison.OrdinalIgnoreCase)
+            : !match.Groups["ext"].Captures.Any(e => e.Value.Equals("json", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool HoldsConfig(string folder)

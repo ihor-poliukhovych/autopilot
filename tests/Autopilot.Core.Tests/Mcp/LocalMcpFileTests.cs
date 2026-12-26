@@ -85,6 +85,89 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Equal([Path.Combine(Project, "server.js")], Resolve("kb").Servers["kb"].Args);
     }
 
+    [Theory]
+    [InlineData("cmd", "/c", "run-server")]
+    [InlineData("cmd", "/c", "npx", "-y", "pkg")]
+    [InlineData("CMD.EXE", "/C", "run-server")]
+    [InlineData("bash", "start")]
+    [InlineData("sh", "start")]
+    [InlineData("zsh", "-c", "start now")]
+    [InlineData("dash", "start")]
+    [InlineData("pwsh", "-Command", "start")]
+    [InlineData("powershell.exe", "-NoProfile", "-File", "start")]
+    [InlineData("PowerShell", "start")]
+    [InlineData("bash")]
+    public void A_shell_that_would_run_something_from_the_worktree_leaves_the_server_out(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        var access = Resolve("kb");
+
+        Assert.Empty(access.Servers);
+        Assert.Contains("shell", Record(access), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("cmd", "/c")]
+    [InlineData("cmd.exe", "/d", "/s", "/c")]
+    [InlineData("bash")]
+    [InlineData("sh", "-c")]
+    [InlineData("zsh")]
+    [InlineData("dash", "-e")]
+    [InlineData("pwsh", "-NoProfile", "-File")]
+    [InlineData("powershell", "-ExecutionPolicy", "Bypass", "-File")]
+    public void A_shell_that_runs_a_full_path_that_exists_is_kept(string command, params string[] options)
+    {
+        var script = Path.Combine(Project, "start-server");
+        File.WriteAllText(script, string.Empty);
+        var args = options.Append(script.Replace('\\', '/')).ToArray();
+        Local(Server(command, args));
+
+        Assert.Equal(args, Resolve("kb").Servers["kb"].Args);
+    }
+
+    [Theory]
+    [InlineData("cmd", "/c", "{script}", "&", "run-server")]
+    [InlineData("sh", "-c", "{script}; run-server")]
+    [InlineData("pwsh", "-c", "{script}")]
+    public void A_shell_with_more_than_the_full_path_is_left_out(string command, params string[] args)
+    {
+        var script = Path.Combine(Project, "start-server").Replace('\\', '/');
+        File.WriteAllText(script, string.Empty);
+        Local(Server(command, [.. args.Select(a => a.Replace("{script}", script, StringComparison.Ordinal))]));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_bare_command_is_found_only_in_full_folders_of_PATH(bool windows)
+    {
+        var folder = Path.Combine(_temp, "bin");
+        Directory.CreateDirectory(folder);
+        var program = Path.Combine(folder, windows ? "kb-tool.cmd" : "kb-tool");
+        File.WriteAllText(program, string.Empty);
+        var path = string.Join(Path.PathSeparator, "", ".", "relative/bin", folder);
+
+        Assert.Equal(program, LocalMcpFile.OnPath("kb-tool", path, windows), ignoreCase: true);
+        // A file of the current folder is not found through an empty or a relative entry.
+        const string here = "Autopilot.Core.dll";
+        Assert.True(File.Exists(here));
+        Assert.Null(LocalMcpFile.OnPath(here, string.Join(Path.PathSeparator, "", "."), windows));
+    }
+
+    [Fact]
+    public void A_bare_command_of_the_local_file_is_written_as_the_full_path_from_PATH()
+    {
+        Local(Server("dotnet", "--info"));
+
+        var command = Resolve("kb").Servers["kb"].Command;
+
+        Assert.True(Path.IsPathFullyQualified(command), command);
+        Assert.Equal("dotnet", Path.GetFileNameWithoutExtension(command), ignoreCase: true);
+    }
+
     [Fact]
     public void A_local_entry_with_a_cwd_is_left_out_because_Claude_Code_ignores_it()
     {

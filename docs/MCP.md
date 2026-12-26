@@ -105,9 +105,16 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
     is `.` or `..`) and nothing of that name is there. The same for the script of `node`, `python`, `ruby`, `php` or `perl`.
     Values with a slash that are not paths, such as a container image name, are left out too.
   - An entry with a `cwd` is left out.
+  - A bare command (`kb-server`) is written into the run's config as the full path that `PATH` gives; empty and relative entries of
+    `PATH` are skipped.
+  - A shell (`cmd`, `bash`, `sh`, `zsh`, `dash`, `pwsh`, `powershell`) looks up what it is given in the worktree. It is left out
+    unless what it runs is the full path of a file that exists (`cmd /c C:/tools/start.cmd`, `bash /opt/kb/start.sh`,
+    `pwsh -File C:/tools/start.ps1`). On Windows, instead of `"command": "cmd", "args": ["/c", "npx", "-y", "<package>"]` write
+    `"command": "npx", "args": ["-y", "<package>"]`; better, install the package once and write `"command": "node"` with the full
+    path of its script.
   - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`
-    (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `dotnet run`,
-    a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
+    (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `npm run`,
+    `bun run`, `deno`, `tsx`, `dotnet run`, a batch file that calls a bare program name, a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
 - **A project file that cannot be used fails closed.** When the file cannot be read or is not the expected JSON, no listed server is
   taken from the repository's file in its place; a broken entry blocks only its own name. The run log, `autopilot doctor` and the
   Settings page name the file and the problem.

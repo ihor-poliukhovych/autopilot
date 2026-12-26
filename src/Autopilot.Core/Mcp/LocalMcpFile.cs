@@ -7,7 +7,8 @@ namespace Autopilot.Core.Mcp;
 /// Reads the project's own <c>.mcp.json</c> (ADR 0280) and fails closed. A server starts in the agent's worktree (Claude Code ignores
 /// a <c>cwd</c> in the run's mcp.json), so a relative path would name a file an agent can write, and that code would get the server's
 /// env. Every path is therefore made absolute from the folder of the file, and a server is left out, with a reason, when that is not
-/// possible. A bare command is left as it is (it is looked up on PATH) unless the file's folder has a file of that name.
+/// possible. A bare command is the file of that name next to the
+/// project's file, else the full path that PATH gives. A shell is kept only for a full path (<see cref="LocalShell"/>).
 /// </summary>
 internal static partial class LocalMcpFile
 {
@@ -127,6 +128,11 @@ internal static partial class LocalMcpFile
         var program = Command(command.GetString()!, folder);
         var resolved = args.Select((x, i) => Argument(x, folder, i)).ToList();
         RequireFullScript(program, resolved, folder);
+        if (LocalShell.RunsTheWorktree(program, resolved))
+        {
+            throw new Problem("starts a shell that would look in the agent's worktree; write the program itself, or give the shell the full path of a file that exists");
+        }
+
         return new McpServerSpec(program, resolved, ProjectMcpFiles.EnvOf(entry));
     }
 
@@ -151,7 +157,23 @@ internal static partial class LocalMcpFile
             return found;
         }
 
-        return hasFolder ? throw new Problem("has a command that is a relative path to nothing in the folder of the file") : command;
+        if (hasFolder)
+        {
+            throw new Problem("has a command that is a relative path to nothing in the folder of the file");
+        }
+
+        // The full path, so that a file in the worktree cannot win the lookup. A name PATH does not have is left for the run to report.
+        return OnPath(command, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows()) ?? command;
+    }
+
+    /// <summary>The file a bare name starts, looked up in the folders of <paramref name="path"/> that are full paths; null when none has it.</summary>
+    internal static string? OnPath(string command, string? path, bool windows)
+    {
+        string[] extensions = !windows ? [string.Empty] : Path.HasExtension(command) ? [string.Empty, ".com", ".exe", ".bat", ".cmd"] : [".com", ".exe", ".bat", ".cmd"];
+        return (path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(Path.IsPathFullyQualified)
+            .SelectMany(folder => extensions.Select(e => Path.Combine(folder, command + e)))
+            .FirstOrDefault(File.Exists);
     }
 
     private static string Argument(string argument, string folder, int index)
