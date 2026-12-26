@@ -6,6 +6,7 @@ Limits, and why they hold:
 - To delete a file, run `git rm <file>` (files only, no folders or patterns). Plain `rm` is denied, so deletions are tracked.
 - Do not commit, push, or create branches: the harness commits your work after the gate.
 - Run long commands in the foreground with the Bash timeout up to the tool's maximum, because `run_in_background` is denied.
+- Shell rule, one command per Bash call. Refused characters: `; & | > < $ % ~ " ' \ { } [ ] ( )`, the backtick and newlines. So no pipes, `&&`, redirection, variables, quotes, escapes, braces, brackets or parentheses. Set the time limit with the Bash tool's timeout parameter, not `timeout`. Read and search files with Read, Grep and Glob, not cat, head, tail or grep. `git diff HEAD~1` is refused (`~`): use `git diff HEAD^` or a commit hash. `dotnet test --filter Name~x` stays allowed.
 - A test command that hit the 10-minute shell limit must not be run again unchanged: it will be cut off again. Run a filtered set instead (for example with `--filter`), and say in your doubts that the full run did not finish.
 - A worktree isolates files, not ports or shared databases: before you trust a dev server on a port, check that your own process answers there, and never stop a process you did not start.
 - Never make a test pass by weakening it (deleting or skipping it, loosening assertions, changing expected values to match wrong behaviour): tests are the only proof the item works.

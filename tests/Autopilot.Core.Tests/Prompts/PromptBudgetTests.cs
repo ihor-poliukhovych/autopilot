@@ -62,6 +62,29 @@ public sealed class PromptBudgetTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
+    [Theory]
+    [InlineData(AgentRole.Implementer)]
+    [InlineData(AgentRole.Reviewer)]
+    public void Shell_rule_names_exactly_the_characters_the_policy_refuses(AgentRole role)
+    {
+        var line = PromptLibrary.SystemPrompt(role)
+            .Split('\n')
+            .Single(l => l.Contains("Shell rule", StringComparison.Ordinal));
+        var open = line.IndexOf('`');
+        var close = line.IndexOf('`', open + 1);
+        var named = line[(open + 1)..close].Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+
+        var refused = Autopilot.Core.Policy.ToolPolicyEvaluator.RefusedShellText;
+        var single = refused.Where(r => r is not ("`" or "\n" or "\r")).ToHashSet();
+
+        Assert.Equal(single.OrderBy(s => s), named.OrderBy(s => s));
+        Assert.Contains("backtick", line);
+        Assert.Contains("newlines", line);
+        Assert.Contains("timeout parameter", line);
+        Assert.Contains("HEAD~1", line);
+        Assert.Contains("HEAD^", line);
+    }
+
     [Fact]
     public void Budget_has_one_entry_per_prompt_and_no_stale_ones()
     {
