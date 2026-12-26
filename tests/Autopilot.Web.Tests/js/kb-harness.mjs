@@ -769,6 +769,53 @@ switch (scenario) {
     };
     break;
   }
+  case 'folder': {
+    // The Knowledge folder group (task 1197): a subfolder, a file with text, a 0-byte file and an empty subfolder; then a missing folder.
+    const fe = (path, title, empty, size) => ({ name: path.split('/').pop(), path, type: 'entry', empty, size, kind: empty ? null : 'note', title: empty ? path.split('/').pop() : title, children: [] });
+    const fd = (path, empty, children = []) => ({ name: path.split('/').pop(), path, type: 'folder', empty, kind: null, title: path.split('/').pop(), children });
+    const group = {
+      path: 'D:\\notes', exists: true, hash: '3f9a0c21d7e4', warning: null, count: 3,
+      nodes: [fd('folder/area', false, [fe('folder/area/plan.md', 'The plan', false, 40)]), fd('folder/later', true), fe('folder/empty.md', null, true, 0), fe('folder/blank.md', null, true, 3)],
+    };
+    const emptyEntry = { path: 'folder/empty.md', title: 'empty.md', kind: 'note', tags: [], markdown: '', empty: true, size: 0, version: 'v', linksTo: [], linkedFrom: [], roles: [], sources: [], folder: { path: 'D:\\notes', file: 'D:\\notes\\empty.md', hash: '3f9a0c21d7e4' } };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, { ...sampleTree, folder: group }], 'GET /projects/demo/kb/entry': () => [200, emptyEntry] };
+    const open = await page(['folder/empty.md']);
+    const tree = part(open, 'kb-tree');
+    const rows = rowsOf(tree);
+    const info = part(open, 'kb-folder-info');
+    const readerOf = v => ({
+      badge: part(v, 'kb-empty-badge')?.textContent ?? null,
+      bar: part(v, 'kb-empty-bar')?.textContent ?? null,
+      pencil: { disabled: part(v, 'kb-edit')?.disabled ?? null, label: part(v, 'kb-edit')?.getAttribute('aria-label') ?? null },
+      remove: part(v, 'kb-delete') !== null,
+      path: v.querySelector('.kb-path')?.textContent ?? null,
+    });
+    const reader = readerOf(open);
+    // The group is drawn after Workspace/System and before the kind groups; the bar's count does not include its files.
+    const order = rows.filter(r => r.hasClass('tree-group')).map(r => r.querySelector('.tree-title').textContent);
+    const folderRows = rows.filter(r => !r.hasClass('tree-group') && r.dataset.path?.startsWith('folder/'));
+    const tags = r => r.querySelectorAll('.tree-tag').map(t => ({ text: t.textContent, title: t.getAttribute('title') }));
+    // Missing folder: still drawn, with its warning, a count of 0 and no rows.
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, { ...sampleTree, folder: { path: 'D:\\gone', exists: false, hash: null, warning: 'The knowledge folder D:\\gone was not found.', count: 0, nodes: [] } }] };
+    const missing = await page();
+    const mgroup = rowsOf(part(missing, 'kb-tree')).find(r => r.dataset.kind === 'folder');
+    routes = baseRoutes();
+    const none = await page();
+    result = {
+      order, count: part(open, 'kb-count').textContent,
+      groupCount: rows.find(r => r.dataset.kind === 'folder').querySelector('.tree-count').textContent,
+      info: { text: info.textContent, path: part(open, 'kb-folder-path').textContent, hash: part(open, 'kb-folder-hash').textContent, warning: part(open, 'kb-folder-warning') !== null },
+      rows: folderRows.map(r => ({ path: r.dataset.path, title: r.querySelector('.tree-title').textContent, empty: r.hasClass('is-empty'), label: r.getAttribute('aria-label'), expanded: r.getAttribute('aria-expanded'), tags: tags(r) })),
+      reader,
+      missing: {
+        drawn: mgroup !== undefined, count: mgroup?.querySelector('.tree-count').textContent ?? null,
+        warning: part(missing, 'kb-folder-warning')?.textContent ?? null, role: part(missing, 'kb-folder-warning')?.getAttribute('role') ?? null,
+        folderRows: rowsOf(part(missing, 'kb-tree')).filter(r => r.dataset.path?.startsWith('folder/')).length,
+      },
+      unsetDrawn: rowsOf(part(none, 'kb-tree')).some(r => r.dataset.kind === 'folder'),
+    };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);

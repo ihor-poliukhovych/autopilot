@@ -84,6 +84,39 @@ public class PolicyWorkspaceHomeTests
         Assert.True(d.Allowed, d.Reason);
     }
 
+    // ADR 0274: the person's knowledge folder (kb.folder) is read only for agents, like the home folder.
+    private static readonly string Notes = Path.Combine(Base, "me", "notes");
+
+    private static ToolPolicy NotesPolicy() => Policy([Path.GetDirectoryName(Notes)!]) with { KnowledgeFolder = Notes };
+
+    [Fact]
+    public void A_write_edit_or_shell_command_inside_the_knowledge_folder_is_denied_and_a_read_and_a_sibling_are_allowed()
+    {
+        var file = Path.Combine(Notes, "sub", "x.md");
+        var write = Eval("Write", new { file_path = file, content = "x" }, NotesPolicy());
+        Assert.False(write.Allowed);
+        Assert.Contains("rule: knowledge-folder", write.Reason, StringComparison.Ordinal);
+        var edit = Eval("Edit", new { file_path = file, old_string = "a", new_string = "b" }, NotesPolicy());
+        Assert.False(edit.Allowed);
+        Assert.Contains("knowledge folder", edit.Reason, StringComparison.Ordinal);
+        Assert.False(Eval("Write", new { file_path = Path.Combine(Notes, "x", "..", "y.md"), content = "x" }, NotesPolicy()).Allowed);
+        var named = Eval("Bash", new { command = "git diff " + file.Replace('\\', '/') }, NotesPolicy());
+        Assert.False(named.Allowed);
+        Assert.Contains("rule: knowledge-folder", named.Reason, StringComparison.Ordinal);
+        var redirect = Eval("Bash", new { command = $"echo hi > {Path.Combine(Notes, "x.md")}" }, NotesPolicy());
+        Assert.False(redirect.Allowed);
+        Assert.Contains("rule: knowledge-folder", redirect.Reason, StringComparison.Ordinal);
+        var glued = Eval("Bash", new { command = $"echo hi >{Path.Combine(Notes, "x.md")}" }, NotesPolicy());
+        Assert.False(glued.Allowed);
+        Assert.Contains("rule: knowledge-folder", glued.Reason, StringComparison.Ordinal);
+
+        Assert.True(Eval("Read", new { file_path = file }, NotesPolicy()).Allowed);
+        var sibling = Notes + "2";
+        Assert.True(Eval("Write", new { file_path = Path.Combine(sibling, "a.md"), content = "x" }, NotesPolicy() with { ExtraFolders = [sibling] }).Allowed);
+        // Without the setting nothing is denied for this path.
+        Assert.True(Eval("Write", new { file_path = file, content = "x" }, Policy([Path.GetDirectoryName(Notes)!])).Allowed);
+    }
+
     [Fact]
     public void Without_a_configured_folder_the_policy_guards_the_folder_the_agents_read()
     {

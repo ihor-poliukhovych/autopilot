@@ -95,16 +95,19 @@ export function renderEntry({ entry, key, known, onOpen, actions = [], pending =
   const taskLink = id => h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`);
   const facts = [
     entry.status ? ['Status', h('b', {}, entry.status)] : null,
-    entry.updated ? ['Updated', `updated ${entry.updated}`] : null,
+    entry.empty ? ['Size', `${entry.size ?? 0} bytes`] : entry.updated ? ['Updated', `updated ${entry.updated}`] : null,
+    entry.folder ? ['Where', 'in your knowledge folder'] : null,
     entry.reviewed ? ['Reviewed', `reviewed ${entry.reviewed}`] : null,
-    entry.always ? ['Context', 'in the context of every task'] : null,
+    entry.always && !entry.folder ? ['Context', 'in the context of every task'] : null,
     entry.roles?.length ? ['Roles', `for ${entry.roles.join(', ')}`] : null,
     entry.sources?.length ? ['Sources', h('span', { class: 'kb-sources' }, 'from ', entry.sources.flatMap((id, i) => [i ? ' ' : '', taskLink(id)]))] : null,
   ].filter(Boolean);
   const source = entry.generated && entry.source
     ? h('a', { class: 'bt', 'data-part': 'kb-source', href: `#/p/${encodeURIComponent(key)}/${entry.source.route}` }, `Open ${entry.source.label}`)
     : null;
-  const bar = entry.generated
+  const bar = entry.empty
+    ? entryBar('info', 'kb-empty-bar', 'This file is empty', 'Agents do not get it, in prompts or search. Write in it on disk and reload the page to see it here.', null)
+    : entry.generated
     ? entryBar('info', 'kb-generated-bar', 'Generated, read only', 'Built from the project every time it is opened; change it at its source.', source)
     : entry.home
       ? entryBar('info', 'kb-home-bar', 'Workspace home folder', `Every project reads this entry unless its settings say "home": false. Changes are saved straight to ${entry.home.file}, with no pull request. Agents cannot change it.`, null)
@@ -115,8 +118,8 @@ export function renderEntry({ entry, key, known, onOpen, actions = [], pending =
         ? staleBar(stale, onMarkReviewed)
         : null;
 
-  const body =h('div', { class: 'kb-body md', 'data-part': 'kb-body' });
-  body.innerHTML = renderMarkdown(linkEntries(entry.markdown, entry.path, known, key));
+  const body = h('div', { class: 'kb-body md', 'data-part': 'kb-body' });
+  if (!entry.empty) body.innerHTML = renderMarkdown(linkEntries(entry.markdown, entry.path, known, key));
   // Links to other entries open here, in the same tab; every other link keeps opening in a new tab.
   body.querySelectorAll?.('a[href^="#/"]').forEach(a => a.removeAttribute('target'));
   body.addEventListener('click', ev => {
@@ -129,15 +132,16 @@ export function renderEntry({ entry, key, known, onOpen, actions = [], pending =
     h('header', { class: 'kb-entry-head' },
       h('div', { class: 'kb-entry-meta' },
         h('span', { class: 'kb-kind', 'data-part': 'kb-kind' }, kindLabel(entry.kind)),
+        entry.empty ? h('span', { class: 'badge', 'data-part': 'kb-empty-badge' }, 'empty') : null,
         entry.generated ? h('span', { class: 'kb-generated', 'data-part': 'kb-generated', title: 'Built from the project settings and files every time it is opened. It cannot be edited here.' }, 'generated') : null,
         (entry.tags || []).filter(t => !(entry.generated && t === 'generated')).map(t => h('span', { class: 'kb-tag', 'data-part': 'kb-tag' }, t))),
       h('div', { class: 'kb-entry-title' },
         h('h1', {}, entry.title),
         actions.length ? h('span', { class: 'kb-entry-actions' }, actions) : null),
       facts.length ? h('p', { class: 'kb-facts', 'data-part': 'kb-facts' }, facts.flatMap(([k, v], i) => [i ? h('span', { class: 'kb-sep', 'aria-hidden': 'true' }, ' · ') : null, h('span', { 'data-fact': k }, v)])) : null,
-      h('code', { class: 'kb-path' }, entry.path)),
+      h('code', { class: 'kb-path' }, entry.folder?.file || entry.path)),
     bar,
-    entry.hasFrontMatter === false ? h('p', { class: 'kb-note' }, 'This file has no front matter; the title comes from its first heading.') : null,
+    entry.hasFrontMatter === false && !entry.empty ? h('p', { class: 'kb-note' }, 'This file has no front matter; the title comes from its first heading.') : null,
     body,
     h('footer', { class: 'kb-entry-links' },
       linkList('Links to', 'kb-links-to', entry.linksTo || [], key, onOpen),

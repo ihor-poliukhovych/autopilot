@@ -89,7 +89,8 @@ public static class ClaudeRunFileWriter
             DenyEnvironmentReads: request.Runner is RunnerKinds.Api or RunnerKinds.Bedrock or RunnerKinds.Vertex,
             AllowedUrlHosts: request.AllowedUrlHosts is { Count: > 0 } hosts ? hosts : null,
             WebFetchHosts: request.WebFetchHosts,
-            HiddenFiles: [Path.GetFullPath(files.McpConfigFile)]);
+            HiddenFiles: [Path.GetFullPath(files.McpConfigFile)],
+            KnowledgeFolder: string.IsNullOrWhiteSpace(request.KnowledgeFolder) ? null : request.KnowledgeFolder);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>

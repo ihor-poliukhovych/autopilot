@@ -76,6 +76,38 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_knowledge_folder_group_shows_empty_files_and_folders_with_marks_a_read_only_reader_and_a_warning_when_missing()
+    {
+        if (Run("folder") is not { } r) return;
+        Assert.Equal("Knowledge folder", Strings(r.GetProperty("order"))[0]);
+        Assert.Equal("5 entries", r.GetProperty("count").GetString());
+        Assert.Equal("3", r.GetProperty("groupCount").GetString());
+        var info = r.GetProperty("info");
+        Assert.Equal("D:\\notes", info.GetProperty("path").GetString());
+        Assert.Equal("3f9a0c21d7e4", info.GetProperty("hash").GetString());
+        Assert.False(info.GetProperty("warning").GetBoolean(), "empty files are no error");
+        var rows = r.GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(["area", "The plan", "later", "empty.md", "blank.md"], rows.Select(x => x.GetProperty("title").GetString()));
+        Assert.Equal(["later, empty folder", "empty.md, empty", "blank.md, empty"], rows.Where(x => x.GetProperty("empty").GetBoolean()).Select(x => x.GetProperty("label").GetString()));
+        Assert.Equal(["No .md files in this folder", "0 bytes: not given to agents", "No text: not given to agents"],
+            rows.SelectMany(x => x.GetProperty("tags").EnumerateArray()).Select(t => t.GetProperty("title").GetString()));
+        Assert.Equal(JsonValueKind.Null, rows[2].GetProperty("expanded").ValueKind);
+        var reader = r.GetProperty("reader");
+        Assert.Equal("empty", reader.GetProperty("badge").GetString());
+        Assert.Contains("This file is empty", reader.GetProperty("bar").GetString());
+        Assert.True(reader.GetProperty("pencil").GetProperty("disabled").GetBoolean());
+        Assert.Equal("Edit (not available)", reader.GetProperty("pencil").GetProperty("label").GetString());
+        Assert.False(reader.GetProperty("remove").GetBoolean());
+        var missing = r.GetProperty("missing");
+        Assert.True(missing.GetProperty("drawn").GetBoolean());
+        Assert.Equal("0", missing.GetProperty("count").GetString());
+        Assert.Equal("alert", missing.GetProperty("role").GetString());
+        Assert.Contains("Runs go on without it", missing.GetProperty("warning").GetString());
+        Assert.Equal(0, missing.GetProperty("folderRows").GetInt32());
+        Assert.False(r.GetProperty("unsetDrawn").GetBoolean(), "without the setting the group is never drawn");
+    }
+
+    [Fact]
     public void Changed_this_week_is_the_first_group_with_the_last_seven_days_newest_first_and_the_entries_stay_in_their_kind_group()
     {
         if (Run("recent") is not { } r) return;
