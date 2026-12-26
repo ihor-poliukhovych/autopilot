@@ -64,6 +64,25 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_add_starts_a_run_under_the_conditions_of_adr_0204_and_says_why_none_started()
+    {
+        using var repo = await AddProjectAsync();
+
+        var off = await RunAsync("pool", "add", "1", "--project", "demo");
+        Assert.Contains("No pool run started: Autopilot mode is off.", off.Out, StringComparison.Ordinal);
+        Assert.Empty(_launcher.Launched);
+
+        new Autopilot.Core.Workspace.WorkspaceSettings(new Autopilot.Core.Workspace.Workspace(WorkspacePath)).SetAutopilotMode(true);
+        var on = await RunAsync("pool", "add", "2", "--project", "demo");
+        Assert.Contains("Started a pool run (process 9001)", on.Out, StringComparison.Ordinal);
+        Assert.Contains("pool", Assert.Single(_launcher.Launched).Args);
+
+        var again = await RunAsync("pool", "add", "2", "--project", "demo");
+        Assert.DoesNotContain("Started a pool run", again.Out, StringComparison.Ordinal);
+        Assert.Single(_launcher.Launched);
+    }
+
+    [Fact]
     public async Task Pool_status_says_no_run_is_alive_while_a_task_waits_in_the_pool_and_stays_silent_when_it_is_empty()
     {
         using var repo = await AddProjectAsync();

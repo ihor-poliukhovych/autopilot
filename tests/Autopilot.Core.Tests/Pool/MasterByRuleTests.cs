@@ -62,10 +62,27 @@ public sealed class MasterByRuleTests : IDisposable
     private MasterReviewScope Scope(IReadOnlyList<WorkItemListEntry> entries) =>
         new(entries.Select(e => e.Id).ToHashSet(), new HashSet<string>(), new Dictionary<string, IReadOnlySet<DateTimeOffset>>(), _ => true, _ => false, _ => false);
 
-    private Task<MasterReviewResult> ArriveAsync() =>
+    private Task<MasterReviewResult> ArriveAsync(IReadOnlySet<string>? only = null) =>
         new PoolMasterReview(new PoolRunOptions { Config = () => new PoolConfig(), Master = _master, Tasks = _tasks, State = _state, Clock = _clock, Wait = (_, _) => Task.CompletedTask },
             _ => Task.FromResult<IReadOnlyList<WorkItemListEntry>>([.. _entries]), Scope, _triage)
-            .RunAsync(null, null, null, CancellationToken.None, arrivals: true);
+            .RunAsync(null, null, null, CancellationToken.None, arrivals: true, only: only);
+
+    [Fact]
+    public async Task The_github_intake_reviews_only_the_tasks_it_names_under_the_same_rules()
+    {
+        Ask("1");
+        Ask("2", "Should the secret detector be loosened so test fixtures pass?");
+        Ask("3");
+
+        var result = await ArriveAsync(new HashSet<string> { "1", "2" });
+
+        Assert.Equal(1, result.Answered);
+        Assert.Equal(1, result.Left);
+        Assert.Equal(["1"], _asked.Select(q => q.WorkItemId));
+        Assert.Equal("1", Assert.Single(_tasks.Answers).Id);
+        Assert.Equal(MasterReviewOutcomes.LeftToYou, _state.Review().Notes().Single(n => n.WorkItemId == "2").Outcome);
+        Assert.DoesNotContain(_state.Review().Notes(), n => n.WorkItemId == "3");
+    }
 
     [Fact]
     public async Task An_arrival_is_reviewed_once_also_in_the_pool_while_no_run_is_alive()

@@ -76,8 +76,8 @@ internal static class PoolMasterReviewCommand
         return command;
     }
 
-    private static async Task<MasterReviewResult> RunAsync(ProjectTarget target, Autopilot.Core.Workspace.ProjectRecord project, Autopilot.Core.Workspace.Workspace workspace,
-        CliContext context, string? id, string? claim, bool quiet, bool arrivals, CancellationToken ct)
+    internal static async Task<MasterReviewResult> RunAsync(ProjectTarget target, Autopilot.Core.Workspace.ProjectRecord project, Autopilot.Core.Workspace.Workspace workspace,
+        CliContext context, string? id, string? claim, bool quiet, bool arrivals, CancellationToken ct, IReadOnlySet<string>? only = null)
     {
         var clock = TimeProvider.System;
         if (target.LocalTasks is not { } local)
@@ -155,6 +155,6 @@ internal static class PoolMasterReviewCommand
             token => new WorkItemListService(items, triage, pool, runs).ListAsync(token),
             entries => MasterReviewScope.Create(entries, state, local, new QuestionDismissals(workspace, project.Key), taskLock, project.Key),
             triage);
-        return await review.RunAsync(id, claim, quiet ? null : line => context.Out.WriteLine(line.ToString()), ct, arrivals).ConfigureAwait(false);
+        return await review.RunAsync(id, claim, quiet ? null : line => context.Out.WriteLine(line.ToString()), ct, arrivals, only).ConfigureAwait(false);
     }
 }
