@@ -36,6 +36,9 @@ internal static class InboxRoutes
         // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
         project.MapPost("/inbox/at-removal/{id}/confirm", async (string key, string id, ConfirmRemovalBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { confirmed = await o.ConfirmAcceptanceRemovalAsync(p.Get(key), id, b?.ByMaster ?? false, b?.Reason, ct).ConfigureAwait(false) });
+        // ADR 0279: an issue without a configured label becomes a task only by this click.
+        project.MapPost("/inbox/skipped-issue/{number:int}/import", (string key, int number, ProjectScopes p) => TaskOperations.ImportSkippedIssue(p.Get(key), number));
+        project.MapPost("/inbox/skipped-issue/{number:int}/ignore", (string key, int number, ProjectScopes p) => TaskOperations.IgnoreSkippedIssue(p.Get(key), number));
         project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
         project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
         project.MapGet("/inbox/master-weekly", (string key, ProjectScopes p, TaskOperations t) => t.MasterWeekly(p.Get(key)));
