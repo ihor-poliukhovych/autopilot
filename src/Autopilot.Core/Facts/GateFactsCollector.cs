@@ -154,6 +154,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             Log: log.ToString(),
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
+            CommandTooLong = !after.TestsSucceeded && CommandLineLimit.Refused(after.Test?.Output),
             TestsCutOff = cutOff,
             CountsNotComparable = after.EarlyStop
                 ? "the round stopped after the always-run tests, so the full test projects were not counted"
@@ -312,24 +313,16 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
             DeleteFolder(results);
             Directory.CreateDirectory(results);
-            // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
-            var filter = string.Join('|', files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).Select(c => "FullyQualifiedName~" + c + "."));
-            var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
-            var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
-            log.AppendLine($"== gate-basetests: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
-            using var slot = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
-            var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
-            AppendLog(log, test);
-            if (test.TimedOut)
+            var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
+            if (await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false) is not { } succeeded)
             {
-                log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
                 return null;
             }
 
             var counts = ReadCounts(results, started, log);
             var failed = TrxTestCounts.FailedTests(results, started);
-            if (failed.Count == 0 && (!counts.Found || !test.Succeeded))
+            if (failed.Count == 0 && (!counts.Found || !succeeded))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
                 log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
@@ -383,7 +376,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             return false;
         }
 
-        return after.Counts.Found && after.Counts.Failed == 0;
+        // A command the shell did not start is not a run that was stopped: running the gate again would meet the same line.
+        return after.Counts.Found && after.Counts.Failed == 0 && !CommandLineLimit.Refused(after.Test.Output);
     }
 
     /// <summary>
@@ -1177,7 +1171,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var graph = ProjectGraph.Load(root);
             var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path),
                 CiScope ? project => TestSourcesOf(root, project) : null, CiScope ? project => ScriptSourcesOf(root, project) : null);
-            return WithAlwaysRun(plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) });
+            return WithoutTooLongFilters(WithAlwaysRun(plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) }));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1355,7 +1349,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             var folder = projects[i].Folder;
             var (test, started) = runs[i];
-            last = test!;
+            // A command the shell refused stays the run's result, so the message can name that cause.
+            last = last is { Succeeded: false } && CommandLineLimit.Refused(last.Output) ? last : test!;
             succeeded &= test!.Succeeded;
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);

@@ -336,7 +336,7 @@ public static partial class GateScopeSelector
             }
 
             var filter = string.Join('|', classes.Select(c => "FullyQualifiedName~" + c + "."));
-            if (why is null && seen.Count > 0 && filter.Length > MaxWebFilterLength)
+            if (why is null && filter.Length > MaxFilterLength)
             {
                 why = $"the filter of its {classes.Count} covering test classes is too long for a command line";
             }

@@ -43,6 +43,32 @@ public sealed class GateScopeSelectorTests
         ]
         : [];
 
+    // Issue 973: the limit holds for a change of C# files alone, not only for web files.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void The_class_filter_of_changed_C_sharp_files_is_left_off_only_over_the_limit(int over, bool filtered)
+    {
+        // 100 classes whose filter is exactly 7000 characters, plus `over`.
+        var classes = Enumerable.Range(0, 100).Select(i => $"W{i:D3}".PadRight(i == 0 ? 39 + over : 38, 'x')).ToList();
+        IReadOnlyList<TestSource> Many(string project) => project == "tests/Util.Tests/Util.Tests.csproj"
+            ? [.. classes.Select(c => new TestSource($"tests/Util.Tests/{c}.cs", $"namespace Util.Tests;\npublic class {c} {{ [Fact] public void A() {{ new Widget(); }} }}\n"))]
+            : [];
+
+        var plan = GateScopeSelector.Select("ci", [Change("src/Util/Widget.cs")], Graph(), testSources: Many);
+
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], plan.TestProjects);
+        Assert.Equal(filtered, plan.TestFilters.ContainsKey("tests/Util.Tests/Util.Tests.csproj"));
+        if (filtered)
+        {
+            Assert.Equal(7000, plan.TestFilters["tests/Util.Tests/Util.Tests.csproj"].Length);
+        }
+        else
+        {
+            Assert.Contains("all tests (the filter of its 100 covering test classes is too long for a command line)", plan.Description, StringComparison.Ordinal);
+        }
+    }
+
     // ADR 0236: the ci scope narrows the affected test projects to the test classes that cover the change.
     [Fact]
     public void Scope_ci_runs_only_the_test_classes_of_a_one_class_change_and_the_classes_the_change_added()
