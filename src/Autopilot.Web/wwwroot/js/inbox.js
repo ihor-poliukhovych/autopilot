@@ -178,6 +178,7 @@ export function decideLine(item) {
   }
   if (item.kind === 'done') return `Decide whether #${item.id} is already done: close it, or build it anyway.`;
   if (item.kind === 'at-removal') return `Decide whether these acceptance tests are removed from #${item.id}.`;
+  if (item.kind === 'skipped-issue') return `Decide whether GitHub issue #${item.id} becomes a task: it has no label the intake reads, so it was not imported.`;
   if (item.kind === 'question') {
     const q = item.question || {};
     const first = sentenceEnd(plain(firstLine(q.question) || item.parkReason || '').slice(0, 220).trim() || 'This task asks a question');
@@ -679,7 +680,7 @@ export async function render({ view, key, rest = [] }) {
     const waiting = !stopsHere(item);
     const age = h('span', { class: 'age ' + (waiting ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (waiting ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'base-red' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'skipped-issue' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'base-red' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -705,6 +706,25 @@ export async function render({ view, key, rest = [] }) {
     }
 
     if (DISMISSABLE.includes(item.kind)) return tellingRow(item, li, ring, idLink, title, age);
+
+    if (item.kind === 'skipped-issue') {
+      // An open GitHub issue without a label the intake reads (ADR 0279): it becomes a task only by this click.
+      const choose = async verb => {
+        try {
+          await post(`${base(key)}/inbox/skipped-issue/${encodeURIComponent(item.id)}/${verb}`, undefined);
+          toast(verb === 'import' ? `Issue #${item.id} is imported as a task.` : `Issue #${item.id} is ignored.`);
+          await load();
+        } catch (e) { toast(e.message, true); }
+      };
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), h('span', { class: 'w-id' }, `#${item.id}`), title, h('span', { class: 'w-end' }, age)),
+        decideP(item),
+        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || '')),
+        h('div', { class: 'w-acts' },
+          h('button', { type: 'button', class: 'bt', 'data-action': 'ignore-issue', title: 'Hide this issue for good', onclick: () => choose('ignore') }, 'Ignore'),
+          h('button', { type: 'button', class: 'bt p', 'data-action': 'import-issue', title: 'Make this issue a task', onclick: () => choose('import') }, 'Import')));
+      return { el: li, age };
+    }
 
     if (item.kind === 'at-removal') {
       // A recorded answer proposes to remove acceptance tests (ADR 0257): the tests stay until one click confirms it.

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Intake;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
@@ -145,6 +146,8 @@ public sealed partial class TaskOperations
         var flaky = new Autopilot.Core.Gate.FlakyTestStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Runs()
             .Select(r => new InboxItem(InboxKinds.Flaky, r.TaskId, $"Flaky tests passed only on a rerun in task #{r.TaskId}", r.At,
                 $"Task #{r.TaskId} passed the gate, but {r.Tests.Count} {(r.Tests.Count == 1 ? "test" : "tests")} failed first and passed only when run again alone: {string.Join(", ", r.Tests)}. A race the change introduced could hide behind a rerun; look at them before you merge.", null));
+        // An open issue the GitHub intake skipped for having no label (ADR 0279): one card until a person imports or ignores it.
+        var skippedIssues = SkippedIssueItems(scope);
         // A sign-in whose login was lost (ADR 0074) is one item each: only a person can sign in again. It ends by itself when they do.
         var lostSignIns = LostSignInItems(scope.Workspace);
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
@@ -159,10 +162,46 @@ public sealed partial class TaskOperations
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(removals).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(skippedIssues).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(removals).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }
+
+    /// <summary>The cards of the open issues skipped for having no configured label, for the repository the intake reads (ADR 0279).</summary>
+    internal static IReadOnlyList<InboxItem> SkippedIssueItems(ProjectScope scope)
+    {
+        if (scope.LocalTasks is not { } tasks || scope.Settings.Read().Config.Intake.Github is not { Enabled: true, Repository: { } repository })
+        {
+            return [];
+        }
+
+        return [.. new SkippedIssueStore(scope.Workspace, scope.Project.Key).Pending(repository)
+            .Where(s => tasks.FindByExternalId(GitHubIntakeService.ExternalId(s.Repository, s.Issue.Number)) is null)
+            .Select(s => new InboxItem(InboxKinds.SkippedIssue, s.Issue.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                IssueText.Title(s.Issue.Title), s.ShownAt,
+                $"{s.Repository}#{s.Issue.Number} is open on GitHub but has none of the labels the intake reads, so it was not imported. Import makes it a task in the Inbox; Ignore hides it for good.", null))];
+    }
+
+    /// <summary>A person's Import click on the card of a skipped issue: the task is made like a normal intake import (ADR 0279).</summary>
+    public static object ImportSkippedIssue(ProjectScope scope, int number)
+    {
+        var (tasks, repository) = SkippedTarget(scope);
+        var (task, outcome) = new SkippedIssueStore(scope.Workspace, scope.Project.Key).Import(tasks, repository, number)
+            ?? throw new NotFoundException($"The Inbox has no skipped issue #{number}.");
+        return new { imported = outcome == Autopilot.Core.Tasks.ImportOutcome.Created, id = task.Id, number = task.Number };
+    }
+
+    /// <summary>A person's Ignore click: the card goes and the issue is not shown again.</summary>
+    public static object IgnoreSkippedIssue(ProjectScope scope, int number)
+    {
+        var (_, repository) = SkippedTarget(scope);
+        return new { ignored = new SkippedIssueStore(scope.Workspace, scope.Project.Key).Ignore(repository, number) };
+    }
+
+    private static (LocalTaskService Tasks, string Repository) SkippedTarget(ProjectScope scope) =>
+        scope.LocalTasks is { } tasks && scope.Settings.Read().Config.Intake.Github is { Repository: { } repository }
+            ? (tasks, repository)
+            : throw new NotFoundException("This project has no GitHub intake for local tasks.");
 
     /// <summary>The Inbox items of the sign-ins whose login was lost: what to do to sign in again.</summary>
     internal static IReadOnlyList<InboxItem> LostSignInItems(Autopilot.Core.Workspace.Workspace workspace)
