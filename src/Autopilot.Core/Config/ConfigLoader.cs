@@ -1051,6 +1051,11 @@ public static class ConfigLoader
             problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");
         }
 
+        if (pool.MaxTasksInFlight < 0)
+        {
+            problems.Add($"pool.maxTasksInFlight is {pool.MaxTasksInFlight}. Use 0 (off) or a positive number.");
+        }
+
         if (pool.TaskSignalNoCommitHours < PoolConfig.MinTaskSignalNoCommitHours)
         {
             problems.Add($"pool.taskSignalNoCommitHours is {pool.TaskSignalNoCommitHours}. Use a number of {PoolConfig.MinTaskSignalNoCommitHours} or more.");

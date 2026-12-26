@@ -114,7 +114,14 @@ public static class PoolStages
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
-public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, Facts.GateStepNote? Step = null);
+public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, Facts.GateStepNote? Step = null)
+{
+    /// <summary>The detail of a running task that is in the merge gate and holds no slot (<c>pool.maxTasksInFlight</c>, ADR 0272).</summary>
+    public const string GateDetail = "in the gate, no slot";
+
+    /// <summary>The task runs, but it is in the gate and holds no slot.</summary>
+    public bool InGate => State == "running" && Detail == GateDetail;
+}
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
@@ -684,6 +691,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         Db.Execute(connection, "UPDATE pool_status SET stage = $g, attempt = $a, stage_since = $u, step = NULL WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
             ("$k", projectKey), ("$i", workItemId), ("$g", stage), ("$a", attempt), ("$u", Db.Stamp(at)));
+    }
+
+    /// <summary>Changes the detail of a running slot ("slot 2", or <see cref="PoolSlot.GateDetail"/>). Does not change the stage.</summary>
+    public void SetSlotDetail(string workItemId, string detail)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE pool_status SET detail = $d WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
+            ("$k", projectKey), ("$i", workItemId), ("$d", detail));
     }
 
     /// <summary>Records the command the running gate of a slot executes now (task 919); null when it ended. Does not change the stage.</summary>

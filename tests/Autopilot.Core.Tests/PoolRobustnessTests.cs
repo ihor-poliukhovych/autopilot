@@ -658,6 +658,159 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Equal(2, result.Done.Count);
     }
 
+    // ---------- pool.maxTasksInFlight (ADR 0272): the slot is free while a task is in the gate ----------
+
+    [Fact]
+    public void MaxTasksInFlight_defaults_to_off_and_a_negative_value_is_a_problem()
+    {
+        Assert.Equal(0, new PoolConfig().MaxTasksInFlight);
+        Assert.Equal(0, Autopilot.Core.Config.ConfigLoader.Parse("""{ "pool": { "unattended": true } }""").Pool.MaxTasksInFlight);
+        var config = Autopilot.Core.Config.ConfigLoader.Parse("""{ "pool": { "maxTasksInFlight": 3 } }""");
+        Assert.Equal(3, config.Pool.MaxTasksInFlight);
+        Assert.Contains(Autopilot.Core.Config.ConfigLoader.Validate(config with { Pool = config.Pool with { MaxTasksInFlight = -1 } }), p => p.Contains("pool.maxTasksInFlight", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_one_slot_and_a_cap_a_second_task_starts_while_the_first_is_in_the_gate()
+    {
+        Add("1", "2");
+        _config = _config with { Concurrency = 1, MaxTasksInFlight = 2 };
+        var secondStarted = new TaskCompletionSource();
+        PoolRunner? runner = null;
+        PoolSlot? firstWhileSecondRuns = null;
+        PoolSlot? secondWhileFirstInGate = null;
+        runner = Runner(async id =>
+        {
+            if (id == "1")
+            {
+                runner!.ReportStage(id, PoolStages.Approve);
+                await Wait.ForAsync(secondStarted.Task, "task 2 to start while task 1 is in the gate");
+                var slots = _state.Slots();
+                firstWhileSecondRuns = slots.Single(s => s.WorkItemId == "1");
+                secondWhileFirstInGate = slots.Single(s => s.WorkItemId == "2");
+            }
+            else
+            {
+                secondStarted.TrySetResult();
+                await WaitAsync(() => firstWhileSecondRuns is not null);
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(2, result.Done.Count);
+        Assert.True(firstWhileSecondRuns!.InGate);
+        Assert.Equal(PoolSlot.GateDetail, firstWhileSecondRuns.Detail);
+        Assert.False(secondWhileFirstInGate!.InGate);
+        Assert.Equal("slot 1", secondWhileFirstInGate.Detail);
+    }
+
+    [Fact]
+    public async Task With_the_cap_off_a_task_in_the_gate_keeps_its_slot()
+    {
+        Add("1", "2");
+        _config = _config with { Concurrency = 1, MaxTasksInFlight = 0 };
+        var started = new List<string>();
+        PoolRunner? runner = null;
+        var release = new TaskCompletionSource();
+        runner = Runner(async id =>
+        {
+            lock (started) { started.Add(id); }
+            if (id == "1")
+            {
+                runner!.ReportStage(id, PoolStages.Approve);
+                await release.Task;
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.Equal(["1"], started);
+        Assert.False(_state.Slots().Single(s => s.WorkItemId == "1").InGate);
+        release.SetResult();
+        await run;
+    }
+
+    [Fact]
+    public async Task At_the_cap_on_tasks_in_flight_no_new_task_starts_even_with_a_free_slot_and_the_wait_text_names_the_cap()
+    {
+        Add("1", "2", "3");
+        _config = _config with { Concurrency = 2, MaxTasksInFlight = 2 };
+        var started = new List<string>();
+        var release = new TaskCompletionSource();
+        PoolRunner? runner = null;
+        runner = Runner(async id =>
+        {
+            lock (started) { started.Add(id); }
+            if (id == "1")
+            {
+                runner!.ReportStage(id, PoolStages.Approve);
+            }
+
+            await release.Task;
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 2 && _state.Slots().Any(s => s.InGate) && _state.Slots().Any(s => s.State == "waiting"));
+        var held = _state.Slots().Single(s => s.State == "waiting");
+        Assert.Contains("pool.maxTasksInFlight", held.Detail, StringComparison.Ordinal);
+        Assert.Equal(PoolWaitCodes.InFlightLimit, PoolWaiting.Classify(held.WorkItemId, "ready", null, held, null, false).Code);
+        // One slot is free (task 1 is in the gate, one other task holds a slot of two), yet the third task did not start.
+        Assert.Equal(1, _state.Slots().Count(s => s.State == "running" && !s.InGate));
+        lock (started) { Assert.DoesNotContain(held.WorkItemId, started); }
+
+        release.SetResult();
+        var result = await run;
+        Assert.Equal(3, result.Done.Count);
+    }
+
+    [Fact]
+    public async Task A_task_back_from_the_gate_for_a_fix_round_gets_the_next_free_slot_before_a_new_task()
+    {
+        Add("1", "2", "3");
+        _config = _config with { Concurrency = 1, MaxTasksInFlight = 3 };
+        var order = new List<string>();
+        var secondStarted = new TaskCompletionSource();
+        var secondMayEnd = new TaskCompletionSource();
+        PoolRunner? runner = null;
+        runner = Runner(async id =>
+        {
+            if (id == "1")
+            {
+                runner!.ReportStage(id, PoolStages.Approve);
+                await Wait.ForAsync(secondStarted.Task, "task 2 to take the free slot");
+                // The gate wants a fix round: the slot is busy with task 2, and task 3 is queued.
+                var back = runner.ResumeSlotAsync(id, CancellationToken.None);
+                secondMayEnd.SetResult();
+                await Wait.ForAsync(back, "task 1 to get a slot for its fix round");
+                lock (order) { order.Add("1 fix round"); }
+            }
+            else if (secondStarted.TrySetResult())
+            {
+                // The pool picks which queued task takes the free slot; the other one stays queued behind it.
+                lock (order) { order.Add("new task 1"); }
+                await Wait.ForAsync(secondMayEnd.Task, "task 1 to ask for its slot");
+                await WaitAsync(() => runner!.GateSlots.Wanting().Contains("1"));
+            }
+            else
+            {
+                lock (order) { order.Add("new task 2"); }
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(3, result.Done.Count);
+        Assert.Equal(["new task 1", "1 fix round", "new task 2"], order);
+    }
+
     [Fact]
     public async Task A_waiting_task_says_in_plain_words_which_paths_collide()
     {

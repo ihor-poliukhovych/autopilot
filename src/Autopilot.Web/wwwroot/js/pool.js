@@ -18,7 +18,7 @@ import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
-  readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
+  readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, gateSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
   poolStateLine, poolAccountLine, signInSettingsHref,
 } from './poolstatus.js';
@@ -514,9 +514,11 @@ export async function render({ view, key, rest = [] }) {
     clear(slotsPanel);
     const running = workingSlots(status);
     // A task that ended a moment ago stays as a done row for two minutes, so its end is seen (status.finished).
-    const finished = (status?.finished ?? []).filter(f => !running.some(s => s.id === f.id));
+    // pool.maxTasksInFlight: a task in the merge gate holds no slot, so it is listed apart (status.slots[].inGate).
+    const inGate = gateSlots(status);
+    const finished = (status?.finished ?? []).filter(f => !running.some(s => s.id === f.id) && !inGate.some(s => s.id === f.id));
     put(slotsPanel, panelHead('Running now', `${running.length} / ${status?.settings?.concurrency ?? running.length}`));
-    if (!running.length && !finished.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
+    if (!running.length && !finished.length && !inGate.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
     const now = new Date();
     const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title), s.stepText ? h('span', { class: 'step-note', 'data-part': 'step-text' }, s.stepText) : null);
     put(slotsPanel, running.map((s, i) => h('div', { class: 'pool-slot', 'data-id': s.id },
@@ -528,6 +530,15 @@ export async function render({ view, key, rest = [] }) {
         { action: 'open', label: 'Open in Pipeline', href: pipelineTaskHref(key, s.id) },
         { action: 'live-log', label: 'Live log', href: pipelineLogHref(key, s.id) },
         { action: 'stop', label: 'Stop this task', hint: 'asks first', red: true }], () => stopSlot(s.id)))));
+    if (inGate.length) {
+      put(slotsPanel, h('div', { class: 'panel-sub', 'data-part': 'pool-gate' }, `In the gate, no slot: ${inGate.length}`));
+      put(slotsPanel, inGate.map(s => h('div', { class: 'pool-slot gate', 'data-id': s.id },
+        h('span', { class: 'k' }, 'gate'),
+        title(s),
+        slotStepper(s),
+        h('span', { class: 'num' }, s.stepText ?? ''),
+        h('span'))));
+    }
     put(slotsPanel, finished.map(f => h('div', { class: 'pool-slot done', 'data-id': f.id, 'data-part': 'pool-finished' },
       h('span', { class: 'k' }, 'done'),
       title(f),

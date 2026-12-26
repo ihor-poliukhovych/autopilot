@@ -59,11 +59,36 @@ public sealed partial class PoolRunner(
             int? attempt = _attempts.TryGetValue(workItemId, out var number) ? number : null;
             _options.State?.SetStage(workItemId, stage, attempt, _options.Clock.GetUtcNow());
             MoveTaskRun(workItemId, stage);
+            NoteGate(workItemId, stage);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
         }
     }
+
+    // pool.maxTasksInFlight (ADR 0272): agent slots count agent steps only. A task in the gate holds no slot; any other stage takes it back.
+    internal GateSlotLedger GateSlots { get; } = new();
+
+    private void NoteGate(string workItemId, string stage)
+    {
+        if (stage == PoolStages.Approve)
+        {
+            if (_options.Config().MaxTasksInFlight > 0 && GateSlots.Enter(workItemId))
+            {
+                _options.State?.SetSlotDetail(workItemId, PoolSlot.GateDetail);
+            }
+        }
+        else
+        {
+            GateSlots.Leave(workItemId);
+        }
+    }
+
+    /// <summary>
+    /// Waits until the pool gives a task that is in the gate a slot again, for the agent step of a fix round. Such a task is served
+    /// before any new task. Returns at once for a task that holds its slot.
+    /// </summary>
+    public Task ResumeSlotAsync(string workItemId, CancellationToken ct) => GateSlots.WantSlotAsync(workItemId, ct);
 
     /// <summary>Writes the command the gate of a running task executes now (task 919); null when it ended. A failing state write never stops the task.</summary>
     public void ReportStep(string workItemId, Facts.GateStepNote? step)

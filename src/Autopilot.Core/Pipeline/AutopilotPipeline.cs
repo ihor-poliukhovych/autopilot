@@ -226,6 +226,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
     public Action<string, string>? StageReporter { get; set; }
 
+    /// <summary>
+    /// Awaited by the gate before an agent step of a fix round (work item id): the pool gives the task a slot again before any new task
+    /// starts (<c>pool.maxTasksInFlight</c>, ADR 0272). Null, or a task that holds its slot, returns at once.
+    /// </summary>
+    public Func<string, CancellationToken, Task>? SlotWaiter { get; set; }
+
+    private Task WaitForSlotAsync(string id, CancellationToken ct) => SlotWaiter?.Invoke(id, ct) ?? Task.CompletedTask;
+
     /// <summary>When set, every step of a run is stored (role, round, times, tokens, cost). Null stores nothing.</summary>
     public Runs.AgentRunRecorder? AgentRunRecorder { get; set; }
 

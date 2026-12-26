@@ -721,6 +721,19 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.Contains("[approve: test, 42 min (timeout 120 min)]", text, StringComparison.Ordinal);
         Assert.Equal("test", json.GetProperty("slots")[0].GetProperty("step").GetProperty("name").GetString());
+
+        // ADR 0272: a task in the gate with pool.maxTasksInFlight holds no slot and is listed apart, after the slots.
+        state.SetSlot("8", "running", "slot 1", now.AddMinutes(-40));
+        state.SetStage("8", PoolStages.Approve, 1, now.AddMinutes(-30));
+        state.SetSlotDetail("7", PoolSlot.GateDetail);
+        var apart = (await Cli("pool", "status", "--project", "demo")).Out;
+        Assert.Contains("In the gate, no slot (1):", apart, StringComparison.Ordinal);
+        var lines = apart.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        var heading = lines.FindIndex(l => l.StartsWith("In the gate, no slot", StringComparison.Ordinal));
+        Assert.True(lines.FindIndex(l => l.StartsWith("8 ", StringComparison.Ordinal)) < heading);
+        Assert.Equal(heading + 1, lines.FindIndex(l => l.StartsWith("7 ", StringComparison.Ordinal)));
+        var gate = JsonDocument.Parse((await Cli("pool", "status", "--json", "--project", "demo")).Out).RootElement.GetProperty("slots");
+        Assert.Contains(gate.EnumerateArray(), s => s.GetProperty("workItemId").GetString() == "7" && s.GetProperty("inGate").GetBoolean());
     }
 
     [Fact]

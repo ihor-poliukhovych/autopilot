@@ -1097,6 +1097,7 @@ public sealed partial class AutopilotPipeline
 
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound + 1;
+            await p.WaitForSlotAsync(id, ct).ConfigureAwait(false);
             var fixRun = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                 PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, findings, run.Context,
                     blockedPaths: p.BlockedPaths(), checkFailure: failure, alwaysRunTests: p._config.Gate.AlwaysRunTests), writable, ct, round: reviewRound, images: run.Item.Images).ConfigureAwait(false);

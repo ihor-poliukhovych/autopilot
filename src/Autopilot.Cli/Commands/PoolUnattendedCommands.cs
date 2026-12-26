@@ -390,6 +390,7 @@ internal static class PoolUnattendedCommands
 
         pipeline.StageReporter = runner.ReportStage;
         pipeline.StepReporter = runner.ReportStep;
+        pipeline.SlotWaiter = runner.ResumeSlotAsync;
         pipeline.AgentRunRecorder = agentRuns;
         // ADR 0052: the time a gate waits for another task's build and test does not count against the task's hours.
         pipeline.GateWaited = (id, started, waited) => state.AddTaskWait(id, started, waited);
@@ -635,8 +636,17 @@ internal static class PoolUnattendedCommands
             var idle = state.TaskIdle().ToDictionary(i => i.WorkItemId, i => i.Since, StringComparer.Ordinal);
             // ADR 0270: an urgent task says so in words.
             var urgentIds = new PoolService(workspace, project.Key).List().Where(e => e.Urgent).Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
-            foreach (var slot in slots)
+            // ADR 0272: a task in the merge gate holds no slot (pool.maxTasksInFlight); it is listed apart, after the slots.
+            var inGate = slots.Where(s => s.InGate).ToList();
+            var listed = slots.Where(s => !s.InGate).Concat(inGate).ToList();
+            var gateHeadingAt = inGate.Count == 0 ? null : inGate[0].WorkItemId;
+            foreach (var slot in listed)
             {
+                if (slot.WorkItemId == gateHeadingAt)
+                {
+                    await context.Out.WriteLineAsync($"In the gate, no slot ({inGate.Count}):").ConfigureAwait(false);
+                }
+
                 var doing = PoolSlotText.Describe(slot, DateTimeOffset.UtcNow);
                 if (doing is null && slot.State == "waiting")
                 {
