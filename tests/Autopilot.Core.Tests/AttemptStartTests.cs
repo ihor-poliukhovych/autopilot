@@ -97,29 +97,27 @@ public sealed class AttemptStartTests : IDisposable
 
     private async Task InitAsync(string taskText = "# A\nDo A.\n", bool withProjects = false)
     {
-        Directory.CreateDirectory(Path.Combine(Root, ".autopilot", "tasks"));
         _git = new GitClient(Root);
-        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "core.longpaths", "true"], ["config", "user.name", "Autopilot Tests"], ["config", "user.email", "tests@localhost"] })
+        var files = new Dictionary<string, string>
         {
-            await GitAsync(args);
-        }
-
-        File.WriteAllText(Path.Combine(Root, ".gitignore"), ".autopilot/out/\n");
-        File.WriteAllText(TaskFile, taskText);
-        Write(Root, "src/shared.txt", "base\n");
-        Write(Root, "docs/shared.md", "base\n");
+            [".gitignore"] = ".autopilot/out/\n",
+            [".autopilot/tasks/001-a.md"] = taskText,
+            ["src/shared.txt"] = "base\n",
+            ["docs/shared.md"] = "base\n",
+        };
         if (withProjects)
         {
             // src/App.csproj owns src/shared.txt; App.Tests and Other.Tests are the two test projects.
             const string plain = "<Project Sdk=\"Microsoft.NET.Sdk\" />";
             const string tests = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"{0}\" /></ItemGroup></Project>";
-            Write(Root, "src/App.csproj", plain);
-            Write(Root, "src/Other/Other.csproj", plain);
-            Write(Root, "tests/App.Tests/App.Tests.csproj", string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\App.csproj"));
-            Write(Root, "tests/Other.Tests/Other.Tests.csproj", string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\Other\\Other.csproj"));
+            files["src/App.csproj"] = plain;
+            files["src/Other/Other.csproj"] = plain;
+            files["tests/App.Tests/App.Tests.csproj"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\App.csproj");
+            files["tests/Other.Tests/Other.Tests.csproj"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\Other\\Other.csproj");
         }
 
-        await _git.CommitAllAsync(Root, "initial");
+        // The repository is copied from a template built once per test host for these files.
+        Autopilot.TestSupport.RepoTemplates.CopyFolder(await Autopilot.TestSupport.RepoTemplates.GetAsync(files), Root);
     }
 
     private static AutopilotConfig Config(string? test = null) => new()

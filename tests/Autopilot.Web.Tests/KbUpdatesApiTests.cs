@@ -91,21 +91,18 @@ public sealed class KbUpdatesApiTests
         await ui.CreateProjectAsync();
         var folder = ui.RepoFolder;
         Directory.Delete(Path.Combine(folder, ".git"), recursive: true);
-        Git(folder, "init", "-q", "-b", "main");
-        Git(folder, "config", "core.autocrlf", "false");
-        Git(folder, "config", "user.name", "Pat Person");
-        Git(folder, "config", "user.email", "pat@example.test");
-        File.WriteAllText(Path.Combine(folder, "README.md"), "# Demo\n");
-        Git(folder, "add", "--all");
-        Git(folder, "commit", "-q", "-m", "chore: start");
+        // The repository is copied from a template built once per test host (with the bare remote when one is asked for).
+        var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(
+            new Dictionary<string, string> { ["README.md"] = "# Demo\n" },
+            new Autopilot.TestSupport.RepoTemplateOptions(
+                UserName: "Pat Person",
+                UserEmail: "pat@example.test",
+                LongPaths: false,
+                ExtraConfig: new Dictionary<string, string> { ["core.autocrlf"] = "false" },
+                BareRemote: withRemote,
+                CommitMessage: "chore: start"));
         var remote = Path.Combine(Path.GetDirectoryName(folder)!, "remote.git");
-        if (withRemote)
-        {
-            Directory.CreateDirectory(remote);
-            Git(remote, "init", "-q", "--bare", "-b", "main");
-            Git(folder, "remote", "add", "origin", remote);
-            Git(folder, "push", "-q", "-u", "origin", "main");
-        }
+        Autopilot.TestSupport.RepoTemplates.Copy(template, folder, withRemote ? remote : null);
 
         return (ui, new Repo(folder, remote), prs);
     }

@@ -106,17 +106,16 @@ public sealed class DeltaAttemptTests : IDisposable
 
     private async Task InitAsync(AutopilotConfig? config = null)
     {
-        Directory.CreateDirectory(Path.Combine(Root, ".autopilot", "tasks"));
         _git = new GitClient(Root);
-        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "core.longpaths", "true"], ["config", "user.name", "Autopilot Tests"], ["config", "user.email", "tests@localhost"] })
-        {
-            await GitAsync(args);
-        }
 
-        File.WriteAllText(Path.Combine(Root, ".gitignore"), ".autopilot/out/\n");
-        File.WriteAllText(TaskFile, "# A\nDo A.\n");
-        Write(Root, Shared, "base\n");
-        await _git.CommitAllAsync(Root, "initial");
+        // Copied from a template built once per test host; this test writes only to its copy.
+        var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(new Dictionary<string, string>
+        {
+            [".gitignore"] = ".autopilot/out/\n",
+            [".autopilot/tasks/001-a.md"] = "# A\nDo A.\n",
+            [Shared] = "base\n",
+        });
+        Autopilot.TestSupport.RepoTemplates.CopyFolder(template, Root);
 
         _config = (config ?? new AutopilotConfig()) with
         {
