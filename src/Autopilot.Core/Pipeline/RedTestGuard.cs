@@ -370,6 +370,15 @@ public static partial class RedTestGuard
                         changes.Add(new AssertionChange(path.Replace('\\', '/'), line, next));
                     }
                 }
+
+                // A missing assertion the walk did not find (a badly indented closing line) is still held, with an empty New.
+                foreach (var (line, n) in missingLeft)
+                {
+                    for (var i = 0; i < n; i++)
+                    {
+                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line, string.Empty));
+                    }
+                }
             }
         }
 

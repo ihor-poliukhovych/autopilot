@@ -1,0 +1,206 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Autopilot.Core.Config;
+using Autopilot.Core.Policy;
+using Autopilot.Core.Scheduling;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests.Policy;
+
+/// <summary>The files of a run that agents never reach (ADR 0280): the project's own .mcp.json and other runs' mcp.json.</summary>
+public sealed class ProjectMcpGuardTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+
+    public ProjectMcpGuardTests()
+    {
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(Path.GetDirectoryName(ProjectFile)!);
+        File.WriteAllText(ProjectFile, "{}");
+        Directory.CreateDirectory(RunFolder);
+        File.WriteAllText(Path.Combine(RunFolder, "mcp.json"), "{}");
+        File.WriteAllText(Path.Combine(RunFolder, "run.log"), "x");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private string Root => Path.Combine(_temp, "wt");
+
+    // A workspace that is not named .autopilot.
+    private string Workspace => Path.Combine(_temp, "my-workspace");
+
+    private string ProjectFile => Path.Combine(Workspace, "projects", "demo", ".mcp.json");
+
+    private string Out => Path.Combine(Workspace, "projects", "demo", "out");
+
+    private string RunFolder => Path.Combine(Out, "runs", "7", "1-implementer");
+
+    private ToolPolicy Policy() => new(AgentRole.Implementer, Root, ["Read", "Write", "Edit", "Grep", "Glob", "Bash"], ["**"], [],
+        ["cat", "grep", "git diff", "git ls-files"], 100, Path.Combine(_temp, "counter"),
+        ExtraFolders: [_temp], WorkspaceProjectsFolder: Path.Combine(Workspace, "projects"), RunConfigFolders: [Out]);
+
+    private static PolicyDecision Eval(ToolPolicy policy, string tool, object input) =>
+        ToolPolicyEvaluator.Evaluate(new ToolCall(tool, JsonSerializer.SerializeToElement(input)), policy, 1);
+
+    private void Denied(string rule, string tool, object input)
+    {
+        var decision = Eval(Policy(), tool, input);
+        Assert.False(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}");
+        Assert.Contains($"rule: {rule}", decision.Reason, StringComparison.Ordinal);
+    }
+
+    private void Allowed(string tool, object input)
+    {
+        var decision = Eval(Policy(), tool, input);
+        Assert.True(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}: {decision.Reason}");
+    }
+
+    [Fact]
+    public void The_project_file_of_a_workspace_anywhere_is_denied()
+    {
+        foreach (var spelling in new[] { ProjectFile, ProjectFile.Replace('\\', '/'), ProjectFile.ToUpperInvariant(), Path.Combine(Workspace, "projects", "demo", "out", "..", ".mcp.json") })
+        {
+            Denied("project-mcp-file", "Read", new { file_path = spelling });
+            Denied("project-mcp-file", "Write", new { file_path = spelling, content = "x" });
+            Denied("project-mcp-file", "Bash", new { command = "cat " + spelling.Replace('\\', '/') });
+        }
+
+        foreach (var folder in new[] { Path.GetDirectoryName(ProjectFile)!, Path.Combine(Workspace, "projects"), Workspace, _temp })
+        {
+            Denied("project-mcp-file", "Grep", new { pattern = "x", path = folder });
+            Denied("project-mcp-file", "Glob", new { pattern = "*", path = folder });
+        }
+
+        Allowed("Read", new { file_path = Path.Combine(Workspace, "projects", "demo", "autopilot.json") });
+        Allowed("Grep", new { pattern = "x" });
+    }
+
+    [Theory]
+    [InlineData(".autopilot/**/*.md")]
+    [InlineData(".autopilot/*/*.json")]
+    public void A_search_of_the_repository_autopilot_folder_stays_allowed(string glob)
+    {
+        Allowed("Grep", new { pattern = "x", glob });
+        Allowed("Grep", new { pattern = "x", path = ".autopilot", glob });
+        Allowed("Glob", new { pattern = glob });
+    }
+
+    [Fact]
+    public void A_short_name_of_the_folder_is_the_same_folder()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var buffer = new char[1024];
+        var length = (int)GetShortPathName(ProjectFile, buffer, (uint)buffer.Length);
+        var shortName = new string(buffer, 0, length);
+        if (length == 0 || !shortName.Contains("MY-WOR~1", StringComparison.OrdinalIgnoreCase))
+        {
+            return; // This volume makes no 8.3 names.
+        }
+
+        Denied("project-mcp-file", "Read", new { file_path = shortName });
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode)]
+    private static extern uint GetShortPathName(string longPath, [Out] char[] shortPath, uint bufferLength);
+
+    [Fact]
+    public void The_mcp_json_of_any_run_in_the_out_folder_is_denied()
+    {
+        var config = Path.Combine(RunFolder, "mcp.json");
+        var notThereYet = Path.Combine(Out, "runs", "9", "2-reviewer", "MCP.JSON");
+        foreach (var file in new[] { config, config.Replace('\\', '/'), notThereYet })
+        {
+            Denied("run-mcp-config", "Read", new { file_path = file });
+            Denied("run-mcp-config", "Write", new { file_path = file, content = "x" });
+            Denied("run-mcp-config", "Edit", new { file_path = file, old_string = "a", new_string = "b" });
+            Denied("run-mcp-config", "Grep", new { pattern = "x", path = file });
+        }
+
+        foreach (var folder in new[] { Out, Path.Combine(Out, "runs"), RunFolder })
+        {
+            Denied("run-mcp-config", "Grep", new { pattern = "x", path = folder });
+            Denied("run-mcp-config", "Grep", new { pattern = "x", path = folder, glob = "*.json" });
+            Denied("run-mcp-config", "Grep", new { pattern = "x", path = folder, glob = "*.{md,json}" });
+            Denied("run-mcp-config", "Grep", new { pattern = "x", path = folder, type = "json" });
+            Allowed("Grep", new { pattern = "x", path = folder, glob = "*.log" });
+            Allowed("Grep", new { pattern = "x", path = folder, glob = "*.{md,jsonl}" });
+            Allowed("Glob", new { pattern = "**/*.log", path = folder });
+        }
+
+        Denied("run-mcp-config", "Glob", new { pattern = "**/mcp.json", path = Out });
+        Allowed("Read", new { file_path = Path.Combine(RunFolder, "run.log") });
+        Allowed("Grep", new { pattern = "x", path = Path.Combine(RunFolder, "run.log") });
+        Allowed("Grep", new { pattern = "x" });
+    }
+
+    [Theory]
+    [InlineData("**/{mcp.json,zz/q}")]
+    [InlineData("{**/,}mcp.json")]
+    [InlineData("**/{a/b,mcp.json}")]
+    [InlineData("mcp.json")]
+    [InlineData("MCP.JSON")]
+    [InlineData("*")]
+    [InlineData("**")]
+    [InlineData("**/*")]
+    [InlineData("*.*")]
+    [InlineData("*.json")]
+    [InlineData("*.JSON")]
+    [InlineData("*.{md,json}")]
+    [InlineData("*.j*")]
+    [InlineData("*.jso?")]
+    [InlineData("*.[j]son")]
+    [InlineData("mc?.json")]
+    [InlineData("mcp.{json}")]
+    [InlineData("!*.md")]
+    [InlineData("*.md *.json")]
+    [InlineData("*.md,mcp.json")]
+    [InlineData("a\\b.md")]
+    [InlineData("{runs,x}/*.md")]
+    [InlineData("runs/")]
+    public void A_search_of_the_out_folder_with_any_other_glob_is_denied(string glob) =>
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = Out, glob });
+
+    [Theory]
+    [InlineData("*.md")]
+    [InlineData("*.log")]
+    [InlineData("**/*.{md,jsonl}")]
+    [InlineData("runs/**/*.md")]
+    [InlineData("*/run.log")]
+    public void A_search_of_the_out_folder_with_a_safe_glob_is_allowed(string glob) =>
+        Allowed("Grep", new { pattern = "x", path = Out, glob });
+
+    [Fact]
+    public async Task A_scheduled_request_names_its_out_folder_as_a_folder_of_run_configs()
+    {
+        var store = new PromptScheduleStore(new Ws(Workspace), "demo");
+        store.Add(new PromptSchedule("s", "S", "Say hello.", "daily", "23:59"));
+        var agent = new Recorder();
+
+        await new ScheduledPromptRunner(store, agent, Root, Path.Combine(Workspace, "runs"), [], readOnlyFolders: [Out]).RunAsync(store.Get("s")!, false, default);
+
+        Assert.Equal([Out], agent.Request!.RunConfigFolders);
+    }
+
+    private sealed class Recorder : IAgentRunner
+    {
+        public AgentRunRequest? Request { get; private set; }
+
+        public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
+        {
+            Request = request;
+            return Task.FromResult(new AgentRunResult(true, "Hello.", null, 1, TokenUsage.Zero, TimeSpan.FromSeconds(1), "m", null, 0m));
+        }
+    }
+}

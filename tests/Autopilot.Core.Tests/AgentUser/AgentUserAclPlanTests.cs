@@ -38,7 +38,8 @@ public sealed class AgentUserAclPlanTests
         Assert.Contains($"Allow ReadAndExecute {Install}", lines);
         Assert.Contains($"Deny Read {Path.Combine(Workspace, "projects", "alpha", "autopilot.json")}", lines);
         Assert.Contains($"Deny Read {Path.Combine(Workspace, "projects", "alpha", "kb-starters.json")}", lines);
-        Assert.Equal(5, lines.Length);
+        Assert.Contains($"Deny Read {Path.Combine(Workspace, "projects", "alpha", ".mcp.json")}", lines);
+        Assert.Equal(6, lines.Length);
     }
 
     [Fact]

@@ -97,7 +97,17 @@ public sealed record ToolPolicy(
     /// The person's knowledge folder (<c>kb.folder</c>, ADR 0274): no write, edit or shell command may touch it or anything inside
     /// it; reads stay allowed. Taken from the config Autopilot loaded at run start, never from the worktree. Null: none is set.
     /// </summary>
-    string? KnowledgeFolder = null);
+    string? KnowledgeFolder = null,
+    /// <summary>
+    /// The projects folder of the run's real workspace (it can be anywhere: <c>--workspace</c>, <c>AUTOPILOT_WORKSPACE</c>): no tool may
+    /// read, search or write a <c>&lt;name&gt;/.mcp.json</c> in it (ADR 0280), on top of the rule by the text of the path. Null: that rule alone.
+    /// </summary>
+    string? WorkspaceProjectsFolder = null,
+    /// <summary>
+    /// Folders that hold run folders (a project's out folder): the <c>mcp.json</c> of any run in them is neither read, searched nor
+    /// written. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? RunConfigFolders = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);

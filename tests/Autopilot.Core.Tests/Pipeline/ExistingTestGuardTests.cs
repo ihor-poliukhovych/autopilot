@@ -538,6 +538,32 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void A_changed_assertion_on_a_badly_indented_closing_line_is_still_held()
+    {
+        // The line starts with } and is indented less than the method, so the method blocks cut it off; the change must still be listed.
+        const string before = "public class T\n{\n    [Fact]\n    public void One()\n    {\n        Run(() =>\n        {\n            x();\n}).Should().Be(1);\n}\n";
+        var folder = Worktree(null);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, OldPath), before.Replace("Be(1)", "Be(2)", StringComparison.Ordinal));
+            var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, before)]), folder, []);
+
+            Assert.Equal([new AssertionChange(OldPath, "}).Should().Be(1);", string.Empty)], check.Changes);
+
+            var weakened = check.Findings.Where(f => f.RuleId == RedTestGuard.ExistingLoosenedRule).ToList();
+            Assert.NotEmpty(weakened);
+            var open = RedTestGuard.ApplyApprovals(weakened, check, "001", null, NewStore(), otherwisePassed: true);
+
+            Assert.Equal(check.Changes, open);
+            Assert.NotEmpty(weakened);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public async Task The_green_step_rejects_an_unreported_edit_to_an_existing_test()
     {
         var result = await RunFixAsync(worktree =>

@@ -329,7 +329,9 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.WebFetchHosts"/>.</summary>
     IReadOnlyList<string>? WebFetchHosts = null,
     /// <summary>See <see cref="Policy.ToolPolicy.KnowledgeFolder"/>.</summary>
-    string? KnowledgeFolder = null);
+    string? KnowledgeFolder = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.RunConfigFolders"/>.</summary>
+    IReadOnlyList<string>? RunConfigFolders = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
