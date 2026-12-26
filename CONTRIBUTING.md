@@ -19,6 +19,81 @@ Pull requests are squash-merged, so the **pull request title** becomes the commi
 and must follow the commit format below. A title may start with the Autopilot task id, as the pool's own
 commits and pull requests do in the `id-conventional` style: `#784 fix(gate): keep the last green run`.
 
+## Code map
+
+| Project | What it holds |
+|---|---|
+| `src/Autopilot.Cli` | the `autopilot` dotnet tool: commands in `Commands/`, hosts for the built-in automations |
+| `src/Autopilot.Core` | the product: pipeline, pool, merge gate, config, workspace, local modules (folders below) |
+| `src/Autopilot.ClaudeCode` | the Claude Code runner and the PreToolUse hook |
+| `src/Autopilot.AzureDevOps` | work items, triage tags and comments, draft pull requests, doctor checks |
+| `src/Autopilot.Web` | the local web UI (`autopilot ui`): a minimal API (`Endpoints.cs`) and the static pages in `wwwroot/` |
+| `src/Autopilot.Diagnostics` | read-only MCP server over JSON Lines logs |
+| `tests/Autopilot.<Name>.Tests` | one test project for each project above; `tests/Shared` is compiled into all of them |
+
+Folders directly under `src/Autopilot.Core`:
+
+| Folder | What it holds |
+|---|---|
+| `AgentUser` | the plan for a separate local agent user |
+| `Analysis` | the stack and settings detected from a project folder |
+| `Config` | `autopilot.json` types and `ConfigLoader` |
+| `Diagnostics` | the diagnostics MCP server's core |
+| `Diff` | the system diff page, line comments, unified diff parsing |
+| `Evals` | eval cases, runs, baselines and reports |
+| `Facts` | `GateFactsCollector`: build and test facts of a checkout |
+| `Feedback` | feedback reports and their store |
+| `Gate` | `MergeGate` and its rules, scope and approval tiers |
+| `Git` | `GitClient`, in-process reads, naming templates |
+| `Impact` | the reference graph |
+| `Intake` | GitHub, Azure DevOps and HTTP task intake |
+| `Investigate` | read-only investigation of a task that is a question |
+| `Jobs` | background jobs and their logs |
+| `Knowledge` | the knowledge base, proposals and the project skill |
+| `Local` | the local publisher, local work item source and project paths |
+| `Mcp` | MCP server access for agents |
+| `Models` | known models and how a role's model is resolved |
+| `Net` | `OutboundHostGuard` (secrets go to their own host only) |
+| `Notifications` | webhook notifications |
+| `Onboarding` | the add-a-project analysis and auto setup |
+| `Paths` | glob matching and path comparison |
+| `Pipeline` | `AutopilotPipeline` (triage, implement, review, gate) and run checkpoints |
+| `Policy` | the tool policy that checks every agent tool call |
+| `Pool` | `PoolRunner`, the pool master, integration, parked-task handling |
+| `Process` | starting child processes (`ProcessRunner`, `ShellRunner`) |
+| `Prompts` | prompt text, output schemas and the output parser |
+| `PullRequests` | publishing drafts, GitHub pull requests, CI checks, auto-merge |
+| `Redaction` | `SecretRedactor` |
+| `Research` | research tasks and their approved folders |
+| `Review` | review findings, rounds and outcomes |
+| `Roles` | the knowledge keeper and project skill runners |
+| `Runs` | stored runs, agent steps, the run state machine |
+| `Scheduling` | prompt schedules (Automations) |
+| `SelfUpdate` | the pool moving itself to a newer build |
+| `Settings` | project settings service |
+| `Spec` | the Spec step's plan and prompt |
+| `Sync` | task events pushed to other systems, tracker write-back |
+| `Tasks` | local tasks, triage answers, acceptance tests, verify checks |
+| `Tools` | tool connectors and their audit |
+| `Triage` | re-triage of stale triage |
+| `Updates` | version checks and updating the tool |
+| `Workspace` | the workspace SQLite database, migrations, the project registry |
+
+## The path of one task
+
+1. **Intake.** `GitHubIntakeService` (imports issues as local tasks), run on a timer by `GithubIntakeAutomation`;
+   `AdoIntakeAutomation` does the same for Azure DevOps. All in `Intake/`.
+2. **Triage.** `AutopilotPipeline.TriageAsync` (`Pipeline/AutopilotPipeline.Triage.cs`) decides `agent-ready` or
+   `needs-human`. In the pool it runs as the triage step.
+3. **Pool.** `PoolRunner.RunAsync` (`Pool/PoolRunner.cs`) picks tasks and gives each a slot; the steps of one task
+   (research, triage, build, merge) are in `Pool/Steps/`.
+4. **Pipeline.** The build step calls `AutopilotPipeline.ImplementAsync`: worktree, implementer, review rounds.
+5. **Gate.** `GateFactsCollector` (`Facts/`) builds and tests clean checkouts; `MergeGate.Evaluate` (`Gate/`) turns the
+   facts and the evidence into a decision. It is code, with no agent.
+6. **Publish.** `IPublisher` (`Contracts.cs`) is implemented by `LocalPublisher` (`Local/`) and `GitHubPublisher`
+   (`PullRequests/`); `DraftPublishing` publishes drafts the local publisher made. After the gate, the pool merges the
+   task into the integration branch with `IntegrationService` (`Pool/`).
+
 ## UI changes
 
 UI changes follow the action rules in [docs/knowledge/ui/actions.md](docs/knowledge/ui/actions.md).
@@ -35,6 +110,28 @@ git worktree add --detach <folder> <branch>
 # merge and check in <folder>, then:
 git push . HEAD:<branch>
 ```
+
+## Code rules
+
+A change that sets a new rule for the code adds it here, with the reason.
+
+- **Core is divided by subject, with no controllers.** Autopilot is a command-line tool with a local web page. A
+  command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
+  the same logic, and a controller layer would add a third.
+- **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes, one file that lists the routes.
+- **Time comes from `TimeProvider`.** Code that needs the time takes one, and tests pass `TestClock.At(...)`. Why: tests
+  never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)). A few older places still read
+  `DateTimeOffset.UtcNow`; do not copy them.
+- **The workspace database is SQLite, with hand-written, forward-only migrations** in `Workspace/Migrations/` (ADR 0201).
+  Why: users keep their workspaces and skip versions, so a released migration is never edited ("Release checklist").
+- **Request bodies of routes are records named `...Body`** (`AnswerBody`, `TaskBody`). Why: one clear shape per route.
+- **A one-line guard needs no braces**: `if (x is null) return;`. Longer bodies use braces.
+- **The web pages are plain ES modules with no build step**, embedded in the assembly, in English only today, with a
+  light and a dark theme. Why: nothing to install or build to change a page.
+- **`AutopilotPipeline` and `PoolRunner` are partial classes today.** New behaviour goes into a class of its own, not a
+  new partial file. Why: the two classes are already too large to read.
+- **The namespace `Autopilot.Core.Process` hides `System.Diagnostics.Process`.** Write
+  `System.Diagnostics.Process` in full where you need that type.
 
 ## Architecture decision records
 
