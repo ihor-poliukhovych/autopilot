@@ -427,6 +427,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
       repoAssetsBlock(draft, { projectKey: key })));
     body.append(kbStorageCard(draft));
+    body.append(kbFolderCard(draft, key));
     await contextEditor(body, key, draft);
   }
 
@@ -560,6 +561,73 @@ function kbStorageCard(draft) {
     h('h3', {}, 'Where knowledge is kept'),
     h('div', { class: 'purpose' }, 'Entries kept in the workspace are given to the agents next to the repository entries; one at the same path wins. Changing this does not move existing entries.'),
     select);
+}
+
+/**
+ * A knowledge folder of the person's choice (kb.folder, ADR 0273): a full path on this computer. Saved with the section by the
+ * page's Save bar. The hint comes from the read-only folder-check when the field loses focus with a changed value.
+ */
+function kbFolderCard(draft, key) {
+  const original = typeof draft.kb?.folder === 'string' ? draft.kb.folder : '';
+  const input = h('input', { type: 'text', class: 'mono', id: 'kb-folder-input', 'data-field': 'kb.folder', placeholder: 'C:\\Users\\me\\notes or /home/me/notes', autocomplete: 'off', spellcheck: 'false', value: original });
+  const hint = h('p', { class: 'hint', id: 'kb-folder-hint', 'data-part': 'kb-folder-hint' });
+  const status = h('div', { 'data-part': 'kb-folder-status' });
+  const clearRow = h('div', { class: 'row' });
+  let checked = original;
+  let asked = 0;
+
+  const notSet = 'Not set: the project uses only its own knowledge and the workspace home folder.';
+  const setDraft = value => {
+    if (!draft.kb || typeof draft.kb !== 'object') draft.kb = {};
+    if (value) draft.kb.folder = value;
+    else if (original) draft.kb.folder = null;
+    else delete draft.kb.folder;
+  };
+  const redraw = () => {
+    clear(clearRow);
+    if (input.value.trim()) clearRow.append(h('button', { type: 'button', class: 'bt g', 'data-part': 'kb-folder-clear', onclick: () => { input.value = ''; setDraft(''); checked = ''; hint.textContent = notSet; clear(status); invalid(null); redraw(); input.focus?.(); } }, 'Clear'));
+  };
+  const invalid = problem => {
+    if (problem) {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', 'kb-folder-problem');
+      clear(status).append(h('p', { class: 'small', id: 'kb-folder-problem', 'data-part': 'kb-folder-problem', style: 'color: var(--red)' }, problem));
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.setAttribute('aria-describedby', 'kb-folder-hint');
+    }
+  };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  async function check() {
+    const value = input.value.trim();
+    const mine = ++asked;
+    if (!value) { hint.textContent = notSet; clear(status); invalid(null); return; }
+    let r;
+    try { r = await get(`/projects/${encodeURIComponent(key)}/kb/folder-check?path=${encodeURIComponent(value)}`); }
+    catch (e) { if (mine === asked) hint.textContent = e.message; return; }
+    if (mine !== asked) return;
+    clear(status);
+    invalid(r.ok ? null : r.problem);
+    if (!r.ok) { hint.textContent = ''; return; }
+    if (!r.exists) {
+      hint.textContent = '';
+      status.append(h('div', { class: 'banner', role: 'status', 'data-part': 'kb-folder-missing' },
+        `The folder ${value} was not found. You can still save it: the Knowledge page warns, and runs go on without it.`));
+      return;
+    }
+    hint.textContent = `Found ${plural(r.files, 'file', 'files')} in ${plural(r.folders, 'folder', 'folders')}; ${r.empty} ${r.empty === 1 ? 'file is' : 'files are'} empty and ${r.empty === 1 ? 'is' : 'are'} not given to agents.`;
+  }
+  input.addEventListener('input', () => { setDraft(input.value.trim()); redraw(); });
+  input.addEventListener('blur', () => { if (input.value.trim() !== checked) { checked = input.value.trim(); check(); } });
+  hint.textContent = original ? '' : notSet;
+  redraw();
+  if (original) check();
+
+  return h('section', { class: 'card stack', 'data-part': 'kb-folder' },
+    h('h3', {}, 'Your knowledge folder'),
+    h('div', { class: 'purpose' }, 'A folder on this computer with Markdown files. Its entries are shown on the Knowledge page and given to the agents after the project\'s own entries. Agents only read it; only you can set it here.'),
+    h('div', {}, h('label', { for: 'kb-folder-input', class: 'small' }, h('b', {}, 'Folder (a full path)')), input, status, hint),
+    clearRow);
 }
 
 async function contextEditor(view, key, draft) {

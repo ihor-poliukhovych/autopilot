@@ -12,7 +12,20 @@ public static partial class DoctorCommand
 {
     /// <summary>The late checks: the home folder (ADR 0129) and the stayHuman list in Autopilot mode (ADR 0214).</summary>
     private static IEnumerable<CheckResult> HomeAndStayHumanChecks(AutopilotConfig? config, DoctorOptions options) =>
-        new[] { HomeFolderCheck(config, options.HomeFolder), StayHumanCheck(config, options.AutopilotMode) }.OfType<CheckResult>();
+        new[] { HomeFolderCheck(config, options.HomeFolder), KnowledgeFolderCheck(config), StayHumanCheck(config, options.AutopilotMode) }.OfType<CheckResult>();
+
+    /// <summary>
+    /// WARN when the project's <c>kb.folder</c> (ADR 0273) is set but missing or cannot be read, so agents run without it.
+    /// Null when it is not set, or readable.
+    /// </summary>
+    public static CheckResult? KnowledgeFolderCheck(AutopilotConfig? config)
+    {
+        var loaded = Autopilot.Core.Knowledge.FolderKnowledge.Load(config?.Kb?.Folder);
+        return loaded.Warning is null
+            ? null
+            : new CheckResult(CheckStatus.Warn, "knowledge folder", loaded.Warning,
+                "Plug in the drive or change the folder in Settings, Context and skills; runs go on without it until then.");
+    }
 
     /// <summary>
     /// WARN when the workspace home folder exists but cannot be read, so its entries never reach the agents (ADR 0129).

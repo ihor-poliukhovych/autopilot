@@ -292,6 +292,19 @@ public static class ToolPolicyEvaluator
             }
         }
 
+        // The person's knowledge folder (kb.folder, ADR 0273) is read only for agents, whatever the extra folders say.
+        if (hasObject && WriteTools.Contains(tool) && !string.IsNullOrWhiteSpace(policy.KnowledgeFolder))
+        {
+            foreach (var field in PathFields)
+            {
+                if (input.TryGetProperty(field, out var folderValue) && folderValue.ValueKind == JsonValueKind.String
+                    && IsInsideKnowledgeFolder(folderValue.GetString()!, policy))
+                {
+                    return PolicyDecision.Deny($"{field} '{folderValue.GetString()}' is in the project's knowledge folder, which agents only read (rule: knowledge-folder)");
+                }
+            }
+        }
+
         if (hasObject && policy.HiddenFiles is { Count: > 0 } hidden)
         {
             foreach (var field in PathFields)
@@ -507,9 +520,15 @@ public static class ToolPolicyEvaluator
     /// True when <paramref name="raw"/> (a path or a shell token, with <c>~</c>, relative parts and <c>..</c>) resolves to the
     /// workspace home folder or something inside it. A sibling such as <c>home2</c> does not match. Case is ignored on Windows and macOS.
     /// </summary>
-    private static bool IsInsideWorkspaceHome(string raw, ToolPolicy policy)
+    private static bool IsInsideWorkspaceHome(string raw, ToolPolicy policy) =>
+        IsInsideFolder(raw, string.IsNullOrWhiteSpace(policy.WorkspaceHomeFolder) ? DefaultWorkspaceHomeFolder() : policy.WorkspaceHomeFolder, policy);
+
+    /// <summary>True when <paramref name="raw"/> resolves to the person's knowledge folder (<c>kb.folder</c>) or inside it. False when none is set.</summary>
+    private static bool IsInsideKnowledgeFolder(string raw, ToolPolicy policy) =>
+        !string.IsNullOrWhiteSpace(policy.KnowledgeFolder) && IsInsideFolder(raw, policy.KnowledgeFolder, policy);
+
+    private static bool IsInsideFolder(string raw, string? home, ToolPolicy policy)
     {
-        var home = string.IsNullOrWhiteSpace(policy.WorkspaceHomeFolder) ? DefaultWorkspaceHomeFolder() : policy.WorkspaceHomeFolder;
         if (string.IsNullOrWhiteSpace(home) || !Path.IsPathFullyQualified(home) || string.IsNullOrWhiteSpace(raw))
         {
             return false;
@@ -581,17 +600,26 @@ public static class ToolPolicyEvaluator
         return false;
     }
 
-    private static bool ShellTouchesWorkspaceHome(string command, ToolPolicy policy)
+    private static bool ShellTouchesWorkspaceHome(string command, ToolPolicy policy) => ShellTouches(command, token => IsInsideWorkspaceHome(token, policy));
+
+    private static bool ShellTouches(string command, Func<string, bool> inside, bool gluedRedirects = false)
     {
         foreach (var token in command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (IsInsideWorkspaceHome(token, policy))
+            if (inside(token))
             {
                 return true;
             }
 
             var eq = token.IndexOf('=');
-            if (eq >= 0 && IsInsideWorkspaceHome(token[(eq + 1)..], policy))
+            if (eq >= 0 && inside(token[(eq + 1)..]))
+            {
+                return true;
+            }
+
+            // A redirect glued to its target, such as >C:\notes\x.md or 2>/notes/x.md.
+            var redirect = token.TrimStart('0', '1', '2', '&');
+            if (gluedRedirects && redirect.StartsWith('>') && inside(redirect.TrimStart('>')))
             {
                 return true;
             }
@@ -731,6 +759,11 @@ public static class ToolPolicyEvaluator
         if (ShellTouchesWorkspaceHome(command, policy))
         {
             return PolicyDecision.Deny("the command names the workspace home folder, which agents cannot write (rule: workspace-home)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(policy.KnowledgeFolder) && ShellTouches(command, token => IsInsideKnowledgeFolder(token, policy), gluedRedirects: true))
+        {
+            return PolicyDecision.Deny("the command names the project's knowledge folder, which agents only read (rule: knowledge-folder)");
         }
 
         // A background shell keeps Claude Code open after the final answer and wakes the agent again.

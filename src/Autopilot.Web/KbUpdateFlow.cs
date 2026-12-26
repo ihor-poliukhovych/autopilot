@@ -259,6 +259,17 @@ public static class KbUpdateFlow
 
     private sealed record CachedView(DateTimeOffset StartedAt, Lazy<Task<Snapshot>> Snapshot);
 
+    /// <summary>Adds the <c>folder</c> group (ADR 0273) to a tree result. Without a group the result is returned as it is: no key.</summary>
+    public static JsonNode WithFolder(JsonNode tree, object? folder)
+    {
+        if (folder is not null && tree is JsonObject node)
+        {
+            node["folder"] = JsonSerializer.SerializeToNode(folder, Web);
+        }
+
+        return tree;
+    }
+
     private static JsonNode Attach(object? result, string name, object? part)
     {
         var node = JsonSerializer.SerializeToNode(result, Web) as JsonObject ?? [];

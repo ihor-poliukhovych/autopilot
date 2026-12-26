@@ -240,7 +240,8 @@ public sealed partial class AutopilotPipeline
             SecretFilesReadable: _config.SecretFilesReadable,
             Runner: Config.RunnerKinds.Resolve(_config, roleConfig),
             ApiKeyVariable: Config.RunnerKinds.KeyVariable(_config),
-            AllowedUrlHosts: _config.AllowedUrlHosts);
+            AllowedUrlHosts: _config.AllowedUrlHosts,
+            KnowledgeFolder: _config.Kb?.Folder);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? (roleName == "implementer" ? Runs.AgentRunRoles.Builder : roleName), round, slice);

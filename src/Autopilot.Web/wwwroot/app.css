@@ -2600,6 +2600,9 @@ button.more { font-size: 12px; }
 .kb-ws-info { padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); display: grid; gap: var(--sp-4); }
 .kb-ws-info p { margin: 0; overflow-wrap: anywhere; }
 .kb-ws-warn { color: var(--amber-text); }
+.kb-tree .tree-row.is-empty .tree-title { color: var(--muted); overflow-wrap: anywhere; }
+.kb-tree .tree-folder { cursor: default; }
+.kb-tree .tree-folder[aria-expanded] { cursor: pointer; }
 .dec-chips { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); }
 .dec-chip { min-height: var(--h-control); padding: 0 var(--sp-8); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .dec-chip:hover { background: var(--raised); }

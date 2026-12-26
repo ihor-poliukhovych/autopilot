@@ -390,7 +390,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         IReadOnlyList<Knowledge.KbEntry> knowledge = [];
         try
         {
-            knowledge = await KbPromptSection.LoadAsync(_git, baseCommit, _projectRoot, _config.RepoAssets, ct, KbStorage.RootFor(_config, options.DataFolder), _config.RepoAssetFiles, Knowledge.HomeKnowledge.Resolve(_config), warn: message => Write($"Warning: {message}")).ConfigureAwait(false);
+            knowledge = await KbPromptSection.LoadAsync(_git, baseCommit, _projectRoot, _config.RepoAssets, ct, KbStorage.RootFor(_config, options.DataFolder), _config.RepoAssetFiles, Knowledge.HomeKnowledge.Resolve(_config), warn: message => Write($"Warning: {message}"), knowledgeFolder: _config.Kb?.Folder).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

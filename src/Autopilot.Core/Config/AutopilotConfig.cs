@@ -279,6 +279,13 @@ public sealed record KbConfig
 {
     /// <summary><see cref="KbStorage.Repository"/> (default) or <see cref="KbStorage.Workspace"/>.</summary>
     public string Storage { get; init; } = KbStorage.Repository;
+
+    /// <summary>
+    /// A knowledge folder of the person's choice (a full path), read only by agents and shown on the Knowledge page (ADR 0273).
+    /// Null, empty or white space: not set. Only a person sets it, in Settings.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Folder { get; init; }
 }
 
 /// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>

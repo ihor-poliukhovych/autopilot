@@ -469,9 +469,17 @@ internal static class Endpoints
         {
             var scope = p.Get(key);
             var view = await KbUpdateFlow.KnowledgeViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
-            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At, KbWorkspaceStore.Describe(scope, view.PullRequestMode)));
+            var tree = KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At, KbWorkspaceStore.Describe(scope, view.PullRequestMode)));
+
+            // The person's knowledge folder (ADR 0273): only with kb.folder set, and read fresh here, not taken from the cached view.
+            return KbUpdateFlow.WithFolder(tree, KnowledgeFolderPages.Group(scope));
         });
-        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
+        project.MapGet("/kb/folder-check", (string key, string? path, ProjectScopes p) => KnowledgeFolderPages.Check(p.Get(key), path));
+        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            return KbUpdateFlow.ReadKnowledgeAsync(scope, ct, v => KnowledgeFolderPages.IsFolderPath(path) ? KnowledgeFolderPages.Entry(scope, path) : KnowledgeReader.Entry(v.Scope, path));
+        });
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
         // The project skill: one document next to the settings that every agent of the project gets. Never committed or pushed.
@@ -486,15 +494,15 @@ internal static class Endpoints
         project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KbWorkspaceStore.IsActive(p.Get(key)) ? (IReadOnlyList<string>)[] : KnowledgeStarters.EnsureCreated(p.Get(key)) });
         project.MapPost("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}",
-                KnowledgeHomePages.IsHomePath(b.Path) ? KnowledgeHomePages.Create(p.Get(key), b) : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
+                KnowledgeHomePages.IsHomePath(b.Path) ? KnowledgeHomePages.Create(p.Get(key), b) : await KbUpdateFlow.SaveKnowledgeAsync(KnowledgeFolderPages.RejectWrite(p.Get(key), b.Path), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
         project.MapPut("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
             KnowledgeHomePages.IsHomePath(b.Path)
                 ? KnowledgeHomePages.Update(p.Get(key), b)
-                : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
+                : await KbUpdateFlow.SaveKnowledgeAsync(KnowledgeFolderPages.RejectWrite(p.Get(key), b.Path), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
         project.MapDelete("/kb/entry", async (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
             KnowledgeHomePages.IsHomePath(path)
                 ? KnowledgeHomePages.Delete(p.Get(key), path, version)
-                : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
+                : await KbUpdateFlow.SaveKnowledgeAsync(KnowledgeFolderPages.RejectWrite(p.Get(key), path), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
 
         // ----- decisions: ADR files in adr.path; changes go to the kb/updates branch and its draft pull request -----
         var decisions = project.MapGroup("/decisions");

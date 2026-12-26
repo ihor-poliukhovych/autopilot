@@ -308,6 +308,32 @@ public sealed class KbToolConnectorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_non_empty_folder_entry_is_read_and_found_and_an_empty_one_never_is()
+    {
+        HomeConnector(true, out _);
+        var folder = Path.Combine(_temp, "knowledge-folder");
+        Directory.CreateDirectory(Path.Combine(folder, "rules"));
+        File.WriteAllText(Path.Combine(folder, "rules", "x.md"), "---\ntitle: Folder X\nkind: rule\n---\nFolder rule narwhal.\n");
+        File.WriteAllText(Path.Combine(folder, "empty.md"), string.Empty);
+        File.WriteAllText(Path.Combine(folder, "blank.md"), "  \n ");
+        var registry = new ToolRegistry();
+        registry.AddConnector(new KbToolConnector(Path.Combine(_temp, "hproject"), null, Path.Combine(_temp, "fidx", "kb.db"), _store, "302", homeFolder: Path.Combine(_temp, "homefolder"), knowledgeFolder: folder));
+
+        async Task<JsonNode> Run(string tool, string json) => (await registry.InvokeAsync(tool, JsonNode.Parse(json))).Output!;
+
+        Assert.Contains("narwhal", (string?)(await Run("kb_read", """{"path":"folder/rules/x.md"}"""))["content"]);
+        Assert.NotNull((string?)(await Run("kb_read", """{"path":"folder/empty.md"}"""))["error"]);
+        Assert.NotNull((string?)(await Run("kb_read", """{"path":"folder/blank.md"}"""))["error"]);
+        Assert.NotNull((string?)(await Run("kb_read", """{"path":"folder/../homefolder/knowledge/rules/x.md"}"""))["error"]);
+        var paths = (await Run("kb_list", "{}"))["entries"]!.AsArray().Select(e => (string?)e!["path"]).ToList();
+        Assert.Contains("folder/rules/x.md", paths);
+        Assert.DoesNotContain("folder/empty.md", paths);
+        Assert.Equal("folder/rules/x.md", (string?)(await Run("kb_search", """{"query":"narwhal"}"""))["hits"]![0]!["path"]);
+        // The folder entry wins over the home entry at the same key (rules/x.md).
+        Assert.DoesNotContain("home/rules/x.md", paths);
+    }
+
+    [Fact]
     public async Task An_opted_out_project_does_not_see_home_entries()
     {
         HomeConnector(false, out _);

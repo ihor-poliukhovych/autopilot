@@ -19,7 +19,8 @@ public sealed class KbToolConnector(
     string? workspaceRoot = null,
     IReadOnlyList<string>? repoAssetFiles = null,
     bool homeEnabled = true,
-    string? homeFolder = null) : IToolConnector
+    string? homeFolder = null,
+    string? knowledgeFolder = null) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
     public const int MaxSearchLimit = 50;
@@ -34,7 +35,17 @@ public sealed class KbToolConnector(
     {
         ArgumentNullException.ThrowIfNull(config);
         return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None,
-            Config.KbStorage.RootFor(config, dataFolder), config.RepoAssetFiles, HomeKnowledge.Resolve(config), homeFolder);
+            Config.KbStorage.RootFor(config, dataFolder), config.RepoAssetFiles, HomeKnowledge.Resolve(config), homeFolder, config.Kb?.Folder);
+    }
+
+    /// <summary>
+    /// The entries of the person's knowledge folder (ADR 0273) that no project entry overrides, then the home entries that neither
+    /// overrides. Empty files are never in them. Read from disk on every call, so a change shows at once; read-only.
+    /// </summary>
+    private IReadOnlyList<KbEntry> ExtraEntries(IReadOnlyList<KbEntry> project)
+    {
+        var folder = FolderKnowledge.IsSet(knowledgeFolder) ? FolderKnowledge.Overlay(project, FolderKnowledge.Load(knowledgeFolder).Entries).ToList() : [];
+        return [.. folder, .. HomeEntries([.. project, .. folder])];
     }
 
     /// <summary>
@@ -87,7 +98,7 @@ public sealed class KbToolConnector(
         if (string.IsNullOrWhiteSpace(query)) return Error("kb_search needs a query.");
         var limit = input?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, MaxSearchLimit) : 10;
         KbIndex.Build(projectRoot, indexDbPath, kbPath, workspaceRoot: workspaceRoot,
-            extraEntries: HomeEntries(KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries));
+            extraEntries: ExtraEntries(KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries));
         var hits = KbIndex.Search(indexDbPath, query, Str(input, "kind"), Str(input, "tag"), limit);
         var array = new JsonArray();
         foreach (var h in hits)
@@ -110,7 +121,7 @@ public sealed class KbToolConnector(
     {
         var array = new JsonArray();
         var projectEntries = KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries;
-        foreach (var e in projectEntries.Concat(HomeEntries(projectEntries)))
+        foreach (var e in projectEntries.Concat(ExtraEntries(projectEntries)))
         {
             array.Add(new JsonObject
             {
@@ -160,6 +171,7 @@ public sealed class KbToolConnector(
         found = false;
         var relative = KnowledgeScanner.Normalize(path);
         if (relative.StartsWith(HomeKnowledge.PathPrefix, StringComparison.Ordinal)) return ReadHome(root, path, relative, heading, out found);
+        if (relative.StartsWith(FolderKnowledge.PathPrefix, StringComparison.Ordinal)) return ReadFolder(root, path, relative, heading, out found);
         var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
         var resolved = KnowledgeScanner.Resolve(root, relative);
         if (resolved is null || !new[] { kbRel, KnowledgeScanner.AdrPath }.Any(folder =>
@@ -199,8 +211,32 @@ public sealed class KbToolConnector(
         var winner = project.FirstOrDefault(e => HomeKnowledge.OverrideKey(e.Path) == key);
         if (winner is not null) return ReadPath(root, winner.Path, heading, out found);
 
+        // The person's knowledge folder wins over the home folder at the same key.
+        if (FolderKnowledge.IsSet(knowledgeFolder)
+            && FolderKnowledge.Load(knowledgeFolder).Entries.FirstOrDefault(e => HomeKnowledge.OverrideKey(e.Path) == key) is { } overriding)
+        {
+            found = true;
+            return Content(overriding.Path, overriding.Body, heading);
+        }
+
         found = true;
         return Content(home.Path, home.Body, heading);
+    }
+
+    // An entry of the person's knowledge folder (ADR 0273) is read from the entries the loader gives, so only a non-empty .md file inside
+    // the folder is found: an empty file answers as not found. A project entry at the same key wins.
+    private JsonNode ReadFolder(string root, string path, string relative, string? heading, out bool found)
+    {
+        found = false;
+        var key = HomeKnowledge.OverrideKey(relative);
+        var folder = FolderKnowledge.IsSet(knowledgeFolder) ? FolderKnowledge.Load(knowledgeFolder).Entries.FirstOrDefault(e => e.Path == relative) : null;
+        if (folder is null) return Error($"No knowledge base file at '{path}'. Use kb_list or kb_search to find paths.");
+
+        var winner = KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries.FirstOrDefault(e => HomeKnowledge.OverrideKey(e.Path) == key);
+        if (winner is not null) return ReadPath(root, winner.Path, heading, out found);
+
+        found = true;
+        return Content(folder.Path, folder.Body, heading);
     }
 
     private JsonNode Content(string entryPath, string text, string? heading)

@@ -185,7 +185,7 @@ export async function render(ctx) {
     projectSkillBtn.setAttribute('aria-pressed', String(page.mode === 'skill'));
     skillState.textContent = page.skill && !page.skill.exists ? 'not written' : '';
     askBtn.setAttribute('aria-pressed', String(page.mode === 'ask'));
-    if (!page.entries.length && !system) {
+    if (!page.entries.length && !system && !page.folder) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
@@ -194,7 +194,7 @@ export async function render(ctx) {
     renderKbTree(treeBox, {
       groups: displayGroups(), selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries(),
       groupActions: decisionGroup ? { adr: newDecisionBtn } : {},
-      groupExtras: { ...(decisionGroup ? { adr: statusRow() } : {}), ...(page.workspace ? { workspace: workspaceInfo(page.workspace) } : {}) },
+      groupExtras: { ...(decisionGroup ? { adr: statusRow() } : {}), ...(page.workspace ? { workspace: workspaceInfo(page.workspace) } : {}), ...(page.folder ? { folder: folderInfo(page.folder) } : {}) },
       rowBadge: path => {
         const r = decisionOf(path);
         return r ? badge(statusText(r), statusTone(r.statusKind)) : null;
@@ -210,6 +210,18 @@ export async function render(ctx) {
       ws.hash ? h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Content hash '), h('code', { 'data-part': 'kb-ws-hash' }, ws.hash)) : null,
       ws.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-ws-warning' }, ws.warning) : null);
   }
+
+  // ----- the Knowledge folder group (task 1197): the folder a person set in Settings; agents only read it -----
+  function folderInfo(f) {
+    return h('div', { class: 'kb-ws-info', 'data-part': 'kb-folder-info' },
+      h('p', { class: 'muted small' }, 'Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.'),
+      h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Folder '), h('code', { 'data-part': 'kb-folder-path' }, f.path)),
+      f.hash ? h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Content hash '), h('code', { 'data-part': 'kb-folder-hash' }, f.hash)) : null,
+      f.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-folder-warning' }, folderWarning(f)) : null);
+  }
+  // The warning of the server, with what to do next when the folder is not there.
+  const folderWarning = f => (f.exists ? f.warning : `${f.warning} Runs go on without it. Plug in the drive or change the path in Settings › Context and skills.`);
+  const filesOf = nodes => nodes.flatMap(n => (n.type === 'folder' ? filesOf(n.children || []) : [n]));
 
   // ----- the Decisions group (task 832): the same records the old Decisions tab listed, with its actions -----
   const decisionOf = path => { const f = fileOfPath(path); return f ? decisions.state.items.find(r => r.file === f) ?? null : null; };
@@ -270,11 +282,15 @@ export async function render(ctx) {
     // The Workspace group sits next to it: the entries of the home folder, which are edited in place.
     page.workspace = tree.workspace || null;
     const workspace = (page.workspace?.entries || []).map(e => ({ path: e.path, title: e.title, kind: e.kind || 'note', tags: e.tags || [] }));
+    // The Knowledge folder group follows Workspace: drawn whenever the server sends it (even with no files or a warning), never without the setting.
+    page.folder = tree.folder || null;
+    const folderFiles = page.folder ? filesOf(page.folder.nodes || []).map(n => ({ path: n.path, title: n.empty ? n.name : (n.title || n.name), kind: 'folder' })) : [];
     const recent = changedThisWeek(page.entries, new Date());
     page.groups = [
       ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
       ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
       ...(page.workspace && (workspace.length || page.workspace.warning) ? [{ kind: 'workspace', label: 'Workspace', entries: workspace }] : []),
+      ...(page.folder ? [{ kind: 'folder', label: 'Knowledge folder', entries: folderFiles, nodes: page.folder.nodes || [], count: page.folder.count ?? folderFiles.length }] : []),
       ...withDecisions(groupByKind(page.entries)),
     ];
     if (typeof tree.proposals === 'number') showWaiting(tree.proposals);
@@ -373,9 +389,12 @@ export async function render(ctx) {
     const known = new Set(page.entries.map(x => x.path));
     // Edit is a pencil next to the title (D-087 rule 4); Delete is the red outline button and always asks.
     const editable = isEditable(entry.path);
+    // An entry of the person's knowledge folder is only read: the pencil stays, disabled, and says why.
+    const fromFolder = !!entry.folder;
     const edit = entry.generated ? null : h('button', {
       type: 'button', class: 'bt i', 'data-part': 'kb-edit', disabled: !editable,
-      title: editable ? 'Edit this entry' : 'Files outside docs/knowledge are read only here', 'aria-label': 'Edit this entry',
+      title: fromFolder ? 'Autopilot only reads this folder. Edit the file in your own editor, then reload the page.' : editable ? 'Edit this entry' : 'Files outside docs/knowledge are read only here',
+      'aria-label': fromFolder ? 'Edit (not available)' : 'Edit this entry',
       onclick: () => { page.mode = 'edit'; paintRight(); },
     }, svgIcon(PENCIL, 14, 16));
     // Only entries under docs/knowledge can be deleted here; decision records have their own reader (decisions-panel.js).

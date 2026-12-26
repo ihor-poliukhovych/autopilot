@@ -8,7 +8,7 @@ import { h, clear } from './dom.js';
 // The order of the groups; a kind the server knows but this list does not goes last, in name order.
 export const KIND_ORDER = ['rule', 'context', 'feature', 'epic', 'skill', 'glossary', 'adr', 'note'];
 const LABELS = {
-  system: 'System', workspace: 'Workspace', rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions', note: 'Notes',
+  system: 'System', workspace: 'Workspace', folder: 'Knowledge folder', rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions', note: 'Notes',
 };
 export const kindLabel = kind => LABELS[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Other');
 
@@ -142,6 +142,46 @@ export function renderKbTree(box, opts) {
   box.setAttribute('aria-label', 'Knowledge entries by kind');
   const repaint = () => renderKbTree(box, opts);
 
+  // The rows of a group that has its own folder tree (g.nodes, the Knowledge folder group): subfolders with a caret, files by depth.
+  const hasSelected = n => n.path === opts.selected || (n.children || []).some(hasSelected);
+  const drawNodes = (g, nodes, depth) => {
+    for (const n of nodes) {
+      if (n.type === 'folder') {
+        const canOpen = !n.empty && (n.children || []).length > 0;
+        const id = `${g.kind}:${n.path}`;
+        const isOpen = canOpen && (hasSelected(n) || expanded.get(id));
+        const toggle = () => { expanded.set(id, !isOpen); repaint(); };
+        box.append(h('div', {
+          class: 'tree-row tree-folder' + (n.empty ? ' is-empty' : ''), role: 'treeitem', tabindex: '0', 'aria-level': String(depth + 1), 'aria-expanded': canOpen ? String(isOpen) : null,
+          'aria-label': `${n.name}${n.empty ? ', empty folder' : ''}`, 'data-path': n.path, style: `--depth:${depth}`,
+          onclick: canOpen ? toggle : null,
+          onkeydown: ev => {
+            if (ev.target !== ev.currentTarget || !canOpen) return;
+            if (ev.key === 'Enter' || ev.key === ' ' || (ev.key === 'ArrowRight' && !isOpen) || (ev.key === 'ArrowLeft' && isOpen)) { ev.preventDefault?.(); toggle(); }
+          },
+        },
+        h('span', { class: 'tree-chevron', 'aria-hidden': 'true' }, canOpen ? (isOpen ? '▾' : '▸') : ''),
+        icon('group'),
+        h('span', { class: 'tree-title' }, n.name),
+        n.empty ? h('span', { class: 'tree-tag', 'data-part': 'kb-empty-tag', title: 'No .md files in this folder' }, 'empty') : null));
+        if (isOpen) drawNodes(g, n.children, depth + 1);
+        continue;
+      }
+      const selected = n.path === opts.selected;
+      const title = n.empty ? n.name : (n.title || n.name);
+      box.append(h('div', {
+        class: 'tree-row tree-entry' + (selected ? ' selected' : '') + (n.empty ? ' is-empty' : ''), role: 'treeitem', tabindex: '0', 'aria-level': String(depth + 1), 'aria-selected': String(selected),
+        'aria-current': selected ? 'page' : null, 'aria-label': n.empty ? `${title}, empty` : null,
+        'data-path': n.path, title: n.path, style: `--depth:${depth}`,
+        onclick: () => onSelect(n.path),
+        onkeydown: ev => { if (ev.target === ev.currentTarget && ev.key === 'Enter') onSelect(n.path); },
+      },
+      icon('entry'),
+      h('span', { class: 'tree-title' }, title),
+      n.empty ? h('span', { class: 'tree-tag', 'data-part': 'kb-empty-tag', title: n.size === 0 ? '0 bytes: not given to agents' : 'No text: not given to agents' }, 'empty') : null));
+    }
+  };
+
   for (const g of groups) {
     // A group that holds the selected entry is always drawn open, so the selection is never hidden.
     const holdsSelected = g.entries.some(e => e.path === opts.selected);
@@ -158,11 +198,12 @@ export function renderKbTree(box, opts) {
     h('span', { class: 'tree-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
     icon('group'),
     h('span', { class: 'tree-title' }, g.label),
-    h('span', { class: 'tree-count', 'aria-label': `${g.entries.length} entries` }, String(g.entries.length)),
+    h('span', { class: 'tree-count', 'aria-label': g.nodes ? `${g.count ?? g.entries.length} files` : `${g.entries.length} entries` }, String(g.nodes ? (g.count ?? g.entries.length) : g.entries.length)),
     opts.groupActions?.[g.kind] ? h('span', { class: 'tree-group-act', onclick: ev => ev.stopPropagation?.(), onkeydown: ev => ev.stopPropagation?.() }, opts.groupActions[g.kind]) : null));
     if (!open) continue;
     // Something that belongs to the open group and sits under its row (the status chips of the Decisions group).
     if (opts.groupExtras?.[g.kind]) box.append(opts.groupExtras[g.kind]);
+    if (g.nodes) { drawNodes(g, g.nodes, 1); continue; }
     g.entries.forEach((e, i) => {
       const selected = e.path === opts.selected;
       const lastOfRecent = g.kind === 'recent' && i === g.entries.length - 1;
