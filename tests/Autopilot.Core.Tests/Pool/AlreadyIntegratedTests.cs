@@ -70,15 +70,11 @@ public sealed class AlreadyIntegratedTests : IDisposable
 
     private async Task InitAsync()
     {
-        Directory.CreateDirectory(Root);
         _git = new GitClient(Root);
-        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "core.longpaths", "true"], ["config", "user.name", "Autopilot Tests"], ["config", "user.email", "tests@localhost"] })
-        {
-            await GitAsync(args);
-        }
 
-        File.WriteAllText(Path.Combine(Root, "a.txt"), "a\n");
-        await _git.CommitAllAsync(Root, "initial");
+        // Copied from a template built once per test host; this test writes only to its copy.
+        var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(new Dictionary<string, string> { ["a.txt"] = "a\n" });
+        Autopilot.TestSupport.RepoTemplates.CopyFolder(template, Root);
 
         _workspace = new Ws(Path.Combine(_temp, "ws"));
         _pool = new PoolService(_workspace, "demo");

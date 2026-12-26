@@ -84,13 +84,16 @@ public sealed class TestRepo : IDisposable
     /// </summary>
     public static async Task<TestRepo> CreateAsync(IReadOnlyDictionary<string, string>? files = null)
     {
-        var template = await RepoTemplates.GetAsync(files ?? new Dictionary<string, string> { ["README.md"] = "hello\n" });
+        var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(files ?? new Dictionary<string, string> { ["README.md"] = "hello\n" });
         var repo = new TestRepo();
-        RepoTemplates.CopyFolder(template, repo.Root);
+        Autopilot.TestSupport.RepoTemplates.CopyFolder(template, repo.Root);
         return repo;
     }
 
-    /// <summary>Runs git init, config and the first commit in <paramref name="root"/>, as a test repository needs.</summary>
+    /// <summary>
+    /// Runs git init, config and the first commit in <paramref name="root"/>, step by step. Tests get their repository from
+    /// <see cref="Autopilot.TestSupport.RepoTemplates"/>; this is the reference a template copy is compared with.
+    /// </summary>
     internal static async Task InitializeAsync(string root, IReadOnlyDictionary<string, string> files)
     {
         var init = await ProcessRunner.RunAsync("git", ["init", "--quiet", "-b", "main"], root);
@@ -135,76 +138,6 @@ public sealed class TestRepo : IDisposable
     {
         // Worktrees live inside the temp folder, so deleting it removes them; prune is not needed after that.
         _folder.Dispose();
-    }
-}
-
-/// <summary>
-/// Test repositories built once per test host, one for each set of files, and copied for each test. The next test
-/// host deletes the folder once this one has ended (<see cref="Autopilot.TestSupport.HostFolders"/>).
-/// </summary>
-internal static class RepoTemplates
-{
-    private const string Prefix = "templates-";
-
-    private static readonly string Parent = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "autopilot-tests");
-
-    private static readonly string Root = System.IO.Path.Combine(Parent, Autopilot.TestSupport.HostFolders.NewName(Prefix));
-
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> Built = new();
-
-    static RepoTemplates() => Autopilot.TestSupport.HostFolders.DeleteEnded(Parent, Prefix);
-
-    /// <summary>The template folder for these files, built on the first request.</summary>
-    public static async Task<string> GetAsync(IReadOnlyDictionary<string, string> files)
-    {
-        var key = Key(files);
-        var lazy = Built.GetOrAdd(key, k => new Lazy<Task<string>>(() => BuildAsync(k, files)));
-        try
-        {
-            return await lazy.Value;
-        }
-        catch
-        {
-            // A failed build is not kept: the next test builds it again and reports its own failure.
-            Built.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(key, lazy));
-            throw;
-        }
-    }
-
-    /// <summary>Copies a folder with its hidden and read-only files.</summary>
-    public static void CopyFolder(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
-        {
-            Directory.CreateDirectory(System.IO.Path.Combine(target, System.IO.Path.GetRelativePath(source, directory)));
-        }
-
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            File.Copy(file, System.IO.Path.Combine(target, System.IO.Path.GetRelativePath(source, file)));
-        }
-    }
-
-    private static async Task<string> BuildAsync(string key, IReadOnlyDictionary<string, string> files)
-    {
-        var folder = System.IO.Path.Combine(Root, key);
-        TempFolder.DeleteDirectory(folder);
-        Directory.CreateDirectory(folder);
-        await TestRepo.InitializeAsync(folder, files);
-        return folder;
-    }
-
-    private static string Key(IReadOnlyDictionary<string, string> files)
-    {
-        var text = new System.Text.StringBuilder();
-        foreach (var (path, content) in files.OrderBy(f => f.Key, StringComparer.Ordinal))
-        {
-            text.Append(path).Append('\0').Append(content).Append('\0');
-        }
-
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
-        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }
 }
 

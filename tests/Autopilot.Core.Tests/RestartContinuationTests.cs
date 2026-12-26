@@ -103,16 +103,15 @@ public sealed class RestartContinuationTests : IDisposable
 
     private async Task InitAsync()
     {
-        Directory.CreateDirectory(Path.Combine(Root, ".autopilot", "tasks"));
         _git = new GitClient(Root);
-        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "core.longpaths", "true"], ["config", "user.name", "Autopilot Tests"], ["config", "user.email", "tests@localhost"] })
-        {
-            await GitAsync(args);
-        }
 
-        File.WriteAllText(Path.Combine(Root, ".gitignore"), ".autopilot/out/\n");
-        File.WriteAllText(Path.Combine(Root, ".autopilot", "tasks", "001-a.md"), "# A\nDo A.\n");
-        await _git.CommitAllAsync(Root, "initial");
+        // Copied from a template built once per test host; this test writes only to its copy.
+        var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(new Dictionary<string, string>
+        {
+            [".gitignore"] = ".autopilot/out/\n",
+            [".autopilot/tasks/001-a.md"] = "# A\nDo A.\n",
+        });
+        Autopilot.TestSupport.RepoTemplates.CopyFolder(template, Root);
     }
 
     private static AutopilotConfig Config(bool resumeSession = true) => new()

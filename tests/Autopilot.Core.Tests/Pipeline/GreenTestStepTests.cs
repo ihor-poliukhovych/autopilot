@@ -72,18 +72,10 @@ public sealed class GreenTestStepTests
 
         public async Task InitAsync(IReadOnlyDictionary<string, string> files)
         {
-            foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "core.longpaths", "true"], ["config", "user.name", "Autopilot Tests"], ["config", "user.email", "tests@localhost"] })
-            {
-                var result = await ProcessRunner.RunAsync("git", args, Root);
-                Assert.True(result.Succeeded, result.Output);
-            }
-
-            foreach (var (path, content) in files)
-            {
-                Write(path, content);
-            }
-
-            await Git.CommitAllAsync(Root, "initial");
+            // Copied from a template built once per test host for these files; this test writes only to its copy.
+            var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(files);
+            Autopilot.TestSupport.RepoTemplates.CopyFolder(template, Root);
+            Assert.True(Directory.Exists(Path.Combine(Root, ".git")), "the template copy has a repository");
         }
 
         public void Write(string relativePath, string content)
