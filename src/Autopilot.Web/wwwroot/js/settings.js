@@ -603,7 +603,7 @@ function kbFolderCard(draft, key) {
     const mine = ++asked;
     if (!value) { hint.textContent = notSet; clear(status); invalid(null); return; }
     let r;
-    try { r = await get(`${base(key)}/kb/folder-check?path=${encodeURIComponent(value)}`); }
+    try { r = await post(`${base(key)}/kb/folder-check`, { path: value }); }
     catch (e) { if (mine === asked) hint.textContent = e.message; return; }
     if (mine !== asked) return;
     clear(status);

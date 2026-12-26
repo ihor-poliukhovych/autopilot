@@ -46,8 +46,8 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
     {
         var problems = ConfigLoader.Validate(config, ownKey, ownKey is null ? null : knownProjects?.Invoke()).ToList();
 
-        // The knowledge folder must not be the repository or inside it (ConfigLoader does not know the repository).
-        if (Autopilot.Core.Knowledge.FolderKnowledge.Problem(config.Kb?.Folder, repositoryRoot) is { } folderProblem
+        // The checks against the repository, its worktrees and its data folder (ConfigLoader does not know them).
+        if (Autopilot.Core.Knowledge.FolderKnowledge.Problem(config.Kb?.Folder, repositoryRoot, dataFolder: dataFolder) is { } folderProblem
             && !problems.Contains($"kb.folder: {folderProblem}"))
         {
             problems.Add($"kb.folder: {folderProblem}");

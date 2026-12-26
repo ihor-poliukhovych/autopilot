@@ -198,13 +198,70 @@ public sealed class KnowledgeHomeApiTests
         File.WriteAllText(Path.Combine(folder, "a.md"), string.Empty);
         File.WriteAllText(Path.Combine(folder, "sub", "b.md"), "text");
 
-        var (_, found) = await ui.GetAsync($"{Base}/folder-check?path={Uri.EscapeDataString(folder)}");
-        var (_, relative) = await ui.GetAsync($"{Base}/folder-check?path=notes");
+        var (_, found) = await ui.PostAsync($"{Base}/folder-check", new { path = folder });
+        var (_, relative) = await ui.PostAsync($"{Base}/folder-check", new { path = "notes" });
 
         Assert.True(found.GetProperty("ok").GetBoolean());
         Assert.Equal([2, 1, 1], [found.GetProperty("files").GetInt32(), found.GetProperty("folders").GetInt32(), found.GetProperty("empty").GetInt32()]);
         Assert.False(relative.GetProperty("ok").GetBoolean());
         Assert.NotNull(relative.GetProperty("problem").GetString());
+    }
+
+    [Fact]
+    public async Task The_folder_check_is_refused_without_the_page_header_or_from_another_origin_and_is_not_a_get()
+    {
+        await using var ui = await WithHomeAsync();
+        var body = new { path = SetFolder(ui, "guarded") };
+
+        using var noHeader = ui.Request(HttpMethod.Post, $"{Base}/folder-check", body);
+        noHeader.Headers.Remove(SessionGuard.RequestHeader);
+        using var foreign = ui.Request(HttpMethod.Post, $"{Base}/folder-check", body);
+        foreign.Headers.Remove("Origin");
+        foreign.Headers.Add("Origin", "http://example.com");
+
+        using var refusedHeader = await ui.Client.SendAsync(noHeader);
+        using var refusedOrigin = await ui.Client.SendAsync(foreign);
+        using var get = await ui.Client.SendAsync(ui.Request(HttpMethod.Get, $"{Base}/folder-check?path={Uri.EscapeDataString(body.path)}"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refusedHeader.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, refusedOrigin.StatusCode);
+        Assert.False(get.Content.Headers.ContentType?.MediaType == "application/json" && get.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task The_folder_check_refuses_a_device_path_to_a_folder_that_exists_and_counts_nothing()
+    {
+        await using var ui = await WithHomeAsync();
+        var folder = SetFolder(ui, "device");
+        File.WriteAllText(Path.Combine(folder, "a.md"), "text");
+
+        foreach (var path in new[] { @"\\?\" + folder, @"\\server\share", "//server/share" })
+        {
+            var (_, result) = await ui.PostAsync($"{Base}/folder-check", new { path });
+
+            Assert.False(result.GetProperty("ok").GetBoolean(), path);
+            Assert.Contains("network path", result.GetProperty("problem").GetString());
+            Assert.Equal(0, result.GetProperty("files").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task The_folder_check_stops_after_a_number_of_entries_of_any_kind()
+    {
+        await using var ui = await WithHomeAsync();
+        var folder = SetFolder(ui, "big");
+        for (var i = 0; i < 5; i++)
+        {
+            File.WriteAllText(Path.Combine(folder, $"{i}.txt"), "not markdown");
+            Directory.CreateDirectory(Path.Combine(folder, $"d{i}"));
+            File.WriteAllText(Path.Combine(folder, $"d{i}", "x.md"), "text");
+        }
+
+        var (files, folders, _) = KnowledgeFolderPages.Count(folder, maxEntries: 3);
+        var all = KnowledgeFolderPages.Count(folder);
+
+        Assert.True(files + folders <= 3);
+        Assert.Equal((5, 5, 0), all);
     }
 
     [Fact]

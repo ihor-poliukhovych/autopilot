@@ -1,4 +1,5 @@
 using Autopilot.Core.Config;
+using Autopilot.Core.Git;
 
 namespace Autopilot.Core.Knowledge;
 
@@ -41,11 +42,25 @@ public static class FolderKnowledge
 
     private static StringComparison PathComparison => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    /// <summary>Why a network or device path is refused.</summary>
+    public const string NetworkPathMessage = @"The folder must be on this computer: a network path (\\server\share) or a device path (\\?\ or \\.\) is not accepted.";
+
     /// <summary>
-    /// The problem with a folder value, or null when it is usable (or not set). It must be a full path, not a drive or filesystem
-    /// root, not the repository or inside it, and not the workspace home folder or inside it. A folder that does not exist is fine.
+    /// True for a path that starts like a network or device path: two separators (<c>\\server</c>, <c>//server</c>, <c>\\?\</c>,
+    /// <c>\\.\</c>) or <c>\??\</c>. It looks at the text only, so it never touches the disk or the network.
     /// </summary>
-    public static string? Problem(string? folder, string? repositoryRoot = null, string? homeFolder = null)
+    public static bool IsNetworkOrDevicePath(string? path)
+    {
+        var value = path?.Trim() ?? string.Empty;
+        return value.Length > 1 && value[0] is '\\' or '/' && (value[1] is '\\' or '/' || (value[1] == '?' && value[0] == '\\'));
+    }
+
+    /// <summary>
+    /// The problem with a folder value, or null when it is usable (or not set). It must be a full local path, not a drive or
+    /// filesystem root, not the repository, the workspace home folder or inside one of them, and it must not contain the
+    /// repository, its worktree root, the home folder or the project's data folder. A folder that does not exist is fine.
+    /// </summary>
+    public static string? Problem(string? folder, string? repositoryRoot = null, string? homeFolder = null, string? dataFolder = null)
     {
         if (!IsSet(folder))
         {
@@ -53,6 +68,11 @@ public static class FolderKnowledge
         }
 
         var value = folder!.Trim();
+        if (IsNetworkOrDevicePath(value))
+        {
+            return NetworkPathMessage;
+        }
+
         const string Shape = "The folder must be a full path, for example C:\\Users\\me\\notes or /home/me/notes.";
         if (value.Any(char.IsControl) || !Path.IsPathFullyQualified(value))
         {
@@ -69,6 +89,12 @@ public static class FolderKnowledge
             return Shape;
         }
 
+        // GetFullPath turns a device name such as NUL into a device path.
+        if (IsNetworkOrDevicePath(full))
+        {
+            return NetworkPathMessage;
+        }
+
         var fullRoot = Path.GetPathRoot(full);
         if (string.IsNullOrEmpty(fullRoot) || Path.TrimEndingDirectorySeparator(fullRoot).Equals(full, PathComparison) || full.Length <= fullRoot.Length)
         {
@@ -80,19 +106,37 @@ public static class FolderKnowledge
             return "The folder must not be the project folder or inside it: the repository's own knowledge is already read.";
         }
 
-        if (IsInside(full, string.IsNullOrWhiteSpace(homeFolder) ? HomeKnowledge.Folder : homeFolder))
+        var home = string.IsNullOrWhiteSpace(homeFolder) ? HomeKnowledge.Folder : homeFolder;
+        if (IsInside(full, home))
         {
             return "The folder must not be the workspace home folder or inside it: that folder is already read.";
+        }
+
+        // A folder around one of these would make the read-only guard deny every write and shell command of a run.
+        var around = new (string? Path, string Name)[]
+        {
+            (repositoryRoot, "the project folder"),
+            (home, "the workspace home folder"),
+            (dataFolder, "Autopilot's data folder of the project"),
+            (string.IsNullOrWhiteSpace(repositoryRoot) ? null : GitClient.DefaultWorktreeRoot(repositoryRoot), "the folder of the agents' worktrees"),
+        };
+        foreach (var (path, name) in around)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && IsInside(path, full))
+            {
+                return $"The folder must not contain {name}: agents only read it, so they could not work.";
+            }
         }
 
         return null;
     }
 
-    /// <summary>True when <paramref name="full"/> is <paramref name="root"/> or lies inside it.</summary>
-    private static bool IsInside(string full, string root)
+    /// <summary>True when <paramref name="path"/> is <paramref name="root"/> or lies inside it, compared on whole path segments.</summary>
+    private static bool IsInside(string path, string root)
     {
         try
         {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             var r = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
             return full.Equals(r, PathComparison) || full.StartsWith(r + Path.DirectorySeparatorChar, PathComparison);
         }
@@ -111,6 +155,12 @@ public static class FolderKnowledge
         if (!IsSet(folder))
         {
             return FolderKnowledgeResult.None;
+        }
+
+        // A hand-edited config can reach this without validation; the network is not touched.
+        if (IsNetworkOrDevicePath(folder))
+        {
+            return new FolderKnowledgeResult(folder!.Trim(), false, [], string.Empty, $"The knowledge folder {folder.Trim()} was skipped. {NetworkPathMessage}", [], 0);
         }
 
         string root;
@@ -218,7 +268,7 @@ public static class FolderKnowledge
     {
         badPath = true;
         var slashed = (entryPath ?? string.Empty).Replace('\\', '/').Trim();
-        if (!IsSet(folder) || !slashed.StartsWith(PathPrefix, StringComparison.Ordinal) || Path.IsPathRooted(slashed))
+        if (!IsSet(folder) || IsNetworkOrDevicePath(folder) || !slashed.StartsWith(PathPrefix, StringComparison.Ordinal) || Path.IsPathRooted(slashed))
         {
             return null;
         }

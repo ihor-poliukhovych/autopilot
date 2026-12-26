@@ -24,17 +24,31 @@ ADR 0129 itself is not edited.
   whitespace means not set. Only a person sets it, in Settings, Context and skills; a settings save keeps it. The run
   takes it from the config Autopilot loaded at run start, never from the agent's worktree. A change to
   `.autopilot/autopilot.json` in an agent's diff stays behind the needs-a-person paths of ADR 0258.
-- **Refused paths.** The value must be a fully qualified path. It must not be a drive or filesystem root, the project's
-  repository folder or a folder inside it, or the workspace home folder or a folder inside it. The config loader and the
-  settings save refuse it with a message. A folder that does not exist is accepted.
+- **Refused paths.** The value must be a fully qualified path on this computer. A network path (`\\server\share`,
+  `//server/share`) or a device path (`\\?\`, `\\.\`, `\??\`) is refused from its text, before any access to disk or
+  network; the scan of a config that was not validated skips it too. A drive or filesystem root is refused, and so is the
+  workspace home folder, a folder inside it or a folder that contains it. These checks run wherever the config is
+  validated (before a pipeline run, in `autopilot doctor`, on a settings save). The settings save and the Settings check
+  also know the project, and refuse the repository folder or a folder inside it, and a folder that contains the
+  repository, its default worktree folder or the project's data folder: the read-only guard would then deny the run's
+  own work. A hand-edited config is not checked for these last cases before a run. A folder that does not exist is
+  accepted.
+- **Settings check.** `POST /kb/folder-check` with `{ "path": ... }` answers the Settings hint. It is a POST so that only
+  the UI page can ask. It reads names and sizes only and stops after 20,000 files and folders, so the counts of a bigger
+  folder are lower bounds.
 - **Read-only guard.** `ToolPolicy.KnowledgeFolder` makes `ToolPolicyEvaluator` deny Write, Edit, MultiEdit,
-  NotebookEdit and any shell command whose path token resolves to the folder or inside it, with the rules of the
-  workspace home guard. Reads stay allowed. The Knowledge page cannot write there either: POST, PUT and DELETE of a
-  `folder/` entry answer 400.
+  NotebookEdit and any shell command in which a word resolves to the folder or inside it, with the rules of the
+  workspace home guard. Pipeline runs and scheduled prompts get it, also when a schedule's extra write folder is or
+  contains the folder. The guard reads path arguments and the words of a command line: it does not see what a program
+  writes on its own. It gives no read access that a run does not have already. The Knowledge page cannot write there
+  either: POST, PUT and DELETE of a `folder/` entry answer 400.
 - **Override order.** Prompt and kb tools get project entries first, then folder entries (path prefix `folder/`), then home
   entries. A project entry at the same override key wins over a folder entry, and a folder entry wins over a home entry.
   One `TokenBudget` counts them in that order. The prompt lists the folder entries under their own heading with a
-  content hash.
+  content hash. A pipeline agent gets the text of an entry only when it is `always: true` or matches its role (a tag
+  or a `roles:` entry) and fits the token budget. Otherwise it gets only an index line (nothing when `roles:` names other roles), and it cannot open the file: it is outside the worktree
+  and pipeline agents have no kb tools. A skill is never given in full, only by name; a decision record that is not
+  chosen is listed by name, for triage, the implementer and the reviewer only. `kb_search` and `kb_read` serve the Ask box.
 - **Empty files.** A `.md` file with no non-whitespace character (0 bytes included) is empty. It is shown on the Knowledge
   page by its file name with an "empty" mark, is not an error and gives no warning, and never reaches a prompt, the
   knowledge index, `kb_search` or `kb_read`. A file with only front matter is not empty. A subfolder without any `.md`

@@ -1,10 +1,11 @@
 using Autopilot.Core.Config;
+using Autopilot.Core.Git;
 using Autopilot.Core.Knowledge;
 using Autopilot.Core.Prompts;
 
 namespace Autopilot.Core.Tests.Knowledge;
 
-/// <summary>ADR 0273: the knowledge folder a person sets as kb.folder. Always a temporary folder, never a real one.</summary>
+/// <summary>ADR 0274: the knowledge folder a person sets as kb.folder. Always a temporary folder, never a real one.</summary>
 public sealed class FolderKnowledgeTests : IDisposable
 {
     private readonly string _base = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
@@ -210,6 +211,55 @@ public sealed class FolderKnowledgeTests : IDisposable
         Assert.Contains("\"folder\"", File.ReadAllText(file));
         ConfigLoader.SaveFile(new AutopilotConfig(), file);
         Assert.DoesNotContain("\"folder\"", File.ReadAllText(file));
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share")]
+    [InlineData("//server/share")]
+    [InlineData(@"\/server\share")]
+    [InlineData(@"\\?\UNC\server\share")]
+    [InlineData(@"\\?\C:\notes")]
+    [InlineData(@"\\.\PhysicalDrive0")]
+    [InlineData(@"\??\UNC\server\share")]
+    [InlineData(@"  \\server\share\notes  ")]
+    public void A_network_or_device_path_is_refused_from_its_text_alone(string path)
+    {
+        Assert.Equal(FolderKnowledge.NetworkPathMessage, FolderKnowledge.Problem(path));
+        Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Kb = new KbConfig { Folder = path } }), p => p == $"kb.folder: {FolderKnowledge.NetworkPathMessage}");
+
+        // "Skipped" and not "was not found": Load answered before it asked the file system about the folder.
+        var loaded = FolderKnowledge.Load(path);
+        Assert.Contains("was skipped", loaded.Warning);
+        Assert.Empty(loaded.Entries);
+        Assert.Null(FolderKnowledge.ResolveFile(path, "folder/a.md", out _));
+    }
+
+    [Fact]
+    public void A_folder_that_contains_the_repository_the_home_the_data_folder_or_the_worktrees_is_refused()
+    {
+        var repo = Path.Combine(_base, "code", "repo");
+        var home = Path.Combine(_base, "ws", "home");
+        var data = Path.Combine(_base, "store", "projects", "demo");
+
+        Assert.Contains("contain the project folder", FolderKnowledge.Problem(Path.Combine(_base, "code"), repo, home));
+        Assert.Contains("contain the workspace home folder", FolderKnowledge.Problem(Path.Combine(_base, "ws"), repo, home));
+        Assert.Contains("contain Autopilot's data folder", FolderKnowledge.Problem(Path.Combine(_base, "store", "projects"), repo, home, data));
+        var worktrees = GitClient.DefaultWorktreeRoot(repo);
+        Assert.Contains("agents' worktrees", FolderKnowledge.Problem(worktrees, repo, home));
+        Assert.Contains("agents' worktrees", FolderKnowledge.Problem(Path.GetDirectoryName(worktrees), repo, home));
+        Assert.Contains("root of the file system", FolderKnowledge.Problem(Path.GetPathRoot(_base), repo, home));
+
+        // Whole segments only.
+        Assert.Null(FolderKnowledge.Problem(Path.Combine(_base, "cod"), repo, home, data));
+        Assert.Null(FolderKnowledge.Problem(Path.Combine(_base, "w"), repo, home, data));
+    }
+
+    [Fact]
+    public void The_containing_check_ignores_case_only_where_the_file_system_usually_does()
+    {
+        var problem = FolderKnowledge.Problem(Path.Combine(_base, "CODE"), Path.Combine(_base, "code", "repo"), Path.Combine(_base, "ws", "home"));
+
+        Assert.Equal(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), problem is not null);
     }
 
     [Fact]

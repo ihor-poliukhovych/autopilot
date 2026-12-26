@@ -52,13 +52,7 @@ public static class McpCommand
             var index = Path.Combine(Path.GetTempPath(), "autopilot-kb-ask", $"index-{Guid.NewGuid():N}.db");
             try
             {
-                string? storeRoot = null;
-                try { storeRoot = KbStorage.RootFor(ConfigLoader.Load(target.RepoRoot, target.DataFolder), target.DataFolder); }
-                catch (ConfigException) { /* no readable settings: the repository's entries only */ }
-                var connector = new Autopilot.Core.Tools.KbToolConnector(target.RepoRoot, null, index,
-                    new Autopilot.Core.Knowledge.KbProposalStore(workspace, target.Project?.Key ?? "ask"), "ask",
-                    Autopilot.Core.Tools.KbToolConnector.DefaultMaxReadChars, Autopilot.Core.Config.RepoAssets.None, storeRoot);
-                await KbMcpServer.RunStdioAsync(connector, ct).ConfigureAwait(false);
+                await KbMcpServer.RunStdioAsync(AskConnector(target, workspace, index), ct).ConfigureAwait(false);
             }
             finally
             {
@@ -72,6 +66,25 @@ public static class McpCommand
         });
 
         return new Command("mcp", "MCP servers that Claude Code starts during an agent run.") { diagnostics, kb };
+    }
+
+    /// <summary>The knowledge tools of the Ask box for one project, from the project's settings.</summary>
+    internal static Autopilot.Core.Tools.KbToolConnector AskConnector(ProjectTarget target, Autopilot.Core.Workspace.Workspace workspace, string index)
+    {
+        string? storeRoot = null;
+        string? knowledgeFolder = null;
+        try
+        {
+            var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            storeRoot = KbStorage.RootFor(config, target.DataFolder);
+            knowledgeFolder = config.Kb?.Folder;
+        }
+        catch (ConfigException) { /* no readable settings: the repository's entries only */ }
+
+        return new Autopilot.Core.Tools.KbToolConnector(target.RepoRoot, null, index,
+            new Autopilot.Core.Knowledge.KbProposalStore(workspace, target.Project?.Key ?? "ask"), "ask",
+            Autopilot.Core.Tools.KbToolConnector.DefaultMaxReadChars, Autopilot.Core.Config.RepoAssets.None, storeRoot,
+            knowledgeFolder: knowledgeFolder);
     }
 }
 

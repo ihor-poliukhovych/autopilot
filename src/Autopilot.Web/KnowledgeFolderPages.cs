@@ -3,6 +3,9 @@ using Autopilot.Core.Knowledge;
 
 namespace Autopilot.Web;
 
+/// <summary>The body of the Settings check of a knowledge folder path.</summary>
+public sealed record KbFolderCheckBody(string? Path);
+
 /// <summary>
 /// The Knowledge folder group of the Knowledge page (ADR 0274): the folder a person set as <c>kb.folder</c> in Settings. It is read
 /// fresh on every request (never from the knowledge view cache) and only read: the page has no way to write to it. Entry addresses
@@ -12,8 +15,8 @@ public static class KnowledgeFolderPages
 {
     public const string ReadOnlyMessage = "The knowledge folder is read only; edit the file in your own editor.";
 
-    /// <summary>The most files the Settings check counts, so a huge folder cannot hold the request.</summary>
-    private const int CheckLimit = 20_000;
+    /// <summary>The most files and folders of any kind the Settings check visits, so a huge folder cannot hold the request.</summary>
+    private const int CheckEntryLimit = 20_000;
 
     public static bool IsFolderPath(string? path) =>
         !string.IsNullOrEmpty(path) && path.Replace('\\', '/').Trim().Trim('/').StartsWith(FolderKnowledge.PathPrefix, StringComparison.OrdinalIgnoreCase);
@@ -138,7 +141,7 @@ public static class KnowledgeFolderPages
     /// </summary>
     public static object Check(ProjectScope scope, string? path)
     {
-        var problem = FolderKnowledge.Problem(path, scope.Project.RepositoryFolder);
+        var problem = FolderKnowledge.Problem(path, scope.Project.RepositoryFolder, dataFolder: scope.DataFolder);
         if (!FolderKnowledge.IsSet(path))
         {
             return new { ok = true, problem = (string?)null, exists = false, files = 0, folders = 0, empty = 0 };
@@ -157,8 +160,7 @@ public static class KnowledgeFolderPages
                 return new { ok = true, problem = (string?)null, exists = false, files = 0, folders = 0, empty = 0 };
             }
 
-            int files = 0, folders = 0, empty = 0;
-            Count(root, ref files, ref folders, ref empty);
+            var (files, folders, empty) = Count(root);
             return new { ok = true, problem = (string?)null, exists = true, files, folders, empty };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -167,33 +169,49 @@ public static class KnowledgeFolderPages
         }
     }
 
-    private static void Count(string dir, ref int files, ref int folders, ref int empty)
+    /// <summary>
+    /// Counts the folders, the <c>.md</c> files and the 0-byte ones below <paramref name="root"/>. Links are skipped. It stops
+    /// after <paramref name="maxEntries"/> entries of any kind, so the numbers of a bigger folder are lower bounds.
+    /// </summary>
+    internal static (int Files, int Folders, int Empty) Count(string root, int maxEntries = CheckEntryLimit)
     {
-        foreach (var d in Directory.GetDirectories(dir).Where(d => !FolderKnowledge.IsLink(d)))
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var pending = new Stack<string>([root]);
+        int visited = 0, files = 0, folders = 0, empty = 0;
+        while (visited < maxEntries && pending.TryPop(out var dir))
         {
-            if (files >= CheckLimit)
-            {
-                return;
-            }
-
-            folders++;
             try
             {
-                Count(d, ref files, ref folders, ref empty);
+                foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+                {
+                    if (++visited > maxEntries)
+                    {
+                        break;
+                    }
+
+                    if (FolderKnowledge.IsLink(entry.FullName))
+                    {
+                        continue;
+                    }
+
+                    if (entry is DirectoryInfo)
+                    {
+                        folders++;
+                        pending.Push(entry.FullName);
+                    }
+                    else if (entry is FileInfo file && file.Name.EndsWith(".md", comparison))
+                    {
+                        files++;
+                        empty += file.Length == 0 ? 1 : 0;
+                    }
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && dir != root)
             {
                 // A folder that cannot be listed is not counted; the page names it when it loads.
             }
         }
 
-        foreach (var f in Directory.GetFiles(dir, "*.md").Where(f => !FolderKnowledge.IsLink(f)))
-        {
-            files++;
-            if (new FileInfo(f).Length == 0)
-            {
-                empty++;
-            }
-        }
+        return (files, folders, empty);
     }
 }

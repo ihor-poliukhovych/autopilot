@@ -474,7 +474,8 @@ internal static class Endpoints
             // The person's knowledge folder (ADR 0274): only with kb.folder set, and read fresh here, not taken from the cached view.
             return KbUpdateFlow.WithFolder(tree, KnowledgeFolderPages.Group(scope));
         });
-        project.MapGet("/kb/folder-check", (string key, string? path, ProjectScopes p) => KnowledgeFolderPages.Check(p.Get(key), path));
+        // A POST, so only the UI page can make the server look at a folder (SessionGuard guards changing methods only).
+        project.MapPost("/kb/folder-check", (string key, KbFolderCheckBody b, ProjectScopes p) => KnowledgeFolderPages.Check(p.Get(key), b.Path));
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) =>
         {
             var scope = p.Get(key);
