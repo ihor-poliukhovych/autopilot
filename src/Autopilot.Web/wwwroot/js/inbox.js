@@ -839,7 +839,7 @@ export async function render({ view, key, rest = [] }) {
       q.canAnswer === false && !q.trackerAnswer ? trackerOptions(q) : null,
       masterBox(item.master),
       reviewNote(item),
-      item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
+      detailsOf(item.parkReason ? h('p', { class: 'w-why wrap', 'data-part': 'parked-reason' }, `Parked: ${item.parkReason}`) : null),
       q.canAnswer === false && !q.trackerAnswer
         ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker.',
           q.trackerUrl ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null)
@@ -933,13 +933,15 @@ export async function render({ view, key, rest = [] }) {
       // One entry per red base commit (ADR 0162); it goes away by itself when a gate finds a green base.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Base'), title, h('span', { class: 'w-end' }, age)),
-        h('div', { class: 'w-why wrap' }, item.parkReason || ''),
+        h('p', { class: 'w-say', 'data-part': 'decide' }, 'The base branch is red: tests fail on it. Dismiss this when it is fixed.'),
+        detailsOf(h('div', { class: 'w-why wrap' }, item.parkReason || '')),
         h('div', { class: 'w-acts' }, dismissButton(item, 'Dismiss', 'bt p')));
     } else if (item.kind === 'flaky') {
       // A gate run that passed only because tests passed on a rerun (ADR 0189); a person confirms by dismissing it.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Flaky'), idLink, title, h('span', { class: 'w-end' }, age)),
-        h('div', { class: 'w-why wrap' }, item.parkReason || ''),
+        h('p', { class: 'w-say', 'data-part': 'decide' }, 'Some tests passed only when run again. Dismiss this when you have seen it.'),
+        detailsOf(h('div', { class: 'w-why wrap' }, item.parkReason || '')),
         h('div', { class: 'w-acts' }, dismissButton(item, 'Dismiss', 'bt p')));
     } else if (item.kind === 'report') {
       put(li,

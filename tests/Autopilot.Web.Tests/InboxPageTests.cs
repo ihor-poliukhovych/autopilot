@@ -412,7 +412,7 @@ public sealed class InboxPageTests
           { kind: 'question', id: '24', title: 'Task 24', createdAt: '2026-11-29T04:00:00Z', parkReason: null,
             masterReview: { outcome: 'left-to-you', reason: 'The pool master left it to a person', at: '2026-11-29T05:00:00Z' },
             question: { id: '24', title: 'Task 24', question: 'Which one?\nSee ADR 0028 and `Foo.Bar`.', stale: false, canAnswer: true, options: ['A', 'B'], recommended: 1, reason: 'it is the smaller change.', inPool: false } },
-          { kind: 'base-red', id: 'base', title: 'The base is red', createdAt: '2026-11-29T01:00:00Z', parkReason: 'Tests fail on main.', question: null },
+          { kind: 'base-red', id: 'base', title: 'The base is red', createdAt: '2026-11-29T01:00:00Z', parkReason: 'Failing: Autopilot.Web.Tests.InboxPageTests.X', question: null },
           { kind: 'schedule', id: 's1', title: 'Schedule Daily stopped: out of time', createdAt: '2026-11-29T02:00:00Z', parkReason: 'Schedule Daily stopped: out of time', question: null },
         ];
         export const get = async url => {
@@ -452,6 +452,8 @@ public sealed class InboxPageTests
               question: text(find(row('24'), e => e.attrs['data-part'] === 'decide')[0]),
               scheduleBody: find(row('s1'), e => has(e, 'w-why')).length,
               weeklyBefore: weekly(), moreLabel: text(more()),
+              baseSaid: text(find(row('base'), e => e.attrs['data-part'] === 'decide')[0]),
+              baseDetails: find(row('base'), e => e.tag === 'details').map(d => ({ open: !!d.attrs.open, names: text(d).includes('Autopilot.Web.Tests.InboxPageTests') })),
             };
             more().listeners.click();
             out.weeklyAfter = weekly(); out.lessLabel = text(more());
@@ -486,6 +488,11 @@ public sealed class InboxPageTests
         var sentence = v.GetProperty("question").GetString()!;
         Assert.Equal("Which one? Recommended: B (it is the smaller change).", sentence);
         Assert.Equal(0, v.GetProperty("scheduleBody").GetInt32());
+        Assert.DoesNotContain("InboxPageTests", v.GetProperty("baseSaid").GetString());
+        var baseDetails = v.GetProperty("baseDetails").EnumerateArray().ToList();
+        Assert.Single(baseDetails);
+        Assert.False(baseDetails[0].GetProperty("open").GetBoolean());
+        Assert.True(baseDetails[0].GetProperty("names").GetBoolean());
         Assert.Equal(["Week of 2026-12-21: the master answered 14, left 2 to you (security and the gate 2)"], v.GetProperty("weeklyBefore").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Show more", v.GetProperty("moreLabel").GetString());
         Assert.Equal(2, v.GetProperty("weeklyAfter").GetArrayLength());
