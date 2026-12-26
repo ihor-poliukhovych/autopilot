@@ -341,13 +341,59 @@ public static partial class RedTestGuard
         else if (missing.Count > 0)
         {
             found.Add(new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0]}`."));
-            for (var i = 0; i < missing.Count; i++)
+            if (changes is not null)
             {
-                changes?.Add(new AssertionChange(path.Replace('\\', '/'), missing[i], i < added.Count ? added[i] : string.Empty));
+                // A removed assertion is paired, in order, only with an added one of the same test method; else New stays empty.
+                var addedByKey = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
+                var addedLeft = added.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                foreach (var (key, line) in KeyedAssertions(now))
+                {
+                    if (addedLeft.TryGetValue(line, out var n) && n > 0)
+                    {
+                        addedLeft[line] = n - 1;
+                        if (!addedByKey.TryGetValue(key, out var q))
+                        {
+                            addedByKey[key] = q = new Queue<string>();
+                        }
+
+                        q.Enqueue(line);
+                    }
+                }
+
+                var missingLeft = missing.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                foreach (var (key, line) in KeyedAssertions(before))
+                {
+                    if (missingLeft.TryGetValue(line, out var n) && n > 0)
+                    {
+                        missingLeft[line] = n - 1;
+                        var next = addedByKey.TryGetValue(key, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
+                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line, next));
+                    }
+                }
             }
         }
 
         return found;
+    }
+
+    // Each assertion line with the key of its test method (empty before the first test method).
+    private static List<(string Key, string Line)> KeyedAssertions(string content)
+    {
+        var result = new List<(string Key, string Line)>();
+        foreach (var line in Lines(Preamble(content)).Where(l => AssertionPattern().IsMatch(l)))
+        {
+            result.Add((string.Empty, Squash(line)));
+        }
+
+        foreach (var (key, text) in Blocks(content))
+        {
+            foreach (var line in Lines(text).Where(l => AssertionPattern().IsMatch(l)))
+            {
+                result.Add((key, Squash(line)));
+            }
+        }
+
+        return result;
     }
 
     // A test method as a block of lines: from its marker line to the line before the next method's marker. The key is the first
