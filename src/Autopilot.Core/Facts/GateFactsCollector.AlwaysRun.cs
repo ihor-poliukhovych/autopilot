@@ -17,8 +17,11 @@ public sealed partial class GateFactsCollector
     private async Task<CheckoutRun?> RunAlwaysRunFirstAsync(string path, ProcessResult build, TestPlan? plan, string results, StringBuilder log, IReadOnlyList<string>? baseFailed, TestSlotHold slot, CancellationToken ct)
     {
         var entries = (config.Gate.AlwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
-        if (entries.Count == 0 || !IsDotnetTest(config.Commands.Test) || !UsesHarnessTrx())
+        const string stage = "gate-head always-run";
+        if (AlwaysRunSkipReason(entries.Count) is { } skipReason)
         {
+            // One line in gate-progress.txt, so a log shows that the stage did not run and why (task 1188).
+            GateProgress.Current?.Note($"{stage} stage skipped: {skipReason}");
             return null;
         }
 
@@ -38,7 +41,6 @@ public sealed partial class GateFactsCollector
             }
         }
 
-        const string stage = "gate-head always-run";
         log.AppendLine($"== {stage}: gate.alwaysRunTests before the full test step: {string.Join(", ", projects)}");
         var early = WithoutTooLongFilters(new TestPlan(true, projects, "gate.alwaysRunTests") { TestFilters = filters });
         if (early.TestFilters.Count < filters.Count)
@@ -49,6 +51,8 @@ public sealed partial class GateFactsCollector
         // A folder of its own, outside the full run's results: the full run counts every TRX file under its folder.
         var alwaysResults = results + "-always";
         CheckoutRun run;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        GateProgress.Current?.Note($"{stage} stage started: {string.Join(", ", projects)}");
         try
         {
             run = await RunAffectedAsync(path, stage, early, alwaysResults, build, log, slot, ct).ConfigureAwait(false);
@@ -58,18 +62,38 @@ public sealed partial class GateFactsCollector
             DeleteFolder(alwaysResults);
         }
 
+        var minutes = (int)Math.Round(clock.Elapsed.TotalMinutes);
         if (run.TestsSucceeded)
         {
+            GateProgress.Current?.Note($"{stage} stage ended: passed after {minutes} min");
             return null;
         }
 
         if (baseFailed is not null && run.Counts.FailedNames is { Count: > 0 } names && names.All(n => baseFailed.Contains(n, StringComparer.Ordinal)))
         {
             log.AppendLine($"== {stage}: failed only where the base is red, so the full test projects run as before");
+            GateProgress.Current?.Note($"{stage} stage ended: failed only where the base is red, the full test projects run as before, after {minutes} min");
             return null;
         }
 
         log.AppendLine($"== {stage}: failed, so the full test projects are not started");
+        GateProgress.Current?.Note($"{stage} stage ended: failed, the round stops here and the full test projects are not started, after {minutes} min");
         return run with { Plan = plan, EarlyStop = true };
+    }
+
+    /// <summary>Why the always-run stage cannot run as a separate stage, or null when it can.</summary>
+    private string? AlwaysRunSkipReason(int entries)
+    {
+        if (entries == 0)
+        {
+            return "gate.alwaysRunTests is empty";
+        }
+
+        if (!IsDotnetTest(config.Commands.Test))
+        {
+            return "commands.test is not plain dotnet test";
+        }
+
+        return UsesHarnessTrx() ? null : "gate.testReport is set";
     }
 }
