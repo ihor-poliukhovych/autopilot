@@ -140,6 +140,69 @@ const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) 
 
 const tasksText = n => `${n} ${n === 1 ? 'task' : 'tasks'}`;
 
+const normal = text => String(text || '').toLowerCase().replace(/[\s.:;,!]+/g, ' ').trim();
+
+/** True when one text says what the other says (task 1214): the second one is then left out. */
+export function repeats(a, b) {
+  const x = normal(a), y = normal(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+}
+
+/** Kinds that are a failure or a stop, not a decision that waits; a parked card whose reason says the same is red too. */
+const RED_KINDS = ['paused', 'sign-in', 'base-red', 'sync', 'schedule', 'self-update'];
+const STANDS_STILL = /research (run |agent )?failed|base is red|red base|infrastructure|timed out|cut off/i;
+
+/** Red only for something that failed or stands still; a card that waits for a decision is amber (task 1214). */
+export const stopsHere = item => RED_KINDS.includes(item.kind) || (item.kind === 'parked' && STANDS_STILL.test(item.parkReason || ''));
+
+const chipClass = item => (stopsHere(item) ? 'kind act' : 'kind q');
+
+const plain = text => String(text || '').replace(/`/g, '');
+
+const sentenceEnd = text => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** The closed "Details" of a card: code, files and ADRs. Nothing when every part is empty. */
+function detailsOf(...parts) {
+  const some = parts.filter(Boolean);
+  return some.length ? h('details', { class: 'w-details', 'data-part': 'details' }, h('summary', {}, 'Details'), ...some) : null;
+}
+
+/** The one plain sentence a card starts with: what the person decides (task 1214). */
+export function decideLine(item) {
+  if (item.kind === 'parked') {
+    return item.assertionChanges?.length
+      ? `The gate held #${item.id} because it edits existing assertions. Decide whether this change is wanted: approve it, or send the task back with a note.`
+      : stopsHere(item)
+        ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
+        : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
+  }
+  if (item.kind === 'done') return `Decide whether #${item.id} is already done: close it, or build it anyway.`;
+  if (item.kind === 'at-removal') return `Decide whether these acceptance tests are removed from #${item.id}.`;
+  if (item.kind === 'question') {
+    const q = item.question || {};
+    const first = sentenceEnd(plain(firstLine(q.question) || item.parkReason || '').slice(0, 220).trim() || 'This task asks a question');
+    const rec = (q.options || [])[q.recommended];
+    if (rec === undefined || rec === null) return first;
+    const why = q.reason ? ` (${plain(firstLine(q.reason)).replace(/[.!?]+$/, '')})` : '';
+    return `${first} Recommended: ${plain(rec)}${why}.`;
+  }
+  return null;
+}
+
+const decideP = item => {
+  const text = decideLine(item);
+  return text ? h('p', { class: 'w-say', 'data-part': 'decide' }, text) : null;
+};
+
+/** The same changed assertions in several tasks: one key, null for a task without held changes. */
+const changeKey = item => (item.kind === 'parked' && item.assertionChanges?.length
+  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new]).sort()) : null);
+
+const testNames = changes => [...new Set(changes.map(c => String(c.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')))].join(', ');
+
+const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...changes.map(c =>
+  h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ' → ', h('code', { class: 'ac-new' }, c.new))));
+
 /** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {
   const queued = status?.queue?.length ?? 0;
@@ -167,6 +230,10 @@ export async function render({ view, key, rest = [] }) {
   const expandedAnswers = new Set();
   const chosen = new Map();   // question id -> picked option index
   const noteShown = new Set();
+  const retryOpen = new Set();    // parked task id -> "Send back with a note" was clicked and its note field is open
+  const retryNotes = new Map();   // parked task id -> its note field, kept so typed text survives a refresh
+  const groupRows = new Map();    // change key -> { el, els }: cards with the same changed check, shown together
+  let moreWeeks = false;          // the older weeks of the master's numbers
   const posts = new Set();    // tracker question id -> the post box is ticked (off by default)
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
@@ -208,7 +275,6 @@ export async function render({ view, key, rest = [] }) {
   const ORDER_KEY = 'autopilot.inbox.order';
   let order = 'oldest';
   try { if (globalThis.localStorage?.getItem(ORDER_KEY) === 'newest') order = 'newest'; } catch { /* no storage: oldest first */ }
-  const orderSub = h('span', { class: 'sub' });
   const orderToggle = segmented({ items: [], label: 'Order', attrs: { class: 'bt-seg inbox-order', 'data-part': 'order' }, onPick: value => {
     order = value === 'newest' ? 'newest' : 'oldest';
     try { globalThis.localStorage?.setItem(ORDER_KEY, order); } catch { /* not remembered */ }
@@ -370,7 +436,9 @@ export async function render({ view, key, rest = [] }) {
     const left = n.outcome === 'left-to-you';
     return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason,
       style: `white-space:normal;border-left:3px solid var(${left ? '--violet' : '--amber'});padding-left:8px` },
-    left ? `The master left this to you: ${n.reason}` : `Not reviewed: ${n.reason}`);
+    // "The master left this to you: The pool master left it to a person" says the same twice: the prefix alone then.
+    left ? (/left (it|this) to (a person|you)/i.test(n.reason || '') ? 'The master left this to you.' : `The master left this to you: ${n.reason}`)
+      : `Not reviewed: ${n.reason}`);
   }
 
   const reviewChip = item => reviewing(item.id) ? h('span', { class: 'kind mst', 'data-part': 'reviewing' }, 'Master reviews') : null;
@@ -394,12 +462,17 @@ export async function render({ view, key, rest = [] }) {
 
   function paintWeekly() {
     weeklyBody.hidden = weekly.length === 0;
-    clear(weeklyBody).append(...weekly.map(w => {
+    const line = w => {
       const left = Object.entries(w.left || {});
       const total = left.reduce((sum, [, n]) => sum + n, 0);
       return h('div', { class: 'w-why weekly', 'data-part': 'weekly' }, `Week of ${w.week}: the master answered ${w.answered}, left ${total} to you`
         + (total ? ` (${left.map(([reason, n]) => `${REASONS[reason] || reason} ${n}`).join(', ')})` : ''));
-    }));
+    };
+    // The latest week is one line; the older weeks stay behind "Show more".
+    const older = weekly.slice(1);
+    const more = h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'bt quiet', 'data-action': 'weekly-more', 'aria-expanded': moreWeeks ? 'true' : 'false',
+      onclick: () => { moreWeeks = !moreWeeks; paintWeekly(); } }, moreWeeks ? 'Show less' : 'Show more'));
+    clear(weeklyBody).append(...weekly.slice(0, 1).map(line), ...(moreWeeks ? older.map(line) : []), ...(older.length ? [more] : []));
   }
 
   function paint() {
@@ -411,7 +484,6 @@ export async function render({ view, key, rest = [] }) {
     paintHidden();
     const list = order === 'newest' ? [...filtered()].reverse() : filtered();
     orderToggle.update([{ value: 'oldest', label: 'Oldest first', on: order === 'oldest' }, { value: 'newest', label: 'Newest first', on: order === 'newest' }]);
-    orderSub.textContent = order === 'newest' ? 'newest first' : 'oldest first';
     waitsCount.textContent = String(list.length);
     if (waitsSection) waitsSection.hidden = filter === 'answered' || filter === 'signals';
     if (answeredSection) answeredSection.hidden = filter === 'parked' || filter === 'questions' || filter === 'signals';
@@ -452,7 +524,7 @@ export async function render({ view, key, rest = [] }) {
     if (sig !== forYouSig) {
       forYouSig = sig;
       forYouList.replaceChildren(...forYou.map(item => h('li', { class: 'w-row', 'data-kind': 'for-you', 'data-id': item.id },
-        h('div', { class: 'w-line' }, h('span', { class: 'ring q', 'aria-hidden': 'true' }), h('span', { class: 'kind act' }, 'Person'),
+        h('div', { class: 'w-line' }, h('span', { class: 'ring q', 'aria-hidden': 'true' }), h('span', { class: 'kind q' }, 'Person'),
           h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`),
           h('span', { class: 'w-title', title: item.title }, item.title),
           h('span', { class: 'w-end' }, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open task'))))));
@@ -548,27 +620,65 @@ export async function render({ view, key, rest = [] }) {
     nothingShown = false; hiddenEmptySig = '';
     if (!listShown) { clear(waitsBody).append(waitsList); listShown = true; }
     const now = Date.now();
-    const next = list.map(item => {
+    // Tasks that changed the same check (same test, same old and new text) are shown together; each is still approved on its own.
+    const sameChange = new Map();
+    for (const item of list) { const k = changeKey(item); if (k) sameChange.set(k, [...(sameChange.get(k) || []), item]); }
+    const groupedKey = item => { const k = changeKey(item); return k && sameChange.get(k).length > 1 ? k : null; };
+    const rowEl = item => {
       const rowKey = `${item.kind}:${item.id}`;
       const open = item.kind === 'question' && item.id === openId;
-      const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id), review.running, reviewOff(), reviewing(item.id)]);
+      const inGroup = groupedKey(item) !== null;
+      const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id), review.running, reviewOff(), reviewing(item.id), retryOpen.has(item.id), inGroup]);
       let row = rows.get(rowKey);
       if (!row || row.sig !== sig) {
-        row = makeRow(item, open);
+        row = makeRow(item, open, inGroup);
         row.sig = sig;
         rows.set(rowKey, row);
       }
       row.age.textContent = waited(item.createdAt, now);
       return row.el;
-    });
+    };
+    const next = [];
+    const placed = new Set();
+    for (const item of list) {
+      const k = groupedKey(item);
+      if (k === null) { next.push(rowEl(item)); continue; }
+      if (placed.has(k)) continue;
+      placed.add(k);
+      next.push(groupEl(k, sameChange.get(k).map(rowEl), sameChange.get(k)));
+    }
     for (const k of [...rows.keys()]) if (!k.startsWith('signal:') && !items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    for (const k of [...groupRows.keys()]) if (!placed.has(k)) groupRows.delete(k);
     // Only re-order the list when it really changed: moving a row would take the focus out of its note.
     if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }
   }
 
-  function makeRow(item, open) {
-    const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
-    const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
+  /** One heading and one list of cards for the tasks that changed the same check; the old and new text are shown once. */
+  function groupEl(k, els, members) {
+    let group = groupRows.get(k);
+    if (!group) {
+      group = { els: [], list: h('ul', { class: 'w-list' }), changes: members[0].assertionChanges };
+      group.el = h('li', { class: 'w-group', 'data-part': 'group' });
+      groupRows.set(k, group);
+    }
+    const heading = `${tasksText(members.length)} changed the same check in ${testNames(group.changes)}`;
+    if (group.heading !== heading) {
+      group.heading = heading;
+      put(clear(group.el),
+        h('div', { class: 'w-line' }, h('span', { class: 'ring q', 'aria-hidden': 'true' }), h('b', { class: 'w-ghead', 'data-part': 'group-head' }, heading)),
+        h('div', { class: 'w-why wrap' }, 'Each task is approved on its own.'),
+        detailsOf(assertionList(group.changes)),
+        group.list);
+      group.els = [];
+    }
+    if (group.els.length !== els.length || els.some((el, i) => group.els[i] !== el)) { group.list.replaceChildren(...els); group.els = els; }
+    return group.el;
+  }
+
+  function makeRow(item, open, inGroup = false) {
+    const waiting = !stopsHere(item);
+    const age = h('span', { class: 'age ' + (waiting ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
+    const ring = h('span', { class: 'ring' + (waiting ? ' q' : ''), 'aria-hidden': 'true' });
     const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'base-red' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
@@ -606,10 +716,11 @@ export async function render({ view, key, rest = [] }) {
         } catch (e) { toast(e.message, true); }
       };
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Acceptance tests'), idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Acceptance tests'), idLink, title,
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
-        h('div', { class: 'w-why', 'data-part': 'leftover' }, item.parkReason || ''),
+        decideP(item),
         h('ul', { class: 'w-why', 'data-part': 'proposed-removals' }, ...(item.proposedRemovals || []).map(r => h('li', {}, `${r.number}. ${r.text}`))),
+        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || '')),
         h('div', { class: 'w-acts' },
           h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-at-removal', title: 'Remove exactly these acceptance tests from the task',
             onclick: confirm }, 'Remove these acceptance tests')));
@@ -619,7 +730,13 @@ export async function render({ view, key, rest = [] }) {
     if (item.kind === 'parked') {
       // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);
-      const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the agent, e.g. "run only the Web tests"', 'aria-label': `Note for the retry of #${item.id}` });
+      // The note field stays closed until "Send back with a note" is clicked; the text is kept across refreshes.
+      let note = retryNotes.get(item.id);
+      if (!note) {
+        note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the agent, e.g. "run only the Web tests"', 'aria-label': `Note for the retry of #${item.id}` });
+        retryNotes.set(item.id, note);
+      }
+      const noteOpen = retryOpen.has(item.id);
       // A parked ending that changed nothing (the task was no longer parked) says so instead of a success.
       // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
       const end = (path, body, message, undo) => async () => {
@@ -633,26 +750,35 @@ export async function render({ view, key, rest = [] }) {
       };
       const tracker = item.trackerUrl !== undefined && item.trackerUrl !== null;
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: chipClass(item) }, 'Parked'), masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
-        h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
+        decideP(item),
         masterLine(item.master),
-        item.assertionChanges?.length ? h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
-          h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ' → ', h('code', { class: 'ac-new' }, c.new)))) : null,
-        item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
-        ratingsLine(item.ratings),
+        // Code, files and ADRs stay under "Details", closed. In a group the changed assertions are shown once, in the group's own Details.
+        detailsOf(
+          h('div', { class: 'w-why wrap', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
+          item.assertionChanges?.length && !inGroup ? assertionList(item.assertionChanges) : null,
+          item.approval ? h('div', { class: 'w-why wrap muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
+          ratingsLine(item.ratings)),
         tracker
           ? h('p', { class: 'qfoot', 'data-part': 'tracker' }, 'This task lives in its tracker. End it there.',
             item.trackerUrl ? h('a', { href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Answer in its tracker ↗') : null)
-          : h('div', { class: 'w-acts' }, note,
+          : h('div', { class: 'w-acts' }, noteOpen ? note : null,
             h('button', { type: 'button', class: 'bt', 'data-action': 'take-it', title: 'Remove it from the pool and label it person',
               onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself'),
-            item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt p', 'data-action': 'approve-assertions', title: 'Record these changes as approved; the task goes back to the gate',
+            // Approving allows more than the task asked for, so it is never the highlighted step: this approves this task only.
+            item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt', 'data-action': 'approve-assertions', title: 'Record these changes as approved for this task; the task goes back to the gate',
               onclick: end('approve-assertions', undefined, `The assertion changes of #${item.id} are approved: the task is back at the gate.`) }, 'Approve these assertion changes') : null,
-            h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', title: 'Puts the task back in the pool. The comments written on it since its last implementer run, and this note, are given to the agent and the reviewer.', onclick: () => {
+            // The one main step. The first click opens the note field; with a note written, the next click sends it.
+            h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', 'aria-expanded': noteOpen ? 'true' : 'false', title: 'Puts the task back in the pool. The comments written on it since its last implementer run, and this note, are given to the agent and the reviewer.', onclick: () => {
+              if (!retryOpen.has(item.id)) {
+                retryOpen.add(item.id); paint();
+                retryNotes.get(item.id)?.focus?.();
+                return undefined;
+              }
               const text = (note.value || '').trim();
               if (!text) { toast('Write the note first.', true); return undefined; }
-              return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
+              return end('retry', { text }, `#${item.id} is back in the pool with your note.`)().then(() => { retryOpen.delete(item.id); retryNotes.delete(item.id); });
             } }, 'Send back with a note'),
             moreMenu(item.id, [
               { label: 'Close as done', action: 'close-done', danger: true, run: end('close-done', undefined, `#${item.id} is closed as done.`, true) },
@@ -665,9 +791,10 @@ export async function render({ view, key, rest = [] }) {
       const local = item.question?.canAnswer !== false;
       const busy = working.has(item.id);
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, item.proven ? 'Done: proven' : 'Done?'), idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, item.proven ? 'Done: proven' : 'Done?'), idLink, title,
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
-        h('div', { class: 'w-why wrap done-evidence' }, String(item.parkReason || '').split('\n').map(line => h('div', {}, line))),
+        decideP(item),
+        detailsOf(h('div', { class: 'w-why wrap done-evidence' }, String(item.parkReason || '').split('\n').map(line => h('div', {}, line)))),
         local
           // Proven: closing is the step and building it anyway the other way; not proven: the other way round.
           ? h('div', { class: 'w-acts' }, ...(() => {
@@ -681,7 +808,7 @@ export async function render({ view, key, rest = [] }) {
 
     // A question.
     const q = item.question || {};
-    const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
+    const parkedChip = item.parkReason ? h('span', { class: 'kind q', title: item.parkReason }, 'Parked') : null;
     if (!open) {
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
@@ -696,7 +823,7 @@ export async function render({ view, key, rest = [] }) {
                 ? h('button', { type: 'button', class: 'bt', 'data-action': 'open-question', onclick: () => { openId = item.id; paint(); } }, 'Open')
                 : null]
               : h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
-        h('div', { class: 'w-why', title: q.question || '' }, ...mono((firstLine(q.question) || item.parkReason || '') + (q.canAnswer === false && (q.options || []).length >= 2 ? ` · ${q.options.length} options` : ''))),
+        h('p', { class: 'w-say', 'data-part': 'decide', title: q.question || '' }, decideLine(item) + (q.canAnswer === false && (q.options || []).length >= 2 ? ` · ${q.options.length} options` : '')),
         masterLine(item.master),
         reviewNote(item));
       return { el: li, age };
@@ -705,7 +832,10 @@ export async function render({ view, key, rest = [] }) {
     put(li, 
       h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
-      h('p', { class: 'qt' }, ...mono(q.question || '')),
+      decideP(item),
+      // The whole question (code, paths, ADR numbers) is under "Details" when it says more than the sentence does.
+      String(q.question || '').trim() === firstLine(q.question).trim() && !/`/.test(q.question || '') && firstLine(q.question).length <= 220 ? null
+        : detailsOf(h('p', { class: 'qt', 'data-part': 'question-text' }, ...mono(q.question || ''))),
       q.canAnswer === false && !q.trackerAnswer ? trackerOptions(q) : null,
       masterBox(item.master),
       reviewNote(item),
@@ -782,11 +912,12 @@ export async function render({ view, key, rest = [] }) {
   /** The kinds that tell, not ask (schedule, sync, report, self-update): their own chip and step, and Dismiss. */
   function tellingRow(item, li, ring, idLink, title, age) {
     const p = encodeURIComponent(key);
-    const why = h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || '');
+    // A body that says what the title says is left out (task 1214).
+    const why = repeats(item.title, firstLine(item.parkReason)) ? null : h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || '');
     if (item.kind === 'schedule') {
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Schedule'), title,
-          h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${p}/automations` }, 'Open Automations'), dismissButton(item))),
+          h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${p}/automations` }, 'Open Automations'), dismissButton(item, 'Dismiss', 'bt p'))),
         why);
     } else if (item.kind === 'sync') {
       // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
@@ -797,22 +928,22 @@ export async function render({ view, key, rest = [] }) {
         h('div', { class: 'w-acts' },
           h('a', { href: `#/p/${p}/settings`, 'data-action': 'open-log' }, 'Open log'),
           dismissButton(item),
-          h('button', { type: 'button', class: 'bt', 'data-action': 'open-settings', onclick: () => { globalThis.location.hash = `#/p/${p}/settings`; } }, 'Open Settings')));
+          h('button', { type: 'button', class: 'bt p', 'data-action': 'open-settings', onclick: () => { globalThis.location.hash = `#/p/${p}/settings`; } }, 'Open Settings')));
     } else if (item.kind === 'base-red') {
       // One entry per red base commit (ADR 0162); it goes away by itself when a gate finds a green base.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Base'), title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why wrap' }, item.parkReason || ''),
-        h('div', { class: 'w-acts' }, dismissButton(item)));
+        h('div', { class: 'w-acts' }, dismissButton(item, 'Dismiss', 'bt p')));
     } else if (item.kind === 'flaky') {
       // A gate run that passed only because tests passed on a rerun (ADR 0189); a person confirms by dismissing it.
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Flaky'), idLink, title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Flaky'), idLink, title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why wrap' }, item.parkReason || ''),
-        h('div', { class: 'w-acts' }, dismissButton(item)));
+        h('div', { class: 'w-acts' }, dismissButton(item, 'Dismiss', 'bt p')));
     } else if (item.kind === 'report') {
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Report'), idLink, title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Report'), idLink, title, h('span', { class: 'w-end' }, age)),
         why,
         h('div', { class: 'w-acts' }, dismissButton(item),
           h('button', { type: 'button', class: 'bt p', 'data-action': 'read-report', onclick: () => readReport(item) }, 'Read the report')));
@@ -974,18 +1105,8 @@ export async function render({ view, key, rest = [] }) {
   /** One answer: a single line (time, task, question, short answer, Undo); click, Enter or Space shows it in full. */
   function answeredRow(d) {
     const id = String(d.id);
-    const detail = h('div', { class: 'dec-full' },
-      h('p', { class: 'dec-q' }, d.question),
-      h('p', { class: 'dec-a' }, d.answer),
-      d.reason ? h('p', { class: 'dec-r' }, d.reason) : null);
-    const row = h('div', { class: 'dec', 'data-id': id, role: 'button', tabindex: '0', 'aria-expanded': 'false' },
-      h('div', { class: 'dec-line' + (d.outsidePool ? ' has-op' : '') },
-        h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
-        h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
-        d.outsidePool ? h('span', { class: 'op', 'data-part': 'outside-pool' }, 'outside the pool') : null,
-        h('span', { class: 'w', title: d.question }, firstLine(d.question)),
-        h('span', { class: 'a', title: d.reason || '' }, d.answer),
-        h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
+    // The line is the master's answer, whole; the question, the reason and Undo open with a click (task 1214).
+    const undoButton = h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';
           const ok = await ask(putBack
@@ -1006,7 +1127,17 @@ export async function render({ view, key, rest = [] }) {
             else toast('Undone.');
             await load();
           } catch (err) { toast(err.message, true); }
-        } }, 'Undo')),
+        } }, 'Undo');
+    const detail = h('div', { class: 'dec-full' },
+      h('p', { class: 'dec-q' }, d.question),
+      d.reason ? h('p', { class: 'dec-r' }, d.reason) : null,
+      h('p', {}, undoButton));
+    const row = h('div', { class: 'dec', 'data-id': id, role: 'button', tabindex: '0', 'aria-expanded': 'false' },
+      h('div', { class: 'dec-line' + (d.outsidePool ? ' has-op' : '') },
+        h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
+        h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
+        d.outsidePool ? h('span', { class: 'op', 'data-part': 'outside-pool' }, 'outside the pool') : null,
+        h('span', { class: 'a' }, d.answer)),
       detail);
     const show = open => {
       row.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -1047,7 +1178,7 @@ export async function render({ view, key, rest = [] }) {
   mountLive(live);
   live.start();
   waitsSection = h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
-    h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, orderSub, orderToggle),
+    h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, orderToggle),
     waitsBody);
   answeredSection = h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
     h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),
