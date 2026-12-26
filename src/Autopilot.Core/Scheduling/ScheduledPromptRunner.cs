@@ -40,7 +40,8 @@ public sealed class ScheduledPromptRunner(
     Func<PromptSchedule, CancellationToken, Task<BuiltInResult>>? builtIn = null,
     IReadOnlyList<McpServerAccess>? projectMcp = null,
     IReadOnlyList<string>? allowedUrlHosts = null,
-    string? knowledgeFolder = null)
+    string? knowledgeFolder = null,
+    string? dataFolder = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -288,7 +289,7 @@ public sealed class ScheduledPromptRunner(
 
         // The project's mcp setting (ADR 0174) adds only the tools it lists for "schedule", by name. A server picked on the schedule
         // keeps the whole server, as before.
-        var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder);
+        var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder, dataFolder: dataFolder);
         if (project.Servers.Count > 0)
         {
             servers = project.MergeInto(servers)!;
@@ -334,49 +335,5 @@ public sealed class ScheduledPromptRunner(
     /// offers on the Automations page). A name the file does not have, or a server that is not a command, is left out.
     /// </summary>
     public static IReadOnlyDictionary<string, McpServerSpec> McpServersOf(string repositoryFolder, IReadOnlyList<string> names)
-    {
-        var result = new Dictionary<string, McpServerSpec>(StringComparer.Ordinal);
-        var file = Path.Combine(repositoryFolder, ".mcp.json");
-        if (names.Count == 0 || !File.Exists(file))
-        {
-            return result;
-        }
-
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
-            if (!doc.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != System.Text.Json.JsonValueKind.Object)
-            {
-                return result;
-            }
-
-            foreach (var name in names)
-            {
-                if (servers.TryGetProperty(name, out var server) && server.ValueKind == System.Text.Json.JsonValueKind.Object
-                    && server.TryGetProperty("command", out var command) && command.GetString() is { Length: > 0 } program)
-                {
-                    var args = server.TryGetProperty("args", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Array
-                        ? a.EnumerateArray().Select(x => x.GetString() ?? string.Empty).ToList()
-                        : [];
-                    Dictionary<string, string>? env = null;
-                    if (server.TryGetProperty("env", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Object)
-                    {
-                        env = [];
-                        foreach (var p in e.EnumerateObject())
-                        {
-                            env[p.Name] = p.Value.ValueKind == System.Text.Json.JsonValueKind.String ? p.Value.GetString() ?? string.Empty : p.Value.ToString();
-                        }
-                    }
-
-                    result[name] = new McpServerSpec(program, args, env is { Count: > 0 } ? env : null);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
-        {
-            // An unreadable file means no server: the tools stay denied.
-        }
-
-        return result;
-    }
+        => Mcp.ProjectMcpFiles.Read(Path.Combine(repositoryFolder, Mcp.ProjectMcpFiles.FileName), names, relativeTo: null);
 }

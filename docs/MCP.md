@@ -92,6 +92,14 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   Nothing from the user's or the repository's own Claude settings leaks in. The pool, "Implement now", a schedule and the CLI
   all use the same resolution. The Gate never calls an MCP tool, and Autopilot's own servers are unchanged.
 - Off by default: a project without `mcp` runs as before.
+- **A server that exists on one computer only** can live in the project's own `.mcp.json` in its workspace folder,
+  `~/.autopilot/projects/<project>/.mcp.json`, next to `autopilot.json` (ADR 0280). A listed server is looked up there first, then in
+  the repository's file; the same name in both: the local one wins, and `autopilot doctor` and the Settings page say so. The same
+  rules apply (tools by exact name, `env` expanded into the run's own mcp.json only), and a relative path in `command`, an
+  `./x` argument or `cwd` starts from the folder of that file. `mcp-access.json` says per server which file it came from
+  (`source`: `project` or `repository`). Agents cannot read or write the file with any tool (rule `project-mcp-file`); a
+  `.mcp.json` in the repository or a worktree never counts as it. Names only, never values, in `mcp-access.json`, logs, doctor
+  and Settings.
 - A listed server that `.mcp.json` does not have is skipped and the run goes on. `autopilot doctor` and the Settings page warn
   about it; `autopilot doctor` also warns about a server that ends at once when started.
 - `investigate.mcp` keeps working. When the `investigate` entries of `mcp` list a tool, they win and `investigate.mcp` is not

@@ -159,6 +159,42 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public async Task The_mcp_check_starts_a_server_of_the_project_file_and_names_the_file_and_the_override()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        var project = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(project);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "repo-logs" } } }""");
+            File.WriteAllText(Path.Combine(project, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "local-logs" }, "kb": { "command": "kb-server", "cwd": "kbdir" } } }""");
+            var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
+            var config = new AutopilotConfig { Mcp = [.. new[] { "logs", "kb" }.Select(n => new McpServerAccess { Server = n, Tools = tools })] };
+            var started = new List<(string Command, string Cwd)>();
+            Task<DoctorCommand.McpProbeResult?> Probe(Autopilot.Core.McpServerSpec spec, string cwd, CancellationToken _)
+            {
+                started.Add((spec.Command, cwd));
+                return Task.FromResult<DoctorCommand.McpProbeResult?>(null);
+            }
+
+            var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None, Probe, dataFolder: project);
+
+            Assert.Equal(CheckStatus.Ok, check!.Status);
+            Assert.Contains((("kb-server"), Path.GetFullPath(Path.Combine(project, "kbdir"))), started);
+            Assert.Contains("local-logs", started.Select(s => s.Command));
+            Assert.DoesNotContain("repo-logs", started.Select(s => s.Command));
+            Assert.Contains(Path.Combine(project, ".mcp.json"), check.Detail, StringComparison.Ordinal);
+            Assert.Contains("overrides the server of the same name in the repository's .mcp.json", check.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_mcp_probe_runs_in_the_repository_and_skips_a_command_it_cannot_find()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

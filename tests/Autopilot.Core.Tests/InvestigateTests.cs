@@ -342,6 +342,65 @@ public sealed class InvestigateTests : IDisposable
     }
 
     [Fact]
+    public void A_project_mcp_json_outside_the_repository_is_read_first_wins_by_name_resolves_paths_and_is_recorded_by_name()
+    {
+        var project = Path.Combine(_dir, "ws", "projects", "p");
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(project);
+        File.WriteAllText(Path.Combine(Root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "repo-logs" }, "db": { "command": "repo-db" } } }""");
+        var wanted = new Dictionary<string, IReadOnlyList<string>> { ["kb"] = ["search"], ["logs"] = ["get"], ["db"] = ["query"], ["gone"] = ["x"] };
+        var before = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root);
+        var beforeRun = Path.Combine(_dir, "before");
+        before.Write(beforeRun, "build");
+
+        // No local file in the project folder: the same servers, tools, missing list and file as without the argument.
+        var none = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root, project);
+        var noneRun = Path.Combine(_dir, "none");
+        none.Write(noneRun, "build");
+        Assert.Equal(before.Tools, none.Tools);
+        Assert.Equal(before.Missing, none.Missing);
+        Assert.Equal(before.Servers.Keys.Order(), none.Servers.Keys.Order());
+        Assert.Equal(File.ReadAllText(Path.Combine(beforeRun, "mcp-access.json")), File.ReadAllText(Path.Combine(noneRun, "mcp-access.json")));
+        Assert.DoesNotContain("source", File.ReadAllText(Path.Combine(noneRun, "mcp-access.json")), StringComparison.Ordinal);
+
+        File.WriteAllText(Path.Combine(project, ".mcp.json"),
+            """{ "mcpServers": { "kb": { "command": "tools/kb-server", "args": ["./data", "-y", "@scope/pkg", "../up"], "cwd": "work", "env": { "KB_TOKEN": "local-secret-value" } }, "logs": { "command": "local-logs" } } }""");
+        var access = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root, project);
+
+        Assert.Equal(["mcp__kb__search", "mcp__logs__get", "mcp__db__query"], access.Tools);
+        Assert.Equal(["gone"], access.Missing);
+        Assert.Equal("local-logs", access.Servers["logs"].Command);
+        Assert.Equal("repo-db", access.Servers["db"].Command);
+        var kb = access.Servers["kb"];
+        Assert.Equal(Path.GetFullPath(Path.Combine(project, "tools", "kb-server")), kb.Command);
+        Assert.Equal([Path.GetFullPath(Path.Combine(project, "data")), "-y", "@scope/pkg", Path.GetFullPath(Path.Combine(_dir, "ws", "projects", "up"))], kb.Args);
+        Assert.Equal(Path.GetFullPath(Path.Combine(project, "work")), kb.Cwd);
+        Assert.True(access.Sources!["logs"].OverridesRepository);
+        Assert.False(access.Sources["kb"].OverridesRepository);
+        Assert.Equal(Autopilot.Core.Mcp.ProjectMcpFiles.RepositoryKind, access.Sources["db"].Kind);
+
+        var run = Path.Combine(_dir, "localrun");
+        access.Write(run, "build");
+        var text = File.ReadAllText(Path.Combine(run, "mcp-access.json"));
+        Assert.DoesNotContain("local-secret-value", text, StringComparison.Ordinal);
+        Assert.Contains("KB_TOKEN", text, StringComparison.Ordinal);
+        using var doc = JsonDocument.Parse(text);
+        var sources = doc.RootElement.GetProperty("servers").EnumerateArray().ToDictionary(s => s.GetProperty("server").GetString()!, s => s.GetProperty("source").GetString());
+        Assert.Equal("project", sources["kb"]);
+        Assert.Equal("project", sources["logs"]);
+        Assert.Equal("repository", sources["db"]);
+
+        // A .mcp.json an agent made in the repository or the worktree never counts as the project's file, and nor does a null folder.
+        File.Delete(Path.Combine(project, ".mcp.json"));
+        var inRepository = Path.Combine(Root, ".autopilot");
+        Directory.CreateDirectory(inRepository);
+        File.WriteAllText(Path.Combine(inRepository, ".mcp.json"), """{ "mcpServers": { "kb": { "command": "planted" } } }""");
+        Assert.Null(Autopilot.Core.Mcp.ProjectMcpFiles.LocalFile(Root, inRepository));
+        Assert.Null(Autopilot.Core.Mcp.ProjectMcpFiles.LocalFile(Root, null));
+        Assert.DoesNotContain("kb", Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root, inRepository).Servers.Keys);
+    }
+
+    [Fact]
     public void The_settings_refuse_a_server_without_tools_and_a_wildcard()
     {
         var config = new AutopilotConfig

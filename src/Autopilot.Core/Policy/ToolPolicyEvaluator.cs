@@ -298,6 +298,13 @@ public static class ToolPolicyEvaluator
             }
         }
 
+        // A project's own .mcp.json in its workspace folder (ADR 0280) is neither read nor written by an agent, with any tool, whatever the
+        // extra folders, the read-only folders or the role say. It is judged by the text of the path, so no spelling of it gets past.
+        if (hasObject && ProjectMcpFileProblem(tool, input, policy) is { } mcpFileProblem)
+        {
+            return PolicyDecision.Deny(mcpFileProblem);
+        }
+
         // The person's knowledge folder (kb.folder, ADR 0274) is read only for agents, whatever the extra folders say.
         if (hasObject && WriteTools.Contains(tool) && !string.IsNullOrWhiteSpace(policy.KnowledgeFolder))
         {
@@ -517,6 +524,43 @@ public static class ToolPolicyEvaluator
         }
 
         return Path.Combine(slugFolder, session, "tool-results");
+    }
+
+    private const string ProjectMcpFileRule = "is a project's own .mcp.json in the workspace, which can hold the command and the credentials of a local server and agents can neither read nor write (rule: project-mcp-file)";
+
+    /// <summary>The reason to deny a file tool call that names a project's own <c>.mcp.json</c> (ADR 0280), or null.</summary>
+    private static string? ProjectMcpFileProblem(string tool, JsonElement input, ToolPolicy policy)
+    {
+        foreach (var field in PathFields)
+        {
+            if (input.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String)
+            {
+                var raw = value.GetString()!;
+                var search = tool is "Grep" or "Glob";
+                if (ProjectMcpFileGuard.NamesFile(raw, policy.WorktreeRoot) || (search && ProjectMcpFileGuard.ReachesFile(raw, policy.WorktreeRoot, includeProfile: true)))
+                {
+                    return $"{field} '{raw}' {ProjectMcpFileRule}";
+                }
+            }
+        }
+
+        // Grep's glob and Glob's pattern are paths with wildcards; Grep's pattern is text to find and is not a path.
+        foreach (var textField in tool == "Grep" ? new[] { "glob" } : tool == "Glob" ? ["pattern"] : Array.Empty<string>())
+        {
+            if (input.TryGetProperty(textField, out var text) && text.ValueKind == JsonValueKind.String
+                && (ProjectMcpFileGuard.TextNamesFile(text.GetString()!) || ProjectMcpFileGuard.NamesFile(text.GetString()!, policy.WorktreeRoot)))
+            {
+                return $"{textField} '{text.GetString()}' reaches a project's own .mcp.json in the workspace, which agents can neither read nor write (rule: project-mcp-file)";
+            }
+        }
+
+        if (tool == "Bash" && input.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String
+            && ProjectMcpFileGuard.ShellNamesFile(command.GetString()!, policy.WorktreeRoot))
+        {
+            return "the command names a project's own .mcp.json in the workspace, which agents can neither read nor write (rule: project-mcp-file)";
+        }
+
+        return null;
     }
 
     /// <summary>The default workspace home folder, the one the agents read: <see cref="Knowledge.HomeKnowledge.Folder"/>.</summary>

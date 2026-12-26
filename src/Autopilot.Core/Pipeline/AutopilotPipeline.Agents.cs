@@ -128,7 +128,7 @@ public sealed partial class AutopilotPipeline
         // The investigation has no write tool; it gets the project's allowed MCP tools and nothing else outside the repository (ADR 0133).
         if (overrides is null && role == AgentRole.Investigate)
         {
-            var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot, _config.Mcp);
+            var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot, _config.Mcp, options.DataFolder);
             roleConfig = access.Role(roleConfig, _config.Investigate);
             mcpServers = access.Servers.Count == 0 ? null : access.Servers;
         }
@@ -137,7 +137,7 @@ public sealed partial class AutopilotPipeline
         // code serves the pool, "Implement now" and the CLI, so no entry point differs. The investigation took its share above.
         if (overrides is null && role != AgentRole.Investigate && Mcp.ProjectMcpAccess.StepOf(role) is { } mcpStep)
         {
-            var project = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, mcpStep, _projectRoot);
+            var project = Mcp.ProjectMcpAccess.Resolve(_config.Mcp, mcpStep, _projectRoot, dataFolder: options.DataFolder);
             if (!project.IsEmpty)
             {
                 roleConfig = project.AddTo(roleConfig);
@@ -151,7 +151,7 @@ public sealed partial class AutopilotPipeline
         }
         else if (overrides is null && role == AgentRole.Investigate)
         {
-            Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp).Write(runDirectory, "investigate");
+            Mcp.ProjectMcpAccess.Resolve(_config.Mcp, "investigate", _projectRoot, _config.Investigate.Mcp, options.DataFolder).Write(runDirectory, "investigate");
         }
 
         IReadOnlyList<string>? configuredCommands = null;

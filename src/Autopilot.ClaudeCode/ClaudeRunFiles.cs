@@ -170,6 +170,11 @@ public static class ClaudeRunFileWriter
                 ["command"] = server.Command,
                 ["args"] = args,
             };
+            if (!string.IsNullOrWhiteSpace(server.Cwd))
+            {
+                entry["cwd"] = server.Cwd;
+            }
+
             if (server.Env is { Count: > 0 } env)
             {
                 var values = new JsonObject();
