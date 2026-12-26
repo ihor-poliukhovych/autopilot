@@ -572,7 +572,11 @@ reached, and how many agent runs were used.
 
 `concurrency` is read again before each task starts, so a change on the Pool page or from
 `autopilot pool settings --concurrency 3` applies to the next task of a running pool; agents that
-are working finish first. Rules:
+are working finish first. The other `pool` settings are read again before each task too. Every other
+setting is read once, when the run starts: a change to `gate` (for example `gate.testPaths`) applies
+from the next pool run, so a task rejected for a rule you just changed is rejected again in the same
+run. When `autopilot.json` was written after the run started, `autopilot pool status` prints a note
+and the Pool page shows it; `GET /api/projects/{key}/pool/status` has `settingsChangedAfterStart`. Rules:
 
 - each agent has its own worktree and branch, and each task its own lock (a row in the workspace
   database; a lock whose process is gone is taken over);
