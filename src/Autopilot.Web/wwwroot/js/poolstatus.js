@@ -2,6 +2,7 @@
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
 import { isPersonPause } from './poolrun.js';
 import { stepIdOf, stepName } from './stepnames.js';
+import { ageText } from './poolselfcheck.js';
 
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
@@ -710,12 +711,9 @@ export const signInSettingsHref = key => `#/p/${encodeURIComponent(key)}/setting
 const two = n => String(n).padStart(2, '0');
 const clockOf = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 // The words of signins.js lastUseText ("2 min ago", "just now", "never used"), measured against the given now.
-function lastUseOf(row, now) {
+export function lastUseOf(row, now) {
   if (!row.lastUse) return 'never used';
-  const seconds = Math.round((now - new Date(row.lastUse).getTime()) / 1000);
-  if (seconds < 60) return 'just now';
-  for (const [size, name] of [[86400, 'd'], [3600, 'h'], [60, 'min']]) if (seconds >= size) return `${Math.floor(seconds / size)} ${name} ago`;
-  return 'just now';
+  return ageText(now - new Date(row.lastUse).getTime());
 }
 const outText = row => row.state === 'signed-out' ? 'is signed out'
   : row.state === 'limit' ? (row.until ? `is at its usage limit until ${clockOf(row.until)}` : 'is at its usage limit') : 'is ready';
@@ -750,6 +748,22 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
   const bad = rows.filter(r => r.state !== 'ready');
   if (!bad.length) return { tone: 'quiet', who: 'Sign-ins:', out: [], ready, again: [] };
   return warn('Sign-ins:', bad.map(r => ({ name: r.name, text: outText(r) })), ready, offer(signedOut(bad)));
+}
+
+/**
+ * The lines of the row "Claude sign-ins" in Settings in effect (task 1257): [{ name, age }] for a sign-in that is fine
+ * (age null when none is known) and [{ warn }] for one that is signed out or at its limit. One default sign-in is the
+ * account of this computer: its e-mail (or "Claude Code account") with its age. Same facts as poolAccountLine.
+ */
+export function signInLines(lineState, account, signIns, now = Date.now()) {
+  const rows = Array.isArray(signIns) ? signIns : [];
+  const words = r => outText(r).replace(/^is /, '');
+  const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
+  if (!single) return rows.map(r => (r.state === 'ready' ? { name: r.name, age: lastUseOf(r, now) } : { warn: `${r.name}, ${words(r)}` }));
+  const a = poolAccountLine(lineState, account, signIns, now);
+  if (a.tone === 'warn') return a.out.length ? a.out.map(x => ({ warn: `${x.name}, ${x.text.replace(/^is /, '')}` })) : [{ warn: a.who.replace(': ', ', ') }];
+  const row = rows[0];
+  return [{ name: account?.loggedIn === true && account.email ? account.email : 'Claude Code account', age: row?.lastUse ? lastUseOf(row, now) : null }];
 }
 
 /**

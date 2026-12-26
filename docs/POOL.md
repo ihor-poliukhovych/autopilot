@@ -36,7 +36,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default in Autopilot mode: `["secrets", "paid"]`; with the mode off the default is all six (`secrets`, `stored-data`, `contracts`, `paid`, `settings`, `rules`). A list you write is used exactly as written in both modes. The effective list is shown in Settings and by `GET /api/autopilot-mode`; `autopilot doctor` warns when it covers more than secrets and paid in Autopilot mode (ADR 0214). |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
-| `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. The Pool card links to them in the Inbox ("N signals in the Inbox"). |
+| `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. The signals show in the "Waiting for you" tile of the Pool card ("#101, 2 signals in the Inbox"); the tile links to the Inbox also when its count is 0 but signals exist. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. `steps` is a table of rows by failure kind (`network`, `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`), each with `retries` (0 to 3) or `waitMinutes`; a kind without a row uses `retries` and `pauseMinutes`, except `goalCheck`, which defaults to 0 retries because the goal check already loops within its caps (D-072). `helperFailure` (a master or triage run without an answer, default 2 retries) and `transientLock` (a file in use by another process or a git lock, default 2 retries) are tried again after 30 s, 2 min (and 10 min), plus jitter, without using the task's retries; `helperFailure`'s `waitMinutes` is the pause when every try failed, and `maxHelperPauses` (default 3) caps those pauses in a row per task before the task is parked for the re-check (ADR 0037). |
 | `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build command runs; a failed build is a finding for the next implementer round, and the tests are left to the merge gate (ADR 0069). Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
@@ -50,6 +50,25 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
 | `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
+
+## The Pool card and "Settings in effect" (task 1257)
+
+The top card of the Pool page ends with its four tiles. A row stands under the tiles only when there is something to do,
+with its button at the right: "Release 2.4 has no final PR yet" with "Open the final PR…" (the same condition as before),
+"3 drafts wait to be published" with "Publish waiting drafts" (the button only when the publisher can publish), and
+"2 pull requests wait for a merge decision" with the win and risk of each (no button). The merge rate ("N merged an hour")
+stands beside the estimate at the top right of the card. A self-check problem, or a warning with a target, is a strip at
+the top of the card. The sign-in line under the page heading shows only while a sign-in is signed out or at its limit.
+
+"Settings in effect" holds the calm facts as rows: Pipeline, and after "Stop at usage" a divider and then the release
+branches (or the Integration branch) with their merged tasks and final PR link, an Earlier branch only when it is a real
+branch, the Publisher ("local, nothing is pushed", "github"), Auto-merge (one line per pull request), Claude sign-ins (one
+line per sign-in with its last use, in amber when signed out or at its limit, and the link to the sign-in settings) and
+Last self-check ("4 min ago, ok · next in 16 min"). "Started" and "no integration branch" are no longer shown.
+
+Ages read "just now", "5 min ago", "3 h ago", "5 days ago", never "8356 min ago". An old check right after a run started
+is normal (the first check comes after one interval), so its row stays quiet ("5 days ago, ok · next check soon"). It turns
+amber ("5 days ago, no check since") only when the run itself has been alive longer than two intervals without a check.
 
 ## Models per agent role
 

@@ -8,11 +8,11 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckWarning, selfCheckAction, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, selfCheckRow, ageText, selfCheckBanner, selfCheckWarning, selfCheckAction, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide, cachedAccount } from './claudeaccount.js';
 import { btn } from './buttons.js';
-import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
+import { finalPrControl, releaseFinalPrButton, mergedTasks, openFinalPr } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
@@ -20,7 +20,7 @@ import {
   statePill, subChips, settingsChangedNote, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, gateSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
-  poolStateLine, poolAccountLine, signInSettingsHref,
+  poolStateLine, poolAccountLine, signInLines, signInSettingsHref,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -128,7 +128,7 @@ export async function render({ view, key, rest = [] }) {
   let items = [];
   let status = null;
   let pipelineName = '';
-  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the meta line shows no pipeline */ });
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) factsView(); },() => { /* Settings in effect shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -201,12 +201,35 @@ export async function render({ view, key, rest = [] }) {
     const next = JSON.stringify([a, [...pendingAgain]]);
     if (next !== accountDrawn) { accountDrawn = next; drawAccount(a); }
     if (focused) accountLine.querySelector(focused)?.focus();
+    drawSignInsRow();
+  }
+
+  // Task 1257: the row "Claude sign-ins" of Settings in effect. Its dd is kept and drawn again only when its lines changed,
+  // so the link keeps the focus; factsView makes a fresh dd and draws it.
+  let signInsDd = null;
+  let signInsRowDrawn = null;
+  function drawSignInsRow() {
+    if (!signInsDd) return;
+    const lines = signInLines(lineState, account, signIns, Date.now());
+    const sig = JSON.stringify(lines);
+    if (sig === signInsRowDrawn) return;
+    signInsRowDrawn = sig;
+    const focused = document.activeElement && signInsDd.contains(document.activeElement);
+    clear(signInsDd);
+    put(signInsDd,
+      lines.map(l => l.warn ? h('span', { class: 'fx-line fx-warn' }, l.warn)
+        : h('span', { class: 'fx-line' }, l.name, l.age ? [' ', h('span', { class: 'fx-quiet' }, l.age)] : null)),
+      h('a', { class: 'fx-more', href: signInSettingsHref(key), 'data-action': 'open-sign-in-settings' }, 'Open sign-in settings'));
+    if (focused) signInsDd.querySelector('a')?.focus();
   }
 
   function drawAccount(a) {
     const warn = a.tone === 'warn';
     accountLine.setAttribute('class', warn ? 'pool-account warn' : 'pool-account');
-    if (warn) accountLine.setAttribute('role', 'status'); else if (accountLine.getAttribute('role')) accountLine.removeAttribute('role');
+    // Task 1257: while every sign-in is fine the line takes no space; the row in Settings in effect says the same.
+    accountLine.hidden = !warn;
+    if (!warn) { if (accountLine.getAttribute('role')) accountLine.removeAttribute('role'); clear(accountLine); return; }
+    accountLine.setAttribute('role', 'status');
     const names = list => list.map((n, i) => [i > 0 ? ', ' : null, n]);
     const readyOf = x => [h('b', {}, x.name), ` (${x.lastUse})`];
     const at = a.who.indexOf(': ');
@@ -361,8 +384,21 @@ export async function render({ view, key, rest = [] }) {
     try { await run(); } finally { if (button && button.isConnected !== false) button.disabled = false; }
   }
 
-  // ----- the dashboard card (#648): the warning strip on a problem, one progress, four tiles, one quiet meta line -----
+  // ----- the dashboard card (#648): the warning strip on a problem, one progress, four tiles, then rows only when there is something to do -----
   const inboxHref = () => `#/p/${encodeURIComponent(key)}/inbox`;
+
+  // A person can hide the strip of the latest check; the next check shows again. The row "Last self-check" always shows it.
+  function checkState() {
+    const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
+    const problem = hidden ? null : selfCheckBanner(status);
+    // A warning with an action is a strip at the top too; a warning without a known target stays in the row, in amber.
+    const warning = hidden ? null : selfCheckWarning(status, key);
+    const row = selfCheckRow(status, { now: new Date(), stripped: !!(problem || warning), runStart: startedAt(status) });
+    return { hidden, problem, warning, row };
+  }
+
+  // Branch names wrap after "/" and "-" (a <wbr> there); they are plain text, not a code box.
+  const wrapName = name => String(name).split(/(?<=[/-])/).flatMap((part, at) => (at ? [h('wbr'), part] : [part]));
 
   function dashView() {
     clear(dash);
@@ -371,57 +407,48 @@ export async function render({ view, key, rest = [] }) {
     const s = status?.settings ?? {};
     const w = status?.waitCounts;
     const started = startedAt(status);
-    // A person can hide the strip of the latest check; the next check shows again.
-    const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
-    const problem = hidden ? null : selfCheckBanner(status);
+    const { problem, warning } = checkState();
     const done = doneCounts(status);
     const percent = seg.total ? Math.round((seg.done / seg.total) * 100) : 0;
     const left = est ? est.main : (minutesLeft(status) ? `about ${duration(minutesLeft(status))} left` : '');
     const you = status?.waiting?.filter(x => x.group === 'you') ?? [];
     const youCount = w ? w.you : status?.parked?.length ?? 0;
-    const i = status?.integration;
     const pub = status?.publisher;
-    // Task 1134: "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
-    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`)
-      : pub && !pub.pushes ? 'no integration branch, drafts stay local branches (publisher: local)'
-      : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    // The rows under the tiles: only what a person can act on or decide, each with its button at the right (task 1257).
+    const todo = (part, title, sub, button) => h('div', { class: 'pool-todo', 'data-part': part },
+      h('div', { class: 'what' }, h('b', {}, title), h('span', { class: 'sub' }, sub)), button);
+    const joined = (nodes, sep) => nodes.flatMap((x, at) => (at ? [sep, x] : [x]));
+    const releaseRows = (status?.releaseIntegrations ?? []).map(r => {
+      const button = releaseFinalPrButton(key, r.integration, () => refresh(true), r.release);
+      const n = (r.integration.merges ?? []).length;
+      return button ? todo('pool-todo-final-pr', `Release ${r.release} has no final PR yet`, `${plural(n, 'task')} merged into its branch`, button) : null;
+    });
     const drafts = pub?.localDrafts ?? [];
-    const draftsItem = drafts.length === 0 ? null : h('li', { 'data-part': 'pool-local-drafts' },
-      `${drafts.length} draft${drafts.length === 1 ? '' : 's'} waiting: `,
-      drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id} (${d.text})`)).flatMap((x, at) => at ? [', ', x] : [x]),
-      drafts.length > 5 ? ' …' : '', ' ',
-      pub.canPublish ? h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-publish-drafts', title: 'Push each branch and open its pull request with the current publisher',
+    const draftsRow = drafts.length === 0 ? null : todo('pool-local-drafts',
+      `${drafts.length} draft${drafts.length === 1 ? '' : 's'} ${drafts.length === 1 ? 'waits' : 'wait'} to be published`,
+      [joined(drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id} (${d.text})`)), ', '), drafts.length > 5 ? ' …' : ''],
+      pub.canPublish ? btn({ label: 'Publish waiting drafts', title: 'Push each branch and open its pull request with the current publisher', attrs: { 'data-part': 'pool-publish-drafts' },
         onclick: async ev => busyRun(ev.currentTarget, async () => {
           try {
             const r = await post(`${base(key)}/pool/publish-drafts`);
             toast(`Published ${r?.published ?? 0} of ${r?.results?.length ?? 0} drafts.` + (r?.results?.some(x => x.status === 'failed' || x.status === 'refused') ? ' ' + r.results.find(x => x.status === 'failed' || x.status === 'refused').message : ''));
             await refresh(true);
           } catch (e) { toast(e.message, true); }
-        }) }, 'Publish waiting drafts') : null);
-    // ADR 0235: each published pull request says "auto-merge on" with the reason, or why not.
-    const autoMerge = status?.autoMerge ?? [];
-    const autoMergeItem = autoMerge.length === 0 ? null : h('li', { 'data-part': 'pool-auto-merge' },
-      autoMerge.slice(-5).map(a => h('span', { title: a.reason }, `#${a.id}: ${a.on ? 'auto-merge on' : 'auto-merge off'} (${a.reason})`)).flatMap((x, at) => at ? ['; ', x] : [x]));
+        }) }) : null);
     // ADR 0246: waiting published pull requests, high win and low shipping risk first (the server sorts them).
     const rated = status?.ratings ?? [];
-    const ratedItem = rated.length === 0 ? null : h('li', { 'data-part': 'pool-ratings' }, 'Waiting for a merge decision: ',
-      rated.slice(0, 8).map(r => h('span', { title: `Win: ${ratingText(r.win)}. Shipping risk: ${ratingText(r.shippingRisk)}` },
-        `#${r.id} (win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'})`)).flatMap((x, at) => at ? ['; ', x] : [x]),
-      rated.length > 8 ? ' …' : '');
-    const finalPr = finalPrControl(key, i);
-    const merged = mergedTasks(i);
-    const role = projectBranchRole(status);
-    // A problem shows once, as the strip; the quiet line in the meta row is for the other states.
-    const checkLine = problem ? null : selfCheckLine(status, new Date());
-    // A warning with an action is a strip at the top too, not a line at the bottom; an ok, a pending, an outdated check
-    // and a warning without a known target (the paused pool: its header has the action) stay quiet in the meta row.
-    const warning = hidden ? null : selfCheckWarning(status, key);
+    const ratedRow = rated.length === 0 ? null : todo('pool-ratings',
+      `${rated.length} pull request${rated.length === 1 ? '' : 's'} ${rated.length === 1 ? 'waits' : 'wait'} for a merge decision`,
+      [joined(rated.slice(0, 8).map(r => h('span', { title: `Win: ${ratingText(r.win)}. Shipping risk: ${ratingText(r.shippingRisk)}` },
+        `#${r.id}: win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'}`)), ' · '), rated.length > 8 ? ' …' : ''], null);
     const actionLink = target => target ? h('a', { class: 'sc-action', href: target.href, 'data-part': 'pool-selfcheck-action' }, target.label) : null;
-    const check = warning || hidden ? null : checkLine;
-    // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there.
+    // Task signals (ADR 0054) are read in the Inbox (#830): the second part of the text of the tile "Waiting for you".
     const signalLink = signalLinkText(status);
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
-      onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
+      onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); factsView(); } }, 'Hide');
+    const strip = at => `Self-check ${ageText(Date.now() - new Date(at))}: `;
+    const rate = est?.rate ?? null;
+    const eta = [left, rate].filter(Boolean).join(' · ');
 
     // The legend is the only list of counts. Done, running and "wait for you" open their lists; the waiting groups filter the queue below.
     const legend = [
@@ -443,26 +470,29 @@ export async function render({ view, key, rest = [] }) {
     const line = waitLine(status);
 
     const tile = (k, v, sub) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub)];
+    // The tile is a link while something waits for a person or a task signal is in the Inbox (also at count 0).
+    const ids = you.length ? you.slice(0, 3).map(x => '#' + x.id).join(', ') + (you.length > 3 ? ' …' : '') : 'tasks and decisions';
     const youTile = youCount > 0
       ? h('a', { class: 'tile att', href: inboxHref(), title: 'Open the Inbox', 'data-part': 'pool-tile-you' },
-        tile('Waiting for you', String(youCount), you.length ? you.slice(0, 3).map(x => '#' + x.id).join(', ') + (you.length > 3 ? ' …' : '') : 'tasks and decisions'))
+        tile('Waiting for you', String(youCount), signalLink ? `${ids}, ${signalLink}` : ids))
+      : signalLink ? h('a', { class: 'tile', href: inboxHref(), title: 'Open the Inbox', 'data-part': 'pool-tile-you' }, tile('Waiting for you', '0', signalLink))
       : h('div', { class: 'tile', 'data-part': 'pool-tile-you' }, tile('Waiting for you', '0', 'nothing needs you'));
 
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
-        h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
+        h('span', { class: 'warn-text' }, h('b', {}, strip(problem.at)), problem.reason),
         actionLink(selfCheckAction(key, problem.target)),
         problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
         hideButton()) : null,
       warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' },
-        h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(warning.at)) / 60000))} min ago: `), warning.reason),
+        h('b', {}, strip(warning.at)), warning.reason),
         actionLink(warning.action), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
       h('div', { class: 'prog', 'data-part': 'pool-progress', role: 'group', 'aria-label': 'Progress' },
         h('div', { class: 'ptop' },
           h('span', { class: 'big' }, `${percent}%`),
           h('span', { class: 'of' }, `${seg.done} of ${seg.total} tasks done`),
-          left ? h('span', { class: 'eta' }, left) : null),
+          eta ? h('span', { class: 'eta' }, eta) : null),
         h('div', { class: 'pool-bar', role: 'img', 'aria-label': `${seg.done} done, ${seg.running} running${line ? ', ' + line.replaceAll(' · ', ', ') : ''}` },
           seg.total === 0 ? h('span', { class: 'pool-seg-slot', style: 'flex:1' })
             : [bar(seg.done, 'done'), bar(seg.running, 'running'), bar(seg.you, 'you'), bar(seg.other, 'other'), bar(seg.slot, 'slot'), bar(seg.pool, 'pool')]),
@@ -472,26 +502,8 @@ export async function render({ view, key, rest = [] }) {
         h('div', { class: 'tile' }, tile('This run', counts ? `${counts.thisRunMerged} / ${counts.thisRunPlanned}` : `${done.inRun} / ${status?.progress?.total ?? 0}`, started ? `merged since ${hhmm(started)}` : 'merged')),
         youTile,
         h('div', { class: 'tile' }, tile('Agent runs today', String(status?.agentRunsToday ?? 0), s.maxAgentRuns ? `of ${s.maxAgentRuns} allowed` : 'no daily limit'))),
-      // #633: one quiet line of separate items; it wraps between items, never inside one. The separators are drawn by CSS.
-      h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }, [
-        started ? h('li', {}, `Started ${hhmm(started)}`) : null,
-        role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
-        pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
-        draftsItem,
-        autoMergeItem,
-        ratedItem,
-        role === 'current' && finalPr ? h('li', {}, finalPr) : null,
-        role === 'current' && merged ? h('li', {}, merged) : null,
-        // Task 804: each release with an integration branch has its own final PR.
-        ...(status?.releaseIntegrations ?? []).map(r => h('li', { 'data-part': 'release-integration' },
-          `Release ${r.release}: `, h('code', { class: 'pool-branch' }, r.integration.branch), ' ',
-          releaseFinalPrControl(key, r.integration, () => refresh(true), r.release), mergedTasks(r.integration))),
-        // The latest run was a release's: the project's own branch is named as an earlier one (#493).
-        role === 'earlier' ? h('li', { 'data-part': 'earlier-branch' }, 'Earlier branch: ', h('code', { class: 'pool-branch' }, branch), ' ', finalPr, merged) : null,
-        est?.rate ? h('li', {}, est.rate) : null,
-        check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
-        signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)));
-
+      // Only when there is something to do: with nothing due the card ends with the tiles.
+      ...releaseRows.filter(Boolean), draftsRow, ratedRow);
   }
 
   // ----- running now: one 34px row per working slot: slot, #id and title, step dots, time, a quiet ⋯ -----
@@ -740,25 +752,58 @@ export async function render({ view, key, rest = [] }) {
     const change = h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
+    // Task 1257: the calm facts that were loose lines on the card. A row whose condition is false is not drawn.
+    const plainRow = (k, v, part, attrs = {}) => [h('dt', {}, k), h('dd', { class: 'fx-plain', 'data-part': part, ...attrs }, v)];
+    const lines = items => items.map(x => h('span', { class: 'fx-line', title: x.title ?? null }, x.text));
+    const i = status.integration;
+    const pub = status.publisher;
+    const role = projectBranchRole(status);
+    // The branch as plain text with its merged tasks and the link of the final PR; null without a real branch.
+    const branchRow = (label, integration, part) => {
+      const link = finalPrControl(key, integration);
+      return [h('dt', {}, label), h('dd', { class: 'fx-branch', 'data-part': part },
+        wrapName(integration.branch ?? `new branch from ${integration.baseBranch}`), mergedTasks(integration), link ? h('span', { class: 'fx-more' }, link) : null)];
+    };
+    const releaseBranches = (status.releaseIntegrations ?? []).map(r => branchRow(`Release ${r.release} branch`, r.integration, 'release-integration'));
+    const integrationRow = role === 'current' && i?.enabled ? branchRow('Integration branch', i, 'pool-integration-branch') : null;
+    const earlierRow = role === 'earlier' && i?.enabled && i.branch ? branchRow('Earlier branch', i, 'earlier-branch') : null;
+    // Task 1134: "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
+    const publisherRow = !pub ? null : plainRow('Publisher', pub.pushes === false ? 'local, nothing is pushed'
+      : `${pub.type}${i?.enabled ? '' : `, pull requests go to ${i?.baseBranch ?? 'the base branch'}`}`, 'pool-publisher');
+    // ADR 0235: each published pull request says "on" or "off" with the reason.
+    const autoMerge = (status.autoMerge ?? []).slice(-5);
+    const autoMergeRow = autoMerge.length === 0 ? null : plainRow('Auto-merge',
+      lines(autoMerge.map(a => ({ title: a.reason, text: a.on ? `#${a.id} on` : `#${a.id} off, ${a.reason}` }))), 'pool-auto-merge');
+    signInsDd = h('dd', { class: 'fx-plain', 'data-part': 'pool-signins' });
+    signInsRowDrawn = null;
+    const check = checkState().row;
+    const checkRow = !check ? null : [h('dt', {}, 'Last self-check'),
+      h('dd', { class: `fx-plain${check.tone === 'warn' ? ' fx-warn' : ''}`, 'data-part': 'pool-selfcheck', 'data-verdict': check.verdict }, check.text)];
     put(facts, panelHead('Settings in effect', null, change),
       h('dl', { class: 'facts' },
         status.release ? row('Release of the run', releaseName(status.release)) : null,
+        pipelineName ? [h('dt', {}, 'Pipeline'), h('dd', { 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, pipelineName)] : null,
         row('Slots', `${s.concurrency} of ${s.maxConcurrency}`),
         row('Retries', String(s.retries ?? 0)),
         row('File overlap', [overlap, s.overlap === 'serial-list' && s.serialPaths?.length ? ` · ${s.serialPaths.join(', ')}` : ''].join('')),
         row('Without a person', s.unattended ? `on${s.masterEnabled ? ', the pool master answers' : ''}` : 'off'),
         row('Always a person', (s.alwaysAsk ?? []).join(' · ') || 'nothing'),
         row('Agent runs a day', s.maxAgentRuns ? String(s.maxAgentRuns) : 'no limit'),
-        row('Stop at usage', `${s.stopAtUsagePercent} %`)));
+        row('Stop at usage', `${s.stopAtUsagePercent} %`),
+        h('div', { class: 'fx-rule', role: 'separator' }),
+        releaseBranches, integrationRow, earlierRow, publisherRow, autoMergeRow,
+        [h('dt', {}, 'Claude sign-ins'), signInsDd],
+        checkRow));
+    drawSignInsRow();
   }
 
   /**
-   * What the page is drawn from. A warning or problem of the self-check says how old it is, so its line is part of it: the
-   * card is drawn again each minute and the age never stands still (#493).
+   * What the page is drawn from. The strips and the row "Last self-check" say how old the check is, so the row's text is part
+   * of it: the card is drawn again each minute and the age never stands still (#493, task 1257).
    */
   function signatureOf(nextItems, nextStatus, nextCounts) {
-    const verdict = nextStatus?.selfCheck?.last?.verdict;
-    return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, verdict && verdict !== 'ok' ? selfCheckLine(nextStatus, new Date()) : null]);
+    const row = selfCheckRow(nextStatus, { now: new Date(), runStart: startedAt(nextStatus) });
+    return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, row?.text ?? null]);
   }
 
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */

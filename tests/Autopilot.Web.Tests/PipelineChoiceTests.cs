@@ -167,19 +167,13 @@ public sealed class PipelineChoiceTests
         var pool = Wwwroot("js", "pool.js");
 
         Assert.Contains("/pipelines`", pool, StringComparison.Ordinal);
-        Assert.Contains("Pipeline: ${pipelineName}", pool, StringComparison.Ordinal);
+        Assert.Contains("'Pipeline'", pool, StringComparison.Ordinal);
         Assert.Contains("c.currentName", pool, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_pool_header_pipeline_name_follows_the_theme_tokens_and_the_source_gives_the_name()
+    public void The_pool_pipeline_name_comes_from_the_source()
     {
-        var css = Wwwroot("app.css");
-        var line = css.Split('\n').Single(l => l.StartsWith(".pool-pipeline ", StringComparison.Ordinal));
-        // A token, never a literal colour: it follows light and dark.
-        Assert.Contains("var(--text)", line, StringComparison.Ordinal);
-        Assert.DoesNotContain("#", line, StringComparison.Ordinal);
-
         var choices = PipelineChoices.Build(PipelineRegistry.DefaultId);
         Assert.Equal(PipelineRegistry.Get(PipelineRegistry.DefaultId).Name, choices.CurrentName);
         Assert.Equal(PipelineRegistry.Get(PipelineRegistry.DefaultId).Name, PipelineChoices.Build(null).CurrentName);

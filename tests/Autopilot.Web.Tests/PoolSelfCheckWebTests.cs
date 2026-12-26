@@ -113,13 +113,6 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
-    public void A_problem_shows_once_the_line_is_left_out_while_the_banner_shows()
-    {
-        var pool = WwwrootFiles.Read("js/pool.js");
-        Assert.Contains("problem ? null : selfCheckLine(status", pool);
-    }
-
-    [Fact]
     public async Task The_interval_is_saved_in_the_pool_settings_and_less_than_5_minutes_is_refused()
     {
         await using var ui = new UiFixture();
@@ -139,7 +132,7 @@ public sealed class PoolSelfCheckWebTests
     {
         var pool = WwwrootFiles.Read("js/pool.js");
         Assert.Contains("from './poolselfcheck.js'", pool);
-        Assert.Contains("selfCheckLine(status", pool);
+        Assert.Contains("selfCheckRow(status", pool);
         Assert.Contains("selfCheckBanner(status", pool);
         Assert.Contains("selfCheckField(", WwwrootFiles.Read("js/poolunattended.js"));
     }
@@ -160,12 +153,20 @@ public sealed class PoolSelfCheckWebTests
           actions: ['task:412', 'pipeline', 'pipeline:running', 'settings:pool', 'settings:pool:maxCpuPercent', 'settings:pool:maxMemoryPercent', 'bogus', null]
             .map(t => s.selfCheckAction('demo', t)),
           problemTarget: s.selfCheckAction('demo', s.selfCheckBanner(st(withTarget('problem', 'pipeline')), now).target),
-          off: s.selfCheckLine(st(null), now),
-          none: s.selfCheckLine(st({ intervalMinutes: 20, stale: true, nextAt: null, last: null }), now),
-          ok: s.selfCheckLine(st(sc('ok')), now),
-          warning: s.selfCheckLine(st(sc('warning')), now),
-          stale: s.selfCheckLine(st(sc('ok', { stale: true })), now),
-          idleLine: s.selfCheckLine(st(sc('problem', { idle: true })), new Date('2026-11-30T12:00:00Z')),
+          off: s.selfCheckRow(st(null), { now }),
+          none: s.selfCheckRow(st({ intervalMinutes: 20, stale: true, nextAt: null, last: null }), { now }),
+          ok: s.selfCheckRow(st(sc('ok')), { now }),
+          warning: s.selfCheckRow(st(sc('warning')), { now }),
+          warningStrip: s.selfCheckRow(st(sc('warning')), { now, stripped: true }),
+          problemStrip: s.selfCheckRow(st(sc('problem')), { now, stripped: true }),
+          problemHidden: s.selfCheckRow(st(sc('problem')), { now }),
+          staleIdle: s.selfCheckRow(st(sc('ok', { stale: true })), { now }),
+          // Task 1257: an old check right after a run started is normal; amber only when the run itself is older than two intervals.
+          freshRun: s.selfCheckRow({ busy: true, ...st(sc('ok')) }, { now: new Date('2026-12-04T12:00:00Z'), runStart: new Date('2026-12-04T11:50:00Z') }),
+          oldRun: s.selfCheckRow({ busy: true, ...st(sc('ok')) }, { now: new Date('2026-12-04T12:00:00Z'), runStart: new Date('2026-12-04T09:00:00Z') }),
+          ages: [0, 30000, 5 * 60000, 3 * 3600000, 86400000, 5 * 86400000, 8356 * 60000, 59 * 60000, 24 * 3600000 - 1].map(s.ageText),
+          ahead: [16 * 60000, 2 * 3600000, 20000].map(s.inText),
+          idleRow: s.selfCheckRow(st(sc('problem', { idle: true })), { now: new Date('2026-11-30T12:00:00Z') }),
           idleBanner: s.selfCheckBanner(st(sc('problem', { idle: true })), now),
           bannerOk: s.selfCheckBanner(st(sc('ok'))),
           bannerWarning: s.selfCheckBanner(st(sc('warning'))),
@@ -173,7 +174,7 @@ public sealed class PoolSelfCheckWebTests
           bannerOff: s.selfCheckBanner(st(null)),
           bannerStale: s.selfCheckBanner(st(sc('problem', { stale: true })), now),
           bannerOld: s.selfCheckBanner(st(sc('problem')), new Date('2026-11-29T23:00:00Z')),
-          oldLine: s.selfCheckLine(st(sc('problem')), new Date('2026-11-29T23:00:00Z')),
+          oldRow: s.selfCheckRow(st(sc('problem')), { now: new Date('2026-11-29T23:00:00Z') }),
           hiddenSame: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:55:00Z'),
           hiddenOlder: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:35:00Z'),
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
@@ -194,7 +195,7 @@ public sealed class PoolSelfCheckWebTests
             File.WriteAllText(Path.Combine(work, "harness.mjs"), Harness);
             File.WriteAllText(Path.Combine(work, "poolselfcheck.js"), WwwrootFiles.Read("js/poolselfcheck.js"));
             File.WriteAllText(Path.Combine(work, "pipelinelink.js"), WwwrootFiles.Read("js/pipelinelink.js"));
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
             info.ArgumentList.Add(Path.Combine(work, "harness.mjs"));
             Process process;
             try { process = Process.Start(info)!; }
@@ -215,21 +216,56 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
-    public void The_summary_line_says_the_verdict_when_it_ran_and_when_the_next_one_runs()
+    public void The_last_self_check_row_says_the_verdict_when_it_ran_and_when_the_next_one_runs()
     {
         if (RunHarness() is not { } r) return;
         Assert.Equal(JsonValueKind.Null, r.GetProperty("off").ValueKind);
-        Assert.Equal("Self-check every 20 min: none yet.", r.GetProperty("none").GetString());
-        Assert.Equal("Self-check 5 min ago: ok. Next in 15 min.", r.GetProperty("ok").GetString());
-        Assert.Equal("Self-check 5 min ago: warning, no merge for 2 h 5 min. Next in 15 min.", r.GetProperty("warning").GetString());
-        Assert.Equal("Self-check 5 min ago: ok. No check since then: the pool may not be running.", r.GetProperty("stale").GetString());
+        Assert.Equal("none yet · every 20 min", r.GetProperty("none").GetProperty("text").GetString());
+        Assert.Equal("5 min ago, ok · next in 15 min", r.GetProperty("ok").GetProperty("text").GetString());
+        // A warning without a strip carries its reason in amber; with a strip the strip has it and the row stays quiet.
+        var warning = r.GetProperty("warning");
+        Assert.Equal("5 min ago, warning: no merge for 2 h 5 min · next in 15 min", warning.GetProperty("text").GetString());
+        Assert.Equal("warn", warning.GetProperty("tone").GetString());
+        Assert.Equal("5 min ago, warning", r.GetProperty("warningStrip").GetProperty("text").GetString());
+        Assert.Equal("quiet", r.GetProperty("warningStrip").GetProperty("tone").GetString());
+        Assert.Equal("5 min ago, problem", r.GetProperty("problemStrip").GetProperty("text").GetString());
+        // A check hidden with Hide is still in its row, with its reason.
+        Assert.Equal("5 min ago, problem: no merge for 2 h 5 min · next in 15 min", r.GetProperty("problemHidden").GetProperty("text").GetString());
+        // No run alive: an old or stale check is just reported, never amber.
+        Assert.Equal("5 min ago, ok", r.GetProperty("staleIdle").GetProperty("text").GetString());
+        Assert.Equal("quiet", r.GetProperty("staleIdle").GetProperty("tone").GetString());
+    }
+
+    [Fact]
+    public void An_old_check_is_quiet_right_after_a_run_started_and_amber_when_the_run_is_older_than_two_intervals()
+    {
+        if (RunHarness() is not { } r) return;
+        var fresh = r.GetProperty("freshRun");
+        Assert.Equal("5 days ago, ok · next check soon", fresh.GetProperty("text").GetString());
+        Assert.Equal("quiet", fresh.GetProperty("tone").GetString());
+        var old = r.GetProperty("oldRun");
+        Assert.Equal("5 days ago, no check since", old.GetProperty("text").GetString());
+        Assert.Equal("warn", old.GetProperty("tone").GetString());
+    }
+
+    [Fact]
+    public void Ages_use_minutes_hours_and_days_and_never_more_than_59_minutes()
+    {
+        if (RunHarness() is not { } r)
+        {
+            return;
+        }
+
+        Assert.Equal(["just now", "just now", "5 min ago", "3 h ago", "1 day ago", "5 days ago", "5 days ago", "59 min ago", "23 h ago"],
+            r.GetProperty("ages").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["16 min", "2 h", "less than 1 min"], r.GetProperty("ahead").EnumerateArray().Select(x => x.GetString()!));
     }
 
     [Fact]
     public void An_idle_pool_does_not_repeat_the_old_verdict_or_suggest_it_is_down()
     {
         if (RunHarness() is not { } r) return;
-        Assert.Equal("The pool is idle: no run, empty queue. The self-check runs again with the next run.", r.GetProperty("idleLine").GetString());
+        Assert.Equal("idle, runs again with the next run", r.GetProperty("idleRow").GetProperty("text").GetString());
         Assert.Equal(JsonValueKind.Null, r.GetProperty("idleBanner").ValueKind);
     }
 
@@ -258,7 +294,7 @@ public sealed class PoolSelfCheckWebTests
         // #493: the reason of an old check is frozen at its time, so it is not shown as if it were now.
         Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerStale").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOld").ValueKind);
-        Assert.Equal("Self-check 665 min ago: problem. Waiting for the next check.", r.GetProperty("oldLine").GetString());
+        Assert.Equal("11 h ago, problem", r.GetProperty("oldRow").GetProperty("text").GetString());
         var problem = r.GetProperty("bannerProblem");
         Assert.Equal("No merge for 2 h 5 min.", problem.GetProperty("reason").GetString());
         Assert.Equal("Open the Pipeline page.", problem.GetProperty("action").GetString());
@@ -383,11 +419,10 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
-    public void Both_self_check_strips_have_a_hide_button_and_a_hidden_check_shows_no_line()
+    public void Both_self_check_strips_have_a_hide_button_and_a_hidden_check_stays_in_its_row()
     {
         var pool = WwwrootFiles.Read("js/pool.js");
         Assert.Contains("const problem = hidden ? null : selfCheckBanner(status);", pool);
-        Assert.Contains("const check = warning || hidden ? null : checkLine;", pool);
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(pool, @"hideButton\(\)\)").Count);
     }
 }

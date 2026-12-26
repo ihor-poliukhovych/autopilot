@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1257 · Pool page: loose lines move into "Settings in effect"</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --track: #c8c6c4; --shadow: 0 1px 2px rgba(0,0,0,.06);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --track: #605e5c; --shadow: 0 1px 0 rgba(0,0,0,.25);
+  color-scheme: dark;
+}
+.light, .dark {
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --radius-panel: 8px; --radius-pill: 999px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 Sep, Overpass, "Segoe UI", system-ui, sans-serif; background: #777; }
+.frame { background: var(--page); color: var(--text); padding: 16px; font-family: var(--sans); }
+.cap { font: 600 12px/1.4 system-ui, sans-serif; color: #fff; background: #333; padding: 6px 12px; margin: 0; }
+.phones { display: flex; flex-wrap: wrap; gap: 8px; background: #777; padding: 8px 0; }
+.phone { width: 375px; }
+.phone .frame { padding: 12px; }
+a { color: var(--link); }
+
+/* ---- existing app.css classes, as they are ---- */
+.pool-page { display: flex; flex-direction: column; gap: 12px; }
+.pool-page .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; }
+.pool-page .w-head { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.pool-page .w-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pool-page .w-head .sub { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.pool-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+.pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; font-size: 12px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--track); color: var(--text); }
+.pool-say { color: var(--muted); font-size: 13px; min-width: 0; flex: 1 1 260px; }
+.pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.pool-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; border: 1.5px solid var(--muted); }
+.pool-dot.run { background: var(--blue); border-color: var(--blue); }
+.pool-account { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.pool-account-who { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.pool-account-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
+.pool-account.warn .pool-account-out, .pool-account.warn .pool-account-out b { color: var(--amber-text); font-weight: 700; }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.pool-dash { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+.pool-dash .warn { display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: var(--amber-soft); color: var(--amber-text); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
+.pool-dash .warn-text { min-width: 0; overflow-wrap: anywhere; }
+.pool-dash .warn .sc-action { margin-left: auto; white-space: nowrap; }
+.pool-dash .prog { padding: 14px 16px 6px; }
+.pool-dash .ptop { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 8px; }
+.pool-dash .ptop .big { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.pool-dash .ptop .of { color: var(--muted); }
+.pool-dash .ptop .eta { margin-left: auto; color: var(--muted); font-size: 12px; }
+.pool-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--raised); }
+.pool-bar span { display: block; min-width: 3px; }
+.pool-seg-done { background: var(--green); } .pool-seg-running { background: var(--blue); } .pool-seg-you { background: var(--amber); }
+.pool-seg-pool { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
+.pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-soft); margin-top: 12px; }
+.pool-dash .tile { padding: 10px 16px; border-right: 1px solid var(--line-soft); min-width: 0; color: inherit; text-decoration: none; display: block; }
+.pool-dash .tile:last-child { border-right: 0; }
+.pool-dash .tile .k { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.pool-dash .tile .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.pool-dash .tile .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-dash .tile.att .v { color: var(--amber-text); }
+.pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.pool-facts .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 10px 16px; font-size: 12.5px; }
+.pool-facts dt { color: var(--muted); }
+.pool-facts dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.pool-empty { padding: 14px 16px; color: var(--muted); font-size: 12.5px; }
+
+/* ---- new in this task ---- */
+/* .pool-todo: the rows under the tiles, only when there is something to do; the button at the right */
+.pool-dash .pool-todo { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+.pool-dash .pool-todo .what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pool-dash .pool-todo .what b { font-weight: 600; }
+.pool-dash .pool-todo .what .sub { display: block; color: var(--muted); font-size: 12px; }
+.pool-dash .pool-todo .bt { flex: none; }
+/* the divider after Stop at usage and the new rows */
+.pool-facts .fx-rule { grid-column: 1 / -1; border-top: 1px solid var(--line-soft); margin: 4px 0; }
+.pool-facts dd.fx-plain { font-family: var(--sans); font-size: 12.5px; }
+.pool-facts .fx-line { display: block; }
+.pool-facts .fx-quiet { color: var(--faint); }
+.pool-facts .fx-warn { color: var(--amber-text); font-weight: 600; }
+.pool-facts .fx-more { display: block; font-family: var(--sans); font-size: 12px; }
+.pool-facts details.pool-merged summary { cursor: pointer; color: var(--link); font-family: var(--sans); font-size: 12px; }
+
+/* phone (max-width: 640px in app.css; here the .phone frame stands for it) */
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.phone .pool-dash .tile:nth-child(2) { border-right: 0; }
+.phone .pool-dash .tile:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
+.phone .pool-dash .pool-todo { flex-wrap: wrap; }
+.phone .pool-dash .pool-todo .bt { flex: 1 0 100%; }
+.phone .pool-cols { grid-template-columns: minmax(0, 1fr); }
+.phone .pool-facts .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.phone .pool-facts dt { margin-top: 8px; }
+.phone .pool-facts dt:first-child { margin-top: 0; }
+.phone .pool-facts .fx-more, .phone .pool-facts details.pool-merged summary { display: flex; align-items: center; min-height: var(--h-touch); }
+.phone .pool-account .bt { flex: 1 0 100%; }
+.phone .pool-account a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+</style>
+</head>
+<body>
+
+<!-- ============ 1 · Light desktop: three things to do, all sign-ins fine ============ -->
+<p class="cap">1 · Light · desktop · three rows to act on under the tiles · sign-ins fine, so no line under the heading</p>
+<div class="light"><div class="frame">
+<div class="pool-page">
+  <div class="pool-top">
+    <div class="pool-state"><h1>Pool</h1><span class="chip"><span class="pool-dot run"></span>Running</span>
+      <span class="pool-say">3 agents work. Nothing to press.</span></div>
+    <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+  </div>
+
+  <section class="pool-dash" aria-label="Pool">
+    <div class="prog" role="group" aria-label="Progress">
+      <div class="ptop"><span class="big">60%</span><span class="of">12 of 20 tasks done</span>
+        <span class="eta">about 2 h left · 3 merged an hour</span></div>
+      <div class="pool-bar"><span class="pool-seg-done" style="flex:12"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-pool" style="flex:3"></span></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Slots</div><div class="v">3 / 4</div><div class="s">busy now</div></div>
+      <div class="tile"><div class="k">This run</div><div class="v">12 / 20</div><div class="s">merged since 04:16 PM</div></div>
+      <a class="tile att" href="#"><div class="k">Waiting for you</div><div class="v">2</div><div class="s">#101, #104, 2 signals in the Inbox</div></a>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">31</div><div class="s">no daily limit</div></div>
+    </div>
+    <div class="pool-todo" data-part="pool-todo-final-pr">
+      <div class="what"><b>Release 2.4 has no final PR yet</b><span class="sub">4 tasks merged into its branch</span></div>
+      <button class="bt" type="button">Open the final PR (draft)…</button>
+    </div>
+    <div class="pool-todo" data-part="pool-todo-drafts">
+      <div class="what"><b>3 drafts wait to be published</b><span class="sub">#112 (Sample task one), #114 (Sample task two), #117 (Sample task three)</span></div>
+      <button class="bt" type="button">Publish waiting drafts</button>
+    </div>
+    <div class="pool-todo" data-part="pool-todo-ratings">
+      <div class="what"><b>2 pull requests wait for a merge decision</b><span class="sub">#123: win high, risk low · #121: win medium, risk high</span></div>
+    </div>
+  </section>
+
+  <div class="pool-cols">
+    <section class="panel"><div class="w-head"><h2>Running now</h2></div><div class="pool-empty">(unchanged)</div></section>
+    <section class="panel pool-facts" aria-label="Settings in effect">
+      <div class="w-head"><h2>Settings in effect</h2><span class="sub"><button class="bt g" type="button">Change</button></span></div>
+      <dl class="facts">
+        <dt>Release of the run</dt><dd>2.4</dd>
+        <dt>Pipeline</dt><dd>Full</dd>
+        <dt>Slots</dt><dd>3 of 4</dd>
+        <dt>Retries</dt><dd>2</dd>
+        <dt>File overlap</dt><dd>hot files only</dd>
+        <dt>Without a person</dt><dd>on, the pool master answers</dd>
+        <dt>Always a person</dt><dd>security · money</dd>
+        <dt>Agent runs a day</dt><dd>no limit</dd>
+        <dt>Stop at usage</dt><dd>90 %</dd>
+        <div class="fx-rule" role="separator"></div>
+        <dt>Release 2.4 branch</dt><dd>integration/<wbr>release-<wbr>2.4<details class="pool-merged"><summary>4 tasks merged</summary></details></dd>
+        <dt>Integration branch</dt><dd>integration/<wbr>pool-<wbr>sample<details class="pool-merged"><summary>2 tasks merged</summary></details><a class="fx-more" href="#" target="_blank" rel="noopener noreferrer">Final PR (draft) ↗</a></dd>
+        <dt>Publisher</dt><dd class="fx-plain">github</dd>
+        <dt>Auto-merge</dt><dd class="fx-plain"><span class="fx-line" title="small change, gate passed">#123 on</span><span class="fx-line">#121 off, changes a contract</span></dd>
+        <dt>Claude sign-ins</dt><dd class="fx-plain"><span class="fx-line">second <span class="fx-quiet">3 min ago</span></span><span class="fx-line">account-1 <span class="fx-quiet">7 min ago</span></span><a class="fx-more" href="#">Open sign-in settings</a></dd>
+        <dt>Last self-check</dt><dd class="fx-plain">4 min ago, ok · next in 16 min</dd>
+      </dl>
+    </section>
+  </div>
+</div>
+</div></div>
+
+<!-- ============ 2 · Dark desktop: nothing to do, a sign-in at its limit, outdated check ============ -->
+<p class="cap">2 · Dark · desktop · nothing to do: the card ends with the tiles · a sign-in at its limit · outdated check while a run is alive · local publisher</p>
+<div class="dark"><div class="frame">
+<div class="pool-page">
+  <div class="pool-top">
+    <div class="pool-state"><h1>Pool</h1><span class="chip"><span class="pool-dot run"></span>Running</span>
+      <span class="pool-say">2 agents work. Nothing to press.</span></div>
+    <div class="pool-actions"><button class="bt" type="button">Pause</button></div>
+    <div class="pool-account warn" role="status" data-part="pool-account">
+      <span class="pool-account-dot" aria-hidden="true"></span>
+      <span class="pool-account-who">Sign-ins: <span class="pool-account-out"><b>second</b> is at its usage limit until 18:00</span> · ready: <b>account-1</b> (7 min ago)</span>
+      <a href="#">Open sign-in settings</a>
+    </div>
+  </div>
+
+  <section class="pool-dash" aria-label="Pool">
+    <div class="prog" role="group" aria-label="Progress">
+      <div class="ptop"><span class="big">78%</span><span class="of">7 of 9 tasks done</span>
+        <span class="eta">about 40 min left · 2 merged an hour</span></div>
+      <div class="pool-bar"><span class="pool-seg-done" style="flex:7"></span><span class="pool-seg-running" style="flex:2"></span></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Slots</div><div class="v">2 / 2</div><div class="s">busy now</div></div>
+      <div class="tile"><div class="k">This run</div><div class="v">7 / 9</div><div class="s">merged since 09:02</div></div>
+      <a class="tile" href="#" title="Open the Inbox"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">1 signal in the Inbox</div></a>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">12</div><div class="s">of 40 allowed</div></div>
+    </div>
+  </section>
+
+  <div class="pool-cols">
+    <section class="panel"><div class="w-head"><h2>Running now</h2></div><div class="pool-empty">(unchanged)</div></section>
+    <section class="panel pool-facts" aria-label="Settings in effect">
+      <div class="w-head"><h2>Settings in effect</h2><span class="sub"><button class="bt g" type="button">Change</button></span></div>
+      <dl class="facts">
+        <dt>Pipeline</dt><dd>Quick</dd>
+        <dt>Slots</dt><dd>2 of 4</dd>
+        <dt>Retries</dt><dd>1</dd>
+        <dt>File overlap</dt><dd>never wait</dd>
+        <dt>Without a person</dt><dd>off</dd>
+        <dt>Always a person</dt><dd>nothing</dd>
+        <dt>Agent runs a day</dt><dd>40</dd>
+        <dt>Stop at usage</dt><dd>85 %</dd>
+        <div class="fx-rule" role="separator"></div>
+        <dt>Publisher</dt><dd class="fx-plain">local, nothing is pushed</dd>
+        <dt>Claude sign-ins</dt><dd class="fx-plain"><span class="fx-line fx-warn">second, at its usage limit until 18:00</span><span class="fx-line">account-1 <span class="fx-quiet">7 min ago</span></span><a class="fx-more" href="#">Open sign-in settings</a></dd>
+        <dt>Last self-check</dt><dd class="fx-plain fx-warn">5 days ago, no check since</dd>
+      </dl>
+    </section>
+  </div>
+</div>
+</div></div>
+
+<!-- ============ 3 · Dark desktop: self-check problem strip (as today, new age words) ============ -->
+<p class="cap">3 · Dark · a self-check problem keeps its strip at the top of the card, its age in the new words</p>
+<div class="dark"><div class="frame">
+  <section class="pool-dash">
+    <div class="warn" role="alert"><span class="warn-text"><b>Self-check 3 h ago: </b>No merge for 6 hours while 2 tasks run.</span><a class="sc-action" href="#">Open running tasks</a><button class="bt g" type="button">Why?</button><button class="bt g" type="button">Hide</button></div>
+    <div class="prog"><div class="ptop"><span class="big">40%</span><span class="of">4 of 10 tasks done</span></div>
+      <div class="pool-bar"><span class="pool-seg-done" style="flex:4"></span><span class="pool-seg-running" style="flex:2"></span><span class="pool-seg-pool" style="flex:4"></span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Slots</div><div class="v">2 / 2</div><div class="s">busy now</div></div>
+      <div class="tile"><div class="k">This run</div><div class="v">4 / 10</div><div class="s">merged since 08:30</div></div>
+      <div class="tile"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">nothing needs you</div></div>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">9</div><div class="s">no daily limit</div></div>
+    </div>
+  </section>
+</div></div>
+
+<!-- ============ 4 · 375px phone, light and dark ============ -->
+<p class="cap">4 · 375px phone · light (left) and dark (right) · action rows stack with a full-width 44px button · long branch wraps after / and -</p>
+<div class="phones">
+<div class="phone light"><div class="frame">
+<div class="pool-page">
+  <div class="pool-top"><div class="pool-state"><h1>Pool</h1><span class="chip"><span class="pool-dot run"></span>Running</span></div></div>
+  <section class="pool-dash">
+    <div class="prog"><div class="ptop"><span class="big">60%</span><span class="of">12 of 20 tasks done</span><span class="eta">about 2 h left · 3 merged an hour</span></div>
+      <div class="pool-bar"><span class="pool-seg-done" style="flex:12"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-pool" style="flex:3"></span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Slots</div><div class="v">3 / 4</div><div class="s">busy now</div></div>
+      <div class="tile"><div class="k">This run</div><div class="v">12 / 20</div><div class="s">merged since 04:16 PM</div></div>
+      <a class="tile att" href="#"><div class="k">Waiting for you</div><div class="v">2</div><div class="s">#101, 2 signals in the Inbox</div></a>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">31</div><div class="s">no daily limit</div></div>
+    </div>
+    <div class="pool-todo"><div class="what"><b>Release 2.4 has no final PR yet</b><span class="sub">4 tasks merged into its branch</span></div><button class="bt" type="button">Open the final PR (draft)…</button></div>
+    <div class="pool-todo"><div class="what"><b>3 drafts wait to be published</b><span class="sub">#112, #114, #117</span></div><button class="bt" type="button">Publish waiting drafts</button></div>
+  </section>
+  <section class="panel pool-facts">
+    <div class="w-head"><h2>Settings in effect</h2><span class="sub"><button class="bt g" type="button">Change</button></span></div>
+    <dl class="facts">
+      <dt>Release of the run</dt><dd>2.4</dd>
+      <dt>Pipeline</dt><dd>Full</dd>
+      <dt>Stop at usage</dt><dd>90 %</dd>
+      <div class="fx-rule" role="separator"></div>
+      <dt>Release 2.4 branch</dt><dd>integration/<wbr>release-<wbr>2.4-<wbr>a-<wbr>very-<wbr>long-<wbr>sample-<wbr>branch-<wbr>name-<wbr>that-<wbr>wraps<details class="pool-merged"><summary>4 tasks merged</summary></details></dd>
+      <dt>Publisher</dt><dd class="fx-plain">github</dd>
+      <dt>Claude sign-ins</dt><dd class="fx-plain"><span class="fx-line">person@example.com <span class="fx-quiet">just now</span></span><a class="fx-more" href="#">Open sign-in settings</a></dd>
+      <dt>Last self-check</dt><dd class="fx-plain">just now, ok · next in 20 min</dd>
+    </dl>
+  </section>
+</div>
+</div></div>
+<div class="phone dark"><div class="frame">
+<div class="pool-page">
+  <div class="pool-top"><div class="pool-state"><h1>Pool</h1><span class="chip"><span class="pool-dot run"></span>Running</span></div>
+    <div class="pool-account warn" role="status"><span class="pool-account-dot" aria-hidden="true"></span><span class="pool-account-who">Sign-ins: <span class="pool-account-out"><b>second</b> is signed out</span></span><button class="bt" type="button">Sign in again</button><a href="#">Open sign-in settings</a></div></div>
+  <section class="pool-dash">
+    <div class="prog"><div class="ptop"><span class="big">78%</span><span class="of">7 of 9 tasks done</span><span class="eta">about 40 min left · 2 merged an hour</span></div>
+      <div class="pool-bar"><span class="pool-seg-done" style="flex:7"></span><span class="pool-seg-running" style="flex:2"></span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Slots</div><div class="v">2 / 2</div><div class="s">busy now</div></div>
+      <div class="tile"><div class="k">This run</div><div class="v">7 / 9</div><div class="s">merged since 09:02</div></div>
+      <div class="tile"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">nothing needs you</div></div>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">12</div><div class="s">of 40 allowed</div></div>
+    </div>
+  </section>
+  <section class="panel pool-facts">
+    <div class="w-head"><h2>Settings in effect</h2><span class="sub"><button class="bt g" type="button">Change</button></span></div>
+    <dl class="facts">
+      <dt>Pipeline</dt><dd>Quick</dd>
+      <dt>Stop at usage</dt><dd>85 %</dd>
+      <div class="fx-rule" role="separator"></div>
+      <dt>Integration branch</dt><dd>integration/<wbr>pool-<wbr>run-<wbr>sample<details class="pool-merged"><summary>7 tasks merged</summary></details></dd>
+      <dt>Publisher</dt><dd class="fx-plain">local, nothing is pushed</dd>
+      <dt>Claude sign-ins</dt><dd class="fx-plain"><span class="fx-line fx-warn">second, signed out</span><span class="fx-line">account-1 <span class="fx-quiet">7 min ago</span></span><a class="fx-more" href="#">Open sign-in settings</a></dd>
+      <dt>Last self-check</dt><dd class="fx-plain fx-warn">3 h ago, warning: the pool is paused · next in 5 min</dd>
+    </dl>
+  </section>
+</div>
+</div></div>
+</div>
+</body>
+</html>

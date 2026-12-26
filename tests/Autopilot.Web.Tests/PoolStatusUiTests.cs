@@ -52,7 +52,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     private const string Settings = "{ concurrency: 2, maxConcurrency: 4, overlap: 'off', serialPaths: [], unattended: false, masterEnabled: false, maxAgentRuns: 0, stopAtUsagePercent: 80, integrationEnabled: true, selfCheckMinutes: 20, taskSignalNoCommitHours: 4, alwaysAsk: ['secrets'], defaults: {}, retries: 1 }";
 
     /// <summary>Renders the Pool page with a fake API and runs the body on it (view, e, st, pool, text, out are in scope).</summary>
-    private JsonElement? Page(string body, string options = "{}", bool rows = false, string signIns = "null", bool afterCheck = false, string account = "null")
+    private JsonElement? Page(string body, string options = "{}", bool rows = false, string signIns = "null", bool afterCheck = false, string account = "null", string pipeline = "")
     {
         var script = $$"""
             const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
@@ -63,6 +63,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             // A signed-in answer is kept in the module, which all scripts of the shared process use.
             claude.forgetAccount();
             const signInRoutes = (method, path) => {
+              if ('{{pipeline}}' && path === '/projects/demo/pipelines') return { currentName: '{{pipeline}}' };
               if (path === '/claude/account' && accountAnswer) return accountAnswer;
               if (path === '/claude/sign-ins' && method === 'GET' && signInRows) return signInRows;
               const m = /^\/claude\/sign-ins\/([^/]+)\/(login|check)$/.exec(path);
@@ -276,22 +277,26 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '11', title: 'First', state: 'running' }] }")]
     [InlineData("{ status: 'Planned', busy: false }")]
     [InlineData("{ status: 'Paused', busy: false, pause: { reason: 'Paused by a person', retryAt: null } }")]
-    public void With_every_sign_in_ready_the_account_line_has_no_button_and_links_to_the_sign_in_settings(string status)
+    public void With_every_sign_in_ready_the_line_under_the_heading_is_gone_and_the_row_has_no_button_and_links_to_the_sign_in_settings(string status)
     {
         var r = Page(SignIns + """
             const line = part('pool-account');
-            out.buttons = line.querySelectorAll('button').length;
+            const row = part('pool-signins');
+            out.lineHidden = line.hidden === true && line.childElementCount === 0;
+            out.buttons = row.querySelectorAll('button').length;
             out.addButtons = view.querySelectorAll('[data-action="sign-in-another"]').length;
-            out.text = text(line);
-            out.warn = line.className.includes('warn');
-            out.links = line.querySelectorAll('a').map(a => [text(a), a.getAttribute('href')]);
+            out.text = text(row);
+            out.quiet = row.querySelectorAll('.fx-quiet').map(x => text(x));
+            out.warn = row.querySelectorAll('.fx-warn').length;
+            out.links = row.querySelectorAll('a').map(a => [text(a), a.getAttribute('href')]);
             """, $$"""{ status: {{status}} }""", signIns: """[{ name: 'second', state: 'ready', lastUse: new Date(Date.now() - 120000).toISOString() }, { name: 'account-1', state: 'ready', lastUse: new Date().toISOString() }]""");
         if (r is null) return;
+        Assert.True(r.Value.GetProperty("lineHidden").GetBoolean());
         Assert.Equal(0, r.Value.GetProperty("buttons").GetInt32());
         Assert.Equal(0, r.Value.GetProperty("addButtons").GetInt32());
-        Assert.False(r.Value.GetProperty("warn").GetBoolean());
-        Assert.Equal("Sign-ins: second (2 min ago), account-1 (just now)Open sign-in settings", r.Value.GetProperty("text").GetString());
-        Assert.DoesNotContain("Nothing running is touched", r.Value.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, r.Value.GetProperty("warn").GetInt32());
+        Assert.Equal("""["2 min ago","just now"]""", r.Value.GetProperty("quiet").GetRawText());
+        Assert.Equal("second 2 min agoaccount-1 just nowOpen sign-in settings", r.Value.GetProperty("text").GetString());
         Assert.Equal("""[["Open sign-in settings","#/p/demo/settings/signin"]]""", r.Value.GetProperty("links").GetRawText());
     }
 
@@ -301,12 +306,14 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         var r = Page("""
             const line = part('pool-account');
             out.buttons = line.querySelectorAll('button').map(b => [b.getAttribute('data-action'), b.getAttribute('data-sign-in'), text(b), b.className, b.getAttribute('aria-label')]);
-            out.warn = line.className.includes('warn') && line.getAttribute('role') === 'status';
+            out.warn = line.className.includes('warn') && line.getAttribute('role') === 'status' && line.hidden !== true;
             out.text = text(line);
+            out.rowWarn = part('pool-signins').querySelectorAll('.fx-warn').map(x => text(x));
             """, signIns: """[{ name: 'second', state: 'signed-out' }, { name: 'account-1', state: 'ready', lastUse: new Date().toISOString() }]""");
         if (r is null) return;
         Assert.Equal("""[["sign-in-again","second","Sign in again","bt","Sign in again: second"]]""", r.Value.GetProperty("buttons").GetRawText());
         Assert.True(r.Value.GetProperty("warn").GetBoolean());
+        Assert.Equal("""["second, signed out"]""", r.Value.GetProperty("rowWarn").GetRawText());
         Assert.Equal("Sign-ins: second is signed out · ready: account-1 (just now)Sign in againOpen sign-in settings", r.Value.GetProperty("text").GetString());
     }
 
@@ -366,11 +373,12 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             await e.tick();
             out.early = e.count('GET /claude/sign-ins');
             out.untouched = link() === firstLink;
-            signInRows = [{ name: 'second', state: 'ready', lastUse: new Date().toISOString() }, { name: 'account-1', state: 'ready' }];
+            signInRows = [{ name: 'second', state: 'signed-out' }, { name: 'account-1', state: 'ready', lastUse: new Date().toISOString() }];
             Date.now = () => realNow() + 125000;
             await e.tick();
             out.reads = e.count('GET /claude/sign-ins');
             out.after = text(line());
+            out.row = text(part('pool-signins'));
             out.focusKept = e.document.activeElement === link();
             """, StillTimeline, signIns: """[{ name: 'second', state: 'signed-out' }, { name: 'account-1', state: 'ready' }]""");
         if (r is null) return;
@@ -379,7 +387,8 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.Equal(1, o.GetProperty("early").GetInt32());
         Assert.True(o.GetProperty("untouched").GetBoolean());
         Assert.Equal(2, o.GetProperty("reads").GetInt32());
-        Assert.Equal("Sign-ins: second (2 min ago), account-1 (never used)Open sign-in settings", o.GetProperty("after").GetString());
+        Assert.Equal("Sign-ins: second is signed out · ready: account-1 (2 min ago)Sign in againOpen sign-in settings", o.GetProperty("after").GetString());
+        Assert.Equal("second, signed outaccount-1 2 min agoOpen sign-in settings", o.GetProperty("row").GetString());
         Assert.True(o.GetProperty("focusKept").GetBoolean());
     }
 
@@ -408,15 +417,117 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     }
 
     [Fact]
-    public void The_account_line_of_a_single_sign_in_shows_the_account_email()
+    public void The_sign_ins_row_of_a_single_sign_in_shows_the_account_email()
     {
         var r = Page("""
-            out.text = text(part('pool-account'));
-            out.warn = part('pool-account').className.includes('warn');
+            out.text = text(part('pool-signins'));
+            out.warn = part('pool-account').className.includes('warn') || part('pool-account').hidden !== true;
             """, signIns: """[{ name: 'default', isDefault: true, state: 'ready', lastUse: new Date(Date.now() - 120000).toISOString() }]""", account: "{ loggedIn: true, email: 'me@example.com' }");
         if (r is null) return;
-        Assert.Equal("Claude Code: me@example.com (2 min ago)Open sign-in settings", r.Value.GetProperty("text").GetString());
+        Assert.Equal("me@example.com 2 min agoOpen sign-in settings", r.Value.GetProperty("text").GetString());
         Assert.False(r.Value.GetProperty("warn").GetBoolean());
+    }
+
+    // Task 1257: a release with merges and no final PR, two waiting drafts, one pull request to decide, auto-merge lines, a pushing publisher.
+    private const string DueStatus = """
+        { status: { release: '2.4',
+          integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '3', taskBranch: 'a/3', mergedAt: new Date().toISOString() }], draft: true },
+          releaseIntegrations: [{ release: '2.4', integration: { enabled: true, baseBranch: 'main', branch: 'integration/release-2.4-long', draft: true, merges: [{ workItemId: '7', taskBranch: 'a/7', mergedAt: new Date().toISOString() }, { workItemId: '8', taskBranch: 'a/8', mergedAt: new Date().toISOString() }] } }],
+          publisher: { type: 'github', pushes: true, canPublish: true, localDrafts: [{ id: '112', text: 'One' }, { id: '114', text: 'Two' }] },
+          autoMerge: [{ id: '123', on: true, reason: 'checks decide' }, { id: '121', on: false, reason: 'changes a contract' }],
+          ratings: [{ id: '123', win: { level: 'high' }, shippingRisk: { level: 'low' } }, { id: '121', win: { level: 'medium' }, shippingRisk: { level: 'high' } }],
+          estimate: { state: 'estimate', percent: 50, minutes: 120, finishAt: new Date(Date.now() + 7200000).toISOString(), perHour: 3 } } }
+        """;
+
+    [Fact]
+    public void Rows_under_the_tiles_appear_only_with_something_to_do_each_with_its_button_and_the_facts_move_into_Settings_in_effect()
+    {
+        var r = Page("""
+            out.todo = view.querySelectorAll('.pool-todo').map(x => [x.getAttribute('data-part'), text(x.querySelector('.what')), x.querySelectorAll('button').map(b => text(b) + '|' + b.className)]);
+            const kids = part('pool-dash').children;
+            out.lastIsTodo = String(kids[kids.length - 1].className).includes('pool-todo');
+            const dl = part('pool-facts').querySelector('dl.facts');
+            out.rows = dl.children.map(c => (c.tagName.toLowerCase() === 'dt' ? text(c) : c.getAttribute('role') === 'separator' ? '---' : null)).filter(Boolean);
+            out.release = text(part('release-integration')).split(/\d+ tasks? merged/)[0] + '|' + text(part('release-integration').querySelector('summary'));
+            out.releaseButtons = part('release-integration').querySelectorAll('button').length;
+            out.publisher = text(part('pool-publisher'));
+            out.autoMerge = part('pool-auto-merge').querySelectorAll('.fx-line').map(x => [text(x), x.getAttribute('title')]);
+            out.eta = text(view.querySelector('.eta'));
+            out.all = text(view);
+            const publish = part('pool-publish-drafts');
+            await publish.click();
+            await e.settle();
+            out.sent = e.sent.map(s => s.method + ' ' + s.path).filter(s => s.includes('publish-drafts'));
+            """, DueStatus, pipeline: "Full");
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal(
+            """[["pool-todo-final-pr","Release 2.4 has no final PR yet2 tasks merged into its branch",["Open the final PR (draft)…|bt pool-final-pr"]],["pool-local-drafts","2 drafts wait to be published#112 (One), #114 (Two)",["Publish waiting drafts|bt"]],["pool-ratings","2 pull requests wait for a merge decision#123: win high, risk low · #121: win medium, risk high",[]]]""",
+            o.GetProperty("todo").GetRawText());
+        Assert.True(o.GetProperty("lastIsTodo").GetBoolean());
+        Assert.Equal(
+            """["Release of the run","Pipeline","Slots","Retries","File overlap","Without a person","Always a person","Agent runs a day","Stop at usage","---","Release 2.4 branch","Earlier branch","Publisher","Auto-merge","Claude sign-ins"]""",
+            o.GetProperty("rows").GetRawText());
+        // The release row has the name, the merged list and no button: the button is in the action row.
+        Assert.Equal("integration/release-2.4-long|2 tasks merged", o.GetProperty("release").GetString());
+        Assert.Equal(0, o.GetProperty("releaseButtons").GetInt32());
+        Assert.Equal("github", o.GetProperty("publisher").GetString());
+        Assert.Equal("""[["#123 on","checks decide"],["#121 off, changes a contract","changes a contract"]]""", o.GetProperty("autoMerge").GetRawText());
+        Assert.EndsWith(" · 3 merged an hour over the last 3 h", o.GetProperty("eta").GetString());
+        Assert.DoesNotContain("Started", o.GetProperty("all").GetString());
+        Assert.DoesNotContain("no integration branch", o.GetProperty("all").GetString());
+        Assert.Equal("""["POST /projects/demo/pool/publish-drafts"]""", o.GetProperty("sent").GetRawText());
+    }
+
+    [Fact]
+    public void A_local_publisher_says_nothing_is_pushed_has_no_publish_button_and_the_row_Earlier_branch_needs_a_real_branch()
+    {
+        var r = Page("""
+            out.todo = view.querySelectorAll('.pool-todo').map(x => [x.getAttribute('data-part'), x.querySelectorAll('button').length]);
+            out.publisher = text(part('pool-publisher'));
+            out.earlier = !!part('earlier-branch');
+            out.integration = !!part('pool-integration-branch');
+            out.autoMerge = !!part('pool-auto-merge');
+            out.all = text(view);
+            """, """
+            { status: { release: '2.4', integration: { enabled: true, baseBranch: 'main', branch: null, merges: [] },
+              releaseIntegrations: [{ release: '2.4', integration: { enabled: true, baseBranch: 'main', branch: 'integration/r', merges: [] } }],
+              publisher: { type: 'local', pushes: false, canPublish: false, localDrafts: [{ id: '5', text: 'Five' }] } } }
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("""[["pool-local-drafts",0]]""", o.GetProperty("todo").GetRawText());
+        Assert.Equal("local, nothing is pushed", o.GetProperty("publisher").GetString());
+        Assert.False(o.GetProperty("earlier").GetBoolean());
+        Assert.False(o.GetProperty("integration").GetBoolean());
+        Assert.False(o.GetProperty("autoMerge").GetBoolean());
+        Assert.DoesNotContain("drafts stay local branches", o.GetProperty("all").GetString());
+
+        // A pushing publisher without an integration branch keeps the fact "pull requests go to ..." in its row.
+        var pushing = Page("out.publisher = text(part('pool-publisher'));",
+            "{ status: { integration: { enabled: false, baseBranch: 'main', branch: null, merges: [] }, publisher: { type: 'github', pushes: true, canPublish: false, localDrafts: [] } } }");
+        if (pushing is null) return;
+        Assert.Equal("github, pull requests go to main", pushing.Value.GetProperty("publisher").GetString());
+    }
+
+    [Fact]
+    public void An_old_check_while_a_run_is_alive_is_quiet_when_the_run_is_young_and_amber_when_it_is_not()
+    {
+        string Status(string started) => $$"""
+            { status: { busy: true, status: 'Running', subStatus: 'Working', timeline: [{ time: '{{started}}', event: 'Start' }],
+              selfCheck: { intervalMinutes: 20, stale: false, nextAt: null, last: { verdict: 'ok', at: new Date(Date.now() - 5 * 86400000).toISOString() } } } }
+            """;
+        const string Read = """
+            out.text = text(part('pool-selfcheck'));
+            out.amber = String(part('pool-selfcheck').className).includes('fx-warn');
+            """;
+        var young = Page(Read, Status(DateTime.UtcNow.AddMinutes(-3).ToString("o")));
+        var old = Page(Read, Status(DateTime.UtcNow.AddHours(-3).ToString("o")));
+        if (young is null || old is null) return;
+        Assert.Equal("5 days ago, ok · next check soon", young.Value.GetProperty("text").GetString());
+        Assert.False(young.Value.GetProperty("amber").GetBoolean());
+        Assert.Equal("5 days ago, no check since", old.Value.GetProperty("text").GetString());
+        Assert.True(old.Value.GetProperty("amber").GetBoolean());
     }
 
     [Fact]
@@ -722,9 +833,11 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     {
         var integration = "integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '7', taskBranch: 'autopilot/7', mergedAt: new Date().toISOString() }, { workItemId: '8', taskBranch: 'autopilot/8', mergedAt: new Date().toISOString() }] }";
         var r = Page("""
-            const meta = part('pool-meta');
-            out.branch = text(meta.querySelector('code.pool-branch'));
-            out.merged = text(meta.querySelector('[data-part="pool-merged"] summary'));
+            const dd = part('pool-integration-branch');
+            out.branch = text(dd).split(/\d+ tasks? merged/)[0];
+            out.code = dd.querySelectorAll('code').length;
+            out.wbr = dd.querySelectorAll('wbr').length;
+            out.merged = text(dd.querySelector('[data-part="pool-merged"] summary'));
             out.card = view.querySelectorAll('[data-part="integration-card"]').length;
             await part('pool-change').click();
             await e.settle();
@@ -736,6 +849,8 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         if (r is null) return;
         var o = r.Value;
         Assert.Equal("integration/x", o.GetProperty("branch").GetString());
+        Assert.Equal(0, o.GetProperty("code").GetInt32());
+        Assert.Equal(1, o.GetProperty("wbr").GetInt32()); // the name may wrap after the slash
         Assert.Equal("2 tasks merged", o.GetProperty("merged").GetString());
         Assert.Equal(0, o.GetProperty("card").GetInt32());
         Assert.Equal(0, o.GetProperty("inDialog").GetInt32());
