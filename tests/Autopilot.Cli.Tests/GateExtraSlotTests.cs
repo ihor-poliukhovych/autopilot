@@ -253,6 +253,18 @@ public sealed class GateExtraSlotTests
     }
 
     [Fact]
+    public async Task A_message_above_the_length_cap_is_not_judged_and_is_repeated()
+    {
+        var message = "Assert.Equal() Failure: Values differ\n"
+            + string.Concat(Enumerable.Repeat("Actual: 1 ", (Autopilot.Core.Facts.BaseRunProof.MaxMessageLength / 10) + 1000));
+        var launcher = FailsFirstWith("a test failed", message);
+
+        var run = await CollectAsync(launcher);
+
+        Assert.True(launcher.BaseTestRuns.Count == 2, run.Log);
+    }
+
+    [Fact]
     public async Task One_assertion_failure_together_with_one_timeout_is_repeated()
     {
         var launcher = FailsFirstWith("two tests failed", "Assert.Equal() Failure: Values differ", "System.TimeoutException : slow");
