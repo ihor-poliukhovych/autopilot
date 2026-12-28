@@ -12,7 +12,7 @@ namespace Autopilot.Core.Tasks;
 /// <paramref name="PullRequestUrl"/> is set when the evidence is a merged pull request (ADR 0121) instead of the branch tip.
 /// </summary>
 /// <param name="AlreadyClosed">The task was closed before its merge was found: only the merge is recorded.</param>
-/// <param name="Into">The branch the work was found in when it is not the base branch (the task's release branch, ADR 0295); null means the base branch.</param>
+/// <param name="Into">The branch the work was found in when it is not the base branch (the task's release branch, ADR 0298); null means the base branch.</param>
 public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false, string? Into = null);
 
 /// <summary>The result of closing one task with a merge lookup: whether it changed, the merged pull request recorded (or null), why the lookup was skipped (or null).</summary>
@@ -84,7 +84,7 @@ public sealed class MergedTaskCloser(
                 && string.Equals(run.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(run.Branch)
                 && await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false) is { } tip)
             {
-                // ADR 0295: a task built from a release branch is released once its work is in that branch, or in the base.
+                // ADR 0298: a task built from a release branch is released once its work is in that branch, or in the base.
                 var into = await ContainingBranchAsync(task, tip, baseRef, ct).ConfigureAwait(false);
                 if (into is not null)
                 {

@@ -37,7 +37,7 @@ public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, str
 /// </summary>
 /// <param name="fetchBranch">
 /// Fetches one more branch. With it, the branch of each release that open tasks were built from is fetched after the base
-/// branch (ADR 0295); the branches of other releases are not.
+/// branch (ADR 0298); the branches of other releases are not.
 /// </param>
 public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToken, Task<FetchResult>> fetch, string stampFile, TimeProvider? clock = null,
     Func<string, CancellationToken, Task<FetchResult>>? fetchBranch = null)
