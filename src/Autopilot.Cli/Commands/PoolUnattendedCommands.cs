@@ -479,6 +479,7 @@ internal static class PoolUnattendedCommands
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
         // The only line outside the item's paths: the pool run is where "after a pool run" happens. The logic is in KbCommand.
         await KbCommand.AfterPoolRunAsync(target, context, result.Done.Count, ct).ConfigureAwait(false);
+        await CopyReportToOutAsync(target, context, result.ReportPath).ConfigureAwait(false);
 
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
@@ -486,6 +487,29 @@ internal static class PoolUnattendedCommands
         }
 
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+    }
+
+    /// <summary>
+    /// A scheduled run may read only the project's out folder, so a copy of the report goes there. Trouble is only printed:
+    /// the pool's exit code never changes.
+    /// </summary>
+    internal static async Task CopyReportToOutAsync(ProjectTarget target, CliContext context, string? reportPath)
+    {
+        if (reportPath is null || !File.Exists(reportPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var outFolder = Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder);
+            Directory.CreateDirectory(outFolder);
+            File.Copy(reportPath, Path.Combine(outFolder, Autopilot.Core.Pool.PoolRunner.ReportFileName), overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await context.Error.WriteLineAsync("Could not copy the pool report to the out folder: " + ex.Message).ConfigureAwait(false);
+        }
     }
 
     internal static string ReadRules(ProjectSettingsService settings)
