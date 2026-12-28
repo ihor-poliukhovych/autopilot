@@ -18,19 +18,8 @@ internal static partial class PolicyPath
     /// <summary>The path parts of <paramref name="raw"/>, with variables and <c>~</c> expanded and <c>.</c>, <c>..</c> and empty parts taken out.</summary>
     public static List<string> Parts(string raw, string worktreeRoot)
     {
-        var text = raw.Trim().Trim('"', '\'', '`');
-        text = Variable().Replace(text, m =>
-        {
-            var name = m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["d"].Value;
-            var value = Environment.GetEnvironmentVariable(name);
-            return string.IsNullOrEmpty(value) ? m.Value : value;
-        });
-        if (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal))
-        {
-            text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/" + (text.Length > 2 ? text[2..] : string.Empty);
-        }
-
-        text = text.Replace('\\', '/');
+        var text = ExpandHome(ExpandVariables(Unquoted(raw))).Replace('\\', '/');
+        PathWalk.Parts(text.AsSpan().Count('/') + worktreeRoot.AsSpan().Count('/') + worktreeRoot.AsSpan().Count('\\'));
         var streamAt = text.IndexOf("::", StringComparison.Ordinal);
         if (streamAt >= 0)
         {
@@ -48,6 +37,116 @@ internal static partial class PolicyPath
         ExpandShortNames(parts);
         return parts;
     }
+
+    /// <summary>
+    /// Every way the text of a path can be read; a rule denies when one of them matches. The first is <see cref="Parts"/>. The others
+    /// are what the file system makes of the text, where a folder name of dots or spaces, <c>$NAME</c> and <c>~</c> may stand as
+    /// written, each also with its links followed (<see cref="PathWalk.Followed"/>). A network share is read by its text only.
+    /// </summary>
+    public static List<List<string>> Readings(string raw, string worktreeRoot)
+    {
+        var call = PathWalk.Current;
+        if (call is not null && call.Readings.TryGetValue((raw, worktreeRoot), out var known))
+        {
+            return known;
+        }
+
+        var readings = new List<List<string>> { Parts(raw, worktreeRoot) };
+        var text = Unquoted(raw);
+        foreach (var spelling in new[] { text, ExpandHome(text), ExpandHome(ExpandVariables(text)) }.Where(s => s.Length > 0).Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                var rootKnown = Path.IsPathFullyQualified(worktreeRoot);
+                var full = rootKnown ? Path.GetFullPath(spelling, worktreeRoot) : Path.GetFullPath(spelling);
+                Add(readings, Split(full));
+                if (PathWalk.IsForeignShare(spelling))
+                {
+                    continue;
+                }
+
+                Add(readings, Split(PathWalk.Followed(full)));
+
+                // As written too: the system takes a ".." after a link from where the link leads.
+                var written = Path.IsPathFullyQualified(spelling) ? spelling : rootKnown && !Path.IsPathRooted(spelling) ? Path.Join(worktreeRoot, spelling) : null;
+                if (written is not null)
+                {
+                    Add(readings, Split(PathWalk.Followed(written)));
+                }
+            }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // Not a path the file system can read; the readings of its text stay.
+            }
+        }
+
+        call?.Readings.Add((raw, worktreeRoot), readings);
+        return readings;
+    }
+
+    /// <summary>A guarded folder by its own name and, when a link leads to it, by the name of what the link leads to.</summary>
+    public static List<List<string>> Folders(string folder)
+    {
+        var call = PathWalk.Current;
+        if (call is not null && call.Folders.TryGetValue(folder, out var known))
+        {
+            return known;
+        }
+
+        var folders = new List<List<string>> { Parts(folder, string.Empty) };
+        if (Path.IsPathFullyQualified(folder))
+        {
+            try
+            {
+                var full = Path.GetFullPath(folder);
+                Add(folders, Split(full));
+                Add(folders, Split(PathWalk.Followed(full)));
+            }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // As above: the folder is still guarded by its name.
+            }
+        }
+
+        call?.Folders.Add(folder, folders);
+        return folders;
+    }
+
+    private static bool IsUnreadable(Exception ex) => ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException;
+
+    private static void Add(List<List<string>> readings, List<string> parts)
+    {
+        if (!readings.Exists(r => r.SequenceEqual(parts, StringComparer.Ordinal)))
+        {
+            readings.Add(parts);
+        }
+    }
+
+    /// <summary>The parts of an already resolved path, as written.</summary>
+    private static List<string> Split(string full)
+    {
+        var parts = full.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => p.TrimEnd('.', ' ') is { Length: > 0 } trimmed ? trimmed : p).ToList();
+        ExpandShortNames(parts);
+        return parts;
+    }
+
+    /// <summary>The text of a path as <see cref="Parts"/> takes it: unquoted, with variables and <c>~</c> expanded.</summary>
+    public static string Expanded(string raw) => ExpandHome(ExpandVariables(Unquoted(raw)));
+
+    private static string Unquoted(string raw) => raw.Trim().Trim('"', '\'', '`');
+
+    private static string ExpandVariables(string text) => Variable().Replace(text, m =>
+    {
+        var name = m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["d"].Value;
+        var value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrEmpty(value) ? m.Value : value;
+    });
+
+    private static string ExpandHome(string text) =>
+        text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/" + (text.Length > 2 ? text[2..] : string.Empty)
+            : text;
 
     private static void Collapse(List<string> parts, string text)
     {
