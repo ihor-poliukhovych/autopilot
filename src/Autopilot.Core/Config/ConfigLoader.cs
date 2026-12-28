@@ -721,7 +721,8 @@ public static class ConfigLoader
             return "is empty. Name an image file in the config folder, or remove the icon.";
         }
 
-        if (Path.IsPathRooted(icon) || icon.StartsWith('/') || icon.StartsWith('\\'))
+        if (Path.IsPathRooted(icon) || icon.StartsWith('/') || icon.StartsWith('\\')
+            || (icon.Length >= 2 && char.IsAsciiLetter(icon[0]) && icon[1] == ':'))
         {
             return "is absolute. Use a path relative to the project's config folder.";
         }
