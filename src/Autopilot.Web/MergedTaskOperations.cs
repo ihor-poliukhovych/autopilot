@@ -69,7 +69,8 @@ public sealed class MergedTaskOperations
             () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
             await GhTaskPullRequests.ForRepositoryAsync(root, config.Remote, ct).ConfigureAwait(false),
             Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, scope.Project.RepositoryFolder, scope.DataFolder, new GitClient(root)), config.Remote, config,
-            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null),
+            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null,
+            releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, root)),
             config.BaseBranch);
     }
 }

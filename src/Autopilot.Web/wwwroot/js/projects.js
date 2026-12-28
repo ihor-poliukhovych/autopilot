@@ -72,14 +72,19 @@ export function cardView(p, first = { given: false }, workspace = '') {
     : pill(p.state, stateTone(p.state));
   const top = h('div', { class: 'ov-top' }, name, state);
   if (p.needCount) top.append(h('span', { class: 'ov-right' }, h('a', { class: 'ov-hit', href: `#/p/${keyOf(p)}/inbox`, 'data-part': 'need-count' }, pill(needYouText(p.needCount), 'warn'))));
+  // Issue 1012: a stored schedule with no job in the scheduler, whether or not a pool runs.
+  const missing = () => (p.missingSchedules?.length
+    ? h('div', { class: 'ov-error', 'data-part': 'missing-schedules' },
+      `Not installed in the system's scheduler: ${p.missingSchedules.join('; ')}. Run: `, h('code', {}, p.reinstallCommand))
+    : null);
   const foot = () => h('div', { class: 'ov-foot' }, h('span', { 'data-part': 'last-run' }, lastRunText(p.lastRun)),
     h('span', { class: 'ov-actions' }, h('a', { class: 'ov-more ov-quiet', href: pipelineHref(p.key, false) }, 'Runs'), action(p)));
   if (!p.big) {
     return h('section', { class: 'ov-card', 'data-part': 'card', 'data-project': p.key }, top, ...progress(p),
-      hasPoolNumbers(p.pool) ? numbers(p) : null, foot());
+      hasPoolNumbers(p.pool) ? numbers(p) : null, missing(), foot());
   }
   return h('section', { class: 'ov-card big', 'data-part': 'card', 'data-project': p.key }, top, ...progress(p),
-    ...(p.needs.length ? needs(p, first) : []),
+    missing(), ...(p.needs.length ? needs(p, first) : []),
     h('div', { class: 'ov-label', 'data-part': 'pool-label' }, 'Pool', h('span', {}, `updated ${updatedText(p.pool.updatedAt)}`)),
     numbers(p), ...slots(p), foot());
 }

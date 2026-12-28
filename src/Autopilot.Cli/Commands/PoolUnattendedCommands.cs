@@ -240,7 +240,8 @@ internal static class PoolUnattendedCommands
             var closer = new Autopilot.Core.Tasks.MergedTaskCloser(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                 new PoolService(workspace, project.Key), git, config.BaseBranch, null,
                 new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(mergedTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
-                () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote);
+                () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote,
+                releaseBranch: Autopilot.Core.Tasks.MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
             return new Autopilot.Core.Pool.PoolMergedPullRequests(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
                 new PoolService(workspace, project.Key), state,
                 new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)), conflictSource!, config.BaseBranch,
@@ -292,7 +293,8 @@ internal static class PoolUnattendedCommands
                         new PoolService(workspace, project.Key), git, config.BaseBranch, null,
                         new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(releaseTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
                         () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote,
-                        integration: () => integration.Info() is { Branch: { } b } i ? (b, i.Merges) : null).CloseReleasedAsync(token)
+                        integration: () => integration.Info() is { Branch: { } b } i ? (b, i.Merges) : null,
+                        releaseBranch: Autopilot.Core.Tasks.MergedTaskCloser.ReleaseBranchLookup(config, repoRoot)).CloseReleasedAsync(token)
                     : null,
                 ConflictCheck = target.LocalTasks is { } conflictTasks && conflictSource is not null
                     ? async (runId, token) =>
