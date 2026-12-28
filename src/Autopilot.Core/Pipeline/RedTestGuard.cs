@@ -331,9 +331,9 @@ public static partial class RedTestGuard
         var removed = Math.Max(
             oldLines.Count(l => AssertionPattern().IsMatch(l)) - newLines.Count(l => AssertionPattern().IsMatch(l)),
             oldAsserts.Count - newAsserts.Count);
-        var added = new List<string>();
-        var remaining = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var missing = new List<string>();
+        var added = new List<AssertionStatements.Assertion>();
+        var remaining = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+        var missing = new List<AssertionStatements.Assertion>();
         foreach (var line in oldAsserts)
         {
             if (remaining.TryGetValue(line, out var left) && left > 0)
@@ -347,7 +347,7 @@ public static partial class RedTestGuard
         }
 
         // The new lines no old line accounts for, in order: what a changed assertion became.
-        var unmatched = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var unmatched = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
         foreach (var line in oldAsserts)
         {
             if (unmatched.TryGetValue(line, out var left) && left > 0)
@@ -368,7 +368,7 @@ public static partial class RedTestGuard
         GateFinding? finding = removed > 0
             ? new GateFinding(removedRule, $"{path}: {removed} assertion(s) were removed.")
             : missing.Count > 0
-                ? new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0]}`.")
+                ? new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0].Text}`.")
                 : null;
         if (finding is not null)
         {
@@ -384,11 +384,11 @@ public static partial class RedTestGuard
         return found;
     }
 
-    private static void ListChanges(string path, string before, string now, IReadOnlySet<string> helpers, List<string> missing, List<string> added, int removed, List<AssertionChange> changes)
+    private static void ListChanges(string path, string before, string now, IReadOnlySet<string> helpers, List<AssertionStatements.Assertion> missing, List<AssertionStatements.Assertion> added, int removed, List<AssertionChange> changes)
     {
         // A removed assertion is paired, in order, only with an added one of the same test method; else New stays empty.
         var addedByKey = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
-        var addedLeft = added.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var addedLeft = added.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
         foreach (var (key, line) in KeyedAssertions(now, path, helpers))
         {
             if (addedLeft.TryGetValue(line, out var n) && n > 0)
@@ -399,18 +399,18 @@ public static partial class RedTestGuard
                     addedByKey[key] = q = new Queue<string>();
                 }
 
-                q.Enqueue(line);
+                q.Enqueue(line.Text);
             }
         }
 
-        var missingLeft = missing.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var missingLeft = missing.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
         foreach (var (key, line) in KeyedAssertions(before, path, helpers))
         {
             if (missingLeft.TryGetValue(line, out var n) && n > 0)
             {
                 missingLeft[line] = n - 1;
                 var next = addedByKey.TryGetValue(key, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
-                changes.Add(new AssertionChange(path.Replace('\\', '/'), line, next)
+                changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, next)
                 {
                     // Which test lost it, so that an approval does not cover the same line of another test.
                     Test = removed > 0 && next.Length == 0 ? key : null,
@@ -423,7 +423,7 @@ public static partial class RedTestGuard
         {
             for (var i = 0; i < n; i++)
             {
-                changes.Add(new AssertionChange(path.Replace('\\', '/'), line, string.Empty));
+                changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, string.Empty));
             }
         }
     }
@@ -433,9 +433,9 @@ public static partial class RedTestGuard
         $"This cannot be approved: {instead}, or a person makes a commit on the base branch to {yourself} and the task runs again.";
 
     // Each assertion with the key of its test method (empty before the first test method).
-    private static List<(string Key, string Line)> KeyedAssertions(string content, string path, IReadOnlySet<string> helpers)
+    private static List<(string Key, AssertionStatements.Assertion Line)> KeyedAssertions(string content, string path, IReadOnlySet<string> helpers)
     {
-        var result = new List<(string Key, string Line)>();
+        var result = new List<(string Key, AssertionStatements.Assertion Line)>();
         foreach (var (key, text) in Blocks(content).Prepend((string.Empty, Preamble(content))))
         {
             result.AddRange(AssertionStatements.Of(text, path, AssertionPattern(), helpers).Select(line => (key, line)));

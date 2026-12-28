@@ -94,6 +94,31 @@ public sealed class AssertionShapeTests : IDisposable
     }
 
     [Theory]
+    [InlineData("tests/T.cs", "Assert.Equal($\"{Url(\"http://a\")}/old\",\n            x);")]
+    [InlineData("tests/T.cs", "Assert.Equal(\n            $\"{Url(\"http://a\")}/old\",\n            x);")]
+    [InlineData("tests/T.cs", "Assert.Equal($\"{Url(\"/*\")}\",\n            \"/old\");")]
+    [InlineData("tests/T.cs", "Assert.Equal(\n            $@\"{Url(\"//\")}/old\",\n            x);")]
+    [InlineData("tests/a.test.ts", "expect(x).toBe(\n            `${url(`http://a`)}/old`);")]
+    [InlineData("tests/test_a.py", "assert x == (\n            f\"{url(\"#a\")}/old\")")]
+    public void A_comment_mark_inside_an_interpolation_hole_hides_nothing(string path, string statement)
+    {
+        var before = path.EndsWith(".cs", StringComparison.Ordinal)
+            ? Class("    [Fact]\n    public void One()\n    {\n        " + statement + "\n    }")
+            : (path.EndsWith(".py", StringComparison.Ordinal) ? "def test_one():\n    " : "it(\"one\", () => {\n  ") + statement + "\n" + (path.EndsWith(".py", StringComparison.Ordinal) ? "" : "})\n");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(Check(before, "/old", "/new", path)));
+    }
+
+    // What the line by line comparison held before is still held.
+    [Fact]
+    public void A_line_break_inside_a_string_that_becomes_a_space_is_held()
+    {
+        var before = Class("    [Fact]\n    public void One()\n    {\n        Assert.Equal(@\"a\nb\", x);\n    }");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(Check(before, "a\nb", "a b")));
+    }
+
+    [Theory]
     [InlineData("\"old text\",", "\"new text\",")]
     [InlineData("result.Message);", "result.Title);")]
     public void A_changed_value_on_a_continuation_line_is_held(string from, string to)
