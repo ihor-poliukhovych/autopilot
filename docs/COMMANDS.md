@@ -150,6 +150,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot job cancel`: Stop this one job
 - `autopilot schedule`: Run the pool every night, or a prompt on a timer (Automations tab)
   - `autopilot schedule set`: Plan or install a scheduled run of the pool
+  - `autopilot schedule reinstall`: Install again the night schedule and the prompt schedules that are on but have no job in the scheduler (for example after the workspace moved)
   - `autopilot schedule catch-up`: Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed
   - `autopilot schedule show`: Show the night schedule
   - `autopilot schedule remove`: Remove the night schedule
