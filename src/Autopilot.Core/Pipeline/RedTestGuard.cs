@@ -106,8 +106,9 @@ public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnly
 
 /// <summary>
 /// Compares the red test files of a worktree with their red version. A deleted file, a removed test method or
-/// assertion, a skip or ignore attribute that was not there, or an assertion line that changed (a different expected
-/// value, a weaker check) is a violation. Any other change is a setup or compile fix: it is allowed only when the
+/// assertion, a skip or ignore attribute that was not there, or an assertion that changed (a different expected
+/// value, a weaker check) is a violation. An assertion is the whole statement, or a call of a method of the same file
+/// that asserts (<see cref="AssertionStatements"/>). Any other change is a setup or compile fix: it is allowed only when the
 /// implementer named the file in its doubts.
 /// </summary>
 public static partial class RedTestGuard
@@ -298,11 +299,18 @@ public static partial class RedTestGuard
             found.Add(new GateFinding(skippedRule, $"{path}: a skip or ignore marker was added to {noun}."));
         }
 
-        var oldAsserts = oldLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
-        var newAsserts = newLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
-        var added = new List<string>();
-        var remaining = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var missing = new List<string>();
+        // The helpers of both versions, so that a call counts the same on both sides.
+        var helpers = AssertionStatements.Helpers(before, path, AssertionPattern());
+        helpers.UnionWith(AssertionStatements.Helpers(now, path, AssertionPattern()));
+        var oldAsserts = AssertionStatements.Of(before, path, AssertionPattern(), helpers);
+        var newAsserts = AssertionStatements.Of(now, path, AssertionPattern(), helpers);
+        // Removed counts by the assertion lines and, with the helper calls, by the statements: neither may hide the other.
+        var removed = Math.Max(
+            oldLines.Count(l => AssertionPattern().IsMatch(l)) - newLines.Count(l => AssertionPattern().IsMatch(l)),
+            oldAsserts.Count - newAsserts.Count);
+        var added = new List<AssertionStatements.Assertion>();
+        var remaining = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+        var missing = new List<AssertionStatements.Assertion>();
         foreach (var line in oldAsserts)
         {
             if (remaining.TryGetValue(line, out var left) && left > 0)
@@ -316,7 +324,7 @@ public static partial class RedTestGuard
         }
 
         // The new lines no old line accounts for, in order: what a changed assertion became.
-        var unmatched = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var unmatched = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
         foreach (var line in oldAsserts)
         {
             if (unmatched.TryGetValue(line, out var left) && left > 0)
@@ -334,19 +342,19 @@ public static partial class RedTestGuard
             }
         }
 
-        if (newAsserts.Count < oldAsserts.Count)
+        if (removed > 0)
         {
-            found.Add(new GateFinding(removedRule, $"{path}: {oldAsserts.Count - newAsserts.Count} assertion(s) were removed."));
+            found.Add(new GateFinding(removedRule, $"{path}: {removed} assertion(s) were removed."));
         }
         else if (missing.Count > 0)
         {
-            found.Add(new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0]}`."));
+            found.Add(new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0].Text}`."));
             if (changes is not null)
             {
                 // A removed assertion is paired, in order, only with an added one of the same test method; else New stays empty.
                 var addedByKey = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
-                var addedLeft = added.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-                foreach (var (key, line) in KeyedAssertions(now))
+                var addedLeft = added.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+                foreach (var (key, line) in KeyedAssertions(now, path, helpers))
                 {
                     if (addedLeft.TryGetValue(line, out var n) && n > 0)
                     {
@@ -356,18 +364,18 @@ public static partial class RedTestGuard
                             addedByKey[key] = q = new Queue<string>();
                         }
 
-                        q.Enqueue(line);
+                        q.Enqueue(line.Text);
                     }
                 }
 
-                var missingLeft = missing.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-                foreach (var (key, line) in KeyedAssertions(before))
+                var missingLeft = missing.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+                foreach (var (key, line) in KeyedAssertions(before, path, helpers))
                 {
                     if (missingLeft.TryGetValue(line, out var n) && n > 0)
                     {
                         missingLeft[line] = n - 1;
                         var next = addedByKey.TryGetValue(key, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
-                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line, next));
+                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, next));
                     }
                 }
 
@@ -376,7 +384,7 @@ public static partial class RedTestGuard
                 {
                     for (var i = 0; i < n; i++)
                     {
-                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line, string.Empty));
+                        changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, string.Empty));
                     }
                 }
             }
@@ -385,21 +393,13 @@ public static partial class RedTestGuard
         return found;
     }
 
-    // Each assertion line with the key of its test method (empty before the first test method).
-    private static List<(string Key, string Line)> KeyedAssertions(string content)
+    // Each assertion with the key of its test method (empty before the first test method).
+    private static List<(string Key, AssertionStatements.Assertion Line)> KeyedAssertions(string content, string path, IReadOnlySet<string> helpers)
     {
-        var result = new List<(string Key, string Line)>();
-        foreach (var line in Lines(Preamble(content)).Where(l => AssertionPattern().IsMatch(l)))
+        var result = new List<(string Key, AssertionStatements.Assertion Line)>();
+        foreach (var (key, text) in Blocks(content).Prepend((string.Empty, Preamble(content))))
         {
-            result.Add((string.Empty, Squash(line)));
-        }
-
-        foreach (var (key, text) in Blocks(content))
-        {
-            foreach (var line in Lines(text).Where(l => AssertionPattern().IsMatch(l)))
-            {
-                result.Add((key, Squash(line)));
-            }
+            result.AddRange(AssertionStatements.Of(text, path, AssertionPattern(), helpers).Select(line => (key, line)));
         }
 
         return result;
