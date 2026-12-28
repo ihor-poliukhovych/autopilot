@@ -844,7 +844,7 @@ internal static class PoolUnattendedCommands
     {
         var id = new Argument<string>("id") { Description = "Work item id." };
         var note = new Option<string?>("--note") { Description = "A note for the agent, stored as a comment of the task like \"Retry with a note\" in the Inbox." };
-        var command = new Command("unpark", "Take a task off the parked list and put it back at the end of the pool. " + ParkedEndings.CommentsGivenToAgent + " To send it back, comment on it first (autopilot task comment) or give --note.") { id, note };
+        var command = new Command("unpark", "Take a task off the parked list and put it back at the end of the pool. " + ParkedEndings.CommentsGivenToAgent + " (Not for a task that comes from a tracker: its comments stay untrusted text.) To send it back, comment on it first (autopilot task comment) or give --note.") { id, note };
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
