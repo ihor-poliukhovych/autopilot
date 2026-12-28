@@ -214,7 +214,8 @@ public sealed class AssertionShapeTests : IDisposable
                 {
                     Assert.Equal($"a {
                         Name(1)
-                    } b", x);
+                    } b",
+                        x);
                     Assert.True(first);
                     var limit = 5;
                     Assert.Equal(1, limit);
@@ -224,6 +225,11 @@ public sealed class AssertionShapeTests : IDisposable
         var changed = Check(before, "Name(1)", "Name(2)");
         Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(changed));
         Assert.Equal("Assert.Equal($\"a { Name(2) } b\", x);", Assert.Single(changed.Changes).New);
+
+        // The value after the end of the hole is part of the same statement.
+        var after = Check(before, "    x);", "    y);");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(after));
+        Assert.Equal("Assert.Equal($\"a { Name(1) } b\", y);", Assert.Single(after.Changes).New);
 
         var later = Check(before, "Assert.True(first);", "Assert.True(second);");
         var change = Assert.Single(later.Changes);

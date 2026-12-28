@@ -5,8 +5,9 @@ namespace Autopilot.Core.Pipeline;
 
 /// <summary>
 /// The assertions of a test file as <see cref="RedTestGuard"/> compares them (issue 989): a line that matches the assertion
-/// pattern, or calls a method of the same file that asserts, together with the rest of its statement. This is a reading of
-/// brackets, strings and comments, not a parser; where it is unsure it takes more text, so a change is held, not missed.
+/// pattern, or calls a method that asserts (of the same file, or one <see cref="ProjectHelpers"/> follows), together with the
+/// rest of its statement. This is a reading of brackets, strings and comments, not a parser; where it is unsure it takes more
+/// text, so a change is held, not missed.
 /// </summary>
 internal static partial class AssertionStatements
 {
@@ -47,19 +48,19 @@ internal static partial class AssertionStatements
     [GeneratedRegex(@"\G\s*(?:(?:where\b|throws\b|:)[^{;=]*)?(?<open>\{|=>)", RegexOptions.CultureInvariant)]
     private static partial Regex BodyStart();
 
+    /// <summary>How a file is read.</summary>
+    /// <param name="Pattern">What a line that asserts matches.</param>
+    /// <param name="Extended">A hole of an interpolated string that can be read for certain may span lines (ADR 0303).</param>
+    /// <param name="Foreign">Calls of assertion helpers of other files, or null.</param>
+    public sealed record Reading(Regex Pattern, bool Extended = false, Regex? Foreign = null);
+
     /// <summary>The names of the methods of the file whose body asserts, directly or through another of them.</summary>
-    /// <param name="foreign">Names of assertion helpers that other files of the project declare; a name this file declares itself is
-    /// not taken over unless its own body asserts.</param>
-    public static HashSet<string> Helpers(string content, string path, Regex assertion, IReadOnlySet<string>? foreign = null)
+    public static HashSet<string> Helpers(string content, string path, Reading reading)
     {
-        var lines = Read(content, path);
+        var lines = Read(content, path, reading.Extended);
         var methods = Declarations(lines, path);
-        var helpers = methods.Where(m => m.Body.Any(assertion.IsMatch)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
-        if (foreign is { Count: > 0 })
-        {
-            var declared = methods.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
-            helpers.UnionWith(foreign.Where(n => !declared.Contains(n)));
-        }
+        var helpers = methods.Where(m => m.Body.Any(l => reading.Pattern.IsMatch(l) || reading.Foreign?.IsMatch(l) == true))
+            .Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
 
         while (helpers.Count > 0)
         {
@@ -76,31 +77,47 @@ internal static partial class AssertionStatements
         return helpers;
     }
 
-    /// <summary>One entry per assertion, in the order of the lines, with its line. A statement on one line is that line.</summary>
-    public static List<(int At, Assertion Assertion)> Of(string content, string path, Regex assertion, IReadOnlySet<string> helpers)
+    /// <summary>One entry per assertion, in the order of the lines, with its line and the lines its text is made of. A statement
+    /// on one line is that line.</summary>
+    /// <param name="followed">Further calls that assert. Unlike a call of <paramref name="helpers"/>, one that stands inside a
+    /// statement is part of that statement, so that following it never splits a statement in two.</param>
+    public static List<(int At, Assertion Assertion, List<int> Lines)> Of(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed = null)
     {
-        var lines = Read(content, path);
+        var assertion = reading.Pattern;
+        var lines = Read(content, path, reading.Extended);
         var python = IsPython(path);
         var calls = helpers.Count > 0 ? CallOf(helpers) : null;
-        var declarations = calls is null ? [] : Declarations(lines, path).Select(m => (m.Line, m.Name)).ToHashSet();
+        var declarations = calls is null && followed is null ? [] : Declarations(lines, path).Select(m => (m.Line, m.Name)).ToHashSet();
+        bool Called(Regex? names, int i) => names is not null && !lines[i].Inside
+            && names.Matches(lines[i].Code).Any(m => !declarations.Contains((i, m.Groups["name"].Value)));
         var spans = new SortedDictionary<int, (int From, int To)>();
-        for (var i = 0; i < lines.Count; i++)
+        void Add(int i)
         {
-            var called = calls is not null && !lines[i].Inside
-                && calls.Matches(lines[i].Code).Any(m => !declarations.Contains((i, m.Groups["name"].Value)));
-            if (!called && !assertion.IsMatch(lines[i].Raw))
-            {
-                continue;
-            }
-
             var code = lines[i].Code.Trim();
             spans[i] = lines[i].Inside || code.Length == 0 ? (i, i) : (Start(lines, i), End(lines, i, python));
         }
 
-        var result = new List<(int At, Assertion Assertion)>(spans.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (Called(calls, i) || assertion.IsMatch(lines[i].Raw))
+            {
+                Add(i);
+            }
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (Called(followed, i) && !spans.Values.Any(s => s.From <= i && i <= s.To))
+            {
+                Add(i);
+            }
+        }
+
+        var result = new List<(int At, Assertion Assertion, List<int> Lines)>(spans.Count);
         foreach (var (at, (from, to)) in spans)
         {
             var text = new StringBuilder();
+            var taken = new List<int>();
             for (var i = from; i <= to; i++)
             {
                 // A nested assertion has its own entry: it is not repeated in the statement around it.
@@ -115,11 +132,12 @@ internal static partial class AssertionStatements
                 if (part.Length > 0 && (from == to || lines[i].Inside || !part.StartsWith(python ? "#" : "//", StringComparison.Ordinal)))
                 {
                     text.Append(' ').Append(part);
+                    taken.Add(i);
                 }
             }
 
             var line = assertion.IsMatch(lines[at].Raw) ? Squash(lines[at].Raw) : string.Empty;
-            result.Add((at, new Assertion(line, Squash(text.ToString()))));
+            result.Add((at, new Assertion(line, Squash(text.ToString())), taken));
         }
 
         return result;
@@ -134,7 +152,16 @@ internal static partial class AssertionStatements
 
     private static bool IsScript(string path) => Path.GetExtension(path).ToUpperInvariant() is ".JS" or ".TS" or ".JSX" or ".TSX" or ".MJS" or ".CJS";
 
-    private static Regex CallOf(IEnumerable<string> names) =>
+    /// <summary>The code of the file: no comments, every string literal emptied.</summary>
+    public static string CodeOf(string content, string path) => string.Join('\n', Read(content, path, extended: true).Select(l => l.Code));
+
+    /// <summary>Every method of the file with the code of its body.</summary>
+    public static List<(string Name, List<string> Body)> Bodies(string content, string path) =>
+        [.. Declarations(Read(content, path, extended: true), path).Select(m => (m.Name, m.Body))];
+
+    public static bool IsKeyword(string name) => NotNames.Contains(name);
+
+    public static Regex CallOf(IEnumerable<string> names) =>
         new($@"(?<![\w$.])(?<!\bnew\s+)(?:this\.)?(?<name>{string.Join('|', names.Select(Regex.Escape))})\s*(?:<[^()]*>)?\s*\(", RegexOptions.CultureInvariant);
 
     // A statement that starts with a dot, or closes brackets of an earlier line, began further up.
@@ -359,7 +386,7 @@ internal static partial class AssertionStatements
         return [.. text[from..to].Split('\n')];
     }
 
-    private static List<SourceLine> Read(string content, string path)
+    private static List<SourceLine> Read(string content, string path, bool extended = false)
     {
         var python = IsPython(path);
         var script = IsScript(path);
@@ -372,8 +399,10 @@ internal static partial class AssertionStatements
         var dollars = 1;
         // The braces of an interpolation hole that is still open at the end of a line.
         var hole = 0;
-        foreach (var raw in content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        var written = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        for (var n = 0; n < written.Length; n++)
         {
+            var raw = written[n];
             var inside = until is not null;
             var code = new StringBuilder();
             var i = 0;
@@ -392,8 +421,19 @@ internal static partial class AssertionStatements
                     var escapes = !verbatim && !comment && (python || until.Length < 3);
                     while (end < raw.Length && string.CompareOrdinal(raw, end, until, 0, until.Length) != 0)
                     {
-                        end = interpolated && IsHole(raw, end, script, python, dollars) ? HoleEnd(raw, end, script, python, dollars, ref hole)
-                            : end + (escapes && raw[end] == '\\' ? 2 : 1);
+                        if (!interpolated || !IsHole(raw, end, script, python, dollars))
+                        {
+                            end += escapes && raw[end] == '\\' ? 2 : 1;
+                            continue;
+                        }
+
+                        var start = end;
+                        end = HoleEnd(raw, start, script, python, dollars, ref hole, regexes: script && extended);
+                        // A hole stays open over lines only in a plain C# string, and only when all of it can be read for certain.
+                        if (hole > 0 && !(extended && !script && !python && !verbatim && until == "\"" && HoleIsCertain(written, n, start)))
+                        {
+                            hole = 0;
+                        }
                     }
 
                     // In a verbatim string a doubled quote is a quote, not the end.
@@ -493,7 +533,7 @@ internal static partial class AssertionStatements
         return raw[from..quote];
     }
 
-    // A hole opens with as many braces as the string has "$" signs (a plain "$" string: one, and "{{" is a brace of the text).
+    // "{{" is a brace of the text. A raw string with several "$" signs opens a hole with as many braces, so fewer are text.
     private static bool IsHole(string raw, int at, bool script, bool python, int dollars)
     {
         if (script)
@@ -502,37 +542,19 @@ internal static partial class AssertionStatements
         }
 
         var braces = python ? 1 : Math.Max(1, dollars);
-        for (var k = 0; k < braces; k++)
+        if (braces == 1)
         {
-            if (at + k >= raw.Length || raw[at + k] != '{')
-            {
-                return false;
-            }
+            return raw[at] == '{' && (at + 1 >= raw.Length || raw[at + 1] != '{') && (at == 0 || raw[at - 1] != '{' || python);
         }
 
         // The last braces of a run open the hole; the ones before it are text.
-        if (at + braces < raw.Length && raw[at + braces] == '{')
-        {
-            return false;
-        }
-
-        if (braces > 1)
-        {
-            return true;
-        }
-
-        var before = 0;
-        while (at - before > 0 && raw[at - before - 1] == '{')
-        {
-            before++;
-        }
-
-        return before % 2 == 0;
+        return at + braces <= raw.Length && raw.AsSpan(at, braces).Count('{') == braces
+            && (at + braces == raw.Length || raw[at + braces] != '{');
     }
 
     // The position after the brace that closes the hole, with the strings inside the hole skipped. The line's end when it does not
-    // close: "depth" then holds the braces still open, and the next line goes on inside the hole (a hole may span lines).
-    private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth)
+    // close: "depth" then holds the braces still open, for a hole that goes on over the next line.
+    private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth, bool regexes = false)
     {
         for (var i = script && depth == 0 ? at + 1 : at; i < raw.Length; i++)
         {
@@ -545,6 +567,11 @@ internal static partial class AssertionStatements
             {
                 return i + 1;
             }
+            // A quote in a regular expression literal of a script hole opens no string.
+            else if (regexes && c == '/' && RegexEnd(raw, i, new StringBuilder(raw[..i])) is var past && past > i)
+            {
+                i = past - 1;
+            }
             else if (c is '"' or '\'' or '`')
             {
                 var prefix = Prefix(raw, i);
@@ -556,7 +583,7 @@ internal static partial class AssertionStatements
                     if (nested && IsHole(raw, i, script, python, inner))
                     {
                         var open = 0;
-                        i = HoleEnd(raw, i, script, python, inner, ref open) - 1;
+                        i = HoleEnd(raw, i, script, python, inner, ref open, regexes) - 1;
                     }
                     else if (raw[i] == '\\' && !verbatim)
                     {
