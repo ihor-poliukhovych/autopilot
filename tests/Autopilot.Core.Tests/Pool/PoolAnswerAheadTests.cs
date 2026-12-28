@@ -22,7 +22,8 @@ public sealed class PoolAnswerAheadTests : IDisposable
     private readonly FakeTasks _tasks = new();
     private readonly HashSet<string> _answered = [];
     private readonly TaskCompletionSource _implementing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private PoolConfig _config = new() { Unattended = true, Concurrency = 1, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+    private Func<string, ImplementResult?>? _implement;
+    private PoolConfig _config =new() { Unattended = true, Concurrency = 1, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
 
     public PoolAnswerAheadTests()
     {
@@ -73,7 +74,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
                     await gate.Task;
                 }
 
-                return Done(id);
+                return _implement?.Invoke(id) ?? Done(id);
             },
             new PoolRunOptions
             {
@@ -135,6 +136,54 @@ public sealed class PoolAnswerAheadTests : IDisposable
         Assert.Single(_state.Decisions());
         Assert.Equal(2, Triages("4"));
         Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task A_task_answered_ahead_that_left_the_pool_is_queued_again_and_built_in_the_same_run()
+    {
+        var removed = false;
+        _tasks.Retriage = id =>
+        {
+            bool answered;
+            lock (_tasks.Answers) { answered = _tasks.Answers.Any(a => a.Id == id); }
+            if (id == "4" && answered && !removed)
+            {
+                // The task leaves the queue while the answer is stored, as in issue 959.
+                removed = true;
+                _pool.Remove("4");
+            }
+
+            return _answered.Contains(id) && !answered
+                ? new PoolTriage(PoolTriageState.NeedsHuman, "Which one? Option 1 (recommended) or option 2.")
+                : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+        var (run, gate) = Start("4");
+
+        await WaitAsync(() => removed);
+        await AheadDoneAsync();
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Contains(result.Done, d => d.WorkItemId == "4");
+        Assert.Empty(_state.Parked());
+    }
+
+    [Theory]
+    [InlineData(ImplementOutcome.NotFound)]
+    [InlineData(ImplementOutcome.NotReady)]
+    public async Task A_task_answered_by_the_master_that_ends_not_ready_or_not_found_is_parked_with_a_reason(ImplementOutcome outcome)
+    {
+        _implement = id => id == "4" ? new ImplementResult(id, outcome, "Work item 4 is gone.") : null;
+        var (run, gate) = Start("4");
+
+        await WaitAsync(() => Triages("4") == 2);
+        gate.SetResult();
+        await run;
+
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal("4", parked.WorkItemId);
+        Assert.False(string.IsNullOrWhiteSpace(parked.Reason));
+        Assert.False(string.IsNullOrWhiteSpace(parked.Code));
     }
 
     [Fact]
