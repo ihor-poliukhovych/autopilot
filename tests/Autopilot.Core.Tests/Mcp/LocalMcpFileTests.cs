@@ -200,6 +200,13 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("bun", "server.ts")]
     [InlineData("bun", "start")]
     [InlineData("bun", "--preload", "server.ts", "server.js")]
+    [InlineData("npm", "exec")]
+    [InlineData("npm", "exec", "-yc", "server")]
+    [InlineData("npm", "exec", "---call", "server")]
+    [InlineData("npm", "exec", "--package=kb", "server")]
+    [InlineData("npm", "exec", "${KB_UNSET_REFERENCE:-server}", "kb-server")]
+    [InlineData("npm", "exec", "kb-server", "-yc", "server")]
+    [InlineData("npm", "exec", "kb-server", "${KB_UNSET_REFERENCE:-server}")]
     public void A_launcher_that_cannot_be_checked_leaves_the_server_out(string command, params string[] args)
     {
         // The files the arguments name are there, so only the launcher is what leaves the server out.
@@ -222,6 +229,8 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("npm", "exec", "kb-server", "start")]
     [InlineData("npm", "--version")]
     [InlineData("npm", "-y", "exec", "kb-server")]
+    [InlineData("npm", "exec", "--yes", "@scope/server", "--", "--port", "1")]
+    [InlineData("npm", "exec", "--", "kb-server", "-c", "x")]
     [InlineData("npm", "x", "kb-server")]
     [InlineData("bun", "x", "kb-server")]
     [InlineData("bun", "--version")]
@@ -298,6 +307,17 @@ public sealed class LocalMcpFileTests : IDisposable
 
         Assert.Empty(access.Servers);
         Assert.DoesNotContain(value, Record(access), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("${KB_UNSET_REFERENCE:---config=@a/b.json}")]
+    [InlineData("${PATH:---config=conf/x.json}")]
+    [InlineData("${PATH:---config=conf\\\\x.json}")]
+    public void A_default_that_is_a_relative_path_after_an_equals_sign_leaves_the_server_out(string arg)
+    {
+        Local(Server("kb-server", arg));
+
+        Assert.Empty(Resolve("kb").Servers);
     }
 
     [Fact]

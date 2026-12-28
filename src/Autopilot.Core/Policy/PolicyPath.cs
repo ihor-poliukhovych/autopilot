@@ -19,6 +19,7 @@ internal static partial class PolicyPath
     public static List<string> Parts(string raw, string worktreeRoot)
     {
         var text = ExpandHome(ExpandVariables(Unquoted(raw))).Replace('\\', '/');
+        PathWalk.Parts(text.AsSpan().Count('/') + worktreeRoot.AsSpan().Count('/') + worktreeRoot.AsSpan().Count('\\'));
         var streamAt = text.IndexOf("::", StringComparison.Ordinal);
         if (streamAt >= 0)
         {
@@ -40,23 +41,38 @@ internal static partial class PolicyPath
     /// <summary>
     /// Every way the text of a path can be read; a rule denies when one of them matches. The first is <see cref="Parts"/>. The others
     /// are what the file system makes of the text, where a folder name of dots or spaces, <c>$NAME</c> and <c>~</c> may stand as
-    /// written, each also with its links resolved.
+    /// written, each also with its links followed (<see cref="PathWalk.Followed"/>). A network share is read by its text only.
     /// </summary>
     public static List<List<string>> Readings(string raw, string worktreeRoot)
     {
-        var readings = new List<List<string>> { Parts(raw, worktreeRoot) };
-        var text = Unquoted(raw);
-        if (text.Length == 0)
+        var call = PathWalk.Current;
+        if (call is not null && call.Readings.TryGetValue((raw, worktreeRoot), out var known))
         {
-            return readings;
+            return known;
         }
 
-        foreach (var spelling in new[] { text, ExpandHome(text), ExpandHome(ExpandVariables(text)) }.Distinct(StringComparer.Ordinal))
+        var readings = new List<List<string>> { Parts(raw, worktreeRoot) };
+        var text = Unquoted(raw);
+        foreach (var spelling in new[] { text, ExpandHome(text), ExpandHome(ExpandVariables(text)) }.Where(s => s.Length > 0).Distinct(StringComparer.Ordinal))
         {
             try
             {
-                var full = Path.IsPathFullyQualified(worktreeRoot) ? Path.GetFullPath(spelling, worktreeRoot) : Path.GetFullPath(spelling);
-                AddWithLinks(readings, full);
+                var rootKnown = Path.IsPathFullyQualified(worktreeRoot);
+                var full = rootKnown ? Path.GetFullPath(spelling, worktreeRoot) : Path.GetFullPath(spelling);
+                Add(readings, Split(full));
+                if (PathWalk.IsForeignShare(spelling))
+                {
+                    continue;
+                }
+
+                Add(readings, Split(PathWalk.Followed(full)));
+
+                // As written too: the system takes a ".." after a link from where the link leads.
+                var written = Path.IsPathFullyQualified(spelling) ? spelling : rootKnown && !Path.IsPathRooted(spelling) ? Path.Join(worktreeRoot, spelling) : null;
+                if (written is not null)
+                {
+                    Add(readings, Split(PathWalk.Followed(written)));
+                }
             }
             catch (Exception ex) when (IsUnreadable(ex))
             {
@@ -64,18 +80,27 @@ internal static partial class PolicyPath
             }
         }
 
+        call?.Readings.Add((raw, worktreeRoot), readings);
         return readings;
     }
 
     /// <summary>A guarded folder by its own name and, when a link leads to it, by the name of what the link leads to.</summary>
     public static List<List<string>> Folders(string folder)
     {
+        var call = PathWalk.Current;
+        if (call is not null && call.Folders.TryGetValue(folder, out var known))
+        {
+            return known;
+        }
+
         var folders = new List<List<string>> { Parts(folder, string.Empty) };
         if (Path.IsPathFullyQualified(folder))
         {
             try
             {
-                AddWithLinks(folders, Path.GetFullPath(folder));
+                var full = Path.GetFullPath(folder);
+                Add(folders, Split(full));
+                Add(folders, Split(PathWalk.Followed(full)));
             }
             catch (Exception ex) when (IsUnreadable(ex))
             {
@@ -83,38 +108,11 @@ internal static partial class PolicyPath
             }
         }
 
+        call?.Folders.Add(folder, folders);
         return folders;
     }
 
     private static bool IsUnreadable(Exception ex) => ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException;
-
-    private static void AddWithLinks(List<List<string>> readings, string full)
-    {
-        Add(readings, Split(full));
-        Add(readings, Split(Followed(full, 0)));
-    }
-
-    /// <summary>
-    /// The path with every link in it followed, also when its last parts do not exist yet (a file that a Write would create).
-    /// <see cref="Paths.SamePathComparer.Canonical"/> gives up on such a path, so it is not used here.
-    /// </summary>
-    private static string Followed(string full, int depth)
-    {
-        var root = Path.GetPathRoot(full) ?? string.Empty;
-        var current = root;
-        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            var info = new DirectoryInfo(current);
-            if (depth < 32 && info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-            {
-                // The target itself can go through a link.
-                current = Followed(target.FullName, depth + 1);
-            }
-        }
-
-        return current;
-    }
 
     private static void Add(List<List<string>> readings, List<string> parts)
     {
@@ -132,6 +130,9 @@ internal static partial class PolicyPath
         ExpandShortNames(parts);
         return parts;
     }
+
+    /// <summary>The text of a path as <see cref="Parts"/> takes it: unquoted, with variables and <c>~</c> expanded.</summary>
+    public static string Expanded(string raw) => ExpandHome(ExpandVariables(Unquoted(raw)));
 
     private static string Unquoted(string raw) => raw.Trim().Trim('"', '\'', '`');
 

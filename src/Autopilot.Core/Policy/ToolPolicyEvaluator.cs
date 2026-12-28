@@ -114,7 +114,13 @@ public static class ToolPolicyEvaluator
     {
         try
         {
-            return EvaluateCore(call, policy, callNumber);
+            using var paths = PathWalk.Begin(policy is null ? [] :
+                [policy.WorktreeRoot, policy.WorkspaceProjectsFolder, policy.KnowledgeFolder, .. policy.ExtraFolders ?? [], .. policy.ReadOnlyFolders ?? [], .. policy.RunConfigFolders ?? []]);
+            return EvaluateCore(call!, policy!, callNumber);
+        }
+        catch (PathDeniedException ex)
+        {
+            return PolicyDecision.Deny(ex.Message);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -283,6 +289,12 @@ public static class ToolPolicyEvaluator
 
         var input = call.ToolInput;
         var hasObject = input.ValueKind == JsonValueKind.Object;
+
+        // Before anything looks at a path: a path on a network share would be contacted by looking at it.
+        if (hasObject && NamesNetworkShare(tool, input))
+        {
+            return PolicyDecision.Deny(PathWalk.Network);
+        }
 
         // The workspace home folder is outside every repository and is never written by an agent. This comes before
         // the extra folders, so a folder that is or contains it cannot open it for writing.
@@ -530,6 +542,13 @@ public static class ToolPolicyEvaluator
         }
 
         return Path.Combine(slugFolder, session, "tool-results");
+    }
+
+    /// <summary>True when a path field, or the glob of Grep or the pattern of Glob, names a network share by its text.</summary>
+    private static bool NamesNetworkShare(string tool, JsonElement input)
+    {
+        IEnumerable<string> fields = tool == "Grep" ? [.. PathFields, "glob"] : tool == "Glob" ? [.. PathFields, "pattern"] : PathFields;
+        return fields.Any(f => input.TryGetProperty(f, out var v) && v.ValueKind == JsonValueKind.String && PathWalk.IsForeignShare(PolicyPath.Expanded(v.GetString()!)));
     }
 
     private const string ProjectMcpFileRule = "is a project's own .mcp.json in the workspace, which can hold the command and the credentials of a local server and agents can neither read nor write (rule: project-mcp-file)";

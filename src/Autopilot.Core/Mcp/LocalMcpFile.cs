@@ -191,12 +191,19 @@ internal static partial class LocalMcpFile
         var prefix = string.Empty;
         var value = argument;
         var equals = argument.IndexOf('=', StringComparison.Ordinal);
-        // An "=" inside a reference (${NAME:---a=b}) is part of its default and splits nothing.
-        var inReference = argument.StartsWith("${", StringComparison.Ordinal) && equals < argument.IndexOf('}', StringComparison.Ordinal);
-        if (equals > 0 && !inReference && argument.AsSpan(0, equals).IndexOfAny('/', '\\') < 0)
+        if (equals > 0 && argument.AsSpan(0, equals).IndexOfAny('/', '\\') < 0)
         {
-            prefix = argument[..(equals + 1)];
-            value = argument[(equals + 1)..];
+            // An "=" inside a reference (${NAME:---a=b}) is part of its default: what follows it is judged as text, whatever the
+            // variable holds, and then the reference is judged as a whole.
+            if (argument.StartsWith("${", StringComparison.Ordinal) && equals < argument.IndexOf('}', StringComparison.Ordinal))
+            {
+                RefuseRelativeText(argument[(equals + 1)..], folder, what);
+            }
+            else
+            {
+                prefix = argument[..(equals + 1)];
+                value = argument[(equals + 1)..];
+            }
         }
 
         if (value.Length == 0)
@@ -251,6 +258,24 @@ internal static partial class LocalMcpFile
         }
 
         return LooksLikePath(value) ? throw new Problem(what) : argument;
+    }
+
+    /// <summary>Leaves the server out when the text in a reference's default, after its "=", looks like a relative path to nothing.</summary>
+    private static void RefuseRelativeText(string text, string folder, string what)
+    {
+        if (text.Length == 0 || IsFull(text) || IsSwitch(text))
+        {
+            return;
+        }
+
+        var refused = text.StartsWith('-')
+            ? text.Contains('/', StringComparison.Ordinal) || text.Contains('\\', StringComparison.Ordinal)
+            : !ScopedPackage().IsMatch(text) && !text.Contains("://", StringComparison.Ordinal) && LooksLikePath(text)
+                && !File.Exists(Combine(folder, text)) && !Directory.Exists(Combine(folder, text));
+        if (refused)
+        {
+            throw new Problem(what);
+        }
     }
 
     private static bool LooksLikePath(string value) =>

@@ -26,12 +26,17 @@ This ADR refines ADR 0280; everything in 0280 that is not named here holds.
   repositories) and the run's own worktree when it lies inside a project folder.
 - A path is judged by its text and also as the file system resolves it, with links followed on both sides, for this rule and
   for `project-mcp-file`. It is refused when any reading matches.
+- Judging the paths of one call is capped (parts of a path, links and parts followed, entries of a folder walked); above the cap
+  the call is denied (`path-limit`). Links are followed in the system's order, so `..` after a link leaves the folder it leads to.
+- A path or a link target that starts with two separators (`//`, `\\`) is denied by its text (`network-path`) and never followed,
+  unless it lies in a folder of the run that is on a share itself. Such a word of a shell command is not followed either; the shell
+  rules already refuse it as an absolute path, except in a command line the project's settings give exactly.
 - `Glob` of such a folder takes only the simple shapes of a pattern that `Grep` takes as a glob.
 - The prompt of a scheduled run that gets the `out` folder says which filters a search of it needs. The text is in the scheduled
   runner, not in the files ADR 0252 keeps for a person.
 - A server of the project's file is left out, with a reason, when its program is `env`, `wsl`, `busybox`, `fish`, `deno`, `tsx`,
   an interpreter with a version in its name (`python3.12`, `node22`), any `npm` other than `--version` and `exec` or `x` without
-  `-c`/`--call`, or any `bun` other than `--version` and `x` (Bun reads the current folder's `bunfig.toml` before it runs a file). `python3` stays checked like `python`. Autopilot does not try to resolve what they run.
+  package with only a few known options before `--`, or any `bun` other than `--version` and `x` (Bun reads the current folder's `bunfig.toml` before it runs a file). `python3` stays checked like `python`. Autopilot does not try to resolve what they run.
 - `php -c <ini>` and `php -e` no longer end the check of the script.
 - An argument, or the value of `--name=`, that is one `${NAME}` reference and expands to a relative path, or to an option whose
   value is one, leaves the server out. The
@@ -46,6 +51,9 @@ whose value only looks like a path (a key with a slash, a MIME type) now leaves 
 An agent needs a simple pattern to list an out folder. `pnpm`, `yarn`, `npx`, `npm exec`, `bun x` and `python -m` are still not
 covered. The rules cover agent tools only, not code a build or test runs. A shell command that reaches such a file without naming it
 (a wildcard, `grep -r`) is not covered when the workspace lies inside the run's worktree.
+
+The list of launchers is not complete: it names programs known to look in the current folder, not every program that does. For
+example `bunx`, `uv run`, `ts-node` and `nohup node server` are kept.
 
 ## Alternatives considered
 

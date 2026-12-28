@@ -106,7 +106,7 @@ internal static partial class RunConfigGuard
 
         // Inside an out folder or schedule-runs a run can start at any moment; elsewhere only what is there now counts.
         // What follows the projects folder in a reading: the project, then the folders below it.
-        var holds = inside || above.Any(r => HoldsConfig(r.Folder))
+        var holds = inside || above.Select(r => r.Folder).Distinct(StringComparer.Ordinal).Any(HoldsConfig)
             || inProject.Any(x => HoldsConfig(Path.Combine([projectsFolder!, .. x.Parts.Skip(x.Below!.Value - 1)])));
         if (!holds)
         {
@@ -114,8 +114,8 @@ internal static partial class RunConfigGuard
         }
 
         return tool == "Glob"
-            ? $"a listing of this folder can name a run's mcp.json; use a pattern such as \"**/*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}"
-            : $"a search of this folder can return the text of a run's mcp.json; add a glob such as \"*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}";
+            ? $"a listing of this folder can name a run's mcp.json; use a pattern such as \"**/*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\", or give a `path` such as \"src\": {Rule}"
+            : $"a search of this folder can return the text of a run's mcp.json; add a glob such as \"*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\", or give a `path` such as \"src\": {Rule}";
     }
 
     private static string? Text(JsonElement input, string field) =>
@@ -151,7 +151,21 @@ internal static partial class RunConfigGuard
     {
         try
         {
-            return Directory.Exists(folder) && Directory.EnumerateFiles(folder, FileName, new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }).Any();
+            if (!Directory.Exists(folder))
+            {
+                return false;
+            }
+
+            // Walked entry by entry: links can make a walk endless, so above the cap the folder counts as holding one.
+            foreach (var entry in Directory.EnumerateFileSystemEntries(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }))
+            {
+                if (!PathWalk.Entry() || Path.GetFileName(entry).Equals(FileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

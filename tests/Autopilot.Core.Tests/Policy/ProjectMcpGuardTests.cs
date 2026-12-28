@@ -352,6 +352,98 @@ public sealed class ProjectMcpGuardTests : IDisposable
         }
     }
 
+    [Fact]
+    public void A_call_that_follows_more_links_than_the_cap_is_denied()
+    {
+        // Each link names the one before it twice, so following the last one doubles with every link of the chain.
+        var tasks = Path.Combine(Projects, "other", "tasks");
+        foreach (var folder in new[] { Root, tasks })
+        {
+            Directory.CreateDirectory(folder);
+            if (!Link(Path.Combine(folder, "l0"), "."))
+            {
+                return;
+            }
+
+            for (var i = 1; i <= 25; i++)
+            {
+                Assert.True(Link(Path.Combine(folder, $"l{i}"), $"l{i - 1}/l{i - 1}"));
+            }
+        }
+
+        Denied("path-limit", "Read", new { file_path = Path.Combine(Root, "l25", "x") });
+        Denied("path-limit", "Bash", new { command = "cat l25/x" });
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = tasks });
+    }
+
+    [Fact]
+    public void A_path_of_more_parts_than_the_cap_is_denied()
+    {
+        var deep = string.Concat(Enumerable.Repeat("a/", 40_000)) + "x";
+
+        Denied("path-limit", "Read", new { file_path = Root + "/" + deep });
+        Denied("path-limit", "Bash", new { command = "cat " + deep });
+    }
+
+    [Theory]
+    [InlineData("//nohost.invalid/share/mcp.json")]
+    [InlineData("\\\\nohost.invalid\\share\\mcp.json")]
+    [InlineData("\\/nohost.invalid/share/x")]
+    [InlineData("\"//nohost.invalid/share/x\"")]
+    public void A_network_path_is_denied_by_its_text(string path)
+    {
+        Denied("network-path", "Read", new { file_path = path });
+        Denied("network-path", "Write", new { file_path = path, content = "x" });
+        Denied("network-path", "Grep", new { pattern = "x", path });
+        Denied("network-path", "Grep", new { pattern = "x", glob = path });
+        Denied("network-path", "Glob", new { pattern = path });
+    }
+
+    [Fact]
+    public void A_link_to_a_network_path_is_not_followed_and_a_worktree_on_one_still_works()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Here the paths of the second part would name a share.
+        }
+
+        Assert.True(Link(Path.Combine(Root, "share"), "//nohost.invalid/share"));
+        Denied("network-path", "Read", new { file_path = Path.Combine(Root, "share", "x") });
+
+        File.WriteAllText(Path.Combine(Root, "a.txt"), "x");
+        var policy = Policy() with { WorktreeRoot = "/" + Root };
+        var decision = Eval(policy, "Read", new { file_path = "/" + Path.Combine(Root, "a.txt") });
+        Assert.DoesNotContain("network-path", decision.Reason ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_link_target_with_two_dots_after_another_link_is_followed_as_the_system_does()
+    {
+        ConfigIn("other", "out", "runs", "7");
+        var tasks = Path.Combine(Projects, "other", "tasks");
+        Directory.CreateDirectory(tasks);
+        if (!Link(Path.Combine(Root, "dem"), tasks))
+        {
+            return;
+        }
+
+        Assert.True(Link(Path.Combine(Root, "in"), "dem/.."));
+
+        foreach (var through in new[] { "in", "dem/.." })
+        {
+            Denied("run-mcp-config", "Read", new { file_path = $"{Root}/{through}/out/runs/7/mcp.json" });
+        }
+    }
+
+    [Fact]
+    public void A_refused_search_says_what_to_do_instead()
+    {
+        foreach (var (tool, input) in new (string, object)[] { ("Grep", new { pattern = "x", path = Out }), ("Glob", new { pattern = "**/*", path = Out }) })
+        {
+            Assert.Contains("give a `path` such as \"src\"", Eval(Policy(), tool, input).Reason, StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>False where this user may not make links (Windows without the right).</summary>
     private static bool Link(string link, string target)
     {

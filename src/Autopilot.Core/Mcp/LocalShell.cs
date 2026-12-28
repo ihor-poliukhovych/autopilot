@@ -11,8 +11,8 @@ internal static partial class LocalShell
 {
     private static readonly HashSet<string> Launchers = new(StringComparer.OrdinalIgnoreCase) { "env", "wsl", "busybox", "fish", "deno", "tsx" };
 
-    /// <summary>Options of <c>npm</c> without a value that may stand before <c>exec</c>.</summary>
-    private static readonly HashSet<string> NpmFlags = new(StringComparer.Ordinal) { "-y", "--yes", "-s", "--silent", "-q", "--quiet" };
+    /// <summary>The options of <c>npm</c>, all without a value, that <c>exec</c> may have.</summary>
+    private static readonly HashSet<string> NpmFlags = new(StringComparer.Ordinal) { "-y", "--yes", "--no", "-s", "--silent", "-q", "--quiet", "--offline", "--prefer-offline" };
 
     private static readonly string[] ProgramExtensions = [".exe", ".cmd", ".bat", ".com"];
 
@@ -39,14 +39,41 @@ internal static partial class LocalShell
     }
 
     /// <summary>
-    /// The forms of <c>npm</c> that run no script of the current folder's <c>package.json</c>: its version, and <c>exec</c> of a
-    /// package (as <c>npx</c> does) without a shell command of its own. Every other word is left out, as npm also takes short forms.
+    /// The forms of <c>npm</c> that run no script of the current folder's <c>package.json</c>: its version, and <c>exec</c> of a named
+    /// package (as <c>npx</c> does). Before <c>--</c> only the options of <see cref="NpmFlags"/> and plain words are taken, because npm
+    /// reads an option wherever it stands, in short and joined forms too; the package's own options go after <c>--</c>.
     /// </summary>
     private static bool IsSafeNpm(IReadOnlyList<string> args)
     {
+        if (IsVersion(args))
+        {
+            return true;
+        }
+
         var rest = args.SkipWhile(NpmFlags.Contains).ToList();
-        return IsVersion(args) || (rest.Count > 0 && rest[0] is "exec" or "x"
-            && !rest.TakeWhile(a => a != "--").Any(a => a.StartsWith("-c", StringComparison.Ordinal) || a.StartsWith("--call", StringComparison.Ordinal)));
+        if (rest.Count == 0 || rest[0] is not ("exec" or "x"))
+        {
+            return false;
+        }
+
+        var named = false;
+        for (var i = 1; i < rest.Count; i++)
+        {
+            var arg = rest[i];
+            if (arg == "--")
+            {
+                return named || i + 1 < rest.Count;
+            }
+
+            if (arg.Contains("${", StringComparison.Ordinal) || arg.Any(char.IsWhiteSpace) || (arg.StartsWith('-') && !NpmFlags.Contains(arg)))
+            {
+                return false;
+            }
+
+            named |= !arg.StartsWith('-');
+        }
+
+        return named;
     }
 
     private static bool IsVersion(IReadOnlyList<string> args) => args.Count == 1 && args[0] is "--version" or "-v";

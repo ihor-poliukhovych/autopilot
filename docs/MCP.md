@@ -115,7 +115,9 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
     path of its script.
   - A launcher that looks in the worktree and cannot be checked is left out (ADR 0284): `env`, `wsl`, `busybox`, `fish`, `deno`,
     `tsx`, an interpreter with a version in its name (`python3.12`, `node22`), every `npm` except `--version` and `exec` or `x`
-    without `-c`, and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
+    of a named package with only options such as `-y` before `--` (the package's own options go after `--`), and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
+  - The list of launchers is not complete. For example `bunx`, `uv run`, `ts-node` and `nohup node server` are kept, though each
+    can take files of the worktree.
   - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`
     (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `pnpm`, `yarn`,
     `npm exec`, `bun x`, `dotnet run`, a batch file that calls a bare program name, a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
@@ -129,7 +131,8 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   A run's file tools, and a shell command that names the file, are refused another run's mcp.json in any `out` or `schedule-runs`
   folder of the workspace (rule `run-mcp-config`, ADR 0284). A Grep or a Glob of such a folder needs a glob or pattern that
   cannot match it, such as `*.md`. A shell command that reaches the file without naming it (a wildcard, `grep -r`) is not covered
-  when the workspace lies inside the run's worktree.
+  when the workspace lies inside the run's worktree. A call whose paths are too long or follow too many links is denied
+  (`path-limit`), and so is a path that starts with `//` or `\\` (`network-path`).
 - A listed server that `.mcp.json` does not have is skipped and the run goes on. `autopilot doctor` and the Settings page warn
   about it; `autopilot doctor` also warns about a server that ends at once when started.
 - `investigate.mcp` keeps working. When the `investigate` entries of `mcp` list a tool, they win and `investigate.mcp` is not
