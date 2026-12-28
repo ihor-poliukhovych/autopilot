@@ -39,14 +39,12 @@ that the branch grew.
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
-- Project-only base builds (ADR 0294): when `commands.build` is a plain `dotnet build` of a solution (no `&&`, `;` or pipe, no
-  project file as the target), `commands.test` is plain `dotnet test`, and the plan is affected and names its test projects,
-  `gate-base` builds only those test projects (with what they reference) and `gate-basetests` only the projects its new test
-  files belong to. The projects are built one after the other, never by several `dotnet build` at once in one checkout, and run
-  with `--no-build`. `gate-head`, a full-suite plan and any other build command build and run as configured. The cache key of
-  a base result already holds the plan's test projects, so a result built for one project never serves a plan with two. A new
-  test that does not compile on the old code marks only the classes of its own project `DoesNotBuildOnBase`; the new tests of
-  the other projects are still run and judged.
+- Project-only base builds (ADR 0296): when the plan is affected and names its test projects, the configured build covers
+  them, `commands.test` is plain `dotnet test` and `commands.build` is `dotnet build` with at most one target, a solution file,
+  and only options that mean the same for one project, `gate-base` builds only those test projects (with what they reference),
+  one after the other. The result counts only when every build and test passed, the tests were counted and every project ran
+  one. Otherwise the base is built and tested again as configured, and only that result is judged and cached. `gate-head` and
+  `gate-basetests` always build as configured.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see

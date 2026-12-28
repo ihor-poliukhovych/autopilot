@@ -1,15 +1,30 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Autopilot.Core.Gate;
+using Autopilot.Core.Impact;
 
 namespace Autopilot.Core.Facts;
 
-// The base and the new tests on the base build only the test projects they run (ADR 0294, issue 995).
+// The base builds only the test projects it runs (ADR 0296, issue 995).
 public sealed partial class GateFactsCollector
 {
+    /// <summary>Options of <c>dotnet build</c> that stand alone and mean the same for one project as for the solution.</summary>
+    private static readonly HashSet<string> BuildSwitches = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--no-restore", "--no-incremental", "--nologo", "--force", "--disable-build-servers", "--tl:off", "--tl:on",
+        "-warnaserror", "/warnaserror", "-nologo", "/nologo", "-m", "/m", "-maxcpucount", "/maxcpucount",
+    };
+
+    /// <summary>Options that take the next argument as their value when they are not written as <c>name=value</c> or <c>name:value</c>.</summary>
+    private static readonly HashSet<string> BuildValueOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-c", "--configuration", "-f", "--framework", "-v", "--verbosity", "-p", "--property",
+    };
+
     /// <summary>
-    /// True for one plain <c>dotnet build</c> of a solution (or of the folder's solution): no chained or piped part and no project
-    /// file as the target. Only then can the base build be limited to some test projects without changing what the command means.
+    /// True for one plain <c>dotnet build</c> with at most one target, which is a solution file, and otherwise only options known to
+    /// mean the same for a single project. Any other argument (a folder, another kind of file, single quotes, an unknown option) is
+    /// false: the configured build then runs, so a doubt costs time and never changes what is judged.
     /// </summary>
     public static bool IsPlainSolutionBuild(string? buildCommand)
     {
@@ -19,12 +34,13 @@ public sealed partial class GateFactsCollector
         }
 
         var command = buildCommand.Trim();
-        if (command.IndexOfAny([';', '|', '&', '<', '>', '`', '\n', '\r']) >= 0 || command.Contains("$(", StringComparison.Ordinal))
+        if (command.IndexOfAny([';', '|', '&', '<', '>', '`', '$', '%', '\'', '\n', '\r']) >= 0)
         {
             return false;
         }
 
-        var tokens = Regex.Matches(command, "\"[^\"]*\"|\\S+", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Value.Trim('"')).ToList();
+        // Quotes only around a whole argument.
+        var tokens = Regex.Matches(command, "\"[^\"]*\"(?!\\S)|\\S+", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Value).ToList();
         if (tokens.Count < 2
             || !string.Equals(tokens[0], "dotnet", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(tokens[1], "build", StringComparison.OrdinalIgnoreCase))
@@ -32,18 +48,79 @@ public sealed partial class GateFactsCollector
             return false;
         }
 
-        var targets = tokens.Skip(2).Where(t => !t.StartsWith('-') && (t.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
-            || t.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase) || t.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)
-            || t.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))).ToList();
-        return targets.Count <= 1 && targets.All(t => !t.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
+        var targets = 0;
+        for (var i = 2; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (BuildValueOptions.Contains(token))
+            {
+                if (++i == tokens.Count || tokens[i].StartsWith('-'))
+                {
+                    return false;
+                }
+            }
+            else if (!BuildSwitches.Contains(token) && !AttachedBuildOption().IsMatch(token))
+            {
+                var bare = token.Length > 1 && token[0] == '"' && token[^1] == '"' ? token[1..^1] : token;
+                if (token.StartsWith('-') || bare.Contains('"') || ++targets > 1
+                    || !(bare.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || bare.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
+                        || bare.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
-    /// <summary>Whether the base runs may build single test projects: the build is a plain solution build and the tests are plain <c>dotnet test</c>.</summary>
+    // An option with its value in the same argument, such as -c:Release, --configuration=Release or /p:Name=Value.
+    [GeneratedRegex(@"^(?:(?:-c|--configuration|-f|--framework|-v|--verbosity)[:=]|/v:|(?:-p|/p|--property|-property|/property):|-m:|/m:|-maxcpucount:|/maxcpucount:|-nr:|/nr:|-warnaserror:|/warnaserror:)[^""]+$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AttachedBuildOption();
+
+    /// <summary>Set by a checkout run that did build single projects.</summary>
+    private sealed class ProjectOnlyAttempt
+    {
+        public bool Used { get; set; }
+    }
+
+    /// <summary>
+    /// Builds and tests one commit in a fresh detached worktree of its own, the way the gate does: the
+    /// configured build command, then the test command with a TRX logger into a folder only this run
+    /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
+    /// The base with an affected plan is first built and tested project by project; that result is kept only when it is wholly
+    /// good, and otherwise the whole run is made again the configured way, in a new worktree (ADR 0296).
+    /// </summary>
+    public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
+        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null,
+        IReadOnlyList<string>? baseFailed = null)
+    {
+        ArgumentNullException.ThrowIfNull(log);
+        var attempt = label == "gate-base" ? new ProjectOnlyAttempt() : null;
+        var run = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, attempt).ConfigureAwait(false);
+
+        // A failed setup has nothing to do with what is built.
+        if (attempt is not { Used: true } || run.SetupFailed || IsWhollyGood(run))
+        {
+            return run;
+        }
+
+        log.AppendLine($"== {label}: the run that built only the test projects was not wholly good, so it does not count: the base is built and tested again as configured");
+        return await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, null).ConfigureAwait(false);
+    }
+
+    /// <summary>Every build and test passed, the tests were counted, none failed, and every test project ran at least one.</summary>
+    private static bool IsWhollyGood(CheckoutRun run) =>
+        run is { BuildSucceeded: true, TestsSucceeded: true, EveryProjectRanTests: true, Test.TimedOut: false, Counts: { Found: true, Failed: 0 } };
+
+    /// <summary>Whether the base may build single test projects: the build is a plain solution build and the tests are plain <c>dotnet test</c>.</summary>
     private bool ProjectOnlyBaseBuilds => IsPlainSolutionBuild(config.Commands.Build) && IsDotnetTest(config.Commands.Test) && UsesHarnessTrx();
 
     /// <summary>
     /// The test projects of an affected plan that exist in the checkout at <paramref name="path"/>, or null when the whole configured
-    /// build runs instead (not a plan with test projects, a build or test command of another kind, or no listed project exists).
+    /// build runs instead: not a plan with test projects, a build or test command of another kind, no listed project exists, or one
+    /// is not covered by the configured build (building it would test what the configured build leaves unbuilt).
     /// </summary>
     private IReadOnlyList<string>? BaseBuildProjects(string path, TestPlan? plan)
     {
@@ -53,7 +130,19 @@ public sealed partial class GateFactsCollector
         }
 
         var existing = plan.TestProjects.Where(p => File.Exists(Path.Combine(path, p))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return existing.Count == 0 ? null : existing;
+        if (existing.Count == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return BuildCoverage.Missing(config.Commands.Build, path, ProjectGraph.Load(path), existing).Count == 0 ? existing : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -76,120 +165,5 @@ public sealed partial class GateFactsCollector
         }
 
         return last!;
-    }
-
-    /// <summary>
-    /// The new test files grouped by the project of the base checkout they belong to, in file order. Null when one file has no single
-    /// project there (a new project, no project file): the whole configured build runs then, as before.
-    /// </summary>
-    private static List<(string Project, List<ChangedTestFile> Files)>? GroupByProject(string root, IReadOnlyList<ChangedTestFile> files)
-    {
-        var groups = new List<(string Project, List<ChangedTestFile> Files)>();
-        foreach (var file in files)
-        {
-            if (ProjectOfFile(root, file.Path) is not { } project)
-            {
-                return null;
-            }
-
-            var group = groups.FindIndex(g => string.Equals(g.Project, project, StringComparison.OrdinalIgnoreCase));
-            if (group < 0)
-            {
-                groups.Add((project, [file]));
-            }
-            else
-            {
-                groups[group].Files.Add(file);
-            }
-        }
-
-        return groups.Count == 0 ? null : groups;
-    }
-
-    /// <summary>
-    /// Builds each test project of the new tests by itself, one after the other, then runs the classes of the projects that built.
-    /// A project that does not build marks only its own classes DoesNotBuildOnBase; the others are run and judged (issue 995).
-    /// Null when the run was not possible (a timeout, a run without a usable result), as for the solution build.
-    /// </summary>
-    private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsPerProjectAsync(List<(string Project, List<ChangedTestFile> Files)> groups,
-        IReadOnlyList<(string File, string Class)> classes, string path, string results, StringBuilder log, CancellationToken ct)
-    {
-        DeleteFolder(results);
-        Directory.CreateDirectory(results);
-        var outcomes = new Dictionary<(string File, string Class), BaseTestOutcome>();
-        log.AppendLine($"== gate-basetests: only the test projects of the new tests are built, one after the other, not the solution: {string.Join(", ", groups.Select(g => g.Project))}");
-        var index = 0;
-        foreach (var (project, files) in groups)
-        {
-            var build = await BuildProjectsAsync("gate-basetests", [project], path, log, ct).ConfigureAwait(false);
-            if (build.TimedOut)
-            {
-                log.AppendLine("== gate-basetests: the build timed out on the base, so the run was not possible");
-                return null;
-            }
-
-            if (!build.Succeeded)
-            {
-                foreach (var c in files.SelectMany(f => f.ClassNames.Select(n => (File: f.Path, Class: n))))
-                {
-                    outcomes[c] = BaseTestOutcome.DoesNotBuildOnBase;
-                }
-
-                continue;
-            }
-
-            var folder = Path.Combine(results, $"p{index++}");
-            var started = Clock.GetUtcNow().UtcDateTime.AddSeconds(-2);
-            var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
-            var (passed, ran) = await RunClassesOnBaseAsync(qualified, path, folder, log, ct, project).ConfigureAwait(false);
-            if (passed is not { } succeeded)
-            {
-                return null;
-            }
-
-            var counts = ReadCounts(ran, started, log);
-            var failed = TrxTestCounts.FailedTests(ran, started);
-            if (failed.Count == 0 && (!counts.Found || !succeeded))
-            {
-                log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
-                return null;
-            }
-
-            foreach (var c in files.SelectMany(f => f.ClassNames.Select(n => (File: f.Path, Class: n))))
-            {
-                outcomes[c] = failed.Any(n => n.StartsWith(c.Class + ".", StringComparison.Ordinal) || n.Contains("." + c.Class + ".", StringComparison.Ordinal))
-                    ? BaseTestOutcome.FailsOnBase
-                    : BaseTestOutcome.PassesOnBase;
-            }
-        }
-
-        return [.. classes.Select(c => new BaseTestResult(c.Class, c.File, outcomes[c]))];
-    }
-
-    /// <summary>The project file (relative, with '/') that holds <paramref name="file"/>: the nearest folder up with exactly one <c>.csproj</c>. Null when there is none.</summary>
-    private static string? ProjectOfFile(string root, string file)
-    {
-        var folder = Path.GetDirectoryName(file.Replace('\\', '/'))?.Replace('\\', '/');
-        while (folder is not null)
-        {
-            var full = Path.Combine(root, folder);
-            if (Directory.Exists(full))
-            {
-                var projects = Directory.GetFiles(full, "*.csproj");
-                if (projects.Length > 0)
-                {
-                    return projects.Length == 1 ? (folder.Length == 0 ? string.Empty : folder + "/") + Path.GetFileName(projects[0]) : null;
-                }
-            }
-
-            if (folder.Length == 0)
-            {
-                break;
-            }
-
-            folder = Path.GetDirectoryName(folder)?.Replace('\\', '/');
-        }
-
-        return null;
     }
 }

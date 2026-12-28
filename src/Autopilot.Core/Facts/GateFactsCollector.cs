@@ -119,7 +119,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
         }
 
-        var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct, after.Plan).ConfigureAwait(false);
+        var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct).ConfigureAwait(false);
 
         // A base whose own tests fail hides regressions in them: say so in the log, the report and the Inbox (ADR 0162).
         var baseRed = before.BuildSucceeded && before.Counts.Found && before.Counts.Failed > 0
@@ -211,7 +211,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
-        IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
+        IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct)
     {
         IReadOnlyList<ChangedTestFile> files;
         var contents = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -294,14 +294,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                         return null;
                     }
                 }
-            }
-
-            // Only a plan that names test projects narrows the build; a full plan builds the solution as before (ADR 0294).
-            var byProject = BaseBuildProjects(path, plan) is not null ? GroupByProject(path, files) : null;
-            if (byProject is not null)
-            {
-                results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
-                return await RunNewTestsPerProjectAsync(byProject, classes, path, results, log, ct).ConfigureAwait(false);
             }
 
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
@@ -871,11 +863,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// configured build command, then the test command with a TRX logger into a folder only this run
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
     /// </summary>
-    public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
-        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null,
-        IReadOnlyList<string>? baseFailed = null)
+    private async Task<CheckoutRun> CheckoutCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
+        Func<string, TestPlan>? planner, TestPlan? fixedPlan, IReadOnlyList<string>? changedPaths, IReadOnlyList<string>? baseFailed,
+        ProjectOnlyAttempt? attempt)
     {
-        ArgumentNullException.ThrowIfNull(log);
         var workItemId = name;
         var path = Path.Combine(worktreeRoot, InternalName(workItemId, label));
         if (Directory.Exists(path))
@@ -905,13 +896,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 }
             }
 
-            // The base builds only the test projects its plan runs, one after the other (ADR 0294). The head always builds all.
-            var baseProjects = label == "gate-base" ? BaseBuildProjects(path, fixedPlan) : null;
+            // The base builds only the test projects its plan runs (ADR 0296); null builds what the project configured.
+            var only = attempt is null ? null : BaseBuildProjects(path, fixedPlan);
             ProcessResult build;
-            if (baseProjects is not null)
+            if (only is not null)
             {
-                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): only the test projects of the plan are built ({string.Join(", ", baseProjects)}), not the solution");
-                build = await BuildProjectsAsync(label, baseProjects, path, log, ct).ConfigureAwait(false);
+                attempt!.Used = true;
+                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): only the test projects of the plan are built ({string.Join(", ", only)}), not the solution");
+                build = await BuildProjectsAsync(label, only, path, log, ct).ConfigureAwait(false);
             }
             else
             {
@@ -1279,6 +1271,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var failedComplete = true;
         var details = new List<FailedTestDetail>();
         var succeeded = true;
+        var everyProjectRanTests = true;
         ProcessResult? last = null;
         var projects = new List<(string Folder, string Command)>();
         foreach (var project in plan.TestProjects)
@@ -1343,6 +1336,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
             files += counts.Files;
             total += counts.Total;
+            everyProjectRanTests &= counts.Total > counts.Skipped;
             skipped += counts.Skipped;
             failed += counts.Failed;
             if (!counts.Found)
@@ -1363,7 +1357,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 FailedDetails = details.Count > 0 ? details : null,
             };
         return new CheckoutRun(true, succeeded, summed,
-            build, last, config.Commands.Test, Plan: plan);
+            build, last, config.Commands.Test, Plan: plan) { EveryProjectRanTests = everyProjectRanTests };
     }
 
     /// <summary>
