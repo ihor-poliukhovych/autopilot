@@ -87,6 +87,70 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    its run (the holder of the project's run lock) stopped, never during a merge. Every step is in the log of the popover
    (`updates/pool-update.log`). A job (not a pool) is waited for in both choices.
    `autopilot update` on the command line refuses while work runs and names both flags (below).
+
+   **The environment of the pool, `pool.startCommand` (ADR 0293).** The recorded command holds the program and its
+   options, never the environment variables of the shell that started the pool. A pool a person starts through a
+   script that first sets variables (a test database, a test filter) would come back without them. A project can name
+   that script in its settings:
+
+   ```json
+   { "pool": { "startCommand": "start-pool.sh" } }
+   ```
+
+   **What is accepted**
+
+   - The **plain name of a file directly in the project's folder** in the Autopilot workspace
+     (`<workspace>/projects/<key>/`): no folders, no path, no `:`, `=` or quotes, no command line. The file is a
+     regular file, not empty and not a link. The project's folder itself may be a link. Any error while it is
+     checked refuses it.
+   - On Linux and macOS it must be executable, and the interpreter of its `#!` line must exist. On Windows it must
+     be a `.cmd`, `.bat` or `.exe` file.
+   - It is read only from the workspace settings. `project add` and `project import-local` never copy the key from the
+     repository's `.autopilot/autopilot.json` (a value the workspace already has is kept), because agents write to
+     the repository and the script runs outside the sandbox.
+
+   **Who uses it.** Every start Autopilot makes by itself: after `update --wait`, `update --force` and Update on the
+   site, the auto-start when a task is queued, and the pool watchdog of the UI. The script runs with the repository
+   folder as its working directory and gets no arguments. It is checked right before every start.
+   `pool self-update` starts the new build's own program, which your script does not, so it does **not** start such a
+   pool: it holds it paused and says so.
+
+   **When the settings cannot be read** (a file half written, or with an error), that one start is skipped and the
+   reason is logged. No pause is stored: the next automatic start tries again.
+
+   **Two updates at once.** A pool paused by several updates is started by the last one to end. A pause left by an
+   update that did not finish (a closed terminal) is lifted by the next update.
+
+   **When it cannot start.** With the settings read and the script refused or failing, the pool is **not** started with the plain `pool run`. It stays paused, with the reason
+   on the Pool page (`Not started automatically: ...`), and no automatic start or scheduled start lifts that pause.
+   It ends when a person starts the pool (your script, or `pool run`) or presses Resume. After an update the output
+   and `pool-update.log` name the project, the reason and what to run.
+
+   **In your script**
+
+   - Its output is kept nowhere (on Windows it runs in a window of its own or a hidden one). Redirect to a file in
+     the script if you want to keep it; Autopilot keeps none, so that no environment value lands in a file of ours.
+   - A script that exits with an error within three seconds and before any pool run holds the pool, with the exit code
+     as the reason.
+   - A **non-ASCII path** (the workspace folder, the script's name or the repository) is not supported on Windows: the
+     batch files that start the script are UTF-8 and `cmd.exe` reads them in its own code page.
+   - On Windows the auto-start and the watchdog write a two-line `.pool-start.cmd` next to your script and start that.
+   - **On Windows use full paths** for the programs you call. The script is started with
+     `NoDefaultCurrentDirectoryInExePath=1`, so a bare name is not looked up in the repository.
+
+   Without the setting the pool restarts as before, and the output says: "The pool of project `<key>` was started
+   without the environment of the earlier run" with how to start it by hand. Autopilot never writes values of
+   environment variables to a file, a log or the database.
+
+   **Not covered**
+
+   - Whoever can write to the project's folder can change the script, also between the check and the start.
+   - A scheduled start, a usage-limit restart, the Run button of the Pool page and your own `pool run` run the plain
+     command, without the environment of your script.
+   - The limit, stop time, release and integration branch of the earlier run are not passed to the script.
+   - On Windows the update helper starts the script later than the check: a script refused in between may still start.
+   - On Linux the script inherits an ignored `SIGPIPE`, so a pipeline inside it such as `yes | head -1` sees a write
+     error instead of being ended.
 2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
    (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or
    `autopilot update --clone <folder>`); that choice is remembered in the workspace and wins.

@@ -44,10 +44,19 @@ public static class JobKinds
     public const string RetriageStale = "retriage-stale";
 }
 
+/// <summary>A launched start script. <see cref="ExitWithin"/> waits that long and gives the exit code, or null while it runs.</summary>
+public sealed record StartedScript(int Pid, Func<TimeSpan, int?> ExitWithin);
+
 /// <summary>Starts a program that outlives the caller and returns its process id. Tests use a fake.</summary>
 public interface IJobLauncher
 {
     int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory);
+
+    /// <summary>
+    /// Starts a pool's start script (<c>pool.startCommand</c>). Its output must go somewhere that outlives the caller, and on
+    /// Windows it must not look up bare program names in <paramref name="workingDirectory"/>.
+    /// </summary>
+    StartedScript LaunchScript(string script, string workingDirectory) => new(Launch(script, [], workingDirectory), _ => null);
 }
 
 /// <summary>Stops one process and its children. Tests use a fake.</summary>

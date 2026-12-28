@@ -69,6 +69,15 @@ internal static class PoolUnattendedCommands
             }
         }
 
+        // ADR 0293: a scheduled start runs without the start script's environment, so it does not lift that hold.
+        if (scheduled && new PoolStateStore(workspace, project.Key).CurrentPause() is { } held && PoolStateStore.IsHeldStart(held))
+        {
+            new PoolStateStore(workspace, project.Key).AppendPoolLog(
+                $"{clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)} scheduled start: does nothing. {held.Reason}");
+            await context.Out.WriteLineAsync($"This scheduled start does nothing. {held.Reason}").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        }
+
         AutopilotConfig config;
         try
         {

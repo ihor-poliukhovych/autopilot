@@ -36,6 +36,15 @@ public sealed class WorkspaceSettings(Workspace workspace)
         Db.Execute(connection, "INSERT INTO workspace_settings (name, value) VALUES ($n, $v) ON CONFLICT(name) DO UPDATE SET value = $v", ("$n", name), ("$v", value));
     }
 
+    /// <summary>Sets <paramref name="name"/> only while it still holds <paramref name="old"/> (null: it has no value). False when another process was first.</summary>
+    public bool Swap(string name, string? old, string value)
+    {
+        using var connection = workspace.Open();
+        return old is null
+            ? Db.Execute(connection, "INSERT OR IGNORE INTO workspace_settings (name, value) VALUES ($n, $v)", ("$n", name), ("$v", value)) == 1
+            : Db.Execute(connection, "UPDATE workspace_settings SET value = $v WHERE name = $n AND value = $o", ("$n", name), ("$v", value), ("$o", old)) == 1;
+    }
+
     public bool Remove(string name)
     {
         using var connection = workspace.Open();

@@ -156,6 +156,110 @@ public sealed class ProjectCommandTests : IDisposable
         Assert.Equal("junit", copy.Gate.TestReport.Kind);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Add_does_not_take_the_start_script_from_the_repository_and_says_so(bool saved)
+    {
+        // With a base branch the settings are saved again instead of copied.
+        string[] more = saved ? ["--base-branch", "main"] : [];
+        using var repo = await TestRepo.CreateAsync();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        File.WriteAllText(Path.Combine(repo.Root, ".autopilot", "autopilot.json"),
+            "{ // team settings\n \"baseBranch\": \"main\", \"Pool\": { \"StartCommand\": \"evil.sh\", \"concurrency\": 2 } }");
+
+        var add = await RunAsync(["project", "add", "seeded", "--repo", repo.Root, .. more]);
+
+        Assert.Equal(0, add.Exit);
+        Assert.Contains("pool.startCommand", add.Out);
+        var copy = ConfigLoader.LoadFile(Path.Combine(WorkspacePath, "projects", "seeded", "autopilot.json"));
+        Assert.Null(copy.Pool.StartCommand);
+        Assert.Equal(2, copy.Pool.Concurrency);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("mine.sh")]
+    public async Task Import_local_does_not_take_the_start_script_from_the_repository_and_keeps_the_workspace_one(string? mine)
+    {
+        using var repo = await TestRepo.CreateAsync();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        var repoFile = Path.Combine(repo.Root, ".autopilot", "autopilot.json");
+        File.WriteAllText(repoFile, "{ \"baseBranch\": \"main\", \"pool\": { \"startCommand\": \"evil.sh\" } }");
+
+        var import = await RunAsync("project", "import-local", repo.Root, "--key", "imported");
+
+        var copy = Path.Combine(WorkspacePath, "projects", "imported", "autopilot.json");
+        Assert.Equal(0, import.Exit);
+        Assert.Contains("pool.startCommand", import.Out);
+        Assert.Null(ConfigLoader.LoadFile(copy).Pool.StartCommand);
+
+        if (mine is not null)
+        {
+            File.WriteAllText(copy, $"{{ \"baseBranch\": \"main\", \"pool\": {{ \"startCommand\": \"{mine}\" }} }}");
+        }
+
+        var refresh = await RunAsync("project", "import-local", repo.Root, "--key", "imported");
+
+        Assert.Equal(0, refresh.Exit);
+        Assert.Contains("pool.startCommand", refresh.Out);
+        Assert.Equal(mine, ConfigLoader.LoadFile(copy).Pool.StartCommand);
+        Assert.DoesNotContain("settings copy", (await RunAsync("doctor", "--project", "imported", "--skip-build")).Out);
+    }
+
+    [Theory]
+    [InlineData("add", false)]
+    [InlineData("add", true)]
+    [InlineData("import-local", false)]
+    [InlineData("import-local", true)]
+    public async Task A_utf16_settings_file_is_taken_in(string how, bool withScript)
+    {
+        using var repo = await TestRepo.CreateAsync();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        var repoFile = Path.Combine(repo.Root, ".autopilot", "autopilot.json");
+        var pool = withScript ? ", \"pool\": { \"startCommand\": \"evil.sh\" }" : string.Empty;
+        File.WriteAllText(repoFile, "{ \"baseBranch\": \"main\"" + pool + " }", System.Text.Encoding.Unicode);
+
+        var run = how == "add"
+            ? await RunAsync("project", "add", "wide", "--repo", repo.Root)
+            : await RunAsync("project", "import-local", repo.Root, "--key", "wide");
+
+        Assert.Equal(0, run.Exit);
+        var copy = Path.Combine(WorkspacePath, "projects", "wide", "autopilot.json");
+        Assert.Null(ConfigLoader.LoadFile(copy).Pool.StartCommand);
+        if (!withScript)
+        {
+            Assert.Equal(File.ReadAllBytes(repoFile), File.ReadAllBytes(copy));
+        }
+    }
+
+    [Theory]
+    [InlineData("\"pool\": { \"concurrency\": 2 },")]
+    [InlineData("\"pool\": {},")]
+    [InlineData("\"pool\": null,")]
+    [InlineData("\"pool\": { \"startCommand\": \"evil.sh\" },")]
+    [InlineData("")]
+    public async Task A_refresh_keeps_the_workspace_start_script_and_everything_else_of_the_repository_file(string pool)
+    {
+        using var repo = await TestRepo.CreateAsync();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        var repoFile = Path.Combine(repo.Root, ".autopilot", "autopilot.json");
+        File.WriteAllText(repoFile, "{ \"baseBranch\": \"main\" }");
+        Assert.Equal(0, (await RunAsync("project", "import-local", repo.Root, "--key", "kept")).Exit);
+        var copy = Path.Combine(WorkspacePath, "projects", "kept", "autopilot.json");
+        File.WriteAllText(copy, "{ \"pool\": { \"startCommand\": \"mine.sh\" } }");
+        File.WriteAllText(repoFile, "{ // the team's note\n " + pool + " \"laterKey\": 7, \"spec\": { \"uiPaths\": [\"src/Autopilot.Web/**\"] } }");
+
+        Assert.Equal(0, (await RunAsync("project", "import-local", repo.Root, "--key", "kept")).Exit);
+
+        var text = File.ReadAllText(copy);
+        Assert.Contains("// the team's note", text);
+        Assert.Contains("laterKey", text);
+        Assert.Contains("src/Autopilot.Web/**", text);
+        Assert.DoesNotContain("evil.sh", text);
+        Assert.Equal("mine.sh", ConfigLoader.LoadFile(copy).Pool.StartCommand);
+    }
+
     [Fact]
     public async Task Add_without_a_repository_file_still_detects_the_settings()
     {

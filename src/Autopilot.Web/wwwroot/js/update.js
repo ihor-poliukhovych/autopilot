@@ -62,7 +62,7 @@ function poolNote(p) {
   const manual = (p.pools || []).filter(x => !x.restarted);
   if (!manual.length) return null;
   return h('div', { class: 'update-manual' }, badge('Start the pool again yourself', 'warn'),
-    ...manual.map(x => h('div', {}, h('p', { class: 'small muted' }, `Project ${x.key}: the pool run is not running.`), h('pre', {}, x.command))));
+    ...manual.map(x => h('div', {}, h('p', { class: 'small muted' }, `Project ${x.key}: the pool run is not running.`), x.command ? h('pre', {}, x.command) : null)));
 }
 
 /** Shows the log of a running update and follows it until it ends or the app comes back with the new version. */
