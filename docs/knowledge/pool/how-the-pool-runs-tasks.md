@@ -127,6 +127,11 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
   with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`). A carry stopped
   partway (Ctrl+C, Pause now) is finished by the next run: the branch stays carry-pending
   (`pool_integration_carry_pending`) until the whole carry ended.
+- **`pool integration new` during a run (ADR 0291, issue #929).** The running pool does not park a task for a missing
+  branch. `IntegrationService.MergeAsync` creates the new branch through `EnsureBranchAsync` (with the carry) when none
+  is stored, and merges the task into it. `AutopilotPipeline.BaseBranchNow` makes tasks started after that use the new
+  branch as their base; running tasks catch up from it. The carried and put-back tasks are in the `IntegrationSwitch`
+  pool event (`IntegrationResult.SwitchNotes`).
 - **A task put back during a run.** The running pool reads the queue every cycle. A task this run already
   finished or parked runs again when it is back in the queue with a newer time (`pool unpark`, `pool add`),
   unless it is parked again. Before 6 Dec 2026 only the master's put-backs did this, and task 769 waited for

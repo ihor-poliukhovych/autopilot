@@ -47,6 +47,9 @@ public sealed record IntegrationResult(bool Merged, string Message)
 
     /// <summary>Set when the merge itself worked but the remote copy of the branch was not updated or has moved (ADR 0124); null otherwise.</summary>
     public string? RemoteWarning { get; init; }
+
+    /// <summary>Set on the merge that created a new integration branch in a running pool (ADR 0291): the branch, and what was carried or put back. Null otherwise.</summary>
+    public IReadOnlyList<string>? SwitchNotes { get; init; }
 }
 
 /// <summary>What the stored triage of a task says.</summary>

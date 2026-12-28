@@ -12,9 +12,22 @@ namespace Autopilot.Core.Tests.Research;
 public sealed class ResearchPrivateFolderTests : IDisposable
 {
     // A path the task text can name: a drive path on Windows, a path under /home or /Users elsewhere.
-    private readonly string _root = Path.Combine(
-        OperatingSystem.IsWindows() ? Path.GetTempPath() : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "ap-research-private-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _root = Path.Combine(NamableBase(), "ap-research-private-" + Guid.NewGuid().ToString("N")[..8]);
+
+    // The profile folder when it lies under /home or /Users; under another profile (the gate uses /tmp/...) /var/tmp,
+    // which the rule also names and anyone may write. /tmp itself is deliberately not a named folder.
+    private static string NamableBase()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return Path.GetTempPath();
+        }
+
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+        return profile.StartsWith("/home/", StringComparison.Ordinal) || profile.StartsWith("/Users/", StringComparison.Ordinal)
+            ? profile
+            : "/var/tmp";
+    }
 
     private readonly Workspace.Workspace _workspace;
     private readonly string _notes;

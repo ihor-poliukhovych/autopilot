@@ -207,7 +207,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pipelines` | The pipeline strategies a project can pick with the "pipeline" setting. |
 | `autopilot pipelines list` | List the pipelines: id, name, description and steps. |
 | `autopilot pipelines show` | Print the stages and steps of one pipeline, with parameters. |
-| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data. |
+| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. With --from-feed: from NuGet.org, and the remembered clone is forgotten. Sends no project or user data. |
 | `autopilot list` | List the open work items with stored triage (stale when the text changed), last run and pool membership. |
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |
@@ -231,7 +231,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool integration pr` | Push the integration branch and open the final PR into the base branch as a draft (needs the gh program). Autopilot never merges on its own: a person reviews it ("review") and triggers the merge ("merge"), which is bound to the reviewed commit. |
 | `autopilot pool integration review` | Record the current head commit of the integration branch (and final PR) as the one you review, and print it. The merge is bound to this commit. |
 | `autopilot pool integration merge` | Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit). Refuses when anything changed since the review. |
-| `autopilot pool integration new` | Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch. |
+| `autopilot pool integration new` | Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch. A running pool switches at its next merge. |
 | `autopilot pool integration catch-up` | Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes. `pool run`, triage and `doctor` warn when the branch is behind its base and name this command. |
 | `autopilot job` | Background implement jobs started with 'autopilot implement <id> --detach'. |
 | `autopilot job list` | List the jobs, newest first. |
