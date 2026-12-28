@@ -223,7 +223,25 @@ public sealed record AutopilotPipelineOptions
 /// </summary>
 public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 {
-    private readonly AutopilotConfig _config = options.Config;
+    private AutopilotConfig _cachedConfig = options.Config;
+
+    /// <summary>The base branch to use now, read before each use; null or empty keeps the configured one. The pool sets it to the stored integration branch (ADR 0291).</summary>
+    public Func<string?>? BaseBranchNow { get; set; }
+
+    // ADR 0291: a pool run that switched to a new integration branch gives each task started after it the new branch as its base.
+    private AutopilotConfig _config
+    {
+        get
+        {
+            if (BaseBranchNow?.Invoke() is { Length: > 0 } now && !string.Equals(now, _cachedConfig.BaseBranch, StringComparison.Ordinal))
+            {
+                _cachedConfig = _cachedConfig with { BaseBranch = now };
+            }
+
+            return _cachedConfig;
+        }
+    }
+
     private IReadOnlyList<RelatedRepository>? _relatedRepositories;
     private readonly GitClient _git = options.Git;
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);

@@ -173,6 +173,12 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
+        // ADR 0291: "pool integration new" during the run is followed at the next merge; tasks started after that use the new branch.
+        if (branch is not null)
+        {
+            pipeline.BaseBranchNow = () => integration.CurrentBranch();
+        }
+
         var triage = new TriageStore(target.RepoRoot, target.DataFolder);
         var items = target.LocalTasks is { } local
             ? new LocalTaskWorkItemSource(local, triage)
@@ -226,7 +232,7 @@ internal static class PoolUnattendedCommands
         // the master keeps its own model (pool.master.model), so a flag meant for the code does not change the judge.
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
-            git, () => taskBase, worktreeRoot, agentRuns);
+            git, () => branch is null ? taskBase : integration.CurrentBranch() ?? taskBase, worktreeRoot, agentRuns);
         // ADR 0227: a published task whose pull request conflicts with main goes back in the pool. Read only on GitHub.
         var conflictSource = target.LocalTasks is null ? null : await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(target.RepoRoot, config.Remote, ct).ConfigureAwait(false);
         Autopilot.Core.Pool.PoolMergedPullRequests MergedLookup(Autopilot.Core.Tasks.LocalTaskService mergedTasks)
@@ -277,7 +283,7 @@ internal static class PoolUnattendedCommands
                 Until = stopAt,
                 Events = new PoolRunEventStore(workspace, project.Key),
                 History = new PoolRunHistoryStore(workspace),
-                IntegrationBranch = () => branch,
+                IntegrationBranch = () => branch is null ? null : integration.CurrentBranch() ?? branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
                 FetchBase = _ => Task.FromResult(baseFetchWarning),
@@ -1029,11 +1035,17 @@ internal static class PoolUnattendedCommands
         });
         command.Subcommands.Add(merge);
 
-        var fresh = new Command("new", "Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch.");
+        var fresh = new Command("new", "Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch. A running pool switches at its next merge.");
         fresh.SetAction(async (parse, ct) =>
         {
             var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
-            await context.Out.WriteLineAsync(service.StartNew() ? "The next pool run starts a new integration branch." : "There was no integration branch.").ConfigureAwait(false);
+            var forgot = service.StartNew();
+            await context.Out.WriteLineAsync(forgot ? "The next pool run starts a new integration branch." : "There was no integration branch.").ConfigureAwait(false);
+            if (forgot)
+            {
+                await context.Out.WriteLineAsync("A pool that is running now switches to the new integration branch at its next merge; it does not need to be started again.").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(fresh);

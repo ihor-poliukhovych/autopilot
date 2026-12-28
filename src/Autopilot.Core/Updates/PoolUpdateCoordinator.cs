@@ -492,7 +492,18 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
     /// </summary>
     public void FreeAbandonedPauses(Action<string> log)
     {
-        foreach (var project in new ProjectRegistry(workspace).List())
+        IReadOnlyList<ProjectRecord> projects;
+        try
+        {
+            projects = new ProjectRegistry(workspace).List();
+        }
+        catch (WorkspaceTooNewException)
+        {
+            // Pool state this older build cannot read: there is no pause it could lift (see UpdateGuard).
+            return;
+        }
+
+        foreach (var project in projects)
         {
             var state = new PoolStateStore(workspace, project.Key);
             var holders = state.UpdatePauseHolders;
@@ -562,11 +573,23 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             progress?.Invoke(line);
         }
 
+        foreach (var line in service.DescribeSource(info))
+        {
+            Log(line);
+        }
+
         FreeAbandonedPauses(Log);
         var running = Running();
         if (mode == PoolUpdateMode.Refuse || running.Count == 0)
         {
             return new PoolUpdateOutcome(await service.ApplyAsync(info, progress, restart, CancellationToken.None).ConfigureAwait(false), [], false);
+        }
+
+        // Everything that can refuse is checked before the first pool is paused, so a refusal costs the pools nothing.
+        if (await service.PreflightAsync(Log, cancel).ConfigureAwait(false) is { } refusal)
+        {
+            File.WriteAllText(service.LogPath, UpdateService.ResultPrefix + (refusal.State == UpdateState.Manual ? "manual " : "refused ") + refusal.Message + Environment.NewLine);
+            return new PoolUpdateOutcome(refusal, [], false);
         }
 
         Log(mode == PoolUpdateMode.Wait ? "Update when the agents finish: pausing the pool." : "Update now: stopping the agents.");
