@@ -132,7 +132,10 @@ internal static partial class LocalMcpFile
         var program = Command(command.GetString()!, folder);
         if (LocalShell.IsUncheckedLauncher(program, args))
         {
-            throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs");
+            var how = LocalShell.IsNpmExec(program, args)
+                ? "; for npm exec, name the package, give only options such as -y before --, and the package's options after it, as in: npm exec pkg -- --port 1 (--package is not accepted)"
+                : string.Empty;
+            throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs" + how);
         }
 
         var resolved = args.Select((x, i) => Argument(x, folder, i)).ToList();

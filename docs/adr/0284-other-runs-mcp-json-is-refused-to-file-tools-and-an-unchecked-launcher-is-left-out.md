@@ -26,9 +26,10 @@ This ADR refines ADR 0280; everything in 0280 that is not named here holds.
   repositories) and the run's own worktree when it lies inside a project folder.
 - A path is judged by its text and also as the file system resolves it, with links followed on both sides, for this rule and
   for `project-mcp-file`. It is refused when any reading matches.
-- Judging the paths of one call is capped (parts of a path, links and parts followed, entries of a folder walked); above the cap
-  the call is denied (`path-limit`). Links are followed in the system's order, so `..` after a link leaves the folder it leads to.
-- A path or a link target that starts with two separators (`//`, `\\`) is denied by its text (`network-path`) and never followed,
+- Judging the paths of one call is capped (parts of a path, links and parts followed, entries of a folder walked); above a cap on parts or
+  links the call is denied as `path-limit`, and a folder walk above its cap counts as holding a run config, so the search is denied
+  as `run-mcp-config`. Links are followed in the system's order, so `..` after a link leaves the folder it leads to.
+- A path or a link target that starts with two separators (`//`, `\\`), or with `\??\`, is denied by its text (`network-path`) and never followed,
   unless it lies in a folder of the run that is on a share itself. Such a word of a shell command is not followed either; the shell
   rules already refuse it as an absolute path, except in a command line the project's settings give exactly.
 - `Glob` of such a folder takes only the simple shapes of a pattern that `Grep` takes as a glob.

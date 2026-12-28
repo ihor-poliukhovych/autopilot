@@ -18,7 +18,7 @@ internal static class PathWalk
     private const string Limit = "the call's paths have more parts or links than can be checked (rule: path-limit)";
 
     /// <summary>The reason to deny a path that names a network share.</summary>
-    public const string Network = "a path that starts with '//' or '\\\\' can name a network share, which agents cannot reach (rule: network-path)";
+    public const string Network = "a path that starts with '//', '\\\\' or '\\??\\' can name a network share, which agents cannot reach (rule: network-path)";
 
     [ThreadStatic]
     private static Call? _current;
@@ -68,7 +68,10 @@ internal static class PathWalk
         return !(_current?.OwnShares ?? []).Any(own => text.Equals(own, StringComparison.OrdinalIgnoreCase) || text.StartsWith(own + "/", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool StartsAsShare(string path) => path.Length >= 2 && path[0] is '/' or '\\' && path[1] is '/' or '\\';
+    // "\??\" is the form of the Windows object manager, which can name a share too ("\??\UNC\server").
+    private static bool StartsAsShare(string path) =>
+        path.Length >= 2 && path[0] is '/' or '\\'
+        && (path[1] is '/' or '\\' || (path.Length >= 4 && path[1] == '?' && path[2] == '?' && path[3] is '/' or '\\'));
 
     private static string Slashed(string path) => path.Replace('\\', '/');
 

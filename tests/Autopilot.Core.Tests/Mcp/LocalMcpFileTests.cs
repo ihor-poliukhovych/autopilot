@@ -226,6 +226,21 @@ public sealed class LocalMcpFileTests : IDisposable
     }
 
     [Theory]
+    [InlineData("exec")]
+    [InlineData("x")]
+    public void A_left_out_npm_exec_says_how_to_write_it(string verb)
+    {
+        Local(Server("npm", verb, "kb-server", "--port", "1"));
+
+        var access = Resolve("kb");
+
+        Assert.Empty(access.Servers);
+        var record = Record(access);
+        Assert.Contains("npm exec pkg -- --port 1", record, StringComparison.Ordinal);
+        Assert.Contains("--package is not accepted", record, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("npm", "exec", "kb-server", "start")]
     [InlineData("npm", "--version")]
     [InlineData("npm", "-y", "exec", "kb-server")]

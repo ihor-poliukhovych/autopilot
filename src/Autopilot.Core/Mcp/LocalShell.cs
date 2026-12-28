@@ -78,6 +78,10 @@ internal static partial class LocalShell
 
     private static bool IsVersion(IReadOnlyList<string> args) => args.Count == 1 && args[0] is "--version" or "-v";
 
+    /// <summary>True when the command is <c>npm exec</c> or <c>npm x</c>, for which a left-out server says how to write it.</summary>
+    public static bool IsNpmExec(string command, IReadOnlyList<string> args) =>
+        NameOf(command).Equals("npm", StringComparison.OrdinalIgnoreCase) && args.SkipWhile(NpmFlags.Contains).FirstOrDefault() is "exec" or "x";
+
     private static string NameOf(string command)
     {
         var name = command[(command.LastIndexOfAny(['/', '\\']) + 1)..];

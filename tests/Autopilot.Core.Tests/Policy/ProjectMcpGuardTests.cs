@@ -390,6 +390,8 @@ public sealed class ProjectMcpGuardTests : IDisposable
     [InlineData("\\\\nohost.invalid\\share\\mcp.json")]
     [InlineData("\\/nohost.invalid/share/x")]
     [InlineData("\"//nohost.invalid/share/x\"")]
+    [InlineData("\\??\\UNC\\nohost.invalid\\share\\x")]
+    [InlineData("/??/UNC/nohost.invalid/share/x")]
     public void A_network_path_is_denied_by_its_text(string path)
     {
         Denied("network-path", "Read", new { file_path = path });
