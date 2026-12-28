@@ -207,7 +207,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pipelines` | The pipeline strategies a project can pick with the "pipeline" setting. |
 | `autopilot pipelines list` | List the pipelines: id, name, description and steps. |
 | `autopilot pipelines show` | Print the stages and steps of one pipeline, with parameters. |
-| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data. |
+| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. With --from-feed: from NuGet.org, and the remembered clone is forgotten. Sends no project or user data. |
 | `autopilot list` | List the open work items with stored triage (stale when the text changed), last run and pool membership. |
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |
