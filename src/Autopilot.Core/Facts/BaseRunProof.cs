@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Facts;
@@ -27,8 +28,8 @@ internal static partial class BaseRunProof
         {
             // Each file by itself: summed over files, a test keeps only the message of its first failure.
             var counts = TrxTestCounts.ReadFile(file);
-            if (counts.FailedNames is null
-                || (counts.Failed > 0 && (counts.FailedDetails?.Count != counts.Failed || !counts.FailedDetails.All(d => IsAssertion(d.Message)))))
+            var messages = counts.Failed > 0 ? FailureMessages(file) : [];
+            if (counts.FailedNames is null || messages.Count != counts.Failed || !messages.All(IsAssertion))
             {
                 return false;
             }
@@ -45,22 +46,65 @@ internal static partial class BaseRunProof
     }
 
     /// <summary>
-    /// Whether the first line of a failure message is that of an assertion of xUnit, NUnit or MSTest. A message of the test's own
-    /// (xUnit and NUnit write only it) is not recognised. Nor is an assertion that can hold another exception, such as a timeout:
-    /// all items of a collection, or the type of a thrown exception.
+    /// The whole failure message of every failed test of one result file, empty for a test without one. Read here because
+    /// <see cref="FailedTestDetail"/> keeps only the start of the first line.
     /// </summary>
-    private static bool IsAssertion(string firstLine) =>
-        XunitAssertion().IsMatch(firstLine) ? !firstLine.Contains("Exception type", StringComparison.Ordinal)
-        : NUnitAssertion().IsMatch(firstLine) ? !firstLine.Contains("Exception", StringComparison.Ordinal)
-        : MsTestAssertion().IsMatch(firstLine);
+    private static List<string> FailureMessages(string file)
+    {
+        using var stream = File.OpenRead(file);
+        return XDocument.Load(stream).Descendants()
+            .Where(e => e.Name.LocalName == "UnitTestResult" && e.Attribute("outcome")?.Value is { } outcome
+                && (outcome.Equals("Failed", StringComparison.OrdinalIgnoreCase) || outcome.Equals("Error", StringComparison.OrdinalIgnoreCase)))
+            .Select(result => result.Descendants().FirstOrDefault(e => e.Name.LocalName == "ErrorInfo")?
+                .Elements().FirstOrDefault(e => e.Name.LocalName == "Message")?.Value.ReplaceLineEndings("\n").Trim() ?? string.Empty)
+            .ToList();
+    }
 
-    [GeneratedRegex(@"^Assert\.(?!All\(|Collection\()\w+\(\) Failure\b", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// Whether a failure message is that of an assertion of xUnit, NUnit or MSTest about a value the code gave. A message of the
+    /// test's own is not recognised unless it is written in the form of a library's assertion. Nor is an assertion that holds or
+    /// may hold another exception, such as a timeout: one that names an exception as its actual value or as an inner exception,
+    /// all items of a collection, several assertions at once, the type of a thrown exception, and MSTest's <c>IsNull</c>, which
+    /// does not say what it got.
+    /// </summary>
+    private static bool IsAssertion(string message)
+    {
+        if (HeldException().IsMatch(message))
+        {
+            return false;
+        }
+
+        var firstLine = message.Split('\n')[0];
+        if (XunitAssertion().IsMatch(firstLine))
+        {
+            return !firstLine.Contains("Exception type", StringComparison.Ordinal);
+        }
+
+        if (NUnitAssertion().IsMatch(firstLine))
+        {
+            return !firstLine.Contains("Exception", StringComparison.Ordinal) && NUnitActual().IsMatch(message);
+        }
+
+        return MsTestAssertion().IsMatch(firstLine);
+    }
+
+    // An exception type named after the label of an actual value (xUnit also labels it Collection, Value or String), an inner
+    // exception as xUnit writes it, or an assertion that itself threw. "No exception was thrown" names none.
+    [GeneratedRegex(@"(\bActual\b|\bBut was\b|^Collection|^Value|^String)[^\n:]*:[\s\S]*Exception\b|^---- |Exception thrown during comparison",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex HeldException();
+
+    [GeneratedRegex(@"^Assert\.(?!All\(|Collection\(|Multiple\()\w+\(\) Failure\b", RegexOptions.CultureInvariant)]
     private static partial Regex XunitAssertion();
 
     [GeneratedRegex(@"^(Expected: |Assert\.That\()", RegexOptions.CultureInvariant)]
     private static partial Regex NUnitAssertion();
 
-    [GeneratedRegex(@"^(Collection|String)?Assert\.(?![A-Za-z]*Throw)[A-Za-z]+ failed\.", RegexOptions.CultureInvariant)]
+    // NUnit writes what it got on a line of its own; a message of the test that only starts like NUnit's has none.
+    [GeneratedRegex(@"^\s*But was: ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex NUnitActual();
+
+    [GeneratedRegex(@"^(Collection|String)?Assert\.(?!IsNull |[A-Za-z]*Throw)[A-Za-z]+ failed\.", RegexOptions.CultureInvariant)]
     private static partial Regex MsTestAssertion();
 
     // The test host ended before its tests did.
@@ -68,7 +112,7 @@ internal static partial class BaseRunProof
     private static partial Regex BrokenRun();
 
     // Errors of the build tools, and the compiler's errors about files it could not read or write.
-    [GeneratedRegex(@"\berror (MSB|NETSDK|NU|CS(0006|0016|2012)\b)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\berror (MSB|NETSDK|NU|CS(0006|0009|0016|1504|2012)\b)", RegexOptions.CultureInvariant)]
     private static partial Regex LoadBuildError();
 
     // A diagnostic of the compiler as the build prints it, not the words inside a test's message.

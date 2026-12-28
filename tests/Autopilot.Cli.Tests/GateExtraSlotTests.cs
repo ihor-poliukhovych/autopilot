@@ -220,6 +220,16 @@ public sealed class GateExtraSlotTests
     [InlineData("  Expected: <System.ArgumentException>\n  But was:  <System.TimeoutException: slow>")]
     [InlineData("  Assert.That(caughtException, expression)\n  Expected: <System.ArgumentException>")]
     [InlineData("Assert.ThrowsException failed. Expected exception type:<System.ArgumentException>. Actual exception type:<System.TimeoutException>.")]
+    [InlineData("Assert.Null() Failure: Value is not null\nExpected: null\nActual:   System.TimeoutException: slow\n   at Xunit.Record.ExceptionAsync(Func`1 testCode)")]
+    [InlineData("Assert.IsType() Failure: Value is not the exact type\nExpected: typeof(System.InvalidOperationException)\nActual:   typeof(System.TimeoutException)")]
+    [InlineData("Assert.Multiple() Failure: Multiple failures were encountered\n---- System.TimeoutException : a\n---- System.TimeoutException : b")]
+    [InlineData("Assert.Equal() Failure: Exception thrown during comparison\nExpected: 1\nActual:   2\n---- System.TimeoutException : slow")]
+    [InlineData("Assert.Empty() Failure: Collection was not empty\nCollection: [System.TimeoutException: slow]")]
+    [InlineData("  Expected: null\n  But was:  <System.TimeoutException: slow>")]
+    [InlineData("Assert.AreEqual failed. Expected:<(null)>. Actual:<System.TimeoutException: slow>. ")]
+    [InlineData("Assert.IsInstanceOfType failed. Expected type:<System.String>. Actual type:<System.TimeoutException>.")]
+    [InlineData("Assert.IsNull failed. ")]
+    [InlineData("Expected: the server answers")]
     public async Task A_failure_that_is_not_known_as_an_assertion_is_repeated_and_the_pass_of_the_repeat_counts(string message)
     {
         var launcher = FailsFirstWith("a test failed", message);
@@ -229,6 +239,17 @@ public sealed class GateExtraSlotTests
         Assert.True(launcher.BaseTestRuns.Count == 2, run.Log);
         AssertExtraThenNormal(run);
         Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(run.OnBase!).Outcome);
+    }
+
+    [Fact]
+    public async Task An_exception_named_far_down_a_long_message_is_seen()
+    {
+        var message = "Assert.Equal() Failure: Values differ\nExpected: " + new string('x', 4000) + "\nActual:   System.TimeoutException: slow";
+        var launcher = FailsFirstWith("a test failed", message);
+
+        var run = await CollectAsync(launcher);
+
+        Assert.True(launcher.BaseTestRuns.Count == 2, run.Log);
     }
 
     [Fact]
@@ -297,6 +318,8 @@ public sealed class GateExtraSlotTests
     [InlineData("CSC : error CS0006: Metadata file '/w/bin/Lib.dll' could not be found [/w/tests/Demo.csproj]")]
     [InlineData("/x.targets(5,5): error NETSDK1004: Assets file not found. [/x.csproj]")]
     [InlineData("/x.csproj : error NU1301: Unable to load the service index [/x.csproj]")]
+    [InlineData("CSC : error CS0009: Metadata file '/w/bin/Lib.dll' could not be opened [/w/tests/Demo.csproj]")]
+    [InlineData("CSC : error CS1504: Source file '/w/tests/NewTests.cs' could not be opened [/w/tests/Demo.csproj]")]
     public async Task A_build_error_that_a_busy_computer_can_cause_is_repeated(string output)
     {
         var launcher = new FakeLauncher { BaseRun = (number, _) => number == 1 ? Ended(1, output) : null };
