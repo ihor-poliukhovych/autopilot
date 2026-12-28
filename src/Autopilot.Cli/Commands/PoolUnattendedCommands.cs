@@ -304,16 +304,9 @@ internal static class PoolUnattendedCommands
                         // ADR 0241: a conflicting published branch is first updated in its own branch (no new attempt branch).
                         // ADR 0301: the full merge gate (facts of the gate and its rules) judges the task's own change against the new base.
                         var autoMergeGuard = IntakeConflictCheck.AutoMergeGuard(target, config, conflictTasks, conflictSource, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync);
-                        var triageStore = new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder);
                         var mergeGate = new Autopilot.Core.Pool.PublishedMergeGate(git, config,
                             context.FactsCollectorFactory?.Invoke(config) ?? ProjectServices.CreateFacts(git, config, worktreeRoot, target.RepoRoot, target.DataFolder, workspace),
-                            async (taskId, scopeToken) =>
-                            {
-                                var item = await items.GetAsync(taskId, scopeToken).ConfigureAwait(false);
-                                var triage = await triageStore.LoadAsync(taskId, scopeToken).ConfigureAwait(false)
-                                    ?? new Autopilot.Core.TriageResult(Autopilot.Core.TriageLabel.AgentReady, string.Empty, [], Autopilot.Core.RiskLevel.Low);
-                                return new Autopilot.Core.Pool.PublishedGateScope(Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(triage, item?.Body).TaskPaths, item?.Labels);
-                            });
+                            new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder), items.GetAsync);
                         var updater = new Autopilot.Core.Pool.PublishedBranchUpdater(git, config, worktreeRoot,
                             mergeGate.JudgeAsync,
                             async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item

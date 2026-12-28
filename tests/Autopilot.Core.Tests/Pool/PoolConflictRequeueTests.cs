@@ -99,6 +99,8 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
         {
+            // As gh: a cancelled call does not answer.
+            ct.ThrowIfCancellationRequested();
             WhileListing?.Invoke();
             return Task.FromResult(Failure is not null ? TaskPullRequestListing.Failed(Failure)
                 : new TaskPullRequestListing(Listed?.ToList() ?? [new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable,
@@ -459,23 +461,36 @@ public sealed class PoolConflictRequeueTests : IDisposable
     }
 
     private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent, Func<bool>? claim = null,
-        bool fullGate = false, Action<string>? agentExtra = null, PublishedAutoMergeOff? autoMergeOff = null)
+        bool fullGate = false, Action<string>? agentExtra = null, PublishedAutoMergeOff? autoMergeOff = null,
+        TriageResult? triage = null, bool storeTriage = true, int? maxFiles = null, Func<Task>? whileAgentRuns = null)
     {
         var config = new AutopilotConfig
         {
-            Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false },
+            Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false, ConfiguredMaxFilesChanged = maxFiles },
             Commands = new CommandsConfig { Regenerate = ["regen"] },
             WritablePaths = ["src/**", "tests/**", "gen/**"],
         };
+        var triages = new Autopilot.Core.Local.TriageStore(Path.Combine(_temp, "project"));
+        var item = new WorkItem(_task.Id, _task.Title, string.Empty, []);
+        if (storeTriage)
+        {
+            triages.SaveAsync(item, triage ?? ReadyTriage(), default).GetAwaiter().GetResult();
+        }
+
         PublishedBranchGate branchGate = fullGate
-            ? new PublishedMergeGate(git, config, new ChangesOnlyFacts(git)).JudgeAsync
+            ? new PublishedMergeGate(git, config, new ChangesOnlyFacts(git), triages, (_, _) => Task.FromResult<WorkItem?>(item)).JudgeAsync
             : (_, _, _, _, _) => Task.FromResult(gate());
         var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), branchGate,
-            (_, worktree, files, _) =>
+            async (_, worktree, files, _) =>
             {
                 File.WriteAllText(Path.Combine(worktree, "src", "a.txt"), "resolved\n");
                 agentExtra?.Invoke(worktree);
-                return Task.FromResult(agent());
+                if (whileAgentRuns is not null)
+                {
+                    await whileAgentRuns();
+                }
+
+                return agent();
             },
             (_, dir, _, _, _) =>
             {
@@ -486,6 +501,9 @@ public sealed class PoolConflictRequeueTests : IDisposable
         return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
             new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
     }
+
+    private static TriageResult ReadyTriage(params string[] slices) =>
+        new(TriageLabel.AgentReady, "ready", [], RiskLevel.Low) { Slices = [.. slices.Select(s => new TriageSlice(s, s))] };
 
     [Fact]
     public async Task Without_the_claim_of_the_task_source_nothing_is_pushed_or_rebuilt_and_the_next_look_tries_again()
@@ -606,6 +624,92 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Equal(agentRuns, agent);
         Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
         Assert.Equal("main", await RemoteGitAsync(remote, "show", "autopilot/1:docs/base-only.txt"));
+    }
+
+    [Fact]
+    public async Task A_commit_fetched_to_the_base_while_the_agent_runs_is_not_counted_as_reverted_by_the_task()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, local, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: true);
+        PoolHead(taskHead);
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, whileAgentRuns: async () =>
+        {
+            // Another person's commit on main; the push also moves origin/main of the clone, as a fetch does.
+            Directory.CreateDirectory(Path.Combine(local, "docs"));
+            File.WriteAllText(Path.Combine(local, "docs", "later.txt"), "later\n");
+            await RemoteGitAsync(local, "add", "-A");
+            await RemoteGitAsync(local, "commit", "--quiet", "-m", "main moves again");
+            await RemoteGitAsync(local, "push", "--quiet", "origin", "main");
+        });
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.NotEqual(mainHead, await RemoteGitAsync(remote, "rev-parse", "main"));
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.DoesNotContain(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("could not be updated in place", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(2, true)]
+    public async Task The_full_gate_gives_a_task_with_slices_the_size_limits_of_its_slices(int slices, bool pushed)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: true);
+        PoolHead(taskHead);
+        // The task changes two source files and one file is the limit of one piece.
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, maxFiles: 1,
+            triage: ReadyTriage([.. Enumerable.Range(1, slices).Select(n => $"slice {n}")]));
+
+        await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow);
+
+        Assert.Equal(pushed, await RemoteGitAsync(remote, "rev-parse", "autopilot/1") != taskHead);
+        Assert.Equal(!pushed, _tasks.Show(_task.Number)!.Comments.Any(c => c.Body.Contains("[scope.files]", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Without_a_stored_triage_result_nothing_is_pushed_and_the_reason_says_so()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, storeTriage: false);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("triage result of task", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_conflict_run_that_changes_an_assertion_of_an_existing_test_pushes_nothing()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: true);
+        PoolHead(taskHead);
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, agentExtra: worktree =>
+            File.WriteAllText(Path.Combine(worktree, "tests", "KeepTests.cs"), "[Fact] public void Keeps() { Assert.True(1 > 0); }\n"));
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("[existingtest.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_conflict_run_that_writes_a_possible_secret_pushes_nothing()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: true);
+        PoolHead(taskHead);
+        // A made-up key, joined here so that this file holds no line that looks like one.
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, agentExtra: worktree =>
+            File.WriteAllText(Path.Combine(worktree, "src", "a.txt"), "var k = \"AKIA" + "ABCDEFGHIJKLMNOP\";\n"));
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("[security.secret]", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -754,7 +858,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         store.Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on", HeadA));
         var disabled = new List<string>();
         var guard = new PoolAutoMergeGuard(_tasks, new RunStore(_workspace, "shop"), _events, store, _source, "main",
-            (url, _) => { disabled.Add(url); return Task.FromResult(disableFailure); });
+            (url, ct) => { ct.ThrowIfCancellationRequested(); disabled.Add(url); return Task.FromResult(disableFailure); });
         return (guard, store, disabled);
     }
 

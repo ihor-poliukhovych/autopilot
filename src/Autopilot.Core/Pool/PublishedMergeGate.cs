@@ -3,13 +3,11 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Gate.Detectors;
 using Autopilot.Core.Git;
+using Autopilot.Core.Local;
 using Autopilot.Core.Paths;
 using Autopilot.Core.Pipeline;
 
 namespace Autopilot.Core.Pool;
-
-/// <summary>The limits of one task for the gate of a conflict update: its own paths (ADR 0061) and its labels.</summary>
-public sealed record PublishedGateScope(IReadOnlyList<string>? TaskPaths, IReadOnlyList<string>? Labels);
 
 /// <summary>
 /// ADR 0301. The merge gate of a conflict update of a published branch. The change judged is the task's own: the new base
@@ -20,16 +18,21 @@ public sealed record PublishedGateScope(IReadOnlyList<string>? TaskPaths, IReadO
 /// </summary>
 public sealed class PublishedMergeGate(
     GitClient git, AutopilotConfig config, IGateFactsCollector facts,
-    Func<string, CancellationToken, Task<PublishedGateScope>>? scope = null)
+    TriageStore triages, Func<string, CancellationToken, Task<WorkItem?>> workItem)
 {
     private static readonly string[] NoReviewRules = ["evidence.self-review", MergeGate.ReviewRule];
 
     /// <summary>Null when the gate passed, else the failed rules, each with its rule id.</summary>
     public async Task<string?> JudgeAsync(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct)
     {
-        var limits = scope is null ? new PublishedGateScope(null, null) : await scope(taskId, ct).ConfigureAwait(false);
-        var triage = new TriageResult(TriageLabel.AgentReady, "Conflict update of a published branch", [], RiskLevel.Low) { TaskPaths = limits.TaskPaths };
-        var evidence = new Evidence(taskId, triage, null, null) { Labels = limits.Labels };
+        // As in the pipeline, no stored triage means no gate: without it the task's paths and slices are unknown.
+        if (await triages.LoadAsync(taskId, ct).ConfigureAwait(false) is not { } triage)
+        {
+            return $"[evidence.triage] the stored triage result of task {taskId} cannot be read, so its paths and size limits are unknown";
+        }
+
+        var item = await workItem(taskId, ct).ConfigureAwait(false);
+        var evidence = new Evidence(taskId, TaskScope.WithDeclaredPaths(triage, item?.Body), null, null) { Labels = item?.Labels };
         var input = await facts.CollectAsync(taskId, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
         var decision = MergeGate.Evaluate(input, config);
 

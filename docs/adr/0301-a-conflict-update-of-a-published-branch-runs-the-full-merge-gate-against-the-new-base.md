@@ -39,7 +39,9 @@ Good: an agent that resolves a conflict cannot weaken tests or leave the task's 
 auto-merge never stays on for a commit nobody judged, in the window before the guard's look too.
 
 Bad: the update costs a full gate run (build and tests of the base and the branch). A task whose own change always trips a
-rule (a risk path, an assertion it changed earlier) is no longer updated in place and is rebuilt as in ADR 0227.
+rule (a risk path, an assertion it changed earlier) is no longer updated in place and is rebuilt as in ADR 0227. A
+person's earlier approval of changed assertions is not carried over, so such a task is rebuilt. Auto-merge stays off
+after an update until the task is published again.
 
 ## Alternatives considered
 

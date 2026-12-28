@@ -61,9 +61,12 @@ public sealed class PublishedBranchUpdater(
         var agentRan = false;
         try
         {
+            // One commit for the merge and the gate: a fetch during the agent run moves the ref, and newer commits of the
+            // base would then look like changes the task reverted.
+            var baseCommit = await git.GetCommitAsync(baseRef, ct).ConfigureAwait(false);
             await git.AddDetachedWorktreeAsync(path, branchRef, ct).ConfigureAwait(false);
             var message = CommitMessages.MergeBase(baseBranch, branch);
-            var (head, conflicts) = await git.StartMergeAsync(path, baseRef, message, ct).ConfigureAwait(false);
+            var (head, conflicts) = await git.StartMergeAsync(path, baseCommit, message, ct).ConfigureAwait(false);
             if (head is null)
             {
                 if (conflicts.Count == 0)
@@ -118,17 +121,16 @@ public sealed class PublishedBranchUpdater(
             }
 
             // ADR 0301: the full merge gate judges the task's own change, the new base against the merged head.
-            var baseCommit = await GitClient.RunAsync(path, ["rev-parse", baseRef], ct).ConfigureAwait(false);
             var mergedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
-            if (!baseCommit.Succeeded || !mergedHead.Succeeded)
+            if (!mergedHead.Succeeded)
             {
-                return new PublishedUpdateResult(false, $"the commits for the gate could not be read: {(baseCommit.Succeeded ? mergedHead : baseCommit).Output.Trim()}", agentRan);
+                return new PublishedUpdateResult(false, $"the merged head for the gate could not be read: {mergedHead.Output.Trim()}", agentRan);
             }
 
             string? failure;
             try
             {
-                failure = await gate(taskId, path, baseCommit.StandardOutput.Trim(), mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false);
+                failure = await gate(taskId, path, baseCommit, mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
