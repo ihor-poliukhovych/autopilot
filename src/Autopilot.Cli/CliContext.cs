@@ -13,6 +13,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Builds the agent runner. Null means Claude Code headless.</summary>
     public Func<IAgentRunner>? RunnerFactory { get; init; }
 
+    /// <summary>The Claude config folder whose sessions <c>eval</c> deletes when it ends. Null means <c>CLAUDE_CONFIG_DIR</c> or <c>~/.claude</c>.</summary>
+    public string? ClaudeConfigFolder { get; init; }
+
     /// <summary>The <c>--model</c> and <c>--effort</c> flags of the command. Null means no flags.</summary>
     public Core.Models.CliModelSelection? ModelSelection { get; init; }
 

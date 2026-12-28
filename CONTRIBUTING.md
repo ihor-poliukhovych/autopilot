@@ -121,6 +121,10 @@ git push . HEAD:<branch>
 
 A change that sets a new rule for the code adds it here, with the reason.
 
+- **A file has at most 400 lines.** This holds for `.cs`, `.js` and `.css` files under `src/`. Divide a longer file by
+  subject into units with their own names, not into more parts of one partial class. Why: a short file can be
+  reviewed, and parallel tasks conflict less. The convention test `SourceFileLengthTests` lists today's longer files;
+  the list only shrinks, so remove a file from it in the pull request that divides it, and never add one.
 - **Core is divided by subject, with no controllers.** Autopilot is a command-line tool with a local web page. A
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.

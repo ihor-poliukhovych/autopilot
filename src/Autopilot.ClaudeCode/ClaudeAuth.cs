@@ -171,8 +171,14 @@ public static class ClaudeAuth
             startInfo.ArgumentList.Add(argument);
         }
 
+        // Like an agent run (ADR 0300): the real call of the check does not load a person's notes.
+        var environment = new Dictionary<string, string?>(ConfigFolderEnvironment(configFolder) ?? new Dictionary<string, string?>())
+        {
+            [ClaudeEnvironment.DisableAutoMemoryVariable] = "1",
+        };
+
         return ProcessRunner.RunAsync(
-            startInfo, timeout, ConfigFolderEnvironment(configFolder), ct, cleanEnvironment: true, passEnvironment: ClaudeEnvironment.AccountVariables);
+            startInfo, timeout, environment, ct, cleanEnvironment: true, passEnvironment: ClaudeEnvironment.AccountVariables);
     }
 
     /// <summary>
