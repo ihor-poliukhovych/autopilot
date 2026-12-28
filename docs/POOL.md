@@ -420,6 +420,10 @@ is queued once per main head. The Inbox shows one signal line (`pr-conflict`) na
 the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
 the only GitHub write is the usual publish of the rebuilt task's new pull request.
 
+Before that, the pool tries to update the pull request's own branch: it merges the base into it and judges the result with
+the full merge gate (ADR 0241, 0301). It switches auto-merge off before it pushes, and it stays off until the task is
+published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above.
+
 ## A published task whose pull request has a red CI is sent back (ADR 0251)
 
 The same look reads the head commit and the checks of the open pull request. When a check finished red (`FAILURE`,
