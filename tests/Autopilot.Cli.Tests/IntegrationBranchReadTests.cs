@@ -249,6 +249,31 @@ public sealed class IntegrationBranchReadTests
     }
 
     [Fact]
+    public async Task The_done_check_of_the_master_reads_the_commit_the_proof_checks()
+    {
+        using var repo = await CreateRepoAsync();
+        using var runs = new TempFolder();
+        var seen = new List<(string Dir, bool HasFile)>();
+        var read = await new ParkEvidenceCollector(repo.Git, new AutopilotConfig { BaseBranch = Branch }, () => Branch, repo.WorktreeRoot)
+            .ReadBaseAsync("001", CancellationToken.None);
+        var question = new DoneQuestion("001", "Tree list UI", "text", "Done.", ["x"], read!.Commit, read.Ref);
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add((request.WorkingDirectory, File.Exists(Path.Combine(request.WorkingDirectory, "src", "Tree.cs"))));
+            return FakeAgentRunner.Answer(new { criteria = Array.Empty<object>() });
+        });
+
+        // No integration branch: before, the done check read the project folder (main), which has no src/Tree.cs.
+        await Master(repo, runner, null, runs.Path).VerifyDoneAsync(question, CancellationToken.None);
+
+        var (dir, hasFile) = Assert.Single(seen);
+        Assert.True(hasFile);
+        Assert.NotEqual(Path.GetFullPath(repo.Root), Path.GetFullPath(dir));
+        Assert.Equal((await repo.Git.ResolveBranchAsync(Branch))!.Commit, read.Commit);
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
     public async Task Master_without_an_integration_branch_reads_the_project_folder()
     {
         using var repo = await CreateRepoAsync();

@@ -173,14 +173,18 @@ public sealed class PipelinePoolTasks(
             return null;
         }
 
-        return new DoneQuestion(workItemId, item.Title, item.Body, record.Result.Reason, record.Result.AcceptanceCriteria);
+        var read = await Evidence().ReadBaseAsync(workItemId, ct).ConfigureAwait(false);
+        return new DoneQuestion(workItemId, item.Title, item.Body, record.Result.Reason, record.Result.AcceptanceCriteria, read?.Commit, read?.Ref);
     }
 
     public async Task<DoneProof?> ProveDoneAsync(string workItemId, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) =>
         await Evidence().ProveDoneAsync(workItemId, criteria, check, ct).ConfigureAwait(false);
 
     private ParkEvidenceCollector Evidence() =>
-        new(git, config, () => integration?.CurrentBranch() ?? config.BaseBranch, worktreeRoot ?? GitClient.DefaultWorktreeRoot(git.RepositoryPath));
+        new(git, config, () => integration?.CurrentBranch() ?? config.BaseBranch, worktreeRoot ?? GitClient.DefaultWorktreeRoot(git.RepositoryPath))
+        {
+            TriageBaseCommit = triage.LoadBaseCommitAsync,
+        };
 
     public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct)
     {

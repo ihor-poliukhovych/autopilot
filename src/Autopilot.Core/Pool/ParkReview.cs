@@ -51,7 +51,8 @@ public sealed record ParkReview(string Verdict, string? Commit, string? Cites, s
 public sealed record ParkReviewQuestion(string WorkItemId, string Title, string TaskText, string ParkReason, ParkEvidence Evidence);
 
 /// <summary>What is needed to check a task triage calls already done.</summary>
-public sealed record DoneQuestion(string WorkItemId, string Title, string TaskText, string TriageReason, IReadOnlyList<string> Criteria);
+/// <param name="Commit">The commit the proof checks; the master reads its code at this commit. Null: the project folder.</param>
+public sealed record DoneQuestion(string WorkItemId, string Title, string TaskText, string TriageReason, IReadOnlyList<string> Criteria, string? Commit = null, string? CommitRef = null);
 
 /// <summary>The master's proof of one acceptance criterion (counted from 1): the file and line that meet it and a test that shows it.</summary>
 public sealed record DoneClaim(int Criterion, bool Met, string File, int Line, string Test, string Note);
@@ -59,7 +60,8 @@ public sealed record DoneClaim(int Criterion, bool Met, string File, int Line, s
 public sealed record DoneCheck(IReadOnlyList<DoneClaim> Claims, string? Failure = null);
 
 /// <summary>What code could confirm of the master's claims. <paramref name="Lines"/> is one line per criterion.</summary>
-public sealed record DoneProof(bool AllProven, IReadOnlyList<string> Lines);
+/// <param name="Read">The commit that was read, "origin/main at 1a2b3c4d"; null when none was found.</param>
+public sealed record DoneProof(bool AllProven, IReadOnlyList<string> Lines, string? Read = null);
 
 /// <summary>
 /// Code that checks the master's review of a used-up task. The model suggests an extra attempt; it gets one only

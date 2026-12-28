@@ -589,9 +589,10 @@ public sealed partial class PoolParkedRecheck(
             held = closed.Held;
         }
 
+        var read = proof.Read is null ? string.Empty : $" Read: {proof.Read}.";
         var head = proof.AllProven
-            ? $"{ParkTexts.AlreadyDonePrefix}, and every criterion was proven. Close the task, or say what is missing."
-            : $"{ParkTexts.AlreadyDonePrefix}, but not all of it could be proven. Close the task if you know it is done, or say what is missing.";
+            ? $"{ParkTexts.AlreadyDonePrefix}, and every criterion was proven.{read} Close the task, or say what is missing."
+            : $"{ParkTexts.AlreadyDonePrefix}, but not all of it could be proven.{read} Close the task if you know it is done, or say what is missing.";
         state.Park(id, parked.Category, head + "\n" + string.Join('\n', held is null ? proof.Lines : [.. proof.Lines, held]), parked.ParkedAt, ParkCode.AlreadyDone);
         state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt, DoneProven = proof.AllProven });
         return true;
