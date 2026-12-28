@@ -280,6 +280,30 @@ public class ClaudeCodeRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_run_process_has_auto_memory_off_whatever_the_own_environment_says()
+    {
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        IDictionary<string, string?>? seen = null;
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = MadeUpConfig,
+            PassEnvironment = [ClaudeEnvironment.DisableAutoMemoryVariable],
+            ConfigureProcess = psi =>
+            {
+                seen = new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase);
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add("--version");
+            },
+        });
+
+        await runner.RunAsync(TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")), CancellationToken.None);
+
+        Assert.NotNull(seen);
+        Assert.Equal("1", seen["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
+    }
+
+    [Fact]
     public async Task A_servers_env_values_are_in_the_run_mcp_json_while_the_run_lasts_and_never_on_the_claude_environment()
     {
         const string secret = "Server=db;Password=not-a-real-one";
