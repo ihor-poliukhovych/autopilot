@@ -242,6 +242,15 @@ public sealed partial class PoolRunner
                 }
             }
 
+            case ImplementOutcome.NotReady or ImplementOutcome.NotFound when master is not null && c.Unattended:
+            {
+                // A task the master worked on never only leaves the queue: it is parked with a code and the reason, so a person sees it.
+                var notDone = result.Outcome == ImplementOutcome.NotFound
+                    ? $"The task could not be found when its run started: {result.Message}"
+                    : $"The task is not ready: {result.Message}";
+                return StepResult.Finish(Parked(c, result, null, notDone, result.Outcome == ImplementOutcome.NotFound ? ParkCode.NotMadeReady : ParkCodes.ForText(notDone, ParkCode.NotMadeReady)));
+            }
+
             case ImplementOutcome.NotReady or ImplementOutcome.NotFound:
                 return StepResult.Finish(new Processed(BucketNeedsHuman, result, null, false));
 
