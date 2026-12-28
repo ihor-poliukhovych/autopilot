@@ -4,7 +4,7 @@ using Autopilot.Core.Runs;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>What the Pipeline table of the GoOps look (#571) needs from the server: each task's cost and its pool slot.</summary>
+/// <summary>What the Pipeline table of the panel look (#571) needs from the server: each task's cost and its pool slot.</summary>
 public sealed class PipelineDesignServerTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
