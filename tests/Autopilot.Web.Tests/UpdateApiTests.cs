@@ -292,7 +292,7 @@ public sealed class UpdateApiTests : IDisposable
         // While it waits: the pool is paused, nothing is installed yet.
         Assert.NotNull(state.CurrentPause());
         Assert.Equal("wait", waiting.GetProperty("mode").GetString());
-        Assert.DoesNotContain(runner.Calls, c => c[0] == "dotnet" || c[1] == "pull");
+        AssertOnlyPreflightChecks(runner);
 
         EndFakePool(state, alive);
         var progress = await FinishedUpdateAsync(ui);
@@ -323,7 +323,16 @@ public sealed class UpdateApiTests : IDisposable
         Assert.True(progress.GetProperty("cancelled").GetBoolean());
         Assert.Equal("refused", progress.GetProperty("result").GetString());
         Assert.Null(state.CurrentPause());
-        Assert.DoesNotContain(runner.Calls, c => c[0] == "dotnet" || c[1] == "pull");
+        AssertOnlyPreflightChecks(runner);
+    }
+
+    /// <summary>Only the checks before the pause ran: git status, rev-parse, fetch (of main) and ls-files, nothing that changes the clone or installs.</summary>
+    private static void AssertOnlyPreflightChecks(Runner runner)
+    {
+        Assert.All(runner.Calls.ToArray(), c =>
+            Assert.True(
+                c is ["git", "status", ..] or ["git", "rev-parse", ..] or ["git", "ls-files", ..] or ["git", "fetch", "origin", "main"],
+                "unexpected command: " + string.Join(' ', c)));
     }
 
     [Fact]
