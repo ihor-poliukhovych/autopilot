@@ -6,10 +6,10 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Core.Updates;
 
 /// <summary>How a pool run was started: what to run again to start it the same way (same program, project and options).</summary>
-public sealed record PoolRunCommand(int Pid, string File, IReadOnlyList<string> Arguments, string WorkingDirectory)
+public sealed record PoolRunCommand(int Pid, string File, IReadOnlyList<string> Arguments, string WorkingDirectory, bool IsStartScript = false)
 {
-    /// <summary>The command line a person can paste.</summary>
-    public string Line => string.Join(' ', new[] { File }.Concat(Arguments).Select(Quote));
+    /// <summary>The command line a person can paste. A start script (<c>pool.startCommand</c>) is always quoted by its path.</summary>
+    public string Line => IsStartScript ? "\"" + File + "\"" : string.Join(' ', new[] { File }.Concat(Arguments).Select(Quote));
 
     private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 }
@@ -259,19 +259,39 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
                 continue;
             }
 
-            if (!launch && pool.Command is { } later)
+            // The setting is read and the script checked again here, right before the start (ADR 0293).
+            var choice = Choose(pool);
+            if (choice.Refusal is not null)
+            {
+                var byHand = $"autopilot pool run --project {pool.Key}";
+                log($"The pool of project {pool.Key} was not started: {choice.Refusal}. It stays stopped; it is not started with the plain pool run, because that would lose the environment its start script sets. Fix pool.startCommand and start it with your script, or start it by hand: {byHand}");
+                results.Add(new PoolRestartResult(pool.Key, false, byHand));
+                continue;
+            }
+
+            if (!launch && choice.Command is { } later)
             {
                 log($"The pool run of project {pool.Key} starts again when the update has installed: {later.Line}");
+                if (!choice.Scripted)
+                {
+                    log(WithoutEnvironment(pool.Key, later.Line));
+                }
+
                 results.Add(new PoolRestartResult(pool.Key, true, later.Line));
                 continue;
             }
 
-            if (pool.Command is { } command && launch)
+            if (choice.Command is { } command && launch)
             {
                 try
                 {
                     var pid = options.Launcher.Launch(command.File, command.Arguments, command.WorkingDirectory);
                     log($"Started the pool run of project {pool.Key} again (process {pid}): {command.Line}");
+                    if (!choice.Scripted)
+                    {
+                        log(WithoutEnvironment(pool.Key, command.Line));
+                    }
+
                     results.Add(new PoolRestartResult(pool.Key, true, command.Line));
                     continue;
                 }
@@ -288,6 +308,31 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
 
         return results;
     }
+
+    private sealed record StartChoice(PoolRunCommand? Command, string? Refusal, bool Scripted);
+
+    /// <summary>What starts a pool again: its checked start script, else the recorded command; or why nothing may start it.</summary>
+    private StartChoice Choose(PausedPool pool)
+    {
+        var script = PoolStartScript.Resolve(workspace, pool.Key);
+        if (!script.IsSet)
+        {
+            return new StartChoice(pool.Command, null, false);
+        }
+
+        if (script.Path is not { } path)
+        {
+            return new StartChoice(null, script.Refusal, true);
+        }
+
+        var repository = new ProjectRegistry(workspace).Get(pool.Key)?.RepositoryFolder ?? pool.Command?.WorkingDirectory ?? workspace.Root;
+        return new StartChoice(new PoolRunCommand(0, path, [], repository, IsStartScript: true), null, true);
+    }
+
+    /// <summary>The warning for a restart without <c>pool.startCommand</c>. Names the project; never an environment value.</summary>
+    private string WithoutEnvironment(string key, string line) =>
+        $"The pool of project {key} was started without the environment of the earlier run: variables a script set for it are not kept. "
+        + $"To keep them, set pool.startCommand to your start script in {workspace.ProjectFolder(key)}. Or stop it and start it by hand: {line}";
 
     public static string LogPath(UpdateService service) => Path.Combine(service.UpdatesFolder, "pool-update.log");
 
@@ -344,7 +389,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             return new PoolUpdateOutcome(cancelled, restored, true);
         }
 
-        var again = paused.Where(p => !p.WasPaused && p.Command is not null).Select(p => p.Command!).ToList();
+        var again = paused.Where(p => !p.WasPaused).Select(p => Choose(p).Command).OfType<PoolRunCommand>().ToList();
         var withPools = again.Count == 0 ? restart : (restart ?? new UpdateRestart(string.Empty, [])) with { AlsoStart = again };
         Log("The agents have ended. Updating.");
         var result = await service.ApplyAsync(info, progress, withPools, false, CancellationToken.None).ConfigureAwait(false);

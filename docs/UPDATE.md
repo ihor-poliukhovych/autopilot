@@ -87,6 +87,28 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    its run (the holder of the project's run lock) stopped, never during a merge. Every step is in the log of the popover
    (`updates/pool-update.log`). A job (not a pool) is waited for in both choices.
    `autopilot update` on the command line refuses while work runs and names both flags (below).
+
+   **The environment of the pool, `pool.startCommand` (ADR 0293).** The recorded command holds the program and its
+   options, never the environment variables of the shell that started the pool. A pool a person starts through a
+   script that first sets variables (a test database, a test filter) would come back without them. A project can name
+   that script in its settings:
+
+   ```json
+   { "pool": { "startCommand": "start-pool.cmd" } }
+   ```
+
+   - It is a **path to a script, never a command line**, relative to the project's folder in the Autopilot workspace
+     (`<workspace>/projects/<key>/`), not to the repository: agents write to the repository, so a script there could be
+     changed by a task and then run outside the sandbox.
+   - An absolute path, a path with `..`, and a file or a link that leads outside that folder are refused.
+   - `update --wait`, `update --force` and Update on the site start that script, with the repository folder as its
+     working directory, instead of the plain `pool run`. On Windows the helper script starts it by its quoted path.
+   - The path is checked again right before the start. If the script is missing or refused, the pool is **not**
+     started with the plain `pool run`: it stays stopped, and the output and `pool-update.log` name the project, say
+     why, and give the command to start it by hand.
+   - Without the setting the pool restarts as before, and the output says: "The pool of project `<key>` was started
+     without the environment of the earlier run" with how to start it by hand.
+   - Values of environment variables are never written to a file, a log or the database.
 2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
    (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or
    `autopilot update --clone <folder>`); that choice is remembered in the workspace and wins.

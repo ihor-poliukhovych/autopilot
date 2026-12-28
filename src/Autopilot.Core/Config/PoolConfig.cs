@@ -54,6 +54,15 @@ public sealed record PoolConfig
 
     public IntegrationConfig Integration { get; init; } = new();
 
+    /// <summary>
+    /// pool.startCommand (ADR 0293): the path, relative to the project's folder in the Autopilot workspace, of the script that starts
+    /// this project's pool. Update (<c>update --wait</c>, <c>update --force</c>, the site) starts that script in the repository folder
+    /// instead of the plain <c>pool run</c>, so the environment the script sets is kept. Never a command line, never a path in the
+    /// repository. Unset: the pool restarts without the environment of the earlier run, and the output says so.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StartCommand { get; init; }
+
     public PoolRetryConfig Retry { get; init; } = new();
 
     public PoolTriageConfig Triage { get; init; } = new();
