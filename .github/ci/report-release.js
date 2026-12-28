@@ -7,9 +7,11 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { neverGotRunner, lostRunner } = require("./job-result.js");
 
 const env = process.env;
 const RELEASE_JOB = "Pack, push and release";
+const MACOS_JOB = "test (macos-latest)";
 const TEST_JOB = /^test \(((windows|ubuntu|macos)-latest)\)$/;
 
 const KINDS = {
@@ -44,9 +46,10 @@ const ghJson = (...args) => JSON.parse(gh(...args));
 function outcome(jobs) {
   const tests = jobs.filter((job) => TEST_JOB.test(job.name));
   const release = jobs.find((job) => job.name === RELEASE_JOB);
-  const testsFailed = tests.filter((job) => job.conclusion === "failure");
-  // Cancelled (which is also how GitHub ends a job over its time limit), timed out, or never run.
-  const stopped = tests.filter((job) => job.conclusion !== "success" && job.conclusion !== "failure");
+  // A lost machine is a failure for GitHub and no failed test (ADR 0294).
+  const testsFailed = tests.filter((job) => job.conclusion === "failure" && !lostRunner(job));
+  // Cancelled (which is also how GitHub ends a job over its time limit), timed out, never run, or its machine lost.
+  const stopped = tests.filter((job) => job.conclusion !== "success" && !testsFailed.includes(job));
   if (tests.length < 3 && testsFailed.length === 0 && stopped.length === 0) {
     stopped.push({ name: "test", conclusion: "did not run" });
   }
@@ -88,6 +91,11 @@ function failingTests(job) {
   return `Failing tests on ${system} (up to 50):\n\n\`\`\`text\n${list}\n\`\`\``;
 }
 
+function ending(job) {
+  if (lostRunner(job)) return `${job.conclusion}, the runner was lost before the tests finished`;
+  return neverGotRunner(job) ? `${job.conclusion}, it never got a runner` : job.conclusion;
+}
+
 function bodyOf(kind, jobs) {
   const run = `Run: ${env.RUN_URL}\nCommit: ${env.GITHUB_SHA}\nRef: ${env.GITHUB_REF}`;
   const list = (title, items) => `${title}\n${items.map((item) => `- ${item}`).join("\n")}`;
@@ -102,13 +110,20 @@ function bodyOf(kind, jobs) {
   }
   if (kind === "stopped") {
     const inRelease = jobs.some((job) => job.name === RELEASE_JOB && !["skipped", "did not run"].includes(job.conclusion));
+    const macMachine = env.GITHUB_REF === "refs/heads/main"
+      && jobs.every((job) => job.name === MACOS_JOB && (neverGotRunner(job) || lostRunner(job)));
+    const published = macMachine
+      ? "When this is so in the scheduled runs of two days in a row, and Windows and Ubuntu are green, the job "
+        + "`Pack, push and release without macOS` of this run publishes a version marked \"not tested on macOS\" "
+        + "(ADR 0294): check the run and the GitHub releases."
+      : "Nothing was published.";
     return [
-      "A job of the release run did not finish: cancelled, over its time limit or without a runner. This is not a test failure.",
+      "A job of the release run did not finish: cancelled, over its time limit, without a runner or its runner lost. This is not a test failure.",
       inRelease
         ? "The publish job did not finish, so check NuGet.org and the GitHub releases: the version may be partly published."
-        : "Nothing was published.",
+        : published,
       run,
-      list("Jobs:", jobs.map((job) => `${job.name}: ${job.conclusion}`)),
+      list("Jobs:", jobs.map((job) => `${job.name}: ${ending(job)}`)),
     ].join("\n\n");
   }
   const steps = jobs.flatMap((job) => job.steps ?? []).filter((step) => step.conclusion === "failure");

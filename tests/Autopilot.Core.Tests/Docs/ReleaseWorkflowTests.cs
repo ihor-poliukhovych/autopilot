@@ -86,6 +86,28 @@ public sealed class ReleaseWorkflowTests
         Assert.DoesNotContain("contents: write", report, StringComparison.Ordinal);
     }
 
+    /// <summary>ADR 0294; when the gate says yes is in <see cref="ReleaseMacOsGateTests"/>.</summary>
+    [Fact]
+    public void A_release_without_macos_needs_the_gate_of_a_scheduled_run_on_main_and_says_it()
+    {
+        var workflow = Workflow("release.yml");
+        var gate = Job(workflow, "macos-gate");
+        var release = Job(workflow, "release-without-macos");
+
+        Assert.Contains("    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && needs.test.result != 'success' }}\n", gate, StringComparison.Ordinal);
+        Assert.Contains("        run: node .github/ci/macos-gate.js\n", gate, StringComparison.Ordinal);
+        Assert.DoesNotContain(": write", gate, StringComparison.Ordinal);
+        Assert.Contains("    needs: [test, macos-gate]\n", release, StringComparison.Ordinal);
+        Assert.Contains("    if: ${{ !cancelled() && needs.macos-gate.outputs.allowed == 'true' }}\n", release, StringComparison.Ordinal);
+        Assert.Contains("      NOT_TESTED_ON_MACOS: \"true\"\n", release, StringComparison.Ordinal);
+        Assert.Contains("      group: release ", release, StringComparison.Ordinal);
+        // The same steps as a full release, written once.
+        Assert.Contains("    steps: &publish\n", Job(workflow, "release"), StringComparison.Ordinal);
+        Assert.Contains("    steps: *publish\n", release, StringComparison.Ordinal);
+        Assert.Contains("**Not tested on macOS.**", Job(workflow, "release"), StringComparison.Ordinal);
+        Assert.DoesNotContain("secrets.", workflow, StringComparison.Ordinal);
+    }
+
     private static string Workflow(string name) =>
         File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", name)).ReplaceLineEndings("\n");
 

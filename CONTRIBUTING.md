@@ -205,7 +205,8 @@ git config commit.template .gitmessage
 
 A push to `main` publishes nothing. Once a day `release.yml` runs the full test suite on `main` on Windows, Ubuntu and
 macOS, and only when all three are green it publishes the tested commit to NuGet.org as the next patch version, with a
-GitHub release; with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
+GitHub release (the one exception: a release marked "not tested on macOS" when GitHub gave macOS no machine two days in a
+row, [ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)); with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
 starts the same run by hand. A minor or major version is a tag `vX.Y.0` pushed by hand; it runs the same tests first.
 Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
@@ -264,7 +265,7 @@ only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are
 
 A run of `main` or of a version tag that neither published nor had nothing new to publish opens one issue labelled
 `bug`, `urgent` and one of `tests-red` (a test job failed; with the failing test names per system),
-`release-cancelled` (a job was cancelled or timed out) or `publish-failed` (the tests passed, publishing failed), with
+`release-cancelled` (a job was cancelled, timed out, got no runner or lost it) or `publish-failed` (the tests passed, publishing failed), with
 the run link and the commit. Later runs with the same result comment on it; when a merged pull request that references
 the issue did not help, it is closed and a new one is opened. A later good run on `main` closes it. The GitHub intake
 imports the issue like any other bug, so it becomes a task; the `urgent` label does not move that task to the front of

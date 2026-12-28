@@ -4,7 +4,9 @@ name: Release
 # and released on GitHub (ADR 0266). Nothing is published when main has no commit since the last release. A pushed tag
 # vMAJOR.MINOR.PATCH (for example v1.2.0, or v1.1.0-rc.1) releases exactly that version after the same tests, so a minor or
 # major bump is a hand-pushed tag (ADR 0196). A push to a branch starts nothing here. A red run publishes nothing and opens
-# or updates the issue labelled `tests-red`; a cancelled or timed-out job and a failed publish get their own issues.
+# or updates the issue labelled `tests-red`; a cancelled or timed-out job, a lost machine and a failed publish get their own
+# issues. When GitHub gave the macOS job no machine, or lost it, in the scheduled runs of two days in a row, and Windows and
+# Ubuntu are green, the version is published and marked "not tested on macOS" (ADR 0294).
 # "Run workflow" starts the same run by hand: on main or on a version tag it publishes, on any other branch it only tests.
 # The push to NuGet.org uses trusted publishing: a short-lived API key for this run, no stored secret. The policy on
 # nuget.org names this repository and this file name, `release.yml`; do not rename the file and do not move the push.
@@ -65,7 +67,7 @@ jobs:
     permissions:
       contents: write # the GitHub release
       id-token: write # the OIDC token that NuGet/login exchanges for a short-lived API key
-    steps:
+    steps: &publish
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }} # the tested commit, never a newer one
@@ -162,14 +164,62 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           flags=()
+          title="Autopilot ${{ steps.version.outputs.version }}"
+          # Set only by the job release-without-macos. The text goes before the generated notes.
+          if [[ "${NOT_TESTED_ON_MACOS:-}" == "true" ]]; then
+            title="$title (not tested on macOS)"
+            flags+=(--notes "**Not tested on macOS.** GitHub gave the macOS test job no machine, or lost it, on two days in a row. The full test suite passed on Windows and Ubuntu. Run: ${RUN_URL}")
+          fi
           if [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then flags+=(--prerelease); fi
           # On a run of main this call makes the tag v<version> on the tested commit; a tag made with GITHUB_TOKEN starts no
           # new workflow run. On a tag run the tag exists and --target changes nothing.
           gh release create "${{ steps.version.outputs.tag }}" "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Autopilot ${{ steps.version.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$title" \
             --generate-notes "${flags[@]}"
+
+  # ADR 0294: may this run release without macOS? Only reads. A run that a person started, or another branch, never does.
+  macos-gate:
+    name: May this run release without macOS
+    needs: test
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && needs.test.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      allowed: ${{ steps.gate.outputs.allowed }}
+    permissions:
+      contents: read # the script
+      actions: read # the runs of this workflow and their jobs
+      checks: read # the annotation of a job, which says that the machine was missing or lost
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/ci
+      - name: Decide
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: node .github/ci/macos-gate.js
+
+  release-without-macos:
+    name: Pack, push and release without macOS
+    needs: [test, macos-gate]
+    if: ${{ !cancelled() && needs.macos-gate.outputs.allowed == 'true' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release # the same queue as the release job
+      cancel-in-progress: false
+    timeout-minutes: 60
+    env:
+      NOT_TESTED_ON_MACOS: "true"
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # the OIDC token that NuGet/login exchanges for a short-lived API key
+    steps: *publish
 
   # Reports every run of main or of a version tag that neither published nor had nothing new to publish: failed tests,
   # a cancelled or timed-out job and a failed publish, each in its own issue; a later good run closes it (ADR 0266).

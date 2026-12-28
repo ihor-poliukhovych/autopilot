@@ -156,7 +156,53 @@ public sealed class ReleaseReportTests : IDisposable
         Assert.Empty(calls);
     }
 
+    [Fact]
+    public void A_macos_job_that_lost_its_runner_is_reported_as_stopped_and_not_as_red_tests()
+    {
+        var jobs = Jobs(macos: "failure", release: "skipped");
+        Machine(jobs[2]!, runner: 7, test: null);
+
+        if (Run(jobs) is not { } calls) return;
+
+        var create = Assert.Single(calls);
+        Assert.StartsWith("issue create --title A daily release job was cancelled or timed out --label bug --label release-cancelled ", create, StringComparison.Ordinal);
+        Assert.Contains("- test (macos-latest): failure, the runner was lost before the tests finished", create, StringComparison.Ordinal);
+        Assert.Contains("Pack, push and release without macOS", create, StringComparison.Ordinal);
+        Assert.DoesNotContain("tests-red", create, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_job_with_a_failed_test_step_is_reported_as_red_tests()
+    {
+        var jobs = Jobs(macos: "failure", release: "skipped");
+        Machine(jobs[2]!, runner: 7, test: "failure");
+
+        if (Run(jobs) is not { } calls) return;
+
+        Assert.StartsWith("issue create --title Nightly tests are red on main ", Assert.Single(calls), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_job_that_never_got_a_runner_is_named_so()
+    {
+        var jobs = Jobs(macos: "cancelled", release: "skipped");
+        jobs[2]!["runner_id"] = 0;
+        jobs[2]!["steps"] = new JsonArray();
+
+        if (Run(jobs) is not { } calls) return;
+
+        Assert.Contains("- test (macos-latest): cancelled, it never got a runner", Assert.Single(calls), StringComparison.Ordinal);
+    }
+
     public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private static void Machine(JsonNode job, int runner, string? test)
+    {
+        job["runner_id"] = runner;
+        job["steps"] = new JsonArray(
+            new JsonObject { ["name"] = "Build", ["conclusion"] = "success" },
+            new JsonObject { ["name"] = "Test", ["conclusion"] = test });
+    }
 
     private static JsonObject AllOpen() => new()
     {
