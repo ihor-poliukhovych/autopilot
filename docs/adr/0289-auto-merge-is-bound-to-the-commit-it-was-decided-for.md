@@ -68,3 +68,15 @@ repository setting binds auto-merge to a commit.
 - With a pool run or the intake alive, the window of an unjudged merge is the time between a push and the next look.
 - Each conflict check makes up to two more `gh pr list` calls when some decision is on.
 - The intake run now writes to GitHub in one case: it switches auto-merge off (ADR 0227 made it read only).
+
+## Alternatives considered
+
+- Only `--match-head-commit`, no later look: rejected, the flag guards the moment of enabling only.
+- Do not use GitHub auto-merge and let the pool merge with `--match-head-commit` after the checks: it binds the merge itself,
+  but changes ADR 0235 (GitHub merges, the publisher never does) and needs a pool run alive for every merge.
+- Autopilot sets the branch protection that asks for a fresh approval: rejected, it is the owner's repository setting, needs
+  administration rights and makes every auto-merge wait for an approval.
+- A required status check that compares the head with the judged commit: the judged commit lives in the local workspace, so
+  it would need a write to GitHub and a workflow in every repository.
+- For a stored decision without a judged commit, only tell the person: rejected above, the unjudged commit could be merged
+  before the person reads it.
