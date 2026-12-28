@@ -75,6 +75,64 @@ public sealed class AssertionAttributionTests : IDisposable
         Assert.Equal("public class U > public void A()", change.Test);
     }
 
+    private static string Overload(string parameters, params string[] lines) =>
+        Test("A", lines).Replace("A()", "A(" + parameters + ")", StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("int n", "string s")]
+    [InlineData("\n        int n", "\n        string s")]
+    public void The_approval_of_one_overload_does_not_cover_another(string first, string second)
+    {
+        var before = Class(Overload(first, "Assert.True(x);"), Overload(second, "Assert.True(x);"));
+        var fromFirst = Check(before, Class(Overload(first), Overload(second, "Assert.True(x);")));
+        var fromSecond = Check(before, Class(Overload(first, "Assert.True(x);"), Overload(second)));
+
+        Assert.Equal([$"public void A({second.Trim()})"],
+            OpenAfterApproving(fromFirst, fromSecond).Select(c => c.Test));
+    }
+
+    [Fact]
+    public void A_test_that_only_gained_a_parameter_keeps_its_lines()
+    {
+        var before = Class(Test("A", "Assert.True(x);", "Assert.True(y);"));
+        var check = Check(before, before.Replace("A()", "A(int n)", StringComparison.Ordinal).Replace("Assert.True(y);", string.Empty, StringComparison.Ordinal));
+
+        Assert.Equal(["Assert.True(y);"], check.Changes.Select(c => c.Old));
+    }
+
+    private RedTestCheck CheckScript(string before, string now)
+    {
+        File.WriteAllText(Path.Combine(_root, "tests", "a.test.js"), now);
+        return RedTestGuard.CheckExisting(new RedTestSnapshot([new("tests/a.test.js", before)]), _root, []);
+    }
+
+    private static string Each(string title, bool asserts) =>
+        "test.each([\n  [1],\n  [2],\n])('" + title + "', (n) => {\n" + (asserts ? "  expect(n).toBeTruthy()\n" : string.Empty) + "})\n";
+
+    [Fact]
+    public void Table_tests_over_several_lines_are_told_apart_by_their_titles()
+    {
+        var before = Each("adds %i", true) + Each("subtracts %i", true);
+
+        var adds = Assert.Single(CheckScript(before, Each("adds %i", false) + Each("subtracts %i", true)).Changes);
+        var subtracts = Assert.Single(CheckScript(before, Each("adds %i", true) + Each("subtracts %i", false)).Changes);
+
+        Assert.Equal("test.each([ \u2026 ])('adds %i', (n) => {", adds.Test);
+        Assert.Equal("test.each([ \u2026 ])('subtracts %i', (n) => {", subtracts.Test);
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("'same'")]
+    public void A_test_without_a_name_of_its_own_gives_no_test_name(string title)
+    {
+        var one = "it(" + title + ", () => {\n  expect(a).toBe(1)\n})\n";
+
+        var change = Assert.Single(CheckScript(one + one, one + "it(" + title + ", () => {\n})\n").Changes);
+
+        Assert.Null(change.Test);
+    }
+
     [Fact]
     public void A_test_that_no_longer_exists_next_to_a_new_one_is_named()
     {

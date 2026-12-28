@@ -370,7 +370,12 @@ public static partial class RedTestGuard
     {
         var file = path.Replace('\\', '/');
         var old = AssertionStatements.Owned(before, path, AssertionPattern(), helpers);
-        var current = AssertionStatements.Owned(now, path, AssertionPattern(), helpers);
+        var methods = AssertionStatements.Methods(before, path);
+        var after = AssertionStatements.Methods(now, path);
+        var renamed = SameTests(methods, after);
+        AssertionStatements.Owner? Known(AssertionStatements.Owner? owner) =>
+            owner is not null && renamed.TryGetValue(owner.Id, out var id) ? owner with { Id = id } : owner;
+        var current = AssertionStatements.Owned(now, path, AssertionPattern(), helpers).Select(a => (Owner: Known(a.Owner), a.Assertion)).ToList();
         var kept = current.GroupBy(a => (a.Owner?.Id, a.Assertion)).ToDictionary(g => g.Key, g => g.Count());
         var lost = old.Where(a =>
         {
@@ -395,11 +400,14 @@ public static partial class RedTestGuard
             return false;
         }).GroupBy(a => a.Owner?.Id ?? string.Empty).ToDictionary(g => g.Key, g => new Queue<string>(g.Select(a => a.Assertion.Text)), StringComparer.Ordinal);
 
-        var methods = AssertionStatements.Methods(before, path);
-        var repeated = methods.GroupBy(m => m.Signature, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        string Name(AssertionStatements.Owner owner) => repeated.Contains(owner.Signature) ? $"{owner.Container} > {owner.Signature}" : owner.Signature;
+        var labels = methods.GroupBy(m => m.Label ?? string.Empty, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        string Qualified(AssertionStatements.Owner owner) =>
+            labels.Contains(owner.Label ?? string.Empty) && owner.Container.Length > 0 ? $"{owner.Container} > {owner.Label}" : owner.Label ?? string.Empty;
+        var names = methods.Where(m => m.Label is not null).GroupBy(Qualified, StringComparer.Ordinal).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        // A name two tests would share is left out: an approval given for one of them must not read as given for that test.
+        string? Name(AssertionStatements.Owner owner) => owner.Label is not null && names.Contains(Qualified(owner)) ? Qualified(owner) : null;
         var tests = Blocks(before).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
-        var present = AssertionStatements.Methods(now, path).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var present = after.Select(m => Known(m)!.Id).ToHashSet(StringComparer.Ordinal);
         var gone = methods.Where(m => tests.Contains(m.Signature) && !present.Contains(m.Id)).ToList();
         foreach (var (owner, assertion) in lost)
         {
@@ -414,8 +422,20 @@ public static partial class RedTestGuard
         // A test that is gone and held no line of its own to list is still named.
         foreach (var method in gone.Where(m => !lost.Any(a => a.Owner == m)))
         {
-            changes.Add(new AssertionChange(file, Name(method), string.Empty) { Test = Name(method), TestGone = true });
+            changes.Add(new AssertionChange(file, Name(method) ?? method.Signature, string.Empty) { Test = Name(method), TestGone = true });
         }
+    }
+
+    // A test whose parameters changed is still that test: the one method of its name on each side that has no exact counterpart.
+    private static Dictionary<string, string> SameTests(List<AssertionStatements.Owner> before, List<AssertionStatements.Owner> now)
+    {
+        var old = before.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var current = now.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var left = before.Where(m => !current.Contains(m.Id)).ToLookup(m => m.Bare, StringComparer.Ordinal);
+        return now.Where(m => !old.Contains(m.Id))
+            .GroupBy(m => m.Bare, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1 && left[g.Key].Count() == 1)
+            .ToDictionary(g => g.Single().Id, g => left[g.Key].Single().Id, StringComparer.Ordinal);
     }
 
     // What a person can do instead of an approval, for a finding no approval covers (ADR 0285).
