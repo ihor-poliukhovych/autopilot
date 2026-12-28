@@ -291,6 +291,10 @@ public static class ProjectServices
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config, string projectRoot, string? dataFolder, Autopilot.Core.Workspace.Workspace? workspace = null, ClaudeCodeRunnerOptions? options = null) =>
         new ProjectSkillRunner(context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(options ?? RunnerOptions(context, config, workspace)), projectRoot, dataFolder);
 
+    /// <summary>The bare agent runner (no project skill): the context's, otherwise Claude Code headless.</summary>
+    public static IAgentRunner CreateBareRunner(CliContext context, AutopilotConfig config) =>
+        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
+
     /// <summary>
     /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner
     /// applies them to implementer runs only; the pipeline adds the task's labels per run in the request.

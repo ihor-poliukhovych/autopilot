@@ -129,7 +129,7 @@ public static class EvalCommand
                 WorktreeRoot = worktreeRoot,
                 RunnerFactory = () =>
                 {
-                    var made = new EvalSessionCleanup(context.RunnerFactory?.Invoke() ?? new Autopilot.ClaudeCode.ClaudeCodeRunner(ProjectServices.RunnerOptions(context, config)));
+                    var made = new EvalSessionCleanup(ProjectServices.CreateBareRunner(context, config));
                     tracked.Add(made);
                     return made;
                 },
