@@ -629,21 +629,31 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var ws = new Ws(WorkspacePath);
         var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
         tasks.Add("fix"); // 1
+        // The task was built and published: a builder run finished before anyone commented.
+        BuilderRun(ws, "1", DateTimeOffset.UtcNow.AddHours(-2), true);
         tasks.Comment(1, "Keep the old test.");
+        // The CI is red, so it is sent back: the pool writes its CI note as "autopilot" (PoolConflictRequeue.SendBackForCiAsync).
+        tasks.Comment(1, "Fix the failed CI of the pull request in this branch.\n- build failed", "autopilot");
         var sentBack = DateTimeOffset.UtcNow.AddHours(1);
+        var item = new WorkItem("1", "Fix", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["x"], RiskLevel.Low);
 
         Assert.Equal(["Keep the old test."], ProjectServices.PersonNotesOf(tasks, "1"));
-        BuilderRun(ws, "1", sentBack, null); // started, never ended (crash)
+        BuilderRun(ws, "1", sentBack, null); // first red-CI attempt: started, never ended (crash)
+        AssertAttemptsGetOnlyThePersonsComment();
         BuilderRun(ws, "1", sentBack.AddHours(1), false); // usage limit
+        AssertAttemptsGetOnlyThePersonsComment();
         BuilderRun(ws, "1", sentBack.AddHours(2), null); // stopped
-        var notes = ProjectServices.PersonNotesOf(tasks, "1");
-        Assert.Equal(["Keep the old test."], notes);
+        AssertAttemptsGetOnlyThePersonsComment();
 
-        // Both agents of the next attempt get it in their prompts.
-        var item = new WorkItem("1", "Fix", "Body", []) { PersonNotes = notes };
-        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["x"], RiskLevel.Low);
-        Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig()), StringComparison.Ordinal);
-        Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ReviewerPrompt(item, triage, "diff"), StringComparison.Ordinal);
+        void AssertAttemptsGetOnlyThePersonsComment()
+        {
+            var seen = ProjectServices.PersonNotesOf(tasks, "1");
+            Assert.Equal(["Keep the old test."], seen); // the CI note of autopilot is not a person's comment
+            var withNotes = item with { PersonNotes = seen };
+            Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ImplementerPrompt(withNotes, triage, ["src/**"], new CommandsConfig()), StringComparison.Ordinal);
+            Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ReviewerPrompt(withNotes, triage, "diff"), StringComparison.Ordinal);
+        }
 
         // A finished run uses it up; a later comment is still new.
         var done = DateTimeOffset.UtcNow.AddHours(5);
