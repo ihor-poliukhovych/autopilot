@@ -386,6 +386,8 @@ public sealed partial class AutopilotPipeline
         }
         finally
         {
+            // A session the checkpoint dropped or replaced on the way is nobody's to resume (ADR 0287).
+            options.Runner.SweepSessions();
             if (!keepWorktree)
             {
                 await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);

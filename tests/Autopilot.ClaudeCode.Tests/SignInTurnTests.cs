@@ -56,6 +56,7 @@ public sealed class SignInTurnTests : IDisposable
         {
             ClaudeExecutable = Environment.ProcessPath!,
             SignIns = new ClaudeSignInRotation(ws),
+            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? Path.Combine(_dir, "default-config") : null,
             ConfigureProcess = info =>
             {
                 info.FileName = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
@@ -180,12 +181,12 @@ public sealed class SignInTurnTests : IDisposable
     }
 
     /// <summary>Wraps the fake claude so that, when it starts, the session named by --session-id exists in <paramref name="configFolder"/> (as Claude Code would write it), next to an unrelated session.</summary>
-    private static ClaudeCodeRunner Seeding(ClaudeCodeRunner runner, string configFolder, string other, Action<string>? seen = null)
+    private static ClaudeCodeRunner Seeding(ClaudeCodeRunner runner, string configFolder, string other, Action<string>? seen = null, string? defaultFolder = null)
     {
         var original = runner.Options.ConfigureProcess!;
         return new ClaudeCodeRunner(runner.Options with
         {
-            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? configFolder : null,
+            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? defaultFolder ?? configFolder : null,
             ConfigureProcess = info =>
             {
                 var given = info.ArgumentList.ToList();
@@ -212,7 +213,14 @@ public sealed class SignInTurnTests : IDisposable
         string folder = Path.Combine(_dir, "one");
         string other = Guid.NewGuid().ToString();
         string? id = null;
-        var runner = Seeding(Runner("one"), folder, other, s => id = s);
+        string fallback = Path.Combine(_dir, "default-config");
+        var runner = Seeding(Runner("one"), folder, other, s =>
+        {
+            // The same id in the default folder: it must stay, the run used the sign-in's folder.
+            id = s;
+            Directory.CreateDirectory(Slug(fallback));
+            File.WriteAllText(Path.Combine(Slug(fallback), s + ".jsonl"), "{}");
+        }, fallback);
 
         var result = await RunAsync(runner);
 
@@ -222,6 +230,7 @@ public sealed class SignInTurnTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Slug(folder), id!)));
         Assert.True(File.Exists(Path.Combine(Slug(folder), other + ".jsonl")));
         Assert.True(Directory.Exists(Path.Combine(Slug(folder), other, "tool-results")));
+        Assert.True(File.Exists(Path.Combine(Slug(fallback), id + ".jsonl")));
     }
 
     [Fact]

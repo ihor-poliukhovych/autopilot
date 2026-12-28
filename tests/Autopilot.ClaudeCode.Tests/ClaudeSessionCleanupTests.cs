@@ -53,10 +53,56 @@ public class ClaudeSessionCleanupTests : IDisposable
     }
 
     [Fact]
+    public void A_deletion_that_fails_is_tried_again()
+    {
+        string id = Guid.NewGuid().ToString();
+        string slug = Make("slug", id);
+        string transcript = Path.Combine(slug, id + ".jsonl");
+        File.Delete(transcript);
+        Directory.CreateDirectory(transcript);
+        var log = new List<string>();
+
+        bool deleted = ClaudeSessionCleanup.Delete(_config, id, log.Add, _ =>
+        {
+            if (Directory.Exists(transcript))
+            {
+                Directory.Delete(transcript);
+                File.WriteAllText(transcript, "{}");
+            }
+        });
+
+        Assert.True(deleted);
+        Assert.False(File.Exists(transcript));
+        Assert.Empty(log);
+    }
+
+    [Fact]
+    public void A_deletion_that_keeps_failing_is_given_up_after_a_few_tries_with_one_log_line()
+    {
+        string id = Guid.NewGuid().ToString();
+        string slug = Make("slug", id);
+        File.Delete(Path.Combine(slug, id + ".jsonl"));
+        Directory.CreateDirectory(Path.Combine(slug, id + ".jsonl"));
+        var log = new List<string>();
+        int pauses = 0;
+
+        bool deleted = ClaudeSessionCleanup.Delete(_config, id, log.Add, _ => pauses++);
+
+        Assert.False(deleted);
+        Assert.Equal(2, pauses);
+        Assert.Contains(id, Assert.Single(log), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_caller_session_is_kept_and_a_run_without_one_gets_a_new_id()
     {
         var withSession = TestData.Request() with { SessionId = "0f8fad5b-d9cb-469f-a165-70867728950e" };
         var args = ClaudeArgumentBuilder.Build(withSession, ClaudeRunFiles.For(Path.Combine(_config, "run")), TestData.Options());
         Assert.Equal(withSession.SessionId, args[args.ToList().IndexOf("--session-id") + 1]);
+
+        var without = ClaudeArgumentBuilder.Build(withSession with { SessionId = null }, ClaudeRunFiles.For(Path.Combine(_config, "run")), TestData.Options());
+        string made = without[without.ToList().IndexOf("--session-id") + 1];
+        Assert.True(Guid.TryParse(made, out _));
+        Assert.NotEqual(withSession.SessionId, made);
     }
 }

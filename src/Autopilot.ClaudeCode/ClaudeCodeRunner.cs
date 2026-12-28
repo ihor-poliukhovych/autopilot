@@ -66,26 +66,77 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
     /// <summary>One run. The run's mcp.json can hold expanded env values (ADR 0245), so it is deleted when the run ends, whatever the end.</summary>
     private async Task<AgentRunResult> RunOnceAsync(AgentRunRequest request, CancellationToken ct)
     {
+        // A run that was killed hard never cleaned up after itself (ADR 0287).
+        SweepSessions();
+
         // A run without a session id gets a new one, and this runner deletes that session when the run ends. A session id
-        // given by the caller (a pipeline session a retry may resume) is never deleted here.
-        string? owned = string.IsNullOrWhiteSpace(request.SessionId) ? Guid.NewGuid().ToString() : null;
-        if (owned is not null)
+        // given by the caller (a pipeline session a retry may resume) stays while its checkpoint holds it.
+        bool owned = string.IsNullOrWhiteSpace(request.SessionId);
+        if (owned)
         {
-            request = request with { SessionId = owned, ResumeSession = false };
+            request = request with { SessionId = Guid.NewGuid().ToString(), ResumeSession = false };
         }
 
-        var configFolder = new System.Runtime.CompilerServices.StrongBox<string?>(null);
+        var stored = new StoredSession(request.SessionId!, owned);
         try
         {
-            return await RunOnceCoreAsync(request, configFolder, ct).ConfigureAwait(false);
+            return await RunOnceCoreAsync(request, stored, ct).ConfigureAwait(false);
         }
         finally
         {
             DeleteMcpConfig(request);
-            if (owned is not null)
-            {
-                ClaudeSessionCleanup.Delete(configFolder.Value ?? DefaultConfigFolder(), owned);
-            }
+            EndSession(stored);
+        }
+    }
+
+    public void SweepSessions() => Options.Sessions?.Sweep(Options.Log);
+
+    /// <summary>The session of one run; <see cref="ConfigFolder"/> stays null while claude was not about to start.</summary>
+    private sealed class StoredSession(string id, bool owned)
+    {
+        public string Id { get; } = id;
+
+        public bool Owned { get; } = owned;
+
+        public string? ConfigFolder { get; set; }
+    }
+
+    // The folder the child process reads: a relative CLAUDE_CONFIG_DIR is relative to the folder it starts in.
+    private void BeginSession(StoredSession stored, AgentRunRequest request, string? signInFolder, string childWorkingDirectory)
+    {
+        stored.ConfigFolder = Path.GetFullPath(signInFolder ?? DefaultConfigFolder(), childWorkingDirectory);
+        if (stored.Owned)
+        {
+            Options.Sessions?.Begin(stored.Id, stored.ConfigFolder);
+            return;
+        }
+
+        // A caller's session is recorded only when the checkpoint of its run holds it: then it is known when it is dropped.
+        if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.RunDirectory))) is { } runFolder
+            && ClaudeSessionRecords.CheckpointHolds(runFolder, stored.Id))
+        {
+            Options.Sessions?.Begin(stored.Id, stored.ConfigFolder, runFolder);
+        }
+    }
+
+    private void EndSession(StoredSession stored)
+    {
+        if (stored.ConfigFolder is null)
+        {
+            return;
+        }
+
+        if (!stored.Owned)
+        {
+            Options.Sessions?.Release(stored.Id);
+        }
+        else if (Options.Sessions is { } records && records.Has(stored.Id))
+        {
+            records.Delete(stored.Id, Options.Log);
+        }
+        else
+        {
+            ClaudeSessionCleanup.Delete(stored.ConfigFolder, stored.Id, Options.Log);
         }
     }
 
@@ -109,7 +160,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
     }
 
-    private async Task<AgentRunResult> RunOnceCoreAsync(AgentRunRequest request, System.Runtime.CompilerServices.StrongBox<string?> configFolder, CancellationToken ct)
+    private async Task<AgentRunResult> RunOnceCoreAsync(AgentRunRequest request, StoredSession stored, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
 
@@ -165,6 +216,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         // The sign-in of this run (ADR 0074): the one a resumed session started on, else the next in turn. Only the
         // subscription runner has sign-ins.
         string? signInName = null;
+        string? signInFolder = null;
         if (Options.SignIns is { } rotation && runnerKind == RunnerKinds.Subscription)
         {
             var signIn = request.SignIn is { } wanted ? rotation.Find(wanted) : rotation.Next();
@@ -174,7 +226,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             }
 
             signInName = signIn.Name;
-            configFolder.Value = signIn.ConfigFolder;
+            signInFolder = signIn.ConfigFolder;
             if (ClaudeAuth.ConfigFolderEnvironment(signIn.ConfigFolder) is { } folderVariables)
             {
                 foreach (var (name, value) in folderVariables)
@@ -184,6 +236,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             }
         }
 
+        BeginSession(stored, request, signInFolder, startInfo.WorkingDirectory);
         Options.ConfigureProcess?.Invoke(startInfo);
 
         var containment = Autopilot.Core.Process.ProcessContainment.Current;
@@ -200,6 +253,14 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         using var process = startedProcess;
+        try
+        {
+            Options.Sessions?.AddOwner(stored.Id, process.Id, process.StartTime.ToUniversalTime().Ticks);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It ended already; there is nothing to protect.
+        }
 
         using var lease = containment?.Attach(process);
 

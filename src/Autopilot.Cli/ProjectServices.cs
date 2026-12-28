@@ -305,6 +305,9 @@ public static class ProjectServices
             // The policy guards the files of this workspace wherever it is (ADR 0280).
             WorkspaceRoot = workspace?.Root,
             SignIns = workspace is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
+            // The sessions of runs, so one that was killed hard is deleted later (ADR 0287).
+            Sessions = workspace is null ? null : new ClaudeSessionRecords(Path.Combine(workspace.Root, ClaudeSessionRecords.FolderName)),
+            Log = context.Error.WriteLine,
         };
     }
 
