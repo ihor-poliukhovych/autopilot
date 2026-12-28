@@ -310,21 +310,40 @@ public sealed class AttemptStartTests : IDisposable
     }
 
     [Fact]
-    public async Task The_rebuild_records_a_red_file_it_dropped()
+    public async Task The_rebuild_records_a_red_file_that_the_kept_branch_had_and_the_rebuilt_one_lacks()
     {
         await InitAsync("# A\nDo A.\nPaths: src/**\n");
         await LandOnMainAsync("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n");
         await KeepAttemptAsync(("src/loader.txt", "code\n"), ("docs/outside.md", "outside\n"));
-        await GitAsync("checkout", Attempt1);
-        await GitAsync("mv", "tests/Old.cs", "tests/New.cs");
-        await _git.CommitAllAsync(Root, "rename");
-        await GitAsync("checkout", "main");
+        await GitAsync("rm", "tests/Old.cs");
+        await _git.CommitAllAsync(Root, "main removes the file");
         await LandOnMainAsync("src/other.txt", "other\n");
         await new RedTestSnapshot([new("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n")]).SaveAsync(RunFolder, CancellationToken.None);
 
         await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
 
         Assert.Contains("tests/Old.cs", await File.ReadAllTextAsync(Path.Combine(RunFolder, AutopilotPipeline.RebuildDroppedRedFileName)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("mv", "tests/Old.cs", "tests/New.cs")]
+    [InlineData("rm", "tests/Old.cs", null)]
+    public async Task The_rebuild_is_not_blamed_for_a_red_file_that_the_kept_branch_itself_renamed_or_deleted(string verb, string path, string? target)
+    {
+        await InitAsync("# A\nDo A.\nPaths: src/**\n");
+        await LandOnMainAsync("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n");
+        await KeepAttemptAsync(("src/loader.txt", "code\n"), ("docs/outside.md", "outside\n"));
+        await GitAsync("checkout", Attempt1);
+        await GitAsync(target is null ? [verb, path] : [verb, path, target]);
+        await _git.CommitAllAsync(Root, "the implementer moves or removes the test");
+        await GitAsync("checkout", "main");
+        await LandOnMainAsync("src/other.txt", "other\n");
+        await new RedTestSnapshot([new("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n")]).SaveAsync(RunFolder, CancellationToken.None);
+
+        await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("Dropped: docs/outside.md", _log.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(RunFolder, AutopilotPipeline.RebuildDroppedRedFileName)));
     }
 
     [Fact]

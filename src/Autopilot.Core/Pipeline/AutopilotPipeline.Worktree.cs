@@ -253,9 +253,17 @@ public sealed partial class AutopilotPipeline
 
         // The guard before the review (ADR 0240) needs the old merge base and the kept head to know what the task's own diff touched.
         await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildOriginFileName), $"{mergeBase}\n{start}\n", ct).ConfigureAwait(false);
-        // A red file the rebuild did not bring over (a rename's old path, or a keep that did not apply) is recorded, so the green step can say so.
-        var lostRed = redPaths.Where(p => dropped.Contains(p, StringComparer.OrdinalIgnoreCase) || !File.Exists(Path.Combine(worktree, p)))
-            .Order(StringComparer.Ordinal).ToList();
+        // A red file that the kept branch still had and the rebuilt one lacks is recorded, so the green step can say so. A file the
+        // kept branch itself deleted or renamed is not: that was the implementer.
+        var lostRed = new List<string>();
+        foreach (var path in redPaths.Where(p => !File.Exists(Path.Combine(worktree, p))).Order(StringComparer.Ordinal))
+        {
+            if ((await GitClient.RunAsync(worktree, ["cat-file", "-e", $"{start}:{path}"], ct).ConfigureAwait(false)).Succeeded)
+            {
+                lostRed.Add(path);
+            }
+        }
+
         if (lostRed.Count > 0)
         {
             await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildDroppedRedFileName), string.Join('\n', lostRed) + "\n", ct).ConfigureAwait(false);
