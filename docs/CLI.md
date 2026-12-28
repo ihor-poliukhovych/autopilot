@@ -239,6 +239,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot job cancel` | Stop this one job. Other jobs keep running. |
 | `autopilot schedule` | Run the pool every night. Windows Task Scheduler for the current user, a crontab line elsewhere. |
 | `autopilot schedule set` | Plan or install a scheduled run of the pool. |
+| `autopilot schedule reinstall` | Install again the night schedule and the prompt schedules that are on but have no job in the scheduler (for example after the workspace moved). Lists them first; `--yes` installs. Schedules a person turned off are left alone. `doctor` warns about each missing one. |
 | `autopilot schedule catch-up` | Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed. |
 | `autopilot schedule show` | Show the night schedule. |
 | `autopilot schedule remove` | Remove the night schedule. |

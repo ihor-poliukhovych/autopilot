@@ -287,6 +287,22 @@ public sealed class HomeOverviewTests(NodeRunner node) : IClassFixture<NodeRunne
         Assert.Equal("No tasks yet", cards["demo"].GetProperty("state").GetString());
     }
 
+    [Fact]
+    public async Task A_card_lists_the_stored_schedules_the_scheduler_has_no_job_for_with_the_reinstall_command_and_leaves_off_schedules_out()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var store = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo");
+        store.Add(new Autopilot.Core.Scheduling.PromptSchedule("tidy", "Tidy", "Tidy up.", "daily", "23:59") { Enabled = true });
+        store.Add(new Autopilot.Core.Scheduling.PromptSchedule("cold", "Cold", "Stay off.", "daily", "22:00"));
+
+        var card = await OverviewCardAsync(ui);
+
+        var missing = card.GetProperty("missingSchedules").EnumerateArray().Select(m => m.GetString()).ToList();
+        Assert.Equal(["prompt schedule 'tidy' of project demo"], missing);
+        Assert.Equal("autopilot schedule reinstall --project demo --yes", card.GetProperty("reinstallCommand").GetString());
+    }
+
     private static async Task<System.Text.Json.JsonElement> OverviewCardAsync(UiFixture ui, string key = "demo")
     {
         var (status, body) = await ui.GetAsync("/api/overview");

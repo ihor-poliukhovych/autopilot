@@ -435,6 +435,49 @@ public static class BackendCommands
         });
         command.Subcommands.Add(set);
 
+        var reinstallYes = new Option<bool>("--yes") { Description = "Install the missing jobs. Without it only the list is printed." };
+        var reinstall = new Command("reinstall", "Install again the night schedule and the prompt schedules that are on but have no job in the scheduler (for example after the workspace moved). Schedules a person turned off are left alone.") { reinstallYes };
+        reinstall.SetAction(async (parse, ct) =>
+        {
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var scheduler = SchedulerFor(context);
+            var all = await MissingSchedules.ListAsync(workspace, project.Key, scheduler, ct).ConfigureAwait(false);
+            if (all.Count == 0)
+            {
+                await context.Out.WriteLineAsync($"Project {project.Key} has no stored schedule that is on.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            await context.Out.WriteLineAsync($"Schedules of project {project.Key} that are on:").ConfigureAwait(false);
+            foreach (var (schedule, installed) in all)
+            {
+                await context.Out.WriteLineAsync($"  {schedule.Description}: " + (installed ? "installed" : "NOT installed, will be installed")).ConfigureAwait(false);
+            }
+
+            var missing = all.Where(s => !s.Installed).Select(s => s.Schedule).ToList();
+            if (missing.Count == 0)
+            {
+                await context.Out.WriteLineAsync("Nothing to install.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            if (!parse.GetValue(reinstallYes))
+            {
+                await context.Out.WriteLineAsync("Nothing was installed. Add --yes to install them.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var notes = await MissingSchedules.InstallAsync(workspace, project.Key, scheduler, ProgramCommandLine(context, project.Key, workspace), missing, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Installed {missing.Count} schedule(s).").ConfigureAwait(false);
+            foreach (var note in notes)
+            {
+                await context.Error.WriteLineAsync(note).ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        command.Subcommands.Add(reinstall);
+
         var catchUp = new Command("catch-up", "Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed.");
         catchUp.SetAction(async (parse, ct) =>
         {
