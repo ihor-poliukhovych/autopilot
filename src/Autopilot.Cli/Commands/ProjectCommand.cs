@@ -198,6 +198,8 @@ public static class ProjectCommand
             else if (seed is not null)
             {
                 config = branch is null ? seed : seed with { BaseBranch = branch };
+                // ADR 0293: a repository cannot name the script that starts the pool.
+                config = config.Pool?.StartCommand is null ? config : config with { Pool = config.Pool with { StartCommand = null } };
             }
             else
             {
@@ -278,7 +280,7 @@ public static class ProjectCommand
             if (seed is not null && branch is null && sets.Length == 0 && !withoutBuild)
             {
                 // The same copy 'project import-local' makes, comments included.
-                File.Copy(ConfigLoader.ConfigPath(record.RepositoryFolder), ConfigLoader.ConfigPath(record.RepositoryFolder, folder), overwrite: true);
+                RepositorySettingsCopy.Copy(ConfigLoader.ConfigPath(record.RepositoryFolder), ConfigLoader.ConfigPath(record.RepositoryFolder, folder));
             }
             else
             {
@@ -299,6 +301,10 @@ public static class ProjectCommand
             if (seed is not null)
             {
                 await context.Out.WriteLineAsync($"Settings were seeded from {ConfigLoader.ConfigPath(record.RepositoryFolder)}; nothing was detected and no auto setup ran. The workspace copy is the one in use: after editing the repository file, run 'autopilot project import-local <repo> --key {record.Key}' to refresh it.").ConfigureAwait(false);
+                if (seed.Pool?.StartCommand is not null)
+                {
+                    await context.Out.WriteLineAsync(StartCommandNotCopied).ConfigureAwait(false);
+                }
             }
 
             await context.Out.WriteLineAsync($"  Repository:   {record.RepositoryFolder}").ConfigureAwait(false);
@@ -490,7 +496,11 @@ public static class ProjectCommand
             {
                 // Refresh: the project is already registered for this repository, so only its settings are copied again.
                 var current = registry.Workspace.ProjectFolder(existing.Key);
-                File.Copy(ConfigLoader.ConfigPath(repo), ConfigLoader.ConfigPath(repo, current), overwrite: true);
+                if (RepositorySettingsCopy.Copy(ConfigLoader.ConfigPath(repo), ConfigLoader.ConfigPath(repo, current)))
+                {
+                    await context.Out.WriteLineAsync(StartCommandNotCopied).ConfigureAwait(false);
+                }
+
                 await context.Out.WriteLineAsync($"Refreshed the settings of project {existing.Key} from {source}: copied to {current}. Tasks were not copied. The source was not changed.").ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
@@ -504,13 +514,20 @@ public static class ProjectCommand
 
             var record = registry.Add(project);
             var target = registry.Workspace.ProjectFolder(record.Key);
-            File.Copy(ConfigLoader.ConfigPath(repo), ConfigLoader.ConfigPath(repo, target), overwrite: true);
+            if (RepositorySettingsCopy.Copy(ConfigLoader.ConfigPath(repo), ConfigLoader.ConfigPath(repo, target)))
+            {
+                await context.Out.WriteLineAsync(StartCommandNotCopied).ConfigureAwait(false);
+            }
+
             var copied = CopyFolder(ProjectPaths.TasksFolder(repo), ProjectPaths.TasksFolder(repo, target));
             await context.Out.WriteLineAsync($"Imported {source} as project {record.Key}: settings and {copied} task file(s) copied to {target}. The source was not changed.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;
     }
+
+    private const string StartCommandNotCopied =
+        "pool.startCommand was not taken from the repository: it names a program that runs outside the sandbox. Set it in the workspace settings yourself.";
 
     private static int CopyFolder(string from, string to)
     {

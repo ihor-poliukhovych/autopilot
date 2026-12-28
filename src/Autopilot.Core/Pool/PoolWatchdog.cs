@@ -2,6 +2,9 @@ using System.Globalization;
 
 namespace Autopilot.Core.Pool;
 
+/// <summary>Why the start the watchdog asked for was not made.</summary>
+public sealed class PoolStartRefusedException(string message) : Exception(message);
+
 /// <summary>
 /// Task 1199. Starts the pool again when its heartbeat is older than <see cref="Limit"/> and the machine did not restart (a restart
 /// is the scheduled start's job). A fresh heartbeat, a person's pause, an empty pool or a live run: nothing happens. One line in
@@ -68,8 +71,18 @@ public sealed class PoolWatchdog(PoolStateStore state, PoolService pool, Func<in
         }
 
         _lastStart = now;
-        var pid = start();
         var inv = CultureInfo.InvariantCulture;
+        int? pid;
+        try
+        {
+            pid = start();
+        }
+        catch (PoolStartRefusedException ex)
+        {
+            state.AppendPoolLog($"{now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv)} watchdog: the pool is not started again: {ex.Message.ReplaceLineEndings(" ")}");
+            return false;
+        }
+
         state.AppendPoolLog(now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv) + " restarted by watchdog: last heartbeat "
             + last.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv) + " is older than " + limit.TotalMinutes.ToString("0.#", inv)
             + " min, no host restart" + (pid is { } p ? "; started pid " + p.ToString(inv) : string.Empty));

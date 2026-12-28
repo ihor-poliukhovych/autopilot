@@ -148,6 +148,12 @@ public static class UpdateCommand
         await context.Out.WriteLineAsync(result.Message).ConfigureAwait(false);
         foreach (var pool in outcome.Pools.Where(p => !p.Restarted))
         {
+            if (pool.Command is null)
+            {
+                await context.Out.WriteLineAsync($"The pool of project {pool.Key} is not running; the line above says why.").ConfigureAwait(false);
+                continue;
+            }
+
             await context.Out.WriteLineAsync($"The pool of project {pool.Key} is not running. Start it yourself:").ConfigureAwait(false);
             await context.Out.WriteLineAsync("  " + pool.Command).ConfigureAwait(false);
         }
