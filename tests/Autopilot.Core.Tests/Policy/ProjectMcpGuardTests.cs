@@ -377,6 +377,18 @@ public sealed class ProjectMcpGuardTests : IDisposable
     }
 
     [Fact]
+    public void A_call_whose_paths_take_longer_than_the_time_limit_is_denied_with_a_message_that_says_to_retry()
+    {
+        using var call = PathWalk.Begin([]);
+        call.TimeLimit = TimeSpan.FromTicks(-1);
+
+        var ex = Assert.Throws<PathDeniedException>(() => PathWalk.Followed(Path.Combine(Root, "a", "b")));
+        Assert.Equal(PathWalk.TooSlow, ex.Message);
+        Assert.Contains("retry", ex.Message, StringComparison.Ordinal);
+        Assert.Throws<PathDeniedException>(() => PathWalk.Entry());
+    }
+
+    [Fact]
     public void A_path_of_more_parts_than_the_cap_is_denied()
     {
         var deep = string.Concat(Enumerable.Repeat("a/", 40_000)) + "x";

@@ -110,7 +110,12 @@ public static class ClaudeRunFileWriter
         return $"{hookCommand.Trim()} --policy \"{path}\"";
     }
 
-    /// <summary>Settings passed with <c>--settings</c>: one PreToolUse hook for every tool.</summary>
+    /// <summary>
+    /// Settings passed with <c>--settings</c>: one PreToolUse hook for every tool. It enforces the tool policy, so it has
+    /// <c>onFailure: "block"</c> (Claude Code 2.1.295 or later): a hook that times out, cannot start or exits with a code other
+    /// than 0 or 2 then blocks the call instead of letting it through (ADR 0299). A hook that only records something must not get
+    /// this field, so a failure of it never stops a run; today the policy hook is the only generated hook.
+    /// </summary>
     public static string BuildSettingsJson(string hookCommandLine, int hookTimeoutSeconds)
     {
         var settings = new JsonObject
@@ -129,6 +134,7 @@ public static class ClaudeRunFileWriter
                                 ["type"] = "command",
                                 ["command"] = hookCommandLine,
                                 ["timeout"] = hookTimeoutSeconds,
+                                ["onFailure"] = "block",
                             },
                         },
                     },
