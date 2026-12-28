@@ -9,8 +9,18 @@ namespace Autopilot.Core.Pool;
 /// <summary>One agent run that resolves the conflicts of a merge in progress in <paramref name="worktree"/>. True when it finished.</summary>
 public delegate Task<bool> PublishedConflictAgent(string taskId, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct);
 
-/// <summary>The gate on the merged tree. Null when it passed, else why it failed.</summary>
-public delegate Task<string?> PublishedBranchGate(string worktree, CancellationToken ct);
+/// <summary>
+/// The gate on the merged tree (ADR 0301): <paramref name="baseCommit"/> is the new base, <paramref name="headCommit"/> the merged
+/// head, so the change judged is the task's own. Null when it passed, else why it failed (it names the rules).
+/// </summary>
+public delegate Task<string?> PublishedBranchGate(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct);
+
+/// <summary>
+/// Right before the push (ADR 0288, 0301): switches auto-merge off on the pull request of the branch and stores the decision as off.
+/// <paramref name="agentRan"/> is true when an agent resolved a code conflict, so the earlier shipping-risk rating no longer
+/// describes the code. Null when it is off (or was never on), else why it could not be switched off; nothing is pushed then.
+/// </summary>
+public delegate Task<string?> PublishedAutoMergeOff(string taskId, string branch, bool agentRan, CancellationToken ct);
 
 /// <summary>What <see cref="PublishedBranchUpdater.UpdateAsync"/> did.</summary>
 /// <param name="Updated">The task's own branch was pushed, so its pull request is updated.</param>
@@ -32,7 +42,7 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
     PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null,
-    Func<string, CancellationToken, Task<bool>>? confirmClaim = null)
+    Func<string, CancellationToken, Task<bool>>? confirmClaim = null, PublishedAutoMergeOff? autoMergeOff = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
@@ -107,7 +117,15 @@ public sealed class PublishedBranchUpdater(
                 }
             }
 
-            if (await gate(path, ct).ConfigureAwait(false) is { } failure)
+            // ADR 0301: the full merge gate judges the task's own change, the new base against the merged head.
+            var baseCommit = await GitClient.RunAsync(path, ["rev-parse", baseRef], ct).ConfigureAwait(false);
+            var mergedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+            if (!baseCommit.Succeeded || !mergedHead.Succeeded)
+            {
+                return new PublishedUpdateResult(false, $"the commits for the gate could not be read: {(baseCommit.Succeeded ? mergedHead : baseCommit).Output.Trim()}", agentRan);
+            }
+
+            if (await gate(taskId, path, baseCommit.StandardOutput.Trim(), mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false) is { } failure)
             {
                 return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan);
             }
@@ -116,6 +134,13 @@ public sealed class PublishedBranchUpdater(
             if (confirmClaim is not null && !await confirmClaim(taskId, ct).ConfigureAwait(false))
             {
                 return new PublishedUpdateResult(false, $"the claim on task {taskId} in the task source is not confirmed, so {branch} was not pushed", agentRan) { ClaimMissing = true };
+            }
+
+            // ADR 0288, 0301: auto-merge goes off before the head moves, so GitHub cannot merge the new commit unjudged while
+            // other tasks of the same look are still being updated. An agent-resolved conflict is told to the person.
+            if (autoMergeOff is not null && await autoMergeOff(taskId, branch, agentRan, ct).ConfigureAwait(false) is { } notOff)
+            {
+                return new PublishedUpdateResult(false, $"nothing was pushed to {branch}: auto-merge could not be switched off: {notOff}", agentRan);
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
