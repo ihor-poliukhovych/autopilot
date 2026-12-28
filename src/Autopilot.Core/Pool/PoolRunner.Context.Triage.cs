@@ -130,7 +130,9 @@ public sealed partial class PoolRunner
                 // "Already done" is not a question to answer: the task's own run parks it, and the re-check verifies it.
                 if (triage.State == PoolTriageState.NeedsHuman && !triage.AlreadyDone)
                 {
+                    var queuedBefore = pool.List().Any(e => e.WorkItemId == id);
                     await AnswerAheadAsync(id, triage, token).ConfigureAwait(false);
+                    await KeepAnsweredTaskQueuedAsync(id, queuedBefore, token).ConfigureAwait(false);
                 }
             }
             catch (Exception)
@@ -142,6 +144,27 @@ public sealed partial class PoolRunner
                 aheadInflight.TryRemove(id, out _);
                 done.TrySetResult();
             }
+        }
+
+        // A task the master answered ahead and whose stored triage is agent-ready is never lost from the queue while the run is
+        // alive: when it left the pool meanwhile without being started, parked or closed, it is queued again and says so.
+        async Task KeepAnsweredTaskQueuedAsync(string id, bool queuedBefore, CancellationToken token)
+        {
+            if (!queuedBefore || startedIds.ContainsKey(id) || stopped is not null || pool.List().Any(e => e.WorkItemId == id)
+                || (state?.Parked().Any(p => p.WorkItemId == id) ?? false))
+            {
+                return;
+            }
+
+            var tasks = _options.Tasks!;
+            if (await tasks.IsGoneAsync(id, token).ConfigureAwait(false) || await tasks.IsPersonAsync(id, token).ConfigureAwait(false)
+                || (await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.AgentReady)
+            {
+                return;
+            }
+
+            pool.Add(id);
+            Record(PoolRunEvent.Retriage, id, "The pool master's answer left the task out of the queue; it was queued again and goes on in this run.");
         }
 
         // Autopilot mode: the master answers a question background triage just asked, one at a time, within the

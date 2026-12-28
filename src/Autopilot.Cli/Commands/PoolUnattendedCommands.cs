@@ -311,12 +311,15 @@ internal static class PoolUnattendedCommands
                             pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key),
                             confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
                                 .ConfirmAsync(taskId, null, wait: false, claimToken));
-                        await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                        var requeue = new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
                             id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
-                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key))
-                            .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
+                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
+                        // ADR 0289: auto-merge stays bound to the commit it was decided for. The look comes before the requeue,
+                        // which can take long or fail, and again after it, as it may have pushed to a published branch.
+                        await IntakeConflictCheck.AutoMergeGuard(target, config, conflictTasks, conflictSource, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync)
+                            .RunAroundAsync(runId, clock.GetUtcNow, work => requeue.RunAsync(runId, head, clock.GetUtcNow(), work), token).ConfigureAwait(false);
                     }
                     : null,
                 RunningMergedCheck = target.LocalTasks is { } runningTasks && conflictSource is not null
@@ -473,6 +476,7 @@ internal static class PoolUnattendedCommands
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
         // The only line outside the item's paths: the pool run is where "after a pool run" happens. The logic is in KbCommand.
         await KbCommand.AfterPoolRunAsync(target, context, result.Done.Count, ct).ConfigureAwait(false);
+        await CopyReportToOutAsync(target, context, result.ReportPath).ConfigureAwait(false);
 
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
@@ -480,6 +484,29 @@ internal static class PoolUnattendedCommands
         }
 
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+    }
+
+    /// <summary>
+    /// A scheduled run may read only the project's out folder, so a copy of the report goes there. Trouble is only printed:
+    /// the pool's exit code never changes.
+    /// </summary>
+    internal static async Task CopyReportToOutAsync(ProjectTarget target, CliContext context, string? reportPath)
+    {
+        if (reportPath is null || !File.Exists(reportPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var outFolder = Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder);
+            Directory.CreateDirectory(outFolder);
+            File.Copy(reportPath, Path.Combine(outFolder, Autopilot.Core.Pool.PoolRunner.ReportFileName), overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await context.Error.WriteLineAsync("Could not copy the pool report to the out folder: " + ex.Message).ConfigureAwait(false);
+        }
     }
 
     internal static string ReadRules(ProjectSettingsService settings)
@@ -820,7 +847,7 @@ internal static class PoolUnattendedCommands
     {
         var id = new Argument<string>("id") { Description = "Work item id." };
         var note = new Option<string?>("--note") { Description = "A note for the agent, stored as a comment of the task like \"Retry with a note\" in the Inbox." };
-        var command = new Command("unpark", "Take a task off the parked list and put it back at the end of the pool. " + ParkedEndings.CommentsGivenToAgent + " To send it back, comment on it first (autopilot task comment) or give --note.") { id, note };
+        var command = new Command("unpark", "Take a task off the parked list and put it back at the end of the pool. " + ParkedEndings.CommentsGivenToAgent + " (Not for a task that comes from a tracker: its comments stay untrusted text.) To send it back, comment on it first (autopilot task comment) or give --note.") { id, note };
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
@@ -869,7 +896,7 @@ internal static class PoolUnattendedCommands
             var held = approvals.Pending(taskId);
             if (held is null)
             {
-                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved.").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved. Removed test methods, added skip markers and deleted test files cannot be approved.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
@@ -877,7 +904,7 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
             foreach (var change in held.Changes)
             {
-                await context.Out.WriteLineAsync($"- {change.File}: {change.Old}{(change.New.Length == 0 ? " (removed)" : " -> " + change.New)}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"- {change.File}: {change.Old}{(change.New.Length == 0 ? " (removed)" : " -> " + change.New)}{change.Place}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;

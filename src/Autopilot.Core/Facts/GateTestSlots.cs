@@ -47,6 +47,54 @@ public sealed class GateTestSlots
     /// <summary>The folder of the slot files; null when the limit holds inside this process only.</summary>
     public string? Folder { get; }
 
+    /// <summary>The most test classes a <c>gate-basetests</c> run may have to use the extra slot (ADR 0290).</summary>
+    public const int SmallRunMaxClasses = 5;
+
+    /// <summary>The name of the normal slot in <c>gate-progress.txt</c>.</summary>
+    public const string NormalSlotName = "normal";
+
+    /// <summary>The name of the extra slot in <c>gate-progress.txt</c>.</summary>
+    public const string ExtraSlotName = "extra";
+
+    private readonly Lock _extraLock = new();
+    private GateTestSlots? _extra;
+
+    /// <summary>The one extra slot for small runs: its own lane, so it never waits behind the normal slots (ADR 0290).</summary>
+    public GateTestSlots Extra
+    {
+        get
+        {
+            lock (_extraLock)
+            {
+                return _extra ??= new GateTestSlots(Folder is null ? null : Path.Combine(Folder, "extra"), _poll);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="run"/> in the extra slot. When it says its result does not count (<c>Untrusted</c>), the extra slot is
+    /// released and <paramref name="run"/> runs again in the normal queue; only that second result is returned. <paramref name="run"/>
+    /// gets the name of the slot it runs in.
+    /// </summary>
+    public static async Task<T> RunSmallAsync<T>(Func<string, Task<(T Value, bool Untrusted)>> run,
+        Func<string, Task<IDisposable>> take, Action<string>? note)
+    {
+        using (await take(ExtraSlotName).ConfigureAwait(false))
+        {
+            var (value, untrusted) = await run(ExtraSlotName).ConfigureAwait(false);
+            if (!untrusted)
+            {
+                return value;
+            }
+        }
+
+        note?.Invoke("the run in the extra test slot proved nothing about the code, so it is repeated in the normal queue");
+        using (await take(NormalSlotName).ConfigureAwait(false))
+        {
+            return (await run(NormalSlotName).ConfigureAwait(false)).Value;
+        }
+    }
+
     /// <summary>
     /// Waits until fewer than <paramref name="limit"/> test steps run, then takes a slot. <paramref name="onWait"/> is called once
     /// when the caller has to wait. Dispose the result to release the slot. A folder that cannot be used never holds the gate:

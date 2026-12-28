@@ -325,8 +325,19 @@ public sealed class ScheduledPromptRunner(
         // The path guard takes a read-only folder only as a full path, so the run is told those paths here.
         if (hasCli && readOnlyFolders is { Count: > 0 })
         {
-            preface = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
-                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}")) + "\n\n---\n\n" + preface;
+            var header = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
+                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}")) + "\n";
+            // `pool run` leaves a copy of its report in the out folder; the workspace folder itself stays unreadable.
+            foreach (var outDir in readOnlyFolders.Where(f => string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(f)), "out", StringComparison.Ordinal)))
+            {
+                header += $"The last pool run report (a copy of POOL-REPORT.md): {Path.Combine(outDir, Pool.PoolRunner.ReportFileName)}\n";
+            }
+
+            preface = header
+                + "\nA search of these folders needs a filter that cannot match a run's mcp.json: give Grep a glob, and Glob a pattern, "
+                + "whose last part is a plain file name, \"*.ext\" or \"*.{ext,ext}\" (never json), after folders that are plain names, \"*\" or \"**\", "
+                + "such as \"*.log\", \"**/*.md\" or \"**/*.{md,jsonl}\". Any other shape, such as \"run-*.log\", is refused."
+                + "\n\n---\n\n" + preface;
         }
 
         // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.

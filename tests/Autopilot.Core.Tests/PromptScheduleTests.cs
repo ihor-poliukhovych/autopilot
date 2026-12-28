@@ -508,6 +508,7 @@ public sealed class PromptScheduleTests : IDisposable
 
         var prompt = Assert.Single(agent.Requests).Prompt;
         Assert.Contains(outFolder, prompt);
+        Assert.Contains(Path.Combine(outFolder, "POOL-REPORT.md"), prompt);
         Assert.EndsWith(store.Get("hello")!.Prompt, prompt);
     }
 
@@ -528,6 +529,11 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.True(Allowed("Grep", new { pattern = "Interrupted", path = Path.Combine(ownOut, "runs") }));
         Assert.False(Allowed("Write", new { file_path = Path.Combine(run, "runs.jsonl") }));
         Assert.False(Allowed("Edit", new { file_path = Path.Combine(run, "gate-log.txt") }));
+        Assert.True(Allowed("Read", new { file_path = Path.Combine(ownOut, "POOL-REPORT.md") }));
+        Assert.False(Allowed("Write", new { file_path = Path.Combine(ownOut, "POOL-REPORT.md") }));
+        var workspaceFolder = Path.GetDirectoryName(ownOut)!;
+        Assert.False(Allowed("Read", new { file_path = Path.Combine(workspaceFolder, "autopilot.json") }));
+        Assert.False(Allowed("Read", new { file_path = Path.Combine(workspaceFolder, "POOL-REPORT.md") }));
         Assert.False(Allowed("Read", new { file_path = Path.Combine(otherOut, "runs", "1", "runs.jsonl") }));
         Assert.False(Allowed("Grep", new { pattern = "x", path = Path.Combine(otherOut, "runs") }));
         Assert.False(Allowed("Read", new { file_path = Path.Combine(ownOut, "..", "..", "other", "out", "runs", "1", "runs.jsonl") }));

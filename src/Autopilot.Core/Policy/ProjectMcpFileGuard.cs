@@ -19,11 +19,11 @@ internal static partial class ProjectMcpFileGuard
     private static bool EndsWithFile(List<string> p) =>
         p.Count >= 4 && Same(p[^1], FileName) && Same(p[^3], "projects") && Same(p[^4], ".autopilot");
 
-    private static List<string>? Real(string? projectsFolder) =>
-        string.IsNullOrWhiteSpace(projectsFolder) ? null : PolicyPath.Parts(projectsFolder, string.Empty);
+    private static List<List<string>> Reals(string? projectsFolder) =>
+        string.IsNullOrWhiteSpace(projectsFolder) ? [] : PolicyPath.Folders(projectsFolder);
 
-    private static bool IsRealFile(List<string> p, string? projectsFolder) =>
-        Real(projectsFolder) is { } projects && p.Count == projects.Count + 2 && PolicyPath.CanBe(p[^1], FileName)
+    private static bool IsRealFile(List<string> p, List<string> projects) =>
+        p.Count == projects.Count + 2 && PolicyPath.CanBe(p[^1], FileName)
         && projects.Select((part, i) => PolicyPath.CanBe(p[i], part)).All(x => x);
 
     /// <summary>True when the path (a file tool's field or a shell word) is a project's own <c>.mcp.json</c>.</summary>
@@ -34,8 +34,8 @@ internal static partial class ProjectMcpFileGuard
             return false;
         }
 
-        var p = PolicyPath.Parts(raw, worktreeRoot);
-        return EndsWithFile(p) || IsRealFile(p, projectsFolder);
+        var reals = Reals(projectsFolder);
+        return PolicyPath.Readings(raw, worktreeRoot).Any(p => EndsWithFile(p) || reals.Any(real => IsRealFile(p, real)));
     }
 
     /// <summary>
@@ -49,17 +49,24 @@ internal static partial class ProjectMcpFileGuard
             return false;
         }
 
-        var p = PolicyPath.Parts(raw, worktreeRoot);
-        if (Real(projectsFolder) is { } real)
+        var reals = Reals(projectsFolder);
+        var trees = PolicyPath.Folders(worktreeRoot);
+        var profiles = PolicyPath.Folders(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".autopilot"));
+
+        // The first reading is held against the worktree as it is named; the others also against what a link to it leads to.
+        return PolicyPath.Readings(raw, worktreeRoot)
+            .Select((p, i) => Reaches(p, i == 0 ? trees.Take(1) : trees, reals, profiles, searchTool))
+            .Any(x => x);
+    }
+
+    private static bool Reaches(List<string> p, IEnumerable<List<string>> trees, List<List<string>> reals, List<List<string>> profiles, bool searchTool)
+    {
+        if (reals.Any(real => (searchTool && PolicyPath.StartsWith(real, p)) || ((p.Count == real.Count || p.Count == real.Count + 1) && PolicyPath.StartsWith(p, real))))
         {
-            if ((searchTool && PolicyPath.StartsWith(real, p)) || (p.Count is var n && (n == real.Count || n == real.Count + 1) && PolicyPath.StartsWith(p, real)))
-            {
-                return true;
-            }
+            return true;
         }
 
-        var tree = PolicyPath.Parts(worktreeRoot, string.Empty);
-        if (tree.Count > 0 && PolicyPath.StartsWith(p, tree))
+        if (trees.Any(tree => tree.Count > 0 && PolicyPath.StartsWith(p, tree)))
         {
             return false;
         }
@@ -71,8 +78,7 @@ internal static partial class ProjectMcpFileGuard
             return true;
         }
 
-        var profile = ProfileWorkspace();
-        return searchTool && p.Count < profile.Count && PolicyPath.StartsWith(profile, p);
+        return searchTool && profiles.Any(profile => p.Count < profile.Count && PolicyPath.StartsWith(profile, p));
     }
 
     private static List<string> ProfileWorkspace() =>
@@ -110,14 +116,9 @@ internal static partial class ProjectMcpFileGuard
 
     private static bool NearWorkspace(string baseFolder, string? projectsFolder)
     {
-        var from = PolicyPath.Parts(baseFolder, string.Empty);
         var guarded = new List<List<string>> { new(ProfileWorkspace()) { "projects" } };
-        if (Real(projectsFolder) is { } real)
-        {
-            guarded.Add(real);
-        }
-
-        return guarded.Any(g => PolicyPath.StartsWith(g, from) || PolicyPath.StartsWith(from, g));
+        guarded.AddRange(Reals(projectsFolder));
+        return PolicyPath.Folders(baseFolder).Any(from => guarded.Any(g => PolicyPath.StartsWith(g, from) || PolicyPath.StartsWith(from, g)));
     }
 
     // ".autopilot/", then "projects" or a folder name with a wildcard, then folders, then ".mcp.json", ".m..." or a wildcard name.

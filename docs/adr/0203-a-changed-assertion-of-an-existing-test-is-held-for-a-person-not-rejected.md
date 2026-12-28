@@ -4,6 +4,9 @@
 
 accepted
 
+ADR 0285 supersedes the part that keeps a removed assertion as a plain rejection, and records each change with its test.
+The rest of this record stands.
+
 ## Date
 
 2026-12-16

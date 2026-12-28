@@ -27,6 +27,8 @@ public sealed class GitHubPublisherTests
 
         public string OpenPrs { get; set; } = "[]";
 
+        public int PrListExit { get; set; }
+
         public int CloseExit { get; set; }
 
         public int PushExit { get; set; }
@@ -38,6 +40,8 @@ public sealed class GitHubPublisherTests
         public int MergeExit { get; set; }
 
         public int DisableExit { get; set; }
+
+        public string MergeError { get; set; } = "Pull request is not mergeable";
 
         public Task<ProcessResult> Run(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
         {
@@ -61,13 +65,13 @@ public sealed class GitHubPublisherTests
                 "rev-parse --verify" => Ok("9f3c0de1\n"),
                 "branch -m" => Ok(string.Empty),
                 "push --no-verify" => PushExit == 0 ? Ok(string.Empty) : Fail(PushExit, "remote: Permission denied"),
-                "pr list" => Ok(list.Contains("--head") ? PrList : OpenPrs),
+                "pr list" => list.Contains("--head") ? (PrListExit == 0 ? Ok(PrList) : Fail(PrListExit, "gh unavailable")) : Ok(OpenPrs),
                 "pr close" => CloseExit == 0 ? Ok(string.Empty) : Fail(CloseExit, "GraphQL: cannot close"),
                 "pr edit" => Ok(string.Empty),
                 "log --format=%B" => Ok(Log),
                 "pr ready" => Ok(string.Empty),
                 "pr merge" when list.Contains("--disable-auto") => DisableExit == 0 ? Ok(string.Empty) : Fail(DisableExit, "cannot disable"),
-                "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, "Pull request is not mergeable"),
+                "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, MergeError),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
             });
@@ -124,7 +128,34 @@ public sealed class GitHubPublisherTests
         Assert.True(result.Succeeded, result.Error);
         Assert.True(result.AutoMerge!.On, result.AutoMerge.Reason);
         Assert.Equal(["pr", "ready", "https://github.com/acme/widgets/pull/7"], run.Gh("ready"));
-        Assert.Equal(["pr", "merge", "https://github.com/acme/widgets/pull/7", "--auto", "--squash", "--delete-branch"], run.Gh("merge"));
+        Assert.Equal(["pr", "merge", "https://github.com/acme/widgets/pull/7", "--auto", "--squash", "--delete-branch", "--match-head-commit", "9f3c0de1"], run.Gh("merge"));
+        Assert.Equal("9f3c0de1", result.AutoMerge.JudgedCommit);
+    }
+
+    [Theory]
+    [InlineData("Post \"https://api.github.com/graphql\": net/http: timeout awaiting response headers")]
+    [InlineData("unknown flag: --match-head-commit")]
+    [InlineData("Head ref must be a branch")]
+    public async Task Another_failure_that_mentions_a_head_is_not_reported_as_a_moved_head(string error)
+    {
+        var run = new FakeRun { MergeExit = 1, MergeError = error };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.DoesNotContain("moved away", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task When_the_head_moved_away_from_the_judged_commit_auto_merge_is_not_on_and_the_reason_says_so()
+    {
+        var run = new FakeRun { MergeExit = 1, MergeError = "Head branch was modified. Review and try the merge again." };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("moved away from the judged commit 9f3c0de1", result.AutoMerge.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -182,9 +213,80 @@ public sealed class GitHubPublisherTests
         Assert.True(off >= 0 && off < push && push < ready && ready < on);
     }
 
+    private static string Fork(int number, string extra = "\"autoMergeRequest\":null") =>
+        $"{{\"number\":{number},\"url\":\"https://github.com/acme/widgets/pull/{number}\",\"isCrossRepository\":true,{extra}}}";
+
+    [Fact]
+    public async Task A_fork_pull_request_with_the_same_branch_name_is_never_edited_readied_or_given_auto_merge_and_does_not_hide_the_own_one()
+    {
+        var own = "{\"number\":9,\"url\":\"https://github.com/acme/widgets/pull/9\",\"isCrossRepository\":false,\"autoMergeRequest\":null}";
+        var run = new FakeRun { PrList = $"[{Fork(3, "\"autoMergeRequest\":{}")},{Fork(4)},{Fork(5)},{own}]" };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal("https://github.com/acme/widgets/pull/9", result.Location);
+        Assert.Equal("9", run.Gh("edit")[2]);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args.Contains("--disable-auto"));
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "create" or "close");
+        Assert.All(run.Calls.Where(c => c.File == "gh" && c.Args[1] == "list"), c => Assert.Contains("number,url,autoMergeRequest,isCrossRepository", c.Args));
+    }
+
+    [Fact]
+    public async Task A_fork_pull_request_is_not_closed_as_superseded()
+    {
+        var run = new FakeRun { OpenPrs = "[{\"number\":3,\"headRefName\":\"autopilot/42-attempt-1\",\"isCrossRepository\":true}]" };
+
+        var result = await Publisher(run).PublishAsync(Request("autopilot/42"), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] == "close");
+    }
+
+    [Fact]
+    public async Task Every_open_pull_request_of_the_branch_with_auto_merge_on_is_switched_off_before_the_push_also_when_the_setting_is_off()
+    {
+        var run = new FakeRun
+        {
+            PrList = "[{\"number\":7,\"url\":\"https://github.com/acme/widgets/pull/7\",\"autoMergeRequest\":{}},{\"number\":8,\"url\":\"https://github.com/acme/widgets/pull/8\",\"autoMergeRequest\":{}}]",
+        };
+
+        var result = await AutoMergePublisher(run, on: false).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Null(result.AutoMerge);
+        var push = IndexOf(run, c => c.File == "git" && c.Args[0] == "push");
+        foreach (var n in new[] { "7", "8" })
+        {
+            var off = IndexOf(run, c => c.File == "gh" && c.Args.Contains("--disable-auto") && c.Args.Contains(n));
+            Assert.True(off >= 0 && off < push, n);
+        }
+
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args.Contains("--auto"));
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] == "ready");
+    }
+
+    [Fact]
+    public async Task A_failed_lookup_of_the_pull_request_stops_the_publish_before_the_push()
+    {
+        var run = new FakeRun { PrListExit = 1 };
+
+        var result = await Publisher(run).PublishAsync(Request(), default);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("not known whether auto-merge is on", result.Error ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "git" && c.Args[0] == "push");
+    }
+
     [Theory]
     [InlineData(1, "[]")]
     [InlineData(0, "not json")]
+    [InlineData(0, "")]
+    [InlineData(0, "{}")]
+    [InlineData(0, "[{\"number\":7,\"url\":\"u\"}]")]
+    [InlineData(0, "[{\"number\":7,\"autoMergeRequest\":\"yes\"}]")]
+    [InlineData(0, "[{\"number\":\"x\",\"autoMergeRequest\":{}}]")]
+    [InlineData(0, "[{\"autoMergeRequest\":{}}]")]
     public async Task When_auto_merge_cannot_be_switched_off_or_its_state_is_unknown_nothing_is_pushed(int disableExit, string prList)
     {
         var run = new FakeRun { DisableExit = disableExit, PrList = disableExit == 0 ? prList : PrWithAutoMerge };
@@ -353,7 +455,7 @@ public sealed class GitHubPublisherTests
     [Fact]
     public async Task An_open_pull_request_of_the_branch_is_updated_not_opened_again()
     {
-        var run = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\"}]" };
+        var run = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\",\"autoMergeRequest\":null}]" };
 
         var result = await Publisher(run).PublishAsync(Request(), default);
 
@@ -398,7 +500,7 @@ public sealed class GitHubPublisherTests
     [Fact]
     public async Task Nothing_is_closed_on_an_update_or_when_the_task_has_no_other_pull_request()
     {
-        var update = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\"}]", OpenPrs = Open((3, "autopilot/42-attempt-1")) };
+        var update = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\",\"autoMergeRequest\":null}]", OpenPrs = Open((3, "autopilot/42-attempt-1")) };
         await Publisher(update).PublishAsync(Request(), default);
         Assert.DoesNotContain(update.Calls, c => c.File == "gh" && c.Args[1] == "close");
 
@@ -467,7 +569,7 @@ public sealed class GitHubPublisherTests
         Assert.False(result.Succeeded);
         Assert.Contains("git push of 'autopilot/42' to 'origin' failed", result.Error, StringComparison.Ordinal);
         Assert.Contains("Permission denied", result.Error, StringComparison.Ordinal);
-        Assert.DoesNotContain(run.Calls, c => c.File == "gh");
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "create" or "edit" or "ready" or "merge");
     }
 
     // ADR 0269: the commit the pool pushes is recorded as its own; a failed push records nothing.

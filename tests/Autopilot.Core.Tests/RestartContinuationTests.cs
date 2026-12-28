@@ -23,6 +23,9 @@ public sealed class RestartContinuationTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly List<AgentRunRequest> _requests = [];
 
+    /// <summary>The session the checkpoint held each time the pipeline asked the runner to sweep.</summary>
+    private readonly List<string?> _sweptWith = [];
+
     private string Root => Path.Combine(_dir, "repo");
 
     private string Worktrees => Path.Combine(_dir, "wt");
@@ -71,9 +74,11 @@ public sealed class RestartContinuationTests : IDisposable
         }
     }
 
-    private sealed class Agent(Func<AgentRunRequest, AgentRunResult> respond, AgentCapabilities capabilities) : IAgentRunner
+    private sealed class Agent(Func<AgentRunRequest, AgentRunResult> respond, AgentCapabilities capabilities, Action? sweep = null) : IAgentRunner
     {
         public AgentCapabilities Capabilities => capabilities;
+
+        public void SweepSessions() => sweep?.Invoke();
 
         public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct) => Task.FromResult(respond(request));
     }
@@ -143,7 +148,7 @@ public sealed class RestartContinuationTests : IDisposable
 
                 _requests.Add(request);
                 return request.Role == AgentRole.Implementer ? implement(request) : (review?.Invoke(request) ?? Approved());
-            }, capabilities),
+            }, capabilities, () => _sweptWith.Add(RunCheckpoint.LoadAsync(RunFolder).GetAwaiter().GetResult()?.Session?.Id)),
             Publisher = new LocalPublisher(Root),
             Git = _git,
             Facts = facts ?? new PassingFacts(),
@@ -186,6 +191,42 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Worktrees, "001")));
         Assert.Equal("work", await GitAsync("show", $"{Branch}:src/a.txt"));
         Assert.Equal("chore: save unfinished work", await GitAsync("log", "-1", "--format=%s", Branch));
+    }
+
+    [Fact]
+    public async Task A_run_that_dropped_its_session_asks_the_runner_to_sweep_it()
+    {
+        await InitAsync();
+        var pipeline = await PipelineAsync(r =>
+        {
+            Edit(r.WorkingDirectory);
+            return Implemented();
+        });
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Null(Assert.Single(_sweptWith));
+    }
+
+    [Fact]
+    public async Task An_interrupted_run_sweeps_while_the_checkpoint_still_holds_the_session()
+    {
+        await InitAsync();
+
+        await InterruptDuringImplementerAsync();
+
+        Assert.Equal(Assert.Single(_requests).SessionId, Assert.Single(_sweptWith));
+    }
+
+    [Fact]
+    public void The_project_skill_wrapper_forwards_the_sweep()
+    {
+        var swept = 0;
+        IAgentRunner wrapped = new Autopilot.Core.Roles.ProjectSkillRunner(new Agent(_ => Implemented(), AgentCapabilities.None, () => swept++), Root);
+
+        wrapped.SweepSessions();
+
+        Assert.Equal(1, swept);
     }
 
     [Fact]

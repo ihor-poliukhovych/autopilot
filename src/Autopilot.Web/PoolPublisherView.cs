@@ -9,10 +9,10 @@ namespace Autopilot.Web;
 public sealed record PoolDraftView(string Id, string Title, string Branch, string Text);
 
 /// <summary>The auto-merge decision of one task's pull request: on, or off with the reason (ADR 0235).</summary>
-public sealed record PoolAutoMergeView(string Id, string Title, bool On, string Reason)
+public sealed record PoolAutoMergeView(string Id, string Title, bool On, string Reason, bool SwitchOffFailed = false)
 {
     public static IReadOnlyList<PoolAutoMergeView> For(AutoMergeStore store, IReadOnlyDictionary<string, string> titles) =>
-        [.. store.All().Select(p => new PoolAutoMergeView(p.Key, titles.GetValueOrDefault(p.Key, p.Key), p.Value.On, p.Value.Reason))];
+        [.. store.All().Select(p => new PoolAutoMergeView(p.Key, titles.GetValueOrDefault(p.Key, p.Key), p.Value.On, p.Value.Reason, p.Value.SwitchOffFailed))];
 }
 
 /// <summary>The win and shipping-risk ratings of one published pull request that waits for a merge decision (ADR 0246).</summary>
