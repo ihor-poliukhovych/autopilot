@@ -3,11 +3,14 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Core.Pool;
 
 /// <summary>What <see cref="PoolUnpark.Run"/> did: the task is back in the pool, was not parked, or was refused (with one line per blocking dependency).</summary>
-public sealed record PoolUnparkResult(bool Unparked, bool WasParked, IReadOnlyList<string> Blocked)
+public sealed record PoolUnparkResult(bool Unparked, bool WasParked, IReadOnlyList<string> Blocked, bool FromTracker = false)
 {
-    /// <summary>The sentence the CLI prints and the Web returns as the error.</summary>
+    /// <summary>
+    /// The sentence the CLI prints and the Web returns as the error. A tracker copy's comments stay untrusted prompt data
+    /// (ADR 0123), so for it the sentence does not promise them to the agent.
+    /// </summary>
     public string Message(string taskId) =>
-        Unparked ? $"{taskId} is back in the pool. {ParkedEndings.CommentsGivenToAgent}"
+        Unparked ? FromTracker ? $"{taskId} is back in the pool." : $"{taskId} is back in the pool. {ParkedEndings.CommentsGivenToAgent}"
         : !WasParked ? $"{taskId} was not parked."
         : string.Join(Environment.NewLine, Blocked);
 }
@@ -37,9 +40,13 @@ public static class PoolUnpark
             return new PoolUnparkResult(false, true, blocked);
         }
 
-        if (!string.IsNullOrWhiteSpace(note) && Find(new LocalTaskService(workspace, projectKey), taskId) is { } noted)
+        var tasks = new LocalTaskService(workspace, projectKey);
+        var fromTracker = tasks.FindByExternalId(taskId) is not null;
+        if (!string.IsNullOrWhiteSpace(note) && Find(tasks, taskId) is { } noted)
         {
-            new LocalTaskService(workspace, projectKey).Comment(noted.Number, ParkedEndings.RetryComment(note), author);
+            // The same code as "Send back with a note" in the Inbox: the comment, fresh retries, back in the pool.
+            ParkedEndings.RetryWithNote(tasks, state, pool, noted.Number, note, author ?? LocalTaskService.DefaultAuthor(), taskId: taskId);
+            return new PoolUnparkResult(true, true, [], fromTracker);
         }
 
         var removed = state.Unpark(taskId);
@@ -48,7 +55,7 @@ public static class PoolUnpark
             pool.Add(taskId);
         }
 
-        return new PoolUnparkResult(removed, removed, []);
+        return new PoolUnparkResult(removed, removed, [], fromTracker);
     }
 
     private static List<string> Blockers(Workspace.Workspace workspace, string projectKey, string taskId, PoolStateStore state, PoolService pool)

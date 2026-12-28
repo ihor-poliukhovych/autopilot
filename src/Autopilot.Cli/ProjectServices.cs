@@ -266,8 +266,11 @@ public static class ProjectServices
             return [];
         }
 
+        // Only a builder run that finished with a result uses comments up: a run that crashed, was stopped or hit a usage
+        // limit never acted on them, so the next run gets them again. The cut-off is that run's start, because the comments
+        // it got were written before it.
         var last = new Autopilot.Core.Runs.AgentRunStore(tasks.Workspace, tasks.ProjectKey).ForTask(id)
-            .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder)
+            .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder && r.EndedAt is not null && r.Succeeded == true)
             .Select(r => (DateTimeOffset?)r.StartedAt).DefaultIfEmpty().Max();
         return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
     }
