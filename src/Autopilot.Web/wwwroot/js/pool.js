@@ -23,7 +23,7 @@ import {
   poolStateLine, poolAccountLine, signInLines, signInSettingsHref,
 } from './poolstatus.js';
 
-// The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
+// The Pool page in the panel look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
 // mode banner, six number tiles, the progress with honest waiting counts (#523) and the estimate (#525), the running
 // slots each with a small stepper, the queue, the events and the settings in effect. It reads everything again every 10 s.
 
@@ -817,9 +817,10 @@ export async function render({ view, key, rest = [] }) {
     const publisherRow = !pub ? null : plainRow('Publisher', pub.pushes === false ? 'local, nothing is pushed'
       : `${pub.type}${i?.enabled ? '' : `, pull requests go to ${i?.baseBranch ?? 'the base branch'}`}`, 'pool-publisher');
     // ADR 0235: each published pull request says "on" or "off" with the reason.
-    const autoMerge = (status.autoMerge ?? []).slice(-5);
+    // A switch-off that failed (ADR 0289) comes last, so the five lines shown always keep it.
+    const autoMerge = [...status.autoMerge ?? []].sort((a, b) => !!a.switchOffFailed - !!b.switchOffFailed).slice(-5);
     const autoMergeRow = autoMerge.length === 0 ? null : plainRow('Auto-merge',
-      lines(autoMerge.map(a => ({ title: a.reason, text: a.on ? `#${a.id} on` : `#${a.id} off, ${a.reason}` }))), 'pool-auto-merge');
+      lines(autoMerge.map(a => ({ title: a.reason, text: a.switchOffFailed ? `#${a.id} still on, ${a.reason}` : a.on ? `#${a.id} on` : `#${a.id} off, ${a.reason}` }))), 'pool-auto-merge');
     signInsDd = h('dd', { 'data-part': 'pool-signins', 'data-row': 'sign-ins' });
     signInsRowDrawn = null;
     const check = checkState().row;

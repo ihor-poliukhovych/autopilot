@@ -1,7 +1,7 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// #573, the Inbox in the GoOps look: "Waits for you" (pause, parked tasks, questions, oldest first) and "Answered by
+/// #573, the Inbox in the panel look: "Waits for you" (pause, parked tasks, questions, oldest first) and "Answered by
 /// the master". The oldest question is open and highlighted; picking an option only selects it and Save saves it.
 /// </summary>
 public sealed class InboxPageTests
@@ -502,6 +502,34 @@ public sealed class InboxPageTests
         Assert.Equal(0, v.GetProperty("groupsAfter").GetInt32());
         Assert.Contains("20", v.GetProperty("left").EnumerateArray().Select(x => x.GetString()));
         Assert.DoesNotContain("21", v.GetProperty("left").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    private const string RemovalApi = """
+        export const calls = [];
+        const removal = (test, testGone) => [{ file: 'tests/T.cs', old: 'Assert.True(x);', new: '', test, testGone }];
+        const parked = (id, changes) => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z', parkReason: 'Held.', leftover: 'Held.', question: null, assertionChanges: changes });
+        let items = [parked('30', removal('public void A()')), parked('31', removal('public void B()', true))];
+        export const get = async url => (url.includes('/inbox/') ? [] : url.endsWith('/inbox') ? items : {});
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_removal_card_names_its_test_and_removals_from_different_tests_are_not_one_check()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const lists = find(view, e => e.attrs['data-part'] === 'assertion-changes').map(text);
+            const sentences = find(view, e => e.attrs['data-part'] === 'decide').map(text);
+            const groups = find(view, e => e.attrs['data-part'] === 'group').length;
+            stop();
+            console.log(JSON.stringify({ lists, sentences, groups }));
+            """, RemovalApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("groups").GetInt32());
+        var lists = string.Join('\n', v.GetProperty("lists").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("(removed) in public void A()", lists, StringComparison.Ordinal);
+        Assert.Contains("in public void B(): this test method no longer exists", lists, StringComparison.Ordinal);
+        Assert.Contains("A removed assertion counts as an edit.", v.GetProperty("sentences")[0].GetString(), StringComparison.Ordinal);
     }
 
     private const string EveryCardApi = """

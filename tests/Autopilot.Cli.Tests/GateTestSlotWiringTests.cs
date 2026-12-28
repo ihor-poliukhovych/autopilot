@@ -68,7 +68,8 @@ public sealed class GateTestSlotWiringTests
             return; // The fake dotnet is a cmd script.
         }
 
-        await AssertWaitsAsync("gate-basetests", "gate-basetests", new GateConfig(), newTestFile: true);
+        // One class is a small run (ADR 0290): it waits for the extra slot, not the normal one.
+        await AssertWaitsAsync("gate-basetests", "gate-basetests", new GateConfig(), newTestFile: true, holdExtra: true);
     }
 
     [Fact]
@@ -101,7 +102,7 @@ public sealed class GateTestSlotWiringTests
     /// follow it must wait: the gate writes the wait and starts no test command until the slot is released.
     /// </summary>
     private static async Task<(List<string> Lines, Task<int>? Next)> AssertWaitsAsync(
-        string buildLabel, string waitLabel, GateConfig gate, bool queueNext = false, string? headTrx = null, bool newTestFile = false, string? fakeScript = null)
+        string buildLabel, string waitLabel, GateConfig gate, bool queueNext = false, string? headTrx = null, bool newTestFile = false, string? fakeScript = null, bool holdExtra = false)
     {
         using var fake = new GateFactsCollectorTests.FakeDotnetOnPath(fakeScript);
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
@@ -131,7 +132,7 @@ public sealed class GateTestSlotWiringTests
             lines.Enqueue(line);
             if (held is null && line.Contains($" {buildLabel} build ended", StringComparison.Ordinal))
             {
-                held = slots.AcquireAsync(1, null, CancellationToken.None);
+                held = (holdExtra ? slots.Extra : slots).AcquireAsync(1, null, CancellationToken.None);
             }
             else if (line.Contains($" {waitLabel} test {GateTestSlots.WaitingText}", StringComparison.Ordinal))
             {

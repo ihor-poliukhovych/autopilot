@@ -80,7 +80,7 @@ textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize:
 <body>
 <div class="topbar">
   <div class="brand"><span class="ring"></span>Autopilot</div>
-  <div style="display:flex;gap:8px;align-items:center"><span class="muted">Project</span> <b>Go-OPS</b> <span class="chip"><span class="dot"></span>Idle</span></div>
+  <div style="display:flex;gap:8px;align-items:center"><span class="muted">Project</span> <b>Demo</b> <span class="chip"><span class="dot"></span>Idle</span></div>
 </div>
 <nav class="tabs">
   <a>Inbox</a><a>Tasks</a><a>Pipeline</a><a>Pool</a><a class="cur">Schedules<span class="new">NEW</span></a><a>Knowledge</a><a>Settings</a>
@@ -98,7 +98,7 @@ textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize:
   </div>
 
   <div class="banner">
-    <span><b>7 scheduled tasks of the Claude app</b> run in D:\GoOps\Go-OPS and are not here yet.</span>
+    <span><b>7 scheduled tasks of the Claude app</b> run in D:\Repos\demo and are not here yet.</span>
     <span class="spacer"></span>
     <button class="primary">Import 7 (off)</button>
   </div>
@@ -109,7 +109,7 @@ textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize:
       <thead><tr><th>Name</th><th>When</th><th>Next run</th><th>Last run</th><th>Last 7</th><th>On</th></tr></thead>
       <tbody>
         <tr>
-          <td><div class="name">Go-OPS: nightly unit test cleanup</div><div class="sub">goops-nightly-tests · opens a draft PR</div></td>
+          <td><div class="name">Demo: nightly unit test cleanup</div><div class="sub">demo-nightly-tests · opens a draft PR</div></td>
           <td>every day 03:30</td><td class="mono">tomorrow 03:30</td>
           <td><span class="chip bad"><span class="dot"></span>stopped</span> <span class="sub">today 03:31 · $0.84</span></td>
           <td><span class="runs"><i></i><i></i><i class="s"></i><i></i><i></i><i></i><i class="f"></i></span></td>
@@ -137,21 +137,21 @@ textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize:
           <td><span class="toggle on"></span></td>
         </tr>
         <tr>
-          <td><div class="name">Go-OPS: nightly docs cleanup</div><div class="sub">goops-nightly-docs · opens a draft PR</div></td>
+          <td><div class="name">Demo: nightly docs cleanup</div><div class="sub">demo-nightly-docs · opens a draft PR</div></td>
           <td>every day 03:00</td><td class="mono">tomorrow 03:00</td>
           <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">today 03:12 · $0.95</span></td>
           <td><span class="runs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td>
           <td><span class="toggle on"></span></td>
         </tr>
         <tr>
-          <td><div class="name">StaffApp chat: weekly signal</div><div class="sub">staffapp-chat-signal · Telegram</div></td>
+          <td><div class="name">Team chat: weekly signal</div><div class="sub">team-chat-signal · Telegram</div></td>
           <td>Mon 08:00</td><td class="mono">Mon 7 Dec 08:00</td>
           <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">today 08:11 · $0.47</span></td>
           <td><span class="runs"><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i></i><i></i></span></td>
           <td><span class="toggle on"></span></td>
         </tr>
         <tr class="off">
-          <td><div class="name">Go-OPS: weekly docs and tests review</div><div class="sub">goops-weekly-gardening · Telegram</div></td>
+          <td><div class="name">Demo: weekly docs and tests review</div><div class="sub">demo-weekly-gardening · Telegram</div></td>
           <td>Sat 06:00</td><td class="mono">—</td>
           <td><span class="sub">imported, not run here yet</span></td>
           <td><span class="runs"><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i></span></td>
@@ -175,7 +175,7 @@ textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize:
         </label>
       </div>
       <label class="f">Prompt <span class="hint">what the agent is told, as written in the Claude app task</span>
-        <textarea>Run the GoOps prod exception watch with the repo skill `watch-exceptions`. The skill lives in `D:\GoOps\Go-OPS\.claude\skills\watch-exceptions\SKILL.md` ...
+        <textarea>Run the demo prod exception watch with the repo skill `watch-exceptions`. The skill lives in `D:\Repos\demo\.claude\skills\watch-exceptions\SKILL.md` ...
 
 When the skill is done, send a short Russian summary to Telegram ...</textarea>
       </label>
@@ -184,7 +184,7 @@ When the skill is done, send a short Russian summary to Telegram ...</textarea>
         <label class="f">Stop after <input class="mono" value="45" size="3"> <span class="hint">minutes</span></label>
       </div>
       <label class="f">MCP servers <span class="hint">only these are given to the run</span>
-        <span class="tags"><span class="tag on">azure-devops ✓</span><span class="tag">mongodb</span><span class="tag">oracle</span><span class="tag">goops-autopilot</span></span>
+        <span class="tags"><span class="tag on">azure-devops ✓</span><span class="tag">mongodb</span><span class="tag">oracle</span><span class="tag">demo-autopilot</span></span>
       </label>
       <label class="f">Folders outside the repository it may write to
         <span class="tags"><span class="tag on">%USERPROFILE%\.claude\scheduled-tasks\prod-exceptions-watch\out</span></span>
@@ -205,7 +205,7 @@ When the skill is done, send a short Russian summary to Telegram ...</textarea>
     </div>
   </aside>
 
-  <div class="note">Mockup for task "Schedules: run the project's scheduled prompts". Data is illustrative, taken from the Claude app tasks of Go-OPS.</div>
+  <div class="note">Mockup for task "Schedules: run the project's scheduled prompts". Data is illustrative, taken from the Claude app tasks of Demo.</div>
 </main>
 </body>
 </html>

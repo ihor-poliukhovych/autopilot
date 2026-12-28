@@ -400,8 +400,9 @@ It is not recovered by itself: stop the process, then start the pool. A heartbea
 
 ## An approved assertion hold goes back to the gate on the same head (task 1175)
 
-A task the gate held for changed assertions of existing tests (`ParkCode.AssertionChanges`, ADR 0203) keeps its
-finished change and its approving review in the run's checkpoint. When a person approves the held changes
+A task the gate held for changed or removed assertions of existing tests (`ParkCode.AssertionChanges`, ADR 0203) keeps its
+finished change and its approving review in the run's checkpoint. The pool parks it with that code whether it is
+unattended or not, and counts it as parked, not rejected. When a person approves the held changes
 (`autopilot pool approve-assertions`, the Inbox, ADR 0243) and the task text is unchanged and the task branch still
 points at the approved head, the next pool run does not clean up leftovers, does not run the implementer or the
 reviewer and reserves no run of the task's budget: it merges the base branch and runs the gate on that head, which

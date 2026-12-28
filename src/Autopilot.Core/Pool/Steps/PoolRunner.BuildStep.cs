@@ -158,8 +158,9 @@ public sealed partial class PoolRunner
                 return StepResult.Go(RunState.Building);
             }
 
-            case ImplementOutcome.Rejected when c.Unattended && result.AssertionChangeReason is { } changes:
-                // ADR 0203: only changed assertions of existing tests reject the change. A person approves them in the Inbox.
+            case ImplementOutcome.Rejected when result.AssertionChangeReason is { } changes:
+                // ADR 0203: only changed assertions of existing tests reject the change. A person approves them in the Inbox, so the
+                // park says so in either mode: any other park clears the hold (ADR 0285).
                 return StepResult.Finish(Parked(c, result, null, changes, ParkCode.AssertionChanges));
 
             case ImplementOutcome.Rejected when c.Unattended && result.QuestionReason is { } cannot:
@@ -240,6 +241,15 @@ public sealed partial class PoolRunner
                         // A reason that names the files the agents cannot write is its own kind: the page names the files.
                         return StepResult.Finish(Parked(c, result, null, usedUp, ParkCodes.ForUsedUpText(usedUp)));
                 }
+            }
+
+            case ImplementOutcome.NotReady or ImplementOutcome.NotFound when master is not null && c.Unattended:
+            {
+                // A task the master worked on never only leaves the queue: it is parked with a code and the reason, so a person sees it.
+                var notDone = result.Outcome == ImplementOutcome.NotFound
+                    ? $"The task could not be found when its run started: {result.Message}"
+                    : $"The task is not ready: {result.Message}";
+                return StepResult.Finish(Parked(c, result, null, notDone, result.Outcome == ImplementOutcome.NotFound ? ParkCode.NotMadeReady : ParkCodes.ForText(notDone, ParkCode.NotMadeReady)));
             }
 
             case ImplementOutcome.NotReady or ImplementOutcome.NotFound:

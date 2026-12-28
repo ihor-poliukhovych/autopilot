@@ -13,6 +13,8 @@ public sealed class ProjectSkillRunner(IAgentRunner inner, string projectRoot, s
     // The interface default is "none": without this the wrapper would switch off what the real runner can do.
     public AgentCapabilities Capabilities => inner.Capabilities;
 
+    public void SweepSessions() => inner.SweepSessions();
+
     public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
