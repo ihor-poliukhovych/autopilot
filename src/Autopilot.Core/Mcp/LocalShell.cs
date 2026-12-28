@@ -75,7 +75,7 @@ internal static partial class LocalShell
                 continue;
             }
 
-            if (arg is "--package" or "-p")
+            if (arg == "--package")
             {
                 if (i + 1 >= rest.Count || !IsRegistryName(rest[i + 1]))
                 {
@@ -98,7 +98,8 @@ internal static partial class LocalShell
     }
 
     /// <summary>A registry package: <c>name</c> or <c>@scope/name</c> with an optional <c>@version</c>; no path, URL, git, file or tarball value (ADR 0304).</summary>
-    [GeneratedRegex(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(?:@(?!\.)[a-z0-9._^~*+-]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <remarks>ASCII ranges without <c>IgnoreCase</c>, which also matches other letters; <c>\z</c>, as <c>$</c> matches before a final line break.</remarks>
+    [GeneratedRegex(@"^(?:@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*(?:@(?!\.)[A-Za-z0-9._^~*+-]+)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex RegistryName();
 
     private static bool IsRegistryName(string value) =>
