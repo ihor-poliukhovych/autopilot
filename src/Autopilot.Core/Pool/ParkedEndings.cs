@@ -32,14 +32,15 @@ public static class ParkedEndings
     public const string CommentsGivenToAgent = "The comments written on the task since its last implementer run will be given to the agent and the reviewer.";
 
     /// <summary>The comment, fresh retries, and the task is back in the pool.</summary>
-    public static void RetryWithNote(LocalTaskService tasks, PoolStateStore state, PoolService pool, int number, string note, string author, EndingActor actor = EndingActor.Person, string? reason = null)
+    public static void RetryWithNote(LocalTaskService tasks, PoolStateStore state, PoolService pool, int number, string note, string author, EndingActor actor = EndingActor.Person, string? reason = null, string? taskId = null)
     {
         if (string.IsNullOrWhiteSpace(note))
         {
             throw new ArgumentException("Write the note first.");
         }
 
-        var id = Id(number);
+        // The id the pool knows the task by: the tracker id for a tracker copy, else the number.
+        var id = taskId ?? Id(number);
         Exists(tasks, number);
         tasks.Comment(number, RetryComment(note), author);
         state.Unpark(id); // also gives the task its retries again
