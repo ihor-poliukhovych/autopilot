@@ -612,6 +612,105 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("3 was not parked.", again.Out, StringComparison.Ordinal);
     }
 
+    private static void BuilderRun(Ws ws, string id, DateTimeOffset at, bool? ends)
+    {
+        var store = new Autopilot.Core.Runs.AgentRunStore(ws, "demo");
+        var run = store.Start(id, Autopilot.Core.Runs.AgentRunRoles.Builder, 1, 1, null, at);
+        if (ends is { } ok)
+        {
+            store.Finish(run, at.AddMinutes(5), ok, new Autopilot.Core.TokenUsage(1, 1, 0, 0), null, "m", ok ? null : "usage limit");
+        }
+    }
+
+    [Fact]
+    public void A_comment_is_used_up_only_by_a_finished_builder_run_and_reaches_every_attempt_before_it()
+    {
+        // Issue 954 and the red-CI send-back of task 1262: runs that crash, stop or hit a limit never acted on the comment.
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("fix"); // 1
+        // The task was built and published: a builder run finished before anyone commented.
+        BuilderRun(ws, "1", DateTimeOffset.UtcNow.AddHours(-2), true);
+        tasks.Comment(1, "Keep the old test.");
+        // The CI is red, so it is sent back: the pool writes its CI note as "autopilot" (PoolConflictRequeue.SendBackForCiAsync).
+        tasks.Comment(1, "Fix the failed CI of the pull request in this branch.\n- build failed", "autopilot");
+        var sentBack = DateTimeOffset.UtcNow.AddHours(1);
+        var item = new WorkItem("1", "Fix", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["x"], RiskLevel.Low);
+
+        Assert.Equal(["Keep the old test."], ProjectServices.PersonNotesOf(tasks, "1"));
+        BuilderRun(ws, "1", sentBack, null); // first red-CI attempt: started, never ended (crash)
+        AssertAttemptsGetOnlyThePersonsComment();
+        BuilderRun(ws, "1", sentBack.AddHours(1), false); // usage limit
+        AssertAttemptsGetOnlyThePersonsComment();
+        BuilderRun(ws, "1", sentBack.AddHours(2), null); // stopped
+        AssertAttemptsGetOnlyThePersonsComment();
+
+        void AssertAttemptsGetOnlyThePersonsComment()
+        {
+            var seen = ProjectServices.PersonNotesOf(tasks, "1");
+            Assert.Equal(["Keep the old test."], seen); // the CI note of autopilot is not a person's comment
+            var withNotes = item with { PersonNotes = seen };
+            Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ImplementerPrompt(withNotes, triage, ["src/**"], new CommandsConfig()), StringComparison.Ordinal);
+            Assert.Contains("Keep the old test.", Autopilot.Core.Prompts.PromptLibrary.ReviewerPrompt(withNotes, triage, "diff"), StringComparison.Ordinal);
+        }
+
+        // A finished run uses it up; a later comment is still new.
+        var done = DateTimeOffset.UtcNow.AddHours(5);
+        BuilderRun(ws, "1", done, true);
+        Assert.Empty(ProjectServices.PersonNotesOf(tasks, "1"));
+    }
+
+    [Fact]
+    public void A_comment_written_after_a_finished_builder_run_is_a_new_person_note()
+    {
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("fix"); // 1
+        tasks.Comment(1, "Before the run.");
+        Thread.Sleep(50); // pause-allowed: the run must start after the first comment's stored time
+        BuilderRun(ws, "1", DateTimeOffset.UtcNow, true);
+        Thread.Sleep(50); // pause-allowed: the second comment must be stored after the run started
+        tasks.Comment(1, "After the run.");
+
+        Assert.Equal(["After the run."], ProjectServices.PersonNotesOf(tasks, "1"));
+    }
+
+    [Fact]
+    public async Task Pool_unpark_note_leaves_what_the_inbox_send_back_leaves_and_says_so_only_for_a_local_task()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("by cli"); // 1
+        tasks.Add("by inbox"); // 2
+        var state = new PoolStateStore(ws, "demo");
+        var pool = new PoolService(ws, "demo");
+        state.Park("1", null, "Stopped.", DateTimeOffset.UtcNow);
+        state.Park("2", null, "Stopped.", DateTimeOffset.UtcNow);
+
+        var cli = await Cli("pool", "unpark", "1", "--note", "Use the old flag.", "--project", "demo");
+        Autopilot.Core.Pool.ParkedEndings.RetryWithNote(tasks, state, pool, 2, "Use the old flag.", Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor());
+
+        Assert.Equal(0, cli.Exit);
+        Assert.Contains(Autopilot.Core.Pool.ParkedEndings.CommentsGivenToAgent, cli.Out, StringComparison.Ordinal);
+        Assert.Empty(state.Parked());
+        Assert.Equal(["1", "2"], pool.List().Select(e => e.WorkItemId).Order().ToArray());
+        var viaCli = tasks.Show(1)!.Comments.Single().Body;
+        Assert.Equal(Autopilot.Core.Pool.ParkedEndings.RetryComment("Use the old flag."), viaCli);
+        Assert.Equal(viaCli, tasks.Show(2)!.Comments.Single().Body);
+        Assert.Empty(state.Decisions()); // a person's ending records no decision, from either route
+        Assert.Equal([viaCli], ProjectServices.PersonNotesOf(tasks, "1"));
+
+        // A tracker copy's comments stay untrusted prompt data, so the message does not promise them to the agent.
+        tasks.Import(new Autopilot.Core.Tasks.TaskImport("777", "from tracker", "body", [], false));
+        state.Park("777", null, "Stopped.", DateTimeOffset.UtcNow);
+        var tracker = await Cli("pool", "unpark", "777", "--project", "demo");
+        Assert.Equal(0, tracker.Exit);
+        Assert.Contains("777 is back in the pool.", tracker.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("given to the agent", tracker.Out, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Pool_approve_assertions_approves_the_held_changes_and_refuses_a_task_with_none()
     {
@@ -659,6 +758,42 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "ado-900");
         Assert.Contains(new PoolService(ws, "demo").List(), e => e.WorkItemId == "ado-900");
         Assert.Null(approvals.Pending("ado-900"));
+    }
+
+    [Fact]
+    public async Task Pool_approve_assertions_names_the_test_of_each_removal_in_its_output_and_comment()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("held"); // 1
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/A.cs", "Assert.True(x)", string.Empty) { Test = "public void A()", TestGone = true }], DateTimeOffset.UtcNow);
+        new PoolStateStore(ws, "demo").Park("1", null, "The gate holds assertion changes.", DateTimeOffset.UtcNow);
+
+        var ok = await Cli("pool", "approve-assertions", "1", "--project", "demo");
+
+        const string Place = "in `public void A()`: this test method no longer exists";
+        Assert.Contains("Assert.True(x) (removed) " + Place, ok.Out, StringComparison.Ordinal);
+        Assert.Contains("`Assert.True(x)` (removed) " + Place, Assert.Single(tasks.Show(1)!.Comments).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hold_ends_when_the_task_is_parked_for_another_reason()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        new Autopilot.Core.Tasks.LocalTaskService(ws, "demo").Add("held"); // 1
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        var state = new PoolStateStore(ws, "demo");
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/A.cs", "a", "b")], DateTimeOffset.UtcNow);
+        state.Park("1", null, "Held.", DateTimeOffset.UtcNow, ParkCode.AssertionChanges);
+        Assert.NotNull(approvals.Pending("1"));
+
+        state.Park("1", null, "Triage asks a person.", DateTimeOffset.UtcNow, ParkCode.AlwaysHuman);
+
+        Assert.Null(approvals.Pending("1"));
+        Assert.Equal(1, (await Cli("pool", "approve-assertions", "1", "--project", "demo")).Exit);
     }
 
     [Fact]

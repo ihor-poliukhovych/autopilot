@@ -532,7 +532,12 @@ public sealed class ClaudePoolMaster(
             prompt.AppendLine($"{i + 1}. {question.Criteria[i]}");
         }
 
-        var (result, error) = await RunAsync(DonePrompt, prompt.ToString(), DoneSchema, "done-" + question.WorkItemId, question.WorkItemId, ct, maxToolCalls: 40).ConfigureAwait(false);
+        if (question.Commit is not null)
+        {
+            prompt.AppendLine().AppendLine($"The code you can read is {question.CommitRef ?? "the base branch"} at {question.Commit[..Math.Min(8, question.Commit.Length)]}.");
+        }
+
+        var (result, error) = await RunAsync(DonePrompt, prompt.ToString(), DoneSchema, "done-" + question.WorkItemId, question.WorkItemId, ct, maxToolCalls: 40, commit: question.Commit).ConfigureAwait(false);
         if (result is not { } json || !json.TryGetProperty("criteria", out var list) || list.ValueKind != JsonValueKind.Array)
         {
             return new DoneCheck([], error);
@@ -746,7 +751,7 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12, bool noWorktree = false)
+    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12, bool noWorktree = false, string? commit = null)
     {
         var folder = Path.Combine(runFolder, $"{TimeProvider.System.GetUtcNow().UtcDateTime:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
@@ -755,7 +760,13 @@ public sealed class ClaudePoolMaster(
         // With an integration branch the master reads that branch (the code earlier pool tasks added), in its own
         // worktree outside the project. Without one it reads the project folder as before.
         string? worktree = null;
-        if (!noWorktree && git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
+        if (!noWorktree && commit is not null && git is not null && worktreeRoot is not null)
+        {
+            // The done check reads the commit the proof checks, not the project folder or an older local branch.
+            worktree = Path.Combine(worktreeRoot, WorktreeNamePrefix + Guid.NewGuid().ToString("N")[..8]);
+            await git.AddDetachedWorktreeAsync(worktree, commit, ct).ConfigureAwait(false);
+        }
+        else if (!noWorktree && git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
             && await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } resolved)
         {
             worktree = Path.Combine(worktreeRoot, WorktreeNamePrefix + Guid.NewGuid().ToString("N")[..8]);

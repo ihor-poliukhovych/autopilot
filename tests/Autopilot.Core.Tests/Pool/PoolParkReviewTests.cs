@@ -326,7 +326,7 @@ public sealed class PoolParkReviewTests : IDisposable
     private void DoneTask(string id, bool allProven)
     {
         _tasks.DoneQuestions[id] = new DoneQuestion(id, "Task " + id, "Body", "Already done.", ["The command prints the version."]);
-        _tasks.Prove = (_, _) => new DoneProof(allProven, [allProven ? "Met: the command prints the version." : "Not proven: the command prints the version. (no test)"]);
+        _tasks.Prove = (_, _) => new DoneProof(allProven, [allProven ? "Met: the command prints the version." : "Not proven: the command prints the version. (no test)"], "origin/main at 1a2b3c4d");
     }
 
     [Fact]
@@ -364,6 +364,7 @@ public sealed class PoolParkReviewTests : IDisposable
         var reason = Reason("335");
         Assert.StartsWith(ParkTexts.AlreadyDonePrefix, reason);
         Assert.Contains("not all of it could be proven", reason);
+        Assert.Contains("origin/main at 1a2b3c4d", reason);
         Assert.False(_state.ParkReview("335").DoneProven);
     }
 
@@ -383,6 +384,7 @@ public sealed class PoolParkReviewTests : IDisposable
         Assert.Empty(_tasks.ClosedDone);
         Assert.Empty(_state.Decisions());
         Assert.Contains(says.Split(' ')[^1], Reason("335"));
+        Assert.Contains("every criterion was proven. Read: origin/main at 1a2b3c4d.", Reason("335"));
         Assert.True(_state.ParkReview("335").DoneProven);
     }
 

@@ -41,6 +41,8 @@ public sealed class GitHubPublisherTests
 
         public int DisableExit { get; set; }
 
+        public string MergeError { get; set; } = "Pull request is not mergeable";
+
         public Task<ProcessResult> Run(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
         {
             var list = args.ToArray();
@@ -69,7 +71,7 @@ public sealed class GitHubPublisherTests
                 "log --format=%B" => Ok(Log),
                 "pr ready" => Ok(string.Empty),
                 "pr merge" when list.Contains("--disable-auto") => DisableExit == 0 ? Ok(string.Empty) : Fail(DisableExit, "cannot disable"),
-                "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, "Pull request is not mergeable"),
+                "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, MergeError),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
             });
@@ -126,7 +128,34 @@ public sealed class GitHubPublisherTests
         Assert.True(result.Succeeded, result.Error);
         Assert.True(result.AutoMerge!.On, result.AutoMerge.Reason);
         Assert.Equal(["pr", "ready", "https://github.com/acme/widgets/pull/7"], run.Gh("ready"));
-        Assert.Equal(["pr", "merge", "https://github.com/acme/widgets/pull/7", "--auto", "--squash", "--delete-branch"], run.Gh("merge"));
+        Assert.Equal(["pr", "merge", "https://github.com/acme/widgets/pull/7", "--auto", "--squash", "--delete-branch", "--match-head-commit", "9f3c0de1"], run.Gh("merge"));
+        Assert.Equal("9f3c0de1", result.AutoMerge.JudgedCommit);
+    }
+
+    [Theory]
+    [InlineData("Post \"https://api.github.com/graphql\": net/http: timeout awaiting response headers")]
+    [InlineData("unknown flag: --match-head-commit")]
+    [InlineData("Head ref must be a branch")]
+    public async Task Another_failure_that_mentions_a_head_is_not_reported_as_a_moved_head(string error)
+    {
+        var run = new FakeRun { MergeExit = 1, MergeError = error };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.DoesNotContain("moved away", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task When_the_head_moved_away_from_the_judged_commit_auto_merge_is_not_on_and_the_reason_says_so()
+    {
+        var run = new FakeRun { MergeExit = 1, MergeError = "Head branch was modified. Review and try the merge again." };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("moved away from the judged commit 9f3c0de1", result.AutoMerge.Reason, StringComparison.Ordinal);
     }
 
     [Fact]

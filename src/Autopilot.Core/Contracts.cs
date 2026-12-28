@@ -409,6 +409,14 @@ public interface IAgentRunner
     AgentCapabilities Capabilities => AgentCapabilities.None;
 
     Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes what earlier runs stored and nobody can resume any more (ADR 0287). Called after a checkpoint dropped or
+    /// replaced a session. Never throws. A runner that stores nothing does nothing.
+    /// </summary>
+    void SweepSessions()
+    {
+    }
 }
 
 // ---------- Publishing ----------

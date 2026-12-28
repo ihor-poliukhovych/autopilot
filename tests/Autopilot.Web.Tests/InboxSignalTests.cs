@@ -151,6 +151,47 @@ public sealed class InboxSignalTests
         Assert.Equal(HttpStatusCode.BadRequest, await DismissAsync(ui, "1", " "));
     }
 
+    private sealed class OnePullRequest : ITaskPullRequestSource
+    {
+        public bool AutoMergeOn { get; set; } = true;
+
+        public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) => Task.FromResult(new TaskPullRequestListing(
+            [new TaskPullRequest("#1 task 1", "https://github.com/acme/shop/pull/7", "OPEN", Head: "autopilot/1", HeadSha: "bbbbbbbbbbbb2222", AutoMergeOn: AutoMergeOn)], null));
+    }
+
+    // A published task is open and no longer in the pool list; a switch-off that failed must still reach a person (ADR 0289).
+    [Fact]
+    public async Task A_failed_switch_off_of_auto_merge_of_a_published_task_is_in_the_Inbox_until_it_is_resolved()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("task 1");
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(ui.Workspace.ProjectFolder("demo"));
+        store.Set("1", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on", "aaaaaaaaaaaa1111"));
+        var pullRequests = new OnePullRequest();
+        var guard = new PoolAutoMergeGuard(tasks, new Autopilot.Core.Runs.RunStore(ui.Workspace, "demo"), new PoolRunEventStore(ui.Workspace, "demo"), store, pullRequests, "main",
+            (_, _) => Task.FromResult<string?>("permission denied"));
+
+        // Older than the window of the other signals: it stays as long as auto-merge stays on.
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddDays(-3));
+
+        var item = Assert.Single(await ItemsAsync(ui));
+        Assert.Contains("still on", item.GetProperty("title").GetString(), StringComparison.Ordinal);
+        Assert.Contains("permission denied", item.GetProperty("signal").GetProperty("facts")[0].GetString(), StringComparison.Ordinal);
+        var status = (await ui.GetAsync(Status)).Body;
+        Assert.Equal(1, status.GetProperty("inboxSignals").GetInt32());
+        var listed = Assert.Single(status.GetProperty("autoMerge").EnumerateArray());
+        Assert.Contains("still ON", listed.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        Assert.True(listed.GetProperty("switchOffFailed").GetBoolean());
+
+        pullRequests.AutoMergeOn = false;
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Empty(await ItemsAsync(ui));
+        Assert.False(Assert.Single((await ui.GetAsync(Status)).Body.GetProperty("autoMerge").EnumerateArray()).GetProperty("on").GetBoolean());
+    }
+
     private const string Api = """
         export const calls = [];
         export let fail = false;

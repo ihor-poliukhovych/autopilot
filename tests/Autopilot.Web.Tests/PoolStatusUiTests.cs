@@ -480,6 +480,20 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     }
 
     [Fact]
+    public void The_auto_merge_row_says_when_switching_it_off_failed_and_keeps_that_line()
+    {
+        var r = Page("""
+            out.autoMerge = part('pool-auto-merge').querySelectorAll('.fx-line').map(x => text(x));
+            """, """
+            { status: { integration: { enabled: false, baseBranch: 'main', merges: [] },
+              autoMerge: [{ id: '1', on: true, switchOffFailed: true, reason: 'switching it off failed' },
+                { id: '2', on: true, reason: 'r' }, { id: '3', on: true, reason: 'r' }, { id: '4', on: true, reason: 'r' }, { id: '5', on: true, reason: 'r' }, { id: '6', on: true, reason: 'r' }] } }
+            """);
+        if (r is null) return;
+        Assert.Equal("""["#3 on","#4 on","#5 on","#6 on","#1 still on, switching it off failed"]""", r.Value.GetProperty("autoMerge").GetRawText());
+    }
+
+    [Fact]
     public void A_local_publisher_says_nothing_is_pushed_has_no_publish_button_and_the_row_Earlier_branch_needs_a_real_branch()
     {
         var r = Page("""

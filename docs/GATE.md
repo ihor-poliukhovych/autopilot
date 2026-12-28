@@ -49,6 +49,18 @@ that the branch grew.
   `pool status` shows `waits for a test slot` with the minutes, and the wait does not count against the task's hours or a
   command's time limit. Its own test projects still run in parallel once it has the slot, and a cancelled, failed or timed-out
   gate releases it. A test project that takes over twice its median writes a slow-step line with the CPU and memory readings.
+- One exception to that limit (ADR 0290): the run of only the new and changed tests on the old code (`gate-basetests`) with at
+  most 5 test classes takes an extra slot of its own, so one more test step may run than the limit says, and it does not wait
+  behind a full test step. At most one such run holds the extra slot in a workspace. A run there counts at once only when it
+  proves something about the code: it passed, every failed test failed on an assertion (xUnit, NUnit or MSTest, recognised
+  from the whole failure message), or a C# compile error stopped the build of the tests (the outcome is then "run not
+  possible", as in the normal queue). Every other run (a timeout, a crash, an exception such as `TimeoutException`, also one
+  that a test caught and asserted on and that the message names, an unrecognised message, no or unreadable result files, an
+  `MSB`, `NETSDK` or `NU` error) is repeated in the normal queue and only the repeat counts; when in doubt it is repeated. An
+  assertion that waits (`Assert.True` on a wait, `Assert.InRange` on an elapsed time) still counts when only the load made it
+  fail, more likely in the extra slot, because it often runs beside a full test run. A command line that the shell refuses is
+  not repeated.
+  `gate-progress.txt` names the slot and the wait of every test step: `test slot: <normal|extra>, waited <n> s`.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Jest (`jest-junit`) and Vitest (`--reporter=junit`) can write the JUnit XML; its test names are read too, so a removed test is named.
   Summary text in the output is ignored, so a test that prints a fake summary changes

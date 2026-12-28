@@ -81,6 +81,8 @@ public class FinalAnswerBackstopTests : IDisposable
             ClaudeExecutable = Environment.ProcessPath!,
             Timeout = limit,
             AnswerGrace = grace,
+            // Never the developer's real config folder.
+            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? Path.Combine(_dir, "claude-config") : null,
             ConfigureProcess = info =>
             {
                 info.FileName = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";

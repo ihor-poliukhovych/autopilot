@@ -459,12 +459,17 @@ public sealed partial class TaskOperations
     /// <summary>
     /// One item per task that runs in the pool (in the pool list, open, not parked, not merged since the signal), built
     /// from its newest signal of the last 24 hours that is not dismissed. The Inbox and the pool status count both use
-    /// this. <paramref name="entries"/> are the open tasks.
+    /// this. <paramref name="entries"/> are the open tasks. The auto-merge signals (ADR 0289) are about published tasks,
+    /// which have left the pool: they need only an open task. A failed switch-off stays, whatever its age, while the
+    /// stored decision says so, and comes before the other signals of the task.
     /// </summary>
     internal static IReadOnlyList<InboxItem> SignalItems(ProjectScope scope, IReadOnlyDictionary<string, WorkItemListEntry> entries, DateTimeOffset now)
     {
         var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
-        var signals = TaskSignal.Since(events, now.AddHours(-24));
+        var stuck = new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)).All()
+            .Where(d => d.Value.SwitchOffFailed).Select(d => d.Key).ToHashSet(StringComparer.Ordinal);
+        var signals = TaskSignal.Since(events, stuck.Count > 0 ? DateTimeOffset.MinValue : now.AddHours(-24))
+            .Where(s => s.Kind == TaskSignalKinds.AutoMergeStillOn ? stuck.Contains(s.TaskId) : s.At >= now.AddHours(-24)).ToList();
         if (signals.Count == 0)
         {
             return [];
@@ -475,9 +480,14 @@ public sealed partial class TaskOperations
         var merges = events.OfKind(PoolRunEvent.TaskMerged);
         // A pr-conflict signal (ADR 0227) is about a task that waits for its rebuild: it goes once the task runs again.
         var runningNow = new PoolStateStore(scope.Workspace, scope.Project.Key).Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
-        var current = signals.Where(s => running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
-            && !(s.Kind is TaskSignalKinds.PrConflict or TaskSignalKinds.CiFailure && runningNow.Contains(s.TaskId))).ToList();
+        var current = signals.Where(s => s.Kind is TaskSignalKinds.AutoMergeHeadMoved or TaskSignalKinds.AutoMergeStillOn
+            ? entries.ContainsKey(s.TaskId)
+            : running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
+                && !(s.Kind is TaskSignalKinds.PrConflict or TaskSignalKinds.CiFailure && runningNow.Contains(s.TaskId))).ToList();
         var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
+        var stillOn = current.Where(s => s.Kind == TaskSignalKinds.AutoMergeStillOn && !TaskSignalInbox.Hidden(s, dismissals))
+            .Select(s => s.TaskId).ToHashSet(StringComparer.Ordinal);
+        current = [.. current.Where(s => s.Kind == TaskSignalKinds.AutoMergeStillOn || !stillOn.Contains(s.TaskId))];
         return [.. TaskSignalInbox.Newest(current, dismissals).Select(s =>
             new InboxItem(InboxKinds.Signal, s.TaskId, $"Task #{s.TaskId}: {TaskSignalKinds.Words(s.Kind)}", s.At, null, null)
             {
