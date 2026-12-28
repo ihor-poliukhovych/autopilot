@@ -103,7 +103,13 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   - A command, an argument or the value of `--name=value` that names a file or folder next to the local file becomes a full path.
   - A server is left out when one of them looks like a relative path (it has a `/` or `\`, a file extension such as `.js`, or it
     is `.` or `..`) and nothing of that name is there. The same for the script of `node`, `python`, `ruby`, `php` or `perl`.
-    Values with a slash that are not paths, such as a container image name, are left out too.
+    Values with a slash that are not paths, such as `owner/repo` or a time zone, are left out too. The one exception is the image
+    after `docker run` or `podman run`, with the command written as `docker` or `podman` (with `.exe` or without) or as a full path
+    to it: a reference of a registry image (`mcp/server`, `ghcr.io/owner/repo:1.0`, `localhost:5000/owner/repo`) that names nothing
+    next to the file is kept as written (ADR 0305). An image with a transport of podman before its first colon (`dir`, `docker`,
+    `docker-archive`, `docker-daemon`, `oci`, `oci-archive`, `containers-storage`, `ostree`, `sif`, `tarball`) leaves the server
+    out, so write the official `docker` image with a tag as `docker.io/library/docker:<tag>`. After an option that Autopilot does
+    not know, or a short option with its value attached, the image is not looked for and every argument is judged as any other.
     An argument (or the value of `--name=`) that is one `${NAME}` and holds a relative path is left out too (ADR 0284).
   - An entry with a `cwd` is left out.
   - A bare command (`kb-server`) is written into the run's config as the full path that `PATH` gives; empty and relative entries of

@@ -71,6 +71,9 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("/usr/bin/docker", "run", "-i", "--rm", "-e", "KEY=v", "mcp/server")]
     [InlineData("podman", "run", "-it", "--name=kb", "--env", "A=b", "ghcr.io/owner/repo:1.0")]
     [InlineData("docker", "run", "--", "owner/repo")]
+    [InlineData("docker.exe", "run", "ghcr.io/owner/repo:1.0")]
+    [InlineData("podman", "run", "localhost:5000/owner/repo")]
+    [InlineData("docker", "run", "owner/repo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
     public void An_image_after_docker_or_podman_run_is_passed_on_unchanged(string command, params string[] args)
     {
         Local(Server(command, args));
@@ -96,6 +99,67 @@ public sealed class LocalMcpFileTests : IDisposable
     public void A_path_or_a_slash_value_other_than_the_image_is_still_judged(string command, params string[] args)
     {
         Local(Server(command, args));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Theory]
+    [InlineData("docker-archive:./img.tar")]
+    [InlineData("docker-archive:sub/img.tar")]
+    [InlineData("oci-archive:./img.tar")]
+    [InlineData("oci:out/layout")]
+    [InlineData("dir:./imagedir")]
+    [InlineData("tarball:./root.tar")]
+    [InlineData("sif:./img.sif")]
+    [InlineData("containers-storage:x/y")]
+    [InlineData("docker-archive:img.tar")]
+    [InlineData("dir:imagedir")]
+    [InlineData("docker:image")]
+    [InlineData("docker://mcp/server")]
+    [InlineData("docker-daemon:image:1.0")]
+    [InlineData("oci:layout")]
+    [InlineData("oci-archive:img.tar")]
+    [InlineData("containers-storage:image")]
+    [InlineData("ostree:image")]
+    [InlineData("sif:img.sif")]
+    [InlineData("tarball:root.tar")]
+    [InlineData("oci:123/x")]
+    [InlineData("${KB_UNSET_REFERENCE:-dir:imagedir}")]
+    [InlineData("mcp//server")]
+    [InlineData("mcp/server/")]
+    [InlineData("mcp/./server")]
+    [InlineData("mcp/../server")]
+    [InlineData("mcp/a..b")]
+    [InlineData("Mcp/Server")]
+    [InlineData("owner/localhost:5000/repo")]
+    [InlineData("localhost:port/repo")]
+    [InlineData("owner/repo:a/b")]
+    [InlineData("owner/repo@sha256:abc")]
+    public void What_is_not_a_registry_image_name_in_the_image_position_leaves_the_server_out(string image)
+    {
+        Local(Server("podman", "run", "--rm", image));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Fact]
+    public void A_tag_of_more_than_128_characters_is_not_a_registry_image_name()
+    {
+        Local(Server("docker", "run", "owner/repo:" + new string('a', 129)));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Theory]
+    [InlineData("docker.cmd")]
+    [InlineData("podman.bat")]
+    [InlineData("/usr/bin/docker.cmd")]
+    [InlineData("tools/docker")]
+    public void Only_docker_or_podman_by_name_or_full_path_passes_an_image_on(string command)
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "tools"));
+        File.WriteAllText(Path.Combine(Project, "tools", "docker"), string.Empty);
+        Local(Server(command, "run", "mcp/server"));
 
         Assert.Empty(Resolve("kb").Servers);
     }

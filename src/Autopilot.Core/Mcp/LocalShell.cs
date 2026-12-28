@@ -166,14 +166,35 @@ internal static partial class LocalShell
         "--stop-timeout", "--annotation", "--cgroupns", "--gpus",
     };
 
+    /// <summary>The transports that podman accepts before an image; several name a file or folder of the current folder.</summary>
+    private static readonly HashSet<string> ImageTransports = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dir", "docker", "docker-archive", "docker-daemon", "oci", "oci-archive", "containers-storage", "ostree", "sif", "tarball",
+    };
+
+    /// <summary>True when what is before the first colon is a transport, also where it would read as a host and a port.</summary>
+    public static bool HasImageTransport(string value) =>
+        value.IndexOf(':', StringComparison.Ordinal) is var colon && colon > 0 && ImageTransports.Contains(value[..colon]);
+
+    /// <summary>True for an image reference of a registry: <c>[host[:port]/]component[/component…][:tag][@algorithm:hex]</c>.</summary>
+    public static bool IsRegistryImage(string value) => RegistryImage().IsMatch(value);
+
+    // A component is lower-case letters and digits with single ".", "_", "__" or dashes between them; only the host may have upper case.
+    [GeneratedRegex(@"^(?:[A-Za-z0-9]+(?:(?:\.|-+)[A-Za-z0-9]+)*(?::[0-9]+)?/)?"
+        + @"[a-z0-9]+(?:(?:\.|__?|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:\.|__?|-+)[a-z0-9]+)*)*"
+        + @"(?::[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127})?(?:@[a-z][a-z0-9]*(?:[+._\-][a-z0-9]+)*:[a-f0-9]{32,})?\z")]
+    private static partial Regex RegistryImage();
+
     /// <summary>
     /// For <c>docker run</c> and <c>podman run</c> (ADR 0305): the index in <paramref name="args"/> of the first argument that is not an
     /// option nor the value of one, which is the image; -1 for any other command, or when an option is not known (its value could be
-    /// taken for the image). The caller still judges the image's text.
+    /// taken for the image). <paramref name="command"/> is the command as the file writes it: a bare name or a full path, and only
+    /// <c>docker</c> or <c>podman</c>, with <c>.exe</c> or without. The caller still judges the image's text.
     /// </summary>
     public static int ContainerImageIndex(string command, IReadOnlyList<string> args)
     {
-        var name = NameOf(command);
+        var name = command[(command.LastIndexOfAny(['/', '\\']) + 1)..];
+        name = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
         if (!(name.Equals("docker", StringComparison.OrdinalIgnoreCase) || name.Equals("podman", StringComparison.OrdinalIgnoreCase))
             || args.Count == 0 || args[0] != "run")
         {
@@ -207,5 +228,5 @@ internal static partial class LocalShell
         return -1;
     }
 
-    private static bool IsFile(string value) =>Path.IsPathFullyQualified(value) && File.Exists(value);
+    private static bool IsFile(string value) => Path.IsPathFullyQualified(value) && File.Exists(value);
 }
