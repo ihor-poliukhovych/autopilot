@@ -141,6 +141,11 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   only adds the tools it lists by name.
 - Every run writes `mcp-access.json` in its run folder with the servers and tools it was given, and the task page shows them in
   the log line of the step.
+- **Which step used a server** (ADR 0283). An entry may have a `title` and an `icon` (an image file, relative to the project's
+  config folder). A step or sub-step of the pipeline page whose run had at least one allowed call of the server shows its icon (or
+  the first letter of the title in a round); the step shows the sum of its sub-steps. The tooltip says the title, the allowed calls,
+  the denied calls and the tool names, never arguments or answers. It is read from the run's `hook-log.jsonl`; a server that was only
+  given shows nothing. Failed calls and a server that did not start are not shown yet.
 - No secret goes into the setting: a server takes its credentials from its own environment, as `.mcp.json` does.
 - **The `env` block of a listed server is passed through** (ADR 0245). Autopilot copies the `env` block of the server's `.mcp.json`
   entry into the run's `mcp.json` and expands `${VAR}` and `${VAR:-default}` from its own environment when it writes the file.

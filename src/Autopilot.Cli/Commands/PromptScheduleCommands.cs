@@ -364,7 +364,7 @@ internal static class PromptScheduleCommands
             {
                 // Task 697: the run cannot even open the workspace (it is newer than this build). No run can be recorded, so leave a file.
                 ScheduleFailureMarkers.Write(Autopilot.Core.Workspace.Workspace.ResolveRoot(parse.GetValue(options.Workspace)),
-                    parse.GetValue(options.Project) ?? string.Empty, scheduleId, new ScheduleFailure(DateTimeOffset.UtcNow, AppVersion.Current().Display, ex.Message));
+                    parse.GetValue(options.Project) ?? string.Empty, scheduleId, new ScheduleFailure(TimeProvider.System.GetUtcNow(), AppVersion.Current().Display, ex.Message));
                 throw;
             }
 
@@ -383,7 +383,7 @@ internal static class PromptScheduleCommands
             {
                 if (isScheduled)
                 {
-                    ScheduleFailureMarkers.Write(workspace.Root, project.Key, scheduleId, new ScheduleFailure(DateTimeOffset.UtcNow, AppVersion.Current().Display, ex.Message));
+                    ScheduleFailureMarkers.Write(workspace.Root, project.Key, scheduleId, new ScheduleFailure(TimeProvider.System.GetUtcNow(), AppVersion.Current().Display, ex.Message));
                 }
 
                 await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);

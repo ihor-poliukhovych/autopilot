@@ -46,7 +46,7 @@ public sealed class SessionGuard
             return null;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         if (_key is null || now - _keyRead > KeyRecheck)
         {
             _key = _keySource();

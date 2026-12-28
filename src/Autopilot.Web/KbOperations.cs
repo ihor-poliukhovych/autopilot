@@ -36,7 +36,7 @@ public sealed class KbOperations
         var target = store.Get(id)!.TargetPath;
         if (ProjectSkill.IsAddress(target))
         {
-            var done = KbProposalApplier.Accept(store, scope.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now), dataFolder: scope.DataFolder);
+            var done = KbProposalApplier.Accept(store, scope.Project.RepositoryFolder, id, DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime), dataFolder: scope.DataFolder);
             KbUpdateFlow.Invalidate(scope);
             return Shape(done, null, store);
         }
@@ -47,7 +47,7 @@ public sealed class KbOperations
         }
 
         return await SaveFor(scope, target, $"accept proposal {id} for {target}",
-            s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now)), null, store), ct).ConfigureAwait(false);
+            s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime)), null, store), ct).ConfigureAwait(false);
     }
 
     public object Reject(ProjectScope scope, long id)
@@ -190,7 +190,7 @@ public sealed class KbOperations
         if (IsSkill(proposal))
         {
             RequireSameVersion(ProjectSkill.FilePath(scope.Project.RepositoryFolder, scope.DataFolder), proposal, version);
-            var done = KbProposalApplier.AcceptEdited(store, scope.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now), dataFolder: scope.DataFolder);
+            var done = KbProposalApplier.AcceptEdited(store, scope.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime), dataFolder: scope.DataFolder);
             KbUpdateFlow.Invalidate(scope);
             return Shape(done, null, store);
         }
@@ -205,7 +205,7 @@ public sealed class KbOperations
             var full = KbProposalApplier.ResolveTarget(s.Project.RepositoryFolder, proposal.TargetPath);
             RequireSameVersion(full, proposal, version);
 
-            return Shape(KbProposalApplier.AcceptEdited(store, s.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now)), null, store);
+            return Shape(KbProposalApplier.AcceptEdited(store, s.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime)), null, store);
         }, ct).ConfigureAwait(false);
     }
 

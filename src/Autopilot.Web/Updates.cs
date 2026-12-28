@@ -34,7 +34,7 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
     private PoolUpdateCoordinator Coordinator => _coordinator ??= new PoolUpdateCoordinator(options.Workspace, new PoolUpdateOptions
     {
         IsProcessAlive = options.Updates?.IsProcessAlive ?? options.IsProcessAlive ?? Autopilot.Core.Pool.ProjectRunLock.IsAlive,
-        Now = options.Updates?.Now ?? (() => DateTimeOffset.UtcNow),
+        Now = options.Updates?.Now ?? (() => options.Clock.GetUtcNow()),
         Launcher = options.Launcher,
         Killer = options.Killer,
         Poll = options.Updates is null ? TimeSpan.FromSeconds(2) : TimeSpan.FromMilliseconds(20),
@@ -218,7 +218,7 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         };
     }
 
-    private IReadOnlyList<BusyProject> Busy() => UpdateGuard.Busy(options.Workspace, options.Updates?.IsProcessAlive ?? options.IsProcessAlive, (options.Updates?.Now ?? (() => DateTimeOffset.UtcNow))());
+    private IReadOnlyList<BusyProject> Busy() => UpdateGuard.Busy(options.Workspace, options.Updates?.IsProcessAlive ?? options.IsProcessAlive, (options.Updates?.Now ?? (() => options.Clock.GetUtcNow()))());
 
     private object View(UpdateStatus status) => new
     {

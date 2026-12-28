@@ -115,7 +115,7 @@ public static partial class MachineSnapshot
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            using var process = SysProcess.Start(info);
+            using var process = Autopilot.Core.Process.ProcessStarter.Start(info);
             if (process is null)
             {
                 return result;

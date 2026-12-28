@@ -89,9 +89,9 @@ public sealed class HttpIntakeOperations(ScheduleOperations schedules, Func<Http
         var report = await new HttpIntakeAutomation(tasks, (clients ?? HttpTaskSourceClient.Create)(http)).RunAsync(http, ct).ConfigureAwait(false);
         var state = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
         if (HttpIntakeAutomation.LeaseNote(http, report) is { } note
-            && !state.IsRunAlive(DateTimeOffset.UtcNow, Autopilot.Core.Pool.PoolStateStore.DefaultStaleAfter, Autopilot.Core.Pool.ProjectRunLock.IsAlive, Environment.ProcessId))
+            && !state.IsRunAlive(scope.Options.Clock.GetUtcNow(), Autopilot.Core.Pool.PoolStateStore.DefaultStaleAfter, Autopilot.Core.Pool.ProjectRunLock.IsAlive, Environment.ProcessId))
         {
-            tasks.MarkIntake(DateTimeOffset.UtcNow, report.Summary + " " + note);
+            tasks.MarkIntake(scope.Options.Clock.GetUtcNow(), report.Summary + " " + note);
         }
         return Get(scope);
     }

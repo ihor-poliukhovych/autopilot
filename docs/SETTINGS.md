@@ -97,7 +97,9 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `kb.folder` | string | `null` | acts | A folder of the person's own Markdown notes (a full local path): agents may not write it, the Knowledge page shows it (ADR 0274). |
 | `kb.storage` | string | `"repository"` | acts | Repository (default) or Workspace. |
 | `mcp` | list |  | acts | MCP servers of the project's own .mcp.json (in its workspace folder, the one that wins) or the repository's .mcp.json that its agents may use, with the exact tools each step may call (ADR 0174, 0280). |
+| `mcp[].icon` | string | `null` | acts | An image file (png, jpg, jpeg, gif, webp, svg) as a path relative to the project's config folder, shown beside a step that called the server (ADR 0283). |
 | `mcp[].server` | string | `""` | acts | The name of a server of the project's .mcp.json. |
+| `mcp[].title` | string | `null` | acts | A name for the server on the pipeline page (ADR 0283). |
 | `mcp[].tools` | map | `{}` | acts | Step (Steps) to the tool names that step may call. |
 | `merge` | object |  | planned | Who merges. Planned: Only "human" exists and nothing branches on it: the agent never merges. |
 | `merge.by` | string | `"human"` | planned | Planned: Only "human" exists and it is only checked when the file is read. |

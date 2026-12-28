@@ -320,7 +320,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             return rows;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         foreach (var run in dead)
         {
             Stop(run.Id, now, ProcessGoneReason);

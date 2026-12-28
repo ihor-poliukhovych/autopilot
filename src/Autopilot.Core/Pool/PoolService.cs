@@ -26,7 +26,7 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
         var next = Convert.ToInt32(max.ExecuteScalar());
         var added = Db.Execute(connection,
             "INSERT OR IGNORE INTO pool_items (project_key, work_item_id, position, added_at) VALUES ($k, $i, $p, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$p", next), ("$t", Db.Stamp(DateTimeOffset.UtcNow))) > 0;
+            ("$k", projectKey), ("$i", workItemId), ("$p", next), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow()))) > 0;
         if (added)
         {
             // A task labelled urgent goes to the front of the waiting tasks, behind the urgent ones already there.

@@ -25,7 +25,7 @@ public static partial class StepLogs
     };
 
     /// <summary>Step id to the log folder relative to <c>out\</c> (for example <c>runs/7/1-implementer</c>), only for steps that have a log.</summary>
-    public static IReadOnlyDictionary<long, string> Map(string runFolder, string taskId, IReadOnlyList<AgentRunRecord> runs)
+    public static IReadOnlyDictionary<long, string> Map(string runFolder, string taskId, IReadOnlyList<AgentRunRecord> runs, bool requireLog = true)
     {
         var result = new Dictionary<long, string>();
         if (!Directory.Exists(runFolder))
@@ -48,7 +48,8 @@ public static partial class StepLogs
             var k = 0;
             foreach (var run in group)
             {
-                if (k < mine.Count && HasLog(mine[k].Dir))
+                // The hook log is written while the run goes on, before any log file exists, so the MCP badge asks for no log file.
+                if (k < mine.Count && (!requireLog || HasLog(mine[k].Dir)))
                 {
                     result[run.Id] = $"runs/{taskId}/{Path.GetFileName(mine[k].Dir)}";
                 }

@@ -81,6 +81,11 @@ public sealed partial class GitHubPublisher : IPublisher
             EnsureAgentBranch(request.BranchName);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
+            if (_autoMerge.Enabled)
+            {
+                await SwitchOffAutoMergeAsync(repository, branch, ct).ConfigureAwait(false);
+            }
+
             await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
 
             var title = Title(request);
@@ -98,6 +103,55 @@ public sealed partial class GitHubPublisher : IPublisher
         catch (GitHubPublishException ex)
         {
             return new PublishResult(false, string.Empty, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Before new commits are pushed to a branch whose open pull request has auto-merge on, switches it off: the new decision
+    /// is made afterwards and may be "not auto-merged". An unknown state counts as on: when the lookup or the switch-off fails,
+    /// nothing is pushed.
+    /// </summary>
+    private async Task SwitchOffAutoMergeAsync(string repository, string branch, CancellationToken ct)
+    {
+        var list = await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url,autoMergeRequest", "--limit", "5"], ct).ConfigureAwait(false);
+        if (!list.Succeeded)
+        {
+            throw new GitHubPublishException($"Nothing was pushed: it is not known whether auto-merge is on for the pull request of '{branch}'. {GhFailure("pr list", list)}");
+        }
+
+        string? target = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(list.StandardOutput) ? "[]" : list.StandardOutput);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new JsonException("not an array");
+            }
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("autoMergeRequest", out var amr) && amr.ValueKind == JsonValueKind.Object
+                    && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number) && number > 0)
+                {
+                    target = number.ToString(CultureInfo.InvariantCulture);
+                    break;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            throw new GitHubPublishException($"Nothing was pushed: the answer of gh pr list for '{branch}' could not be read, so it is not known whether auto-merge is on.");
+        }
+
+        if (target is null)
+        {
+            return;
+        }
+
+        var off = await GhAsync(["pr", "merge", target, "--repo", repository, "--disable-auto"], ct).ConfigureAwait(false);
+        if (!off.Succeeded)
+        {
+            throw new GitHubPublishException($"Nothing was pushed: auto-merge of pull request #{target} could not be switched off. {GhFailure("pr merge --disable-auto", off)}");
         }
     }
 
@@ -350,7 +404,7 @@ public sealed partial class GitHubPublisher : IPublisher
         // ADR 0269: the pushed commit is the pool's own; a later head on the branch that is not recorded is a person's.
         if (_pushed is not null && pushedHead.Length > 0)
         {
-            _pushed.Record(workItemId, branch, pushedHead, DateTimeOffset.UtcNow);
+            _pushed.Record(workItemId, branch, pushedHead, TimeProvider.System.GetUtcNow());
         }
     }
 

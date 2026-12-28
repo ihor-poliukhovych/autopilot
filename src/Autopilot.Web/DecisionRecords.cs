@@ -91,7 +91,7 @@ public static partial class DecisionRecords
         if (first >= 0) lines[first] = heading; else lines.Insert(0, heading);
         text = string.Join('\n', lines);
         text = SetSection(text, "Status", "proposed");
-        text = SetSection(text, "Date", DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        text = SetSection(text, "Date", DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         var path = System.IO.Path.Combine(abs, name);
         try
         {

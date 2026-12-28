@@ -110,7 +110,7 @@ public static class UiAutostart
                 info.ArgumentList.Add(arg);
             }
 
-            using var process = Process.Start(info)!;
+            using var process = Autopilot.Core.Process.ProcessStarter.Start(info)!;
             await process.WaitForExitAsync().ConfigureAwait(false);
             return process.ExitCode;
         }

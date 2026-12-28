@@ -440,10 +440,10 @@ internal static class PoolUnattendedCommands
         {
             if (e.ExceptionObject is Exception crash)
             {
-                state.LogCrash(DateTimeOffset.UtcNow, Environment.ProcessId, null, crash);
+                state.LogCrash(TimeProvider.System.GetUtcNow(), Environment.ProcessId, null, crash);
             }
         };
-        EventHandler<UnobservedTaskExceptionEventArgs> onUnobserved = (_, e) => state.LogCrash(DateTimeOffset.UtcNow, Environment.ProcessId, null, e.Exception);
+        EventHandler<UnobservedTaskExceptionEventArgs> onUnobserved = (_, e) => state.LogCrash(TimeProvider.System.GetUtcNow(), Environment.ProcessId, null, e.Exception);
         AppDomain.CurrentDomain.UnhandledException += onUnhandled;
         TaskScheduler.UnobservedTaskException += onUnobserved;
         PoolRunResult result;
@@ -473,6 +473,7 @@ internal static class PoolUnattendedCommands
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
         // The only line outside the item's paths: the pool run is where "after a pool run" happens. The logic is in KbCommand.
         await KbCommand.AfterPoolRunAsync(target, context, result.Done.Count, ct).ConfigureAwait(false);
+        await CopyReportToOutAsync(target, context, result.ReportPath).ConfigureAwait(false);
 
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
@@ -480,6 +481,29 @@ internal static class PoolUnattendedCommands
         }
 
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+    }
+
+    /// <summary>
+    /// A scheduled run may read only the project's out folder, so a copy of the report goes there. Trouble is only printed:
+    /// the pool's exit code never changes.
+    /// </summary>
+    internal static async Task CopyReportToOutAsync(ProjectTarget target, CliContext context, string? reportPath)
+    {
+        if (reportPath is null || !File.Exists(reportPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var outFolder = Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder);
+            Directory.CreateDirectory(outFolder);
+            File.Copy(reportPath, Path.Combine(outFolder, Autopilot.Core.Pool.PoolRunner.ReportFileName), overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await context.Error.WriteLineAsync("Could not copy the pool report to the out folder: " + ex.Message).ConfigureAwait(false);
+        }
     }
 
     internal static string ReadRules(ProjectSettingsService settings)
@@ -585,7 +609,7 @@ internal static class PoolUnattendedCommands
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key) { ProcessStartedAt = context.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
-            state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
+            state.ReleaseDead(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
             var slots = state.Slots().ToList();
             // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
             foreach (var entry in new PoolService(workspace, project.Key).List())
@@ -602,11 +626,11 @@ internal static class PoolUnattendedCommands
             var release = new PoolRunEventStore(workspace, project.Key).LatestRunRelease();
             // Task 1001: a pool that is not running is told apart from one that runs with nothing to do.
             var isAlive = context.IsProcessAlive ?? ProjectRunLock.IsAlive;
-            var runAlive = state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
+            var runAlive = state.IsRunAlive(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
             var lastBeat = state.LastHeartbeat();
             var waiting = runAlive ? [] : new PoolService(workspace, project.Key).List().Select(e => e.AddedAt).ToList();
             var noRunLine = PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : waiting.Min());
-            var oldBeat = runAlive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
+            var oldBeat = runAlive ? state.LiveWithOldBeat(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
             var runStart = new PoolRunEventStore(workspace, project.Key).LatestOfKind(PoolRunEvent.Start)?.At;
             var settingsChanged = PoolSettingsNotice.ChangedAfterStart(runAlive, runStart, ConfigLoader.ConfigPath(target.RepoRoot, target.DataFolder));
             var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine, settingsChangedAfterStart = settingsChanged };
@@ -655,10 +679,10 @@ internal static class PoolUnattendedCommands
                     await context.Out.WriteLineAsync($"In the gate, no slot ({inGate.Count}):").ConfigureAwait(false);
                 }
 
-                var doing = PoolSlotText.Describe(slot, DateTimeOffset.UtcNow);
+                var doing = PoolSlotText.Describe(slot, TimeProvider.System.GetUtcNow());
                 if (doing is null && slot.State == "waiting")
                 {
-                    doing = PoolWaitDiagnostics.Waited(idle.TryGetValue(slot.WorkItemId, out var since) ? since : slot.Since, DateTimeOffset.UtcNow);
+                    doing = PoolWaitDiagnostics.Waited(idle.TryGetValue(slot.WorkItemId, out var since) ? since : slot.Since, TimeProvider.System.GetUtcNow());
                 }
 
                 await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}" + (doing is null ? string.Empty : $"  [{doing}]") + (urgentIds.Contains(slot.WorkItemId) ? "  (urgent)" : string.Empty)).ConfigureAwait(false);
@@ -679,7 +703,7 @@ internal static class PoolUnattendedCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key);
             var stopRunning = parse.GetValue(now);
-            if (state.PauseByPerson(DateTimeOffset.UtcNow, stopRunning))
+            if (state.PauseByPerson(TimeProvider.System.GetUtcNow(), stopRunning))
             {
                 var what = stopRunning
                     ? "A running pool stops its agents within seconds, saves their work and ends."
@@ -753,7 +777,7 @@ internal static class PoolUnattendedCommands
             }
 
             // The same undo as the web UI: a put-back parks the task again, an answer leaves the task.
-            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow, new TriageStore(target.RepoRoot, target.DataFolder)))
+            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", TimeProvider.System.GetUtcNow(), new TriageStore(target.RepoRoot, target.DataFolder)))
             {
                 await context.Error.WriteLineAsync($"Task {decision.WorkItemId} runs now, so its put-back cannot be undone. Pause the pool first.").ConfigureAwait(false);
                 return ExitCodes.Failure;
@@ -873,7 +897,7 @@ internal static class PoolUnattendedCommands
                 return ExitCodes.Failure;
             }
 
-            ParkedEndings.ApproveAssertionChanges(tasks, state, new PoolService(workspace, project.Key), approvals, number, taskId, Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            ParkedEndings.ApproveAssertionChanges(tasks, state, new PoolService(workspace, project.Key), approvals, number, taskId, Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor(), TimeProvider.System.GetUtcNow());
             await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
             foreach (var change in held.Changes)
             {

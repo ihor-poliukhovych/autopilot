@@ -93,7 +93,7 @@ public sealed partial class ProjectRegistry(Workspace workspace)
             project.BaseBranch.Trim(),
             project.TaskSource,
             project.SettingsJson,
-            DateTimeOffset.UtcNow);
+            TimeProvider.System.GetUtcNow());
         using (var connection = Workspace.Open())
         using (var command = connection.CreateCommand())
         {

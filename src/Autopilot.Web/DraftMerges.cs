@@ -110,7 +110,7 @@ public static class DraftMerges
         }
 
         var entry = Read(scope, reader, config, url);
-        var left = entry.At + Wait - DateTimeOffset.UtcNow;
+        var left = entry.At + Wait - scope.Options.Clock.GetUtcNow();
         if (entry.First && !entry.Status.IsCompleted && left > TimeSpan.Zero)
         {
             await Task.WhenAny(entry.Status, Task.Delay(left, ct)).ConfigureAwait(false);
@@ -119,7 +119,7 @@ public static class DraftMerges
 
         var status = entry.Status.IsCompleted ? entry.Status.Result : entry.Known ?? Checking;
         // A pull request the run published a moment ago is open: nothing has had the time to merge it, so it is not "checking".
-        if (status == Checking && DateTimeOffset.UtcNow - run.FinishedAt < JustPublished && Waits(run))
+        if (status == Checking && scope.Options.Clock.GetUtcNow() - run.FinishedAt < JustPublished && Waits(run))
         {
             status = Active;
         }
@@ -135,7 +135,7 @@ public static class DraftMerges
     private static Entry Read(ProjectScope scope, IDraftPullRequestReader reader, AutopilotConfig config, string url)
     {
         var key = scope.Project.Key + "\n" + url;
-        var now = DateTimeOffset.UtcNow;
+        var now = scope.Options.Clock.GetUtcNow();
         // Task.Run: a reader may block before its first await (opening the module, signing in), and that must not hold the request either.
         Task<string?> Start() => Task.Run(() => ReadAsync(reader, config, scope.Project.RepositoryFolder, url));
         return Cache.AddOrUpdate(key,
@@ -188,6 +188,6 @@ public static class DraftMerges
                 e => e with { Branch = run.Branch, MergedPullRequest = run.PullRequest });
         }
 
-        return scope.Runs.Get(run.Id)?.HumanDecidedAt ?? DateTimeOffset.UtcNow;
+        return scope.Runs.Get(run.Id)?.HumanDecidedAt ?? scope.Options.Clock.GetUtcNow();
     }
 }
