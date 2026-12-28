@@ -82,7 +82,7 @@ public sealed partial class GitHubPublisher : IPublisher
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
             await SwitchOffAutoMergeAsync(repository, branch, ct).ConfigureAwait(false);
-            await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
+            var judged = await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
 
             var title = Title(request);
             var body = Body(request, repository);
@@ -93,7 +93,7 @@ public sealed partial class GitHubPublisher : IPublisher
                 closeError = await CloseSupersededAsync(repository, branch, url, ct).ConfigureAwait(false);
             }
 
-            var autoMerge = _autoMerge.Enabled ? await AutoMergeAsync(request, branch, url, body, ct).ConfigureAwait(false) : null;
+            var autoMerge = _autoMerge.Enabled ? await AutoMergeAsync(request, branch, url, body, judged, ct).ConfigureAwait(false) : null;
             return new PublishResult(true, url, closeError, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch, autoMerge);
         }
         catch (GitHubPublishException ex)
@@ -191,7 +191,7 @@ public sealed partial class GitHubPublisher : IPublisher
     /// Otherwise the pull request is marked ready and GitHub auto-merge is set (squash, delete branch): GitHub merges it only after
     /// the checks the repository requires pass, and a failed check keeps it open. A gh failure leaves the pull request and says so.
     /// </summary>
-    private async Task<AutoMergeDecision> AutoMergeAsync(PublishRequest request, string branch, string url, string body, CancellationToken ct)
+    private async Task<AutoMergeDecision> AutoMergeAsync(PublishRequest request, string branch, string url, string body, string judged, CancellationToken ct)
     {
         var commits = await GitAsync(["log", "--format=%B", $"{_remote}/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
         if (!commits.Succeeded)
@@ -215,11 +215,22 @@ public sealed partial class GitHubPublisher : IPublisher
             return new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr ready", ready)}");
         }
 
-        var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch"], ct).ConfigureAwait(false);
-        return merge.Succeeded
-            ? new AutoMergeDecision(true, "auto-merge on: no risk path, no held assertion changes, shipping risk rated low, leak check clean; GitHub merges it when its checks pass")
-            : new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr merge", merge)}");
+        // ADR 0289: the call names the commit the decision was made for; gh refuses it when the head has moved since.
+        var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch", "--match-head-commit", judged], ct).ConfigureAwait(false);
+        if (merge.Succeeded)
+        {
+            return new AutoMergeDecision(true, $"auto-merge on for commit {Short(judged)}: no risk path, no held assertion changes, shipping risk rated low, leak check clean; GitHub merges it when its checks pass", judged);
+        }
+
+        var failure = GhFailure("pr merge", merge);
+        // What GitHub answers when the expected head is not the head; other errors may mention a head too.
+        var moved = (merge.StandardError + " " + merge.StandardOutput).Contains("Head branch was modified", StringComparison.OrdinalIgnoreCase);
+        return new AutoMergeDecision(false, moved
+            ? $"not auto-merged: the head of the pull request moved away from the judged commit {Short(judged)}; the change is judged again at its next publish. {failure}"
+            : $"not auto-merged: {failure}", judged);
     }
+
+    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 
     /// <summary>
     /// Publishes a draft that was made earlier by the local publisher (task 1134): pushes the branch and opens one pull request from the
@@ -414,7 +425,8 @@ public sealed partial class GitHubPublisher : IPublisher
         return heads;
     }
 
-    private async Task PushAsync(string branch, string workItemId, CancellationToken ct)
+    /// <summary>Pushes the branch and returns the commit that was pushed (the one the auto-merge decision is made for).</summary>
+    private async Task<string> PushAsync(string branch, string workItemId, CancellationToken ct)
     {
         var exists = await GitAsync(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], ct).ConfigureAwait(false);
         if (!exists.Succeeded)
@@ -438,6 +450,8 @@ public sealed partial class GitHubPublisher : IPublisher
         {
             _pushed.Record(workItemId, branch, pushedHead, TimeProvider.System.GetUtcNow());
         }
+
+        return pushedHead;
     }
 
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
