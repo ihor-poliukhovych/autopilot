@@ -914,7 +914,7 @@ public sealed class IntegrationService(
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT INTO pool_integration_merges (project_key, branch, work_item_id, task_branch, commit_sha, merged_at) VALUES ($k, $b, $i, $t, $c, $at)",
-            ("$k", projectKey), ("$b", branch), ("$i", workItemId), ("$t", taskBranch), ("$c", head), ("$at", Db.Stamp(DateTimeOffset.UtcNow)));
+            ("$k", projectKey), ("$b", branch), ("$i", workItemId), ("$t", taskBranch), ("$c", head), ("$at", Db.Stamp(TimeProvider.System.GetUtcNow())));
     }
 
     /// <summary>

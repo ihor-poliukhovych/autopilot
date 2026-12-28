@@ -350,7 +350,7 @@ public sealed partial class GitHubPublisher : IPublisher
         // ADR 0269: the pushed commit is the pool's own; a later head on the branch that is not recorded is a person's.
         if (_pushed is not null && pushedHead.Length > 0)
         {
-            _pushed.Record(workItemId, branch, pushedHead, DateTimeOffset.UtcNow);
+            _pushed.Record(workItemId, branch, pushedHead, TimeProvider.System.GetUtcNow());
         }
     }
 

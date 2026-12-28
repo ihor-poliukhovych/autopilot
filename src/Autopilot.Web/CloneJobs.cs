@@ -13,11 +13,11 @@ public sealed record CloneView(string Id, string State, string Target, int Secon
 /// </summary>
 public sealed class CloneJobs(WebUiOptions options)
 {
-    private sealed class Job(string target, string url)
+    private sealed class Job(string target, string url, DateTimeOffset started)
     {
         public string Target { get; } = target;
         public string Url { get; } = url;
-        public DateTimeOffset Started { get; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset Started { get; } = started;
         public CloneResult? Result { get; set; }
     }
 
@@ -59,7 +59,7 @@ public sealed class CloneJobs(WebUiOptions options)
         }
 
         var id = Guid.NewGuid().ToString("N");
-        var job = new Job(target, url!.Trim());
+        var job = new Job(target, url!.Trim(), options.Clock.GetUtcNow());
         _jobs[id] = job;
         // The clone is not tied to the request: leaving the page does not kill it, the folder is then simply there.
         _ = Task.Run(async () =>
@@ -78,9 +78,9 @@ public sealed class CloneJobs(WebUiOptions options)
 
     public CloneView? Get(string id) => _jobs.TryGetValue(id, out var job) ? View(id, job) : null;
 
-    private static CloneView View(string id, Job job)
+    private CloneView View(string id, Job job)
     {
-        var seconds = (int)(DateTimeOffset.UtcNow - job.Started).TotalSeconds;
+        var seconds = (int)(options.Clock.GetUtcNow() - job.Started).TotalSeconds;
         var result = job.Result;
         return new CloneView(id, result is null ? "running" : result.Succeeded ? "done" : "failed", job.Target, seconds,
             result is null ? SizeOf(job.Target) : 0, result?.Output ?? string.Empty, result?.Problem);

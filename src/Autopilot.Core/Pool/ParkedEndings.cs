@@ -116,7 +116,7 @@ public static class ParkedEndings
     {
         if (actor == EndingActor.Master)
         {
-            state.AddDecision(id, "answer", EndingQuestion, answer, string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, DateTimeOffset.UtcNow);
+            state.AddDecision(id, "answer", EndingQuestion, answer, string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, TimeProvider.System.GetUtcNow());
         }
     }
 

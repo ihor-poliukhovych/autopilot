@@ -778,7 +778,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         var file = CacheFile(tree, testKey);
         var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
-            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
+            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, Clock.GetUtcNow())
         { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit, FlakyTests = run.FlakyTests is { Count: > 0 } ? run.FlakyTests : null };
         if (WriteCache(file, entry))
         {

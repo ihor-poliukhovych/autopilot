@@ -12,8 +12,6 @@ namespace Autopilot.Core.Tests.Conventions;
 [Trait("Category", "Convention")]
 public sealed partial class ClockConventionTests
 {
-    private const string NotYet = "Not migrated yet; a later slice of #1232 moves it to TimeProvider.";
-
     private static readonly Dictionary<string, string> Patterns = new(StringComparer.Ordinal)
     {
         ["src/Autopilot.Core/Gate/"] = "The merge gate is not changed by this clean-up (prefix).",
@@ -21,72 +19,13 @@ public sealed partial class ClockConventionTests
         ["Auth"] = "Sign-in code (*Auth*.cs); it is not changed by this clean-up.",
     };
 
-    private static readonly Dictionary<string, string> Files = BuildFiles();
-
-    private static Dictionary<string, string> BuildFiles()
+    private static readonly Dictionary<string, string> Files = new(StringComparer.Ordinal)
     {
-        var files = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["src/Autopilot.ClaudeCode/FinalAnswerFile.cs"] = "Compares the clock with a file's last write time, so it keeps the real clock.",
-        };
-
-        foreach (var file in new[]
-        {
-            "src/Autopilot.Core/Evals/EvalRunner.cs",
-            "src/Autopilot.Core/Facts/GateFactsCollector.cs",
-            "src/Autopilot.Core/Investigate/InvestigationStore.cs",
-            "src/Autopilot.Core/Jobs/JobLogWriter.cs",
-            "src/Autopilot.Core/Jobs/JobService.cs",
-            "src/Autopilot.Core/Knowledge/KbAsk.cs",
-            "src/Autopilot.Core/Knowledge/KbProposalStore.cs",
-            "src/Autopilot.Core/Local/TriageStore.cs",
-            "src/Autopilot.Core/Net/TrustedSiteStore.cs",
-            "src/Autopilot.Core/Onboarding/ProjectAutoSetupRunner.cs",
-            "src/Autopilot.Core/Pipeline/AutopilotPipeline.Steps.cs",
-            "src/Autopilot.Core/Pipeline/AutopilotPipeline.cs",
-            "src/Autopilot.Core/Pool/IntegrationService.cs",
-            "src/Autopilot.Core/Pool/LinkPlanStore.cs",
-            "src/Autopilot.Core/Pool/ParkEvidenceCollector.cs",
-            "src/Autopilot.Core/Pool/ParkedEndings.cs",
-            "src/Autopilot.Core/Pool/PoolMaster.cs",
-            "src/Autopilot.Core/Pool/PoolMasterReview.cs",
-            "src/Autopilot.Core/Pool/PoolService.cs",
-            "src/Autopilot.Core/Pool/PoolStateStore.cs",
-            "src/Autopilot.Core/Pool/PoolWatchdog.cs",
-            "src/Autopilot.Core/Pool/PublishedBranchUpdater.cs",
-            "src/Autopilot.Core/Pool/PushedHeadStore.cs",
-            "src/Autopilot.Core/PullRequests/GitHubPublisher.cs",
-            "src/Autopilot.Core/Research/ResearchRunner.cs",
-            "src/Autopilot.Core/Roles/ClaudeKnowledgeKeeper.cs",
-            "src/Autopilot.Core/Runs/AgentRunStore.cs",
-            "src/Autopilot.Core/Runs/RegressionStore.cs",
-            "src/Autopilot.Core/Runs/RunStore.cs",
-            "src/Autopilot.Core/Runs/SettingsChangeStore.cs",
-            "src/Autopilot.Core/Scheduling/ScheduleService.cs",
-            "src/Autopilot.Web/CloneJobs.cs",
-            "src/Autopilot.Web/DecisionRecords.cs",
-            "src/Autopilot.Web/DiffLineOperations.cs",
-            "src/Autopilot.Web/DraftMerges.cs",
-            "src/Autopilot.Web/Endpoints.cs",
-            "src/Autopilot.Web/HttpIntakeOperations.cs",
-            "src/Autopilot.Web/KbOperations.cs",
-            "src/Autopilot.Web/OnboardingOperations.cs",
-            "src/Autopilot.Web/OverviewOperations.cs",
-            "src/Autopilot.Web/PoolOperations.Status.cs",
-            "src/Autopilot.Web/PoolOperations.cs",
-            "src/Autopilot.Web/SessionGuard.cs",
-            "src/Autopilot.Web/SetupService.cs",
-            "src/Autopilot.Web/TaskOperations.Inbox.cs",
-            "src/Autopilot.Web/TaskOperations.cs",
-            "src/Autopilot.Web/Updates.cs",
-            "src/Autopilot.Web/WorkItemCache.cs",
-        })
-        {
-            files[file] = NotYet;
-        }
-
-        return files;
-    }
+        ["src/Autopilot.ClaudeCode/FinalAnswerFile.cs"] = "Compares the clock with a file's last write time, so it keeps the real clock.",
+        ["src/Autopilot.Core/Facts/GateFactsCollector.cs"] = "Takes the start of a test run to compare with the write times of its result files, so it keeps the real clock.",
+        ["src/Autopilot.Core/Pool/LinkPlanStore.cs"] = "Compares the clock with a file's last write time, so it keeps the real clock.",
+        ["src/Autopilot.Core/Pool/ParkEvidenceCollector.cs"] = "Takes the start of a test run to compare with the write times of its result files, so it keeps the real clock.",
+    };
 
     [GeneratedRegex(@"\bDateTime(?:Offset)?\s*\.\s*(?:Utc)?Now\b")]
     private static partial Regex DirectClock();

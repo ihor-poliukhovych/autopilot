@@ -125,9 +125,11 @@ A change that sets a new rule for the code adds it here, with the reason.
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.
 - **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes; `Endpoints.cs` lists the routes by calling one static `*Routes` class per subject (`TaskRoutes`, `KnowledgeRoutes`, `RunRoutes` and so on), and keeps the pool routes.
-- **Time comes from `TimeProvider`.** Code that needs the time takes one, and tests pass `TestClock.At(...)`. Why: tests
-  never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)). A few older places still read
-  `DateTimeOffset.UtcNow`; do not copy them.
+- **Time comes from `TimeProvider`.** Code that needs the time takes the one its class has, or `TimeProvider.System`
+  (`GetUtcNow`, `GetLocalNow` for local time), and tests pass `TestClock.At(...)`. Where a time is compared with a file
+  time stamp, the real clock stays. Why: tests never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)).
+  The convention test `ClockConventionTests` fails and names a file that reads `DateTime.UtcNow`, `DateTimeOffset.UtcNow`
+  or `.Now` directly; its exception list (with a reason per file) only shrinks.
 - **Programs start through `ProcessStarter` (or `ProcessRunner`).** Do not write `Process.Start` or `new Process` in
   another file; prepare the `ProcessStartInfo` (timeout, redirection, encoding, environment stay with the caller) and
   call `Autopilot.Core.Process.ProcessStarter.Start`. Why: a change to how programs start is made in one place. The
