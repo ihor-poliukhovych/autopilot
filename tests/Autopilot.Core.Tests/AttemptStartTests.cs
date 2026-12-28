@@ -288,6 +288,46 @@ public sealed class AttemptStartTests : IDisposable
     }
 
     [Fact]
+    public async Task The_rebuild_keeps_a_red_test_file_outside_the_task_paths_and_drops_only_the_outside_file()
+    {
+        const string before = "[Fact] void Old() { Assert.True(true); }\n";
+        const string after = before + "[Fact] void Added() { Assert.True(true); }\n";
+        await InitAsync("# A\nDo A.\nPaths: src/**\n");
+        await LandOnMainAsync("tests/SomeTests.cs", before);
+        await KeepAttemptAsync(("src/loader.txt", "code\n"), ("tests/SomeTests.cs", after), ("docs/outside.md", "outside\n"));
+        await LandOnMainAsync("src/other.txt", "other\n");
+        await new RedTestSnapshot([new("tests/SomeTests.cs", after)]).SaveAsync(RunFolder, CancellationToken.None);
+
+        var result = await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(after, (await GitAsync("show", $"{Branch}:tests/SomeTests.cs")).Replace("\r", string.Empty, StringComparison.Ordinal) + "\n");
+        var changed = await GitAsync("diff", "--name-only", "main", Branch);
+        Assert.Equal(["src/loader.txt", "tests/SomeTests.cs"], changed.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var log = _log.ToString();
+        Assert.Contains("Dropped: docs/outside.md.", log, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(RunFolder, AutopilotPipeline.RebuildDroppedRedFileName)));
+    }
+
+    [Fact]
+    public async Task The_rebuild_records_a_red_file_it_dropped()
+    {
+        await InitAsync("# A\nDo A.\nPaths: src/**\n");
+        await LandOnMainAsync("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n");
+        await KeepAttemptAsync(("src/loader.txt", "code\n"), ("docs/outside.md", "outside\n"));
+        await GitAsync("checkout", Attempt1);
+        await GitAsync("mv", "tests/Old.cs", "tests/New.cs");
+        await _git.CommitAllAsync(Root, "rename");
+        await GitAsync("checkout", "main");
+        await LandOnMainAsync("src/other.txt", "other\n");
+        await new RedTestSnapshot([new("tests/Old.cs", "[Fact] void A() { Assert.True(true); }\n")]).SaveAsync(RunFolder, CancellationToken.None);
+
+        await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("tests/Old.cs", await File.ReadAllTextAsync(Path.Combine(RunFolder, AutopilotPipeline.RebuildDroppedRedFileName)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_rebuild_keeps_the_tasks_own_spec_mockup_and_drops_another_tasks()
     {
         // Task 856: the Spec step commits docs/design/task-001-mockup.html; Paths names only src/**.
