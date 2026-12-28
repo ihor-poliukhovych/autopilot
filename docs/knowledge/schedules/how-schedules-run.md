@@ -20,6 +20,20 @@ an event of the project. The decision is D-073.
   repository folder and the schedule's extra write folders; everything else is denied.
 - It stops after the schedule's time limit (default 45 minutes); a stopped run counts as failed.
 
+## A stored schedule with no job (issue 1012)
+
+After a workspace moves to another computer, the schedules are still in the database but the system's scheduler has no job
+for them. `autopilot doctor` prints a Warn line "schedule not installed" for each of them, naming the project: the night
+schedule (`ScheduleService.HasPlan`, job `autopilot-<key>` or the legacy name) and each prompt schedule that is on (job
+`Autopilot <key> schedule <id>`). A schedule a person turned off and an event automation are never reported. The fix text is
+`autopilot schedule reinstall --project <key> --yes`; the project card on the home page shows the same warning
+(`missingSchedules`, `reinstallCommand`), also when no pool runs.
+
+`autopilot schedule reinstall` lists every schedule that is on with "installed" or "NOT installed". Without `--yes` it stops
+there. With `--yes` it installs only the missing jobs, with the current program path in the command (the stored night plan
+keeps its options; its stored plan and last start are not changed), and never changes a schedule's on/off flag. Code:
+`MissingSchedules` in `src/Autopilot.Core/Scheduling`.
+
 ## Where things are
 
 - Schedules and runs are in the workspace database (tables of `PromptScheduleStore`, per project).

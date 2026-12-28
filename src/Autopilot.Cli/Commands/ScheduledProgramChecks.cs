@@ -99,6 +99,31 @@ internal static class ScheduledProgramChecks
         return lines;
     }
 
+    /// <summary>Issue 1012: a warning for each stored schedule (night, or a prompt schedule that is on) that the scheduler has no job for.</summary>
+    internal static async Task<IReadOnlyList<CheckResult>> MissingLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
+    {
+        var lines = new List<CheckResult>();
+        try
+        {
+            var scheduler = BackendCommands.SchedulerFor(context);
+            foreach (var project in new ProjectRegistry(workspace).List())
+            {
+                foreach (var missing in await MissingSchedules.FindAsync(workspace, project.Key, scheduler, ct).ConfigureAwait(false))
+                {
+                    lines.Add(new CheckResult(CheckStatus.Warn, "schedule not installed",
+                        $"{missing.Description} is stored in the workspace but {scheduler.Description} has no job '{missing.JobName}' for it (project {project.Key})",
+                        $"Run '{MissingSchedules.ReinstallCommand(project.Key)}' to install it again."));
+                }
+            }
+        }
+        catch (WorkspaceException)
+        {
+            // A workspace this build cannot open has its own doctor line.
+        }
+
+        return lines;
+    }
+
     /// <summary>The doctor lines: one failed line per job that starts another build or cannot start, one per failure marker, or one OK line.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> DoctorLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
     {
@@ -115,6 +140,7 @@ internal static class ScheduledProgramChecks
         }
 
         lines.AddRange(await HealthLinesAsync(workspace, context, ct).ConfigureAwait(false));
+        lines.AddRange(await MissingLinesAsync(workspace, context, ct).ConfigureAwait(false));
         try
         {
             foreach (var project in new ProjectRegistry(workspace).List())
