@@ -7,46 +7,63 @@ namespace Autopilot.Core.Facts;
 // No command of the gate is longer than a command line may be (issue 973).
 public sealed partial class GateFactsCollector
 {
+    /// <summary>The suffix of the results folder of a repeated run, after the folder of the first run.</summary>
+    private const string RepeatSuffix = "-again";
+
     /// <summary>
     /// Runs the test classes on the base, in several commands when they do not fit one command line: each class is in exactly
-    /// one, and every command writes under <paramref name="results"/>, so they are read together. Returns whether all commands
-    /// passed, or null when the run was not possible.
+    /// one, and every command writes under one folder, so they are read together. Returns whether all commands passed (null
+    /// when the run was not possible) and the folder whose result files are those of that run: <paramref name="results"/>, or
+    /// for a repeated run a new one beside it (<see cref="RepeatSuffix"/>).
     /// </summary>
-    private async Task<bool?> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    private async Task<(bool? Succeeded, string Results)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
     {
-        // A small run takes the extra slot and does not wait behind a full test step; a result that says nothing is repeated in the
-        // normal queue and only that one counts (ADR 0290).
+        // A small run takes the extra slot and does not wait behind a full test step. There only a pass counts: every other run is
+        // repeated in the normal queue and only the repeat counts (ADR 0290).
         if (classes.Count is > 0 and <= GateTestSlots.SmallRunMaxClasses)
         {
-            var first = true;
-            return await GateTestSlots.RunSmallAsync(
+            return await GateTestSlots.RunSmallAsync<(bool?, string)>(
                 async slot =>
                 {
-                    if (!first)
+                    if (slot != GateTestSlots.ExtraSlotName)
                     {
-                        DeleteFolder(results);
-                        Directory.CreateDirectory(results);
+                        var repeat = results + RepeatSuffix;
+                        var (again, _) = await RunClassesInSlotAsync(classes, path, repeat, log, ct).ConfigureAwait(false);
+                        return ((again, repeat), false);
                     }
 
-                    first = false;
-                    return await RunClassesInSlotAsync(classes, path, results, log, slot == GateTestSlots.ExtraSlotName, ct).ConfigureAwait(false);
+                    try
+                    {
+                        var (value, refused) = await RunClassesInSlotAsync(classes, path, results, log, ct).ConfigureAwait(false);
+                        var passed = value == true && PassedInResults(results, log);
+                        return ((value, results), !passed && !refused);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        log.AppendLine($"== gate-basetests: the run in the extra test slot failed: {ex.Message}");
+                        return ((null, results), true);
+                    }
                 },
                 slot => TestSlotAsync("gate-basetests", ct, slot),
                 text => GateProgress.Current?.Note($"gate-basetests {text}")).ConfigureAwait(false);
         }
 
         using var normal = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
-        return (await RunClassesInSlotAsync(classes, path, results, log, false, ct).ConfigureAwait(false)).Value;
+        return ((await RunClassesInSlotAsync(classes, path, results, log, ct).ConfigureAwait(false)).Value, results);
     }
 
-    private async Task<(bool? Value, bool Untrusted)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, bool extra, CancellationToken ct)
+    /// <summary>Whether the result files under <paramref name="results"/> are there and name no failed test.</summary>
+    private bool PassedInResults(string results, StringBuilder log) =>
+        ReadCounts(results, DateTime.MinValue, log).Found && TrxTestCounts.FailedTests(results, DateTime.MinValue).Count == 0;
+
+    /// <summary>One run of the classes. <c>Refused</c>: the shell did not start a command because its line is too long.</summary>
+    private async Task<(bool? Value, bool Refused)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
         var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
-        var started = TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-2);
         for (var i = 0; i < batches.Count; i++)
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
@@ -55,22 +72,15 @@ public sealed partial class GateFactsCollector
             log.AppendLine($"== gate-basetests: {command}");
             var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
-            var untrusted = extra && SaysNothing(test, test.Succeeded ? 0 : TrxTestCounts.FailedTests(folder, started).Count);
             if (test.TimedOut)
             {
                 log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
-                return (null, untrusted);
+                return (null, false);
             }
 
             if (!test.Succeeded && CommandLineLimit.Refused(test.Output))
             {
                 log.AppendLine("== gate-basetests: the command line is too long for the shell, so the run was not possible");
-                return (null, false);
-            }
-
-            if (untrusted)
-            {
-                log.AppendLine("== gate-basetests: the run in the extra test slot proves nothing");
                 return (null, true);
             }
 

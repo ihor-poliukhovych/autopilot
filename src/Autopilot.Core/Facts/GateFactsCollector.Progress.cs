@@ -40,30 +40,6 @@ public sealed partial class GateFactsCollector
     }
 
     /// <summary>
-    /// Whether a failed test command of a small base run says nothing (ADR 0290): it timed out, its test host crashed, or it failed
-    /// with no failed test and no compile error. Run in the extra slot, such a result is repeated in the normal queue.
-    /// </summary>
-    internal static bool SaysNothing(ProcessResult test, int failedTests)
-    {
-        if (test.TimedOut)
-        {
-            return true;
-        }
-
-        if (test.Succeeded)
-        {
-            return false;
-        }
-
-        if (test.Output.Contains("crashed", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return failedTests == 0 && !System.Text.RegularExpressions.Regex.IsMatch(test.Output, @"error (CS|MSB|NETSDK|NU)\d+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    }
-
-    /// <summary>
     /// The test slot of one build-and-test run: taken before its first test step and kept until the run ends, so the always-run
     /// tests and the full test step that follows them at once do not queue twice.
     /// </summary>

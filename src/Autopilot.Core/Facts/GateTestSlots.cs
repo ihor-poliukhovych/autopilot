@@ -72,7 +72,7 @@ public sealed class GateTestSlots
     }
 
     /// <summary>
-    /// Runs <paramref name="run"/> in the extra slot. When it says its result cannot be trusted (<c>Untrusted</c>), the extra slot is
+    /// Runs <paramref name="run"/> in the extra slot. When it says its result does not count (<c>Untrusted</c>), the extra slot is
     /// released and <paramref name="run"/> runs again in the normal queue; only that second result is returned. <paramref name="run"/>
     /// gets the name of the slot it runs in.
     /// </summary>
@@ -88,7 +88,7 @@ public sealed class GateTestSlots
             }
         }
 
-        note?.Invoke("the run in the extra test slot gave no result that proves anything, so it is repeated in the normal queue");
+        note?.Invoke("the run in the extra test slot did not pass, so it is repeated in the normal queue");
         using (await take(NormalSlotName).ConfigureAwait(false))
         {
             return (await run(NormalSlotName).ConfigureAwait(false)).Value;

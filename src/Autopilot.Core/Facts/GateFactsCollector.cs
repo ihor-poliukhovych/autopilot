@@ -315,13 +315,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             Directory.CreateDirectory(results);
             var started = DateTime.UtcNow.AddSeconds(-2);
             var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
-            if (await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false) is not { } succeeded)
+            var (passed, ran) = await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false);
+            if (passed is not { } succeeded)
             {
                 return null;
             }
 
-            var counts = ReadCounts(results, started, log);
-            var failed = TrxTestCounts.FailedTests(results, started);
+            var counts = ReadCounts(ran, started, log);
+            var failed = TrxTestCounts.FailedTests(ran, started);
             if (failed.Count == 0 && (!counts.Found || !succeeded))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
@@ -346,6 +347,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             if (results is not null)
             {
                 DeleteFolder(results);
+                DeleteFolder(results + RepeatSuffix);
             }
 
             if (created)
