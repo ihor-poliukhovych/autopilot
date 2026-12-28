@@ -410,11 +410,21 @@ public static class ProjectServices
                 ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
                 : null;
         var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
+        // A tracker project's pool id is the tracker's number, the external id of the local copy (#1000); a local project's is the local number.
+        var trackerCopies = target.Project is { } tracked && tracked.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource && target.Workspace is { } trackedWorkspace
+            ? new LocalTaskService(trackedWorkspace, tracked.Key)
+            : null;
+        var history = target.LocalTasks ?? trackerCopies;
         return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => EffectiveWriteBack(config()),
             number => target.LocalTasks?.Get(number), () => routed,
             new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
             clock,
-            audit: (number, summary, detail) => target.LocalTasks?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail));
+            audit: (number, summary, detail) => history?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail),
+            findTrackerTask: trackerCopies is null ? null : id => trackerCopies.FindByExternalId(id),
+            log: target.Workspace is { } ws
+                ? line => new Autopilot.Core.Pool.PoolStateStore(ws, projectKey).AppendPoolLog(
+                    clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) + " " + line)
+                : null);
     }
 
     /// <summary>The write-back settings in effect: <c>sync.writeBack</c> plus the legacy <c>intake.github.closeOnMerge</c> rule (ADR 0110, section 6).</summary>
