@@ -88,7 +88,7 @@ public sealed class GateTestSlots
             }
         }
 
-        note?.Invoke("the run in the extra test slot did not pass, so it is repeated in the normal queue");
+        note?.Invoke("the run in the extra test slot proved nothing about the code, so it is repeated in the normal queue");
         using (await take(NormalSlotName).ConfigureAwait(false))
         {
             return (await run(NormalSlotName).ConfigureAwait(false)).Value;

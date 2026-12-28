@@ -23,9 +23,17 @@ minutes (96 in all) behind full test steps of other gates. ADR 0262 stays as it 
 - A `gate-basetests` run without a filter or with more than 5 classes, and every other test step, use the normal slots and
   `gate.maxConcurrentTestSteps` as before.
 - The run must stay a proof that a new test fails on the old code, and a failure in the extra slot may come only from the load.
-  So only a pass counts from the extra slot at once: every command ended with exit code 0, and the result files are there and
-  name no failed test. Every other run, whatever the reason (a failed assertion, a timeout, a crash, a build error, no result,
-  a command that could not be started), releases the extra slot and is repeated in the normal queue; only the repeat counts.
+  So a run there counts at once only when it proves something about the code (`BaseRunProof`): every command passed, every
+  failed test failed on an assertion, or a C# compile error (`error CS`) stopped the build of the tests.
+- An assertion is recognised from the first line of the failure message: xUnit `Assert.X() Failure`, NUnit `Expected: ` and
+  `Assert.That(`, MSTest `Assert.X failed.`, `CollectionAssert.X failed.` and `StringAssert.X failed.`. Not counted, because they
+  can hold another exception, such as a timeout: xUnit `Assert.All` and `Assert.Collection`, and any assertion about a thrown
+  exception's type.
+- Everything else releases the extra slot and is repeated in the normal queue; only the repeat counts: a timeout, a test host
+  that crashed or a run that was aborted, a `TimeoutException`, a cancelled task or any other exception, one such failure among
+  several, a message that is not recognised (also a message of the test's own, as xUnit and NUnit write it), no or unreadable
+  result files, a command that could not be started, a `MSB`, `NETSDK` or `NU` error, and the compiler errors about files it
+  could not read or write (CS0006, CS0016, CS2012). When in doubt the run is repeated.
 - One exception: a command line that the shell refuses is not repeated, because the same line would be refused again. The run
   is then not possible.
 - The repeat writes to a new results folder, and only that folder is read for its result, so a result file of the first run that
@@ -36,14 +44,17 @@ minutes (96 in all) behind full test steps of other gates. ADR 0262 stays as it 
 
 - A small run can run next to a full test step, so the machine may carry one more test step than the limit. The small run is
   short and at most one runs at a time.
-- A new test that fails on the old code, which is what the gate expects of it, is now run twice: once in the extra slot and once
-  in the normal queue. Such a branch waits for the normal queue as before; only a run that passes on the old code saves the wait.
+- A new test that fails on the old code on an assertion, which is what the gate expects of it, does not wait for the normal
+  queue. One that fails there in another way (an exception of the code, a message of its own) runs twice and waits as before.
+- What is left: an assertion that fails only because of the load, such as a wait inside `Assert.True`, still counts, as it does on
+  a busy computer in the normal queue.
 - The limit of 5 classes is a guess from the measured runs; change it in `SmallRunMaxClasses`.
 
 ## Alternatives considered
 
 - Skip the queue for small runs altogether: several small runs at once would load the machine and make failures that only a
   busy machine causes.
-- Repeat only a run that proves nothing (a timeout, a crash, no failed test and no compile error) and count a failed test at
-  once: a test can also fail only because of the load, for example with a timeout of its own, and the gate would take that as
-  proof.
+- Count every failed test at once and repeat only a timeout, a crash or a run without a failed test: a test can also fail only
+  because of the load, for example with a timeout of its own, and the gate would take that as proof.
+- Count only a pass at once and repeat every failed run: a new test is expected to fail on the old code, so most runs would
+  run twice and wait for the normal queue after all.

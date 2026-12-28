@@ -18,8 +18,8 @@ public sealed partial class GateFactsCollector
     /// </summary>
     private async Task<(bool? Succeeded, string Results)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
     {
-        // A small run takes the extra slot and does not wait behind a full test step. There only a pass counts: every other run is
-        // repeated in the normal queue and only the repeat counts (ADR 0290).
+        // A small run takes the extra slot and does not wait behind a full test step. A run there that proves nothing about the code
+        // (BaseRunProof) is repeated in the normal queue and only the repeat counts (ADR 0290).
         if (classes.Count is > 0 and <= GateTestSlots.SmallRunMaxClasses)
         {
             return await GateTestSlots.RunSmallAsync<(bool?, string)>(
@@ -28,17 +28,16 @@ public sealed partial class GateFactsCollector
                     if (slot != GateTestSlots.ExtraSlotName)
                     {
                         var repeat = results + RepeatSuffix;
-                        var (again, _) = await RunClassesInSlotAsync(classes, path, repeat, log, ct).ConfigureAwait(false);
+                        var (again, _, _) = await RunClassesInSlotAsync(classes, path, repeat, false, log, ct).ConfigureAwait(false);
                         return ((again, repeat), false);
                     }
 
                     try
                     {
-                        var (value, refused) = await RunClassesInSlotAsync(classes, path, results, log, ct).ConfigureAwait(false);
-                        var passed = value == true && PassedInResults(results, log);
-                        return ((value, results), !passed && !refused);
+                        var (value, refused, proven) = await RunClassesInSlotAsync(classes, path, results, true, log, ct).ConfigureAwait(false);
+                        return ((value, results), !proven && !refused);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
                         log.AppendLine($"== gate-basetests: the run in the extra test slot failed: {ex.Message}");
                         return ((null, results), true);
@@ -49,21 +48,22 @@ public sealed partial class GateFactsCollector
         }
 
         using var normal = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
-        return ((await RunClassesInSlotAsync(classes, path, results, log, ct).ConfigureAwait(false)).Value, results);
+        return ((await RunClassesInSlotAsync(classes, path, results, false, log, ct).ConfigureAwait(false)).Value, results);
     }
 
-    /// <summary>Whether the result files under <paramref name="results"/> are there and name no failed test.</summary>
-    private bool PassedInResults(string results, StringBuilder log) =>
-        ReadCounts(results, DateTime.MinValue, log).Found && TrxTestCounts.FailedTests(results, DateTime.MinValue).Count == 0;
-
-    /// <summary>One run of the classes. <c>Refused</c>: the shell did not start a command because its line is too long.</summary>
-    private async Task<(bool? Value, bool Refused)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    /// <summary>
+    /// One run of the classes. <c>Refused</c>: the shell did not start a command because its line is too long. <c>Proven</c>: with
+    /// <paramref name="prove"/>, every command of the run proves something about the code (<see cref="BaseRunProof"/>).
+    /// </summary>
+    private async Task<(bool? Value, bool Refused, bool Proven)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results,
+        bool prove, StringBuilder log, CancellationToken ct)
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
         var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
+        var proven = prove;
         for (var i = 0; i < batches.Count; i++)
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
@@ -75,19 +75,20 @@ public sealed partial class GateFactsCollector
             if (test.TimedOut)
             {
                 log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
-                return (null, false);
+                return (null, false, false);
             }
 
             if (!test.Succeeded && CommandLineLimit.Refused(test.Output))
             {
                 log.AppendLine("== gate-basetests: the command line is too long for the shell, so the run was not possible");
-                return (null, true);
+                return (null, true, false);
             }
 
             succeeded &= test.Succeeded;
+            proven = proven && BaseRunProof.Proves(test, folder);
         }
 
-        return (succeeded, false);
+        return (succeeded, false, proven);
     }
 
     /// <summary>Joins the filter parts with '|' into filters of at most <paramref name="maxLength"/> characters, in order. No part is left out.</summary>
