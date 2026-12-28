@@ -210,6 +210,9 @@ public sealed class AutoMergeStore(string folder)
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static readonly Lock Gate = new();
 
+    /// <summary>The lock file of a second process (the intake writes this file too): held around each read-modify-write.</summary>
+    public const string LockFileName = "auto-merge.json.lock";
+
     private string PathOfFile => Path.Combine(folder, FileName);
 
     public void Set(string taskId, AutoMergeDecision decision)
@@ -217,12 +220,8 @@ public sealed class AutoMergeStore(string folder)
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         lock (Gate)
         {
-            var data = Read();
-            data[taskId] = decision;
-            Directory.CreateDirectory(folder);
-            var temp = PathOfFile + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
-            File.Move(temp, PathOfFile, overwrite: true);
+            using var _ = LockFile();
+            Write(taskId, decision);
         }
     }
 
@@ -231,13 +230,53 @@ public sealed class AutoMergeStore(string folder)
     {
         lock (Gate)
         {
+            using var _ = LockFile();
             if (Read().GetValueOrDefault(taskId) != expected)
             {
                 return false;
             }
 
-            Set(taskId, next);
+            Write(taskId, next);
             return true;
+        }
+    }
+
+    private void Write(string taskId, AutoMergeDecision decision)
+    {
+        var data = Read();
+        data[taskId] = decision;
+        // A name of its own per writer: two processes never share a temporary file.
+        var temp = $"{PathOfFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+            File.Move(temp, PathOfFile, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+        }
+    }
+
+    /// <summary>Takes the cross-process lock; waits up to 30 seconds for the other process, then throws.</summary>
+    private FileStream LockFile()
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, LockFileName);
+        var until = TimeProvider.System.GetUtcNow().AddSeconds(30);
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (TimeProvider.System.GetUtcNow() < until)
+            {
+                Thread.Sleep(20);
+            }
         }
     }
 

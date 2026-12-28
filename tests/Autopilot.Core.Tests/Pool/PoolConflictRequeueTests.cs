@@ -97,10 +97,13 @@ public sealed class PoolConflictRequeueTests : IDisposable
         /// <summary>What happens while the listing runs, for example a publish.</summary>
         public Action? WhileListing { get; set; }
 
+        public int Listings { get; private set; }
+
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
         {
             // As gh: a cancelled call does not answer.
             ct.ThrowIfCancellationRequested();
+            Listings++;
             WhileListing?.Invoke();
             return Task.FromResult(Failure is not null ? TaskPullRequestListing.Failed(Failure)
                 : new TaskPullRequestListing(Listed?.ToList() ?? [new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable,
@@ -1020,6 +1023,53 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Equal([Url(7)], disabled);
         Assert.False(store.Get(_task.Id)!.On);
         Assert.Contains("no judged commit", Assert.Single(_tasks.Show(_task.Number)!.Comments).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_closed_task_with_a_stored_decision_causes_no_listing()
+    {
+        var (guard, _, _) = Guard(_ => null);
+        _tasks.Close(_task.Number);
+
+        Assert.Empty(await guard.RunAsync("run1", DateTimeOffset.UtcNow));
+
+        Assert.Equal(0, _source.Listings);
+    }
+
+    [Fact]
+    public async Task Auto_merge_a_person_turned_on_is_not_switched_off_because_of_an_out_of_date_decision()
+    {
+        var (guard, store, disabled) = Guard(_ => null);
+        _source.AutoMergeOn = false;
+        _source.HeadSha = HeadB;
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+        Assert.False(store.Get(_task.Id)!.On);
+
+        _source.AutoMergeOn = true;
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Empty(disabled);
+        Assert.Empty(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+    }
+
+    [Theory]
+    [InlineData("MERGED")]
+    [InlineData("CLOSED")]
+    public async Task A_pull_request_that_ended_after_a_failed_switch_off_is_reported_and_shows_in_the_signals(string state)
+    {
+        var (guard, store, _) = Guard(_ => "permission denied");
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+        Assert.True(store.Get(_task.Id)!.SwitchOffFailed);
+
+        _source.Listed = [new TaskPullRequest("#1 Add the thing", Url(7), state, Head: "autopilot/1", HeadSha: HeadB, AutoMergeOn: false)];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.False(store.Get(_task.Id)!.On);
+        var signal = TaskSignal.Since(_events, DateTimeOffset.MinValue).Single(s => s.Kind == TaskSignalKinds.AutoMergeHeadMoved);
+        Assert.Contains(state == "MERGED" ? "merged without anyone deciding" : "is now closed", signal.Summary, StringComparison.Ordinal);
     }
 
     [Fact]

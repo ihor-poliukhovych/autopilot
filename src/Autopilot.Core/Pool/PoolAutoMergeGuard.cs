@@ -105,7 +105,9 @@ public sealed class PoolAutoMergeGuard(
     public async Task<IReadOnlyList<string>> RunAsync(string runId, DateTimeOffset now, CancellationToken ct = default)
     {
         // Read before the listing: a decision that differs later is newer than what the listing shows.
-        var decisions = store.All().Where(d => d.Value.On).ToList();
+        // Only open tasks are looked at: a closed or missing task causes no listing.
+        var openTasks = tasks.List().Where(t => !t.Closed).ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var decisions = store.All().Where(d => d.Value.On && openTasks.ContainsKey(d.Key)).ToList();
         if (decisions.Count == 0)
         {
             return [];
@@ -120,20 +122,30 @@ public sealed class PoolAutoMergeGuard(
         var off = new List<string>();
         foreach (var (id, decision) in decisions)
         {
-            var task = tasks.List().FirstOrDefault(t => t.Id == id);
-            if (task is null || task.Closed)
-            {
-                continue;
-            }
-
+            var task = openTasks[id];
             var mine = PullRequestsOf(id, listing.PullRequests);
             var watched = mine.Where(pr => pr.IsOpen && pr.AutoMergeOn).ToList();
             if (watched.Count == 0)
             {
-                // Only a failed switch-off needs an end of its own: a person or the next publish resolved it.
-                if (decision.SwitchOffFailed && mine.Count > 0)
+                var open = mine.Where(pr => pr.IsOpen).ToList();
+                var ended = mine.Where(pr => !pr.IsOpen).ToList();
+                if (open.Count > 0)
                 {
-                    store.Replace(id, decision, new AutoMergeDecision(false, $"auto-merge is no longer on for {string.Join(", ", mine.Select(pr => pr.Url))}", decision.JudgedCommit));
+                    // An open pull request without auto-merge: the decision "on" is out of date (the publisher or a person switched it
+                    // off), and a later look must not switch off what a person turns on.
+                    store.Replace(id, decision, new AutoMergeDecision(false, $"auto-merge is no longer on for {string.Join(", ", open.Select(pr => pr.Url))}", decision.JudgedCommit));
+                }
+                else if (decision.SwitchOffFailed && ended.Count > 0)
+                {
+                    // The switch-off failed and the pull request has ended: a commit may have been merged without a decision. Say so.
+                    var last = ended[0];
+                    var merged = string.Equals(last.State, "MERGED", StringComparison.OrdinalIgnoreCase);
+                    var note = $"auto-merge of {last.Url} could not be switched off earlier ({decision.Reason}) and the pull request is now {(merged ? "merged" : "closed")} with no auto-merge left: "
+                        + (merged ? $"commit {Short(last.HeadSha)} may have been merged without anyone deciding on it; a person checks it" : "nothing was merged under an unjudged decision, as far as the listing shows");
+                    if (store.Replace(id, decision, new AutoMergeDecision(false, note, decision.JudgedCommit)))
+                    {
+                        Tell(runId, now, task, TaskSignalKinds.AutoMergeHeadMoved, last.HeadSha, note);
+                    }
                 }
 
                 continue;
