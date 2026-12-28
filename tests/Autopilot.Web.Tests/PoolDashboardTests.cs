@@ -173,14 +173,22 @@ public sealed class PoolDashboardTests
     }
 
     [Fact]
-    public void The_dashboard_is_one_card_with_one_number_a_legend_that_links_four_tiles_and_a_meta_line()
+    public void The_dashboard_is_one_card_with_one_number_a_legend_that_links_and_four_tiles_and_nothing_after_them()
     {
         var r = Run("dashOk");
         var dash = r.GetProperty("dash").GetString()!;
         Assert.Contains("38%", dash);
         Assert.Contains("3 of 8 tasks done", dash);
         Assert.Equal(["Slots", "This run", "Waiting for you", "Agent runs today"], Strings(r.GetProperty("tiles")));
-        Assert.Contains("integration/x", r.GetProperty("meta").GetString());
+        // Task 1257: with nothing to do the card ends with the tiles; the branch and the other facts are in Settings in effect.
+        Assert.Equal(0, r.GetProperty("afterTiles").GetInt32());
+        Assert.Equal(0, r.GetProperty("todo").GetInt32());
+        Assert.True(r.GetProperty("accountHidden").GetBoolean());
+        var facts = r.GetProperty("facts").GetString()!;
+        Assert.Contains("Integration branchintegration/x", facts);
+        Assert.DoesNotContain("Started", dash + facts);
+        Assert.DoesNotContain("no integration branch", dash + facts);
+        Assert.DoesNotContain("pool-meta", dash);
         // the legend is the only list of counts; each count is a link or a filter
         var legend = Strings(r.GetProperty("legend"));
         Assert.Contains("3 done -> #/p/demo/pipeline", legend);
@@ -319,12 +327,15 @@ public sealed class PoolDashboardTests
     [Theory]
     [InlineData("signals2", "2 signals in the Inbox")]
     [InlineData("signals1", "1 signal in the Inbox")]
-    public void The_card_draws_no_signal_line_and_ends_its_meta_line_with_a_link_to_the_Inbox(string scenario, string words)
+    public void The_signals_are_the_second_part_of_the_Waiting_tile_which_is_a_link_also_at_count_0(string scenario, string words)
     {
         var r = Run(scenario);
-        Assert.Equal(words, r.GetProperty("link").GetString());
+        Assert.Equal("Waiting for you0" + words, r.GetProperty("tile").GetString());
+        Assert.Equal("A", r.GetProperty("tag").GetString());
         Assert.Equal("#/p/demo/inbox", r.GetProperty("href").GetString());
-        Assert.Equal("pool-signal-link", r.GetProperty("last").GetString());
+        Assert.Equal("Open the Inbox", r.GetProperty("title").GetString());
+        Assert.False(r.GetProperty("att").GetBoolean());
+        Assert.DoesNotContain("pool-signal-link", r.GetProperty("dash").GetString());
         Assert.Equal(0, r.GetProperty("lines").GetInt32());
         Assert.DoesNotContain("Task #", r.GetProperty("dash").GetString());
     }
@@ -333,7 +344,8 @@ public sealed class PoolDashboardTests
     public void With_no_signal_item_the_card_says_nothing_about_signals()
     {
         var r = Run("signals0");
-        Assert.Equal(JsonValueKind.Null, r.GetProperty("link").ValueKind);
+        Assert.Equal("DIV", r.GetProperty("tag").GetString());
+        Assert.Equal("Waiting for you0nothing needs you", r.GetProperty("tile").GetString());
         Assert.Equal(0, r.GetProperty("lines").GetInt32());
         Assert.DoesNotContain("Task #", r.GetProperty("dash").GetString());
         Assert.DoesNotContain("in the Inbox", r.GetProperty("dash").GetString());
@@ -342,12 +354,12 @@ public sealed class PoolDashboardTests
     // ----- the self-check strip is the first thing in the card -----
 
     [Fact]
-    public void A_self_check_warning_is_the_first_thing_in_the_card_and_not_in_the_meta_line()
+    public void A_self_check_warning_is_the_first_thing_in_the_card_and_its_row_only_says_the_verdict()
     {
         var r = Run("dashWarn");
-        Assert.Equal(["pool-selfcheck-warning", "pool-progress", "pool-tiles", "pool-meta"], Strings(r.GetProperty("order")));
+        Assert.Equal(["pool-selfcheck-warning", "pool-progress", "pool-tiles"], Strings(r.GetProperty("order")));
         Assert.Contains("Self-check 10 min ago: 3 of 4 slots idle", r.GetProperty("warning").GetString());
-        Assert.DoesNotContain("Self-check", r.GetProperty("meta").GetString());
+        Assert.Equal("10 min ago, warning", r.GetProperty("row").GetString());
     }
 
     [Fact]

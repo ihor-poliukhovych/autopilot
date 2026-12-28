@@ -171,7 +171,7 @@ public sealed class ScheduledPromptRunner(
         {
             Directory.CreateDirectory(folder);
             store.SetLogPath(run.Id, logPath);
-            var request = schedule.IsBuiltIn ? null! : Request(schedule, folder, Preface(schedule, evt), notes);
+            var request = schedule.IsBuiltIn ? null! : Request(schedule, folder, Preface(schedule, evt), notes, run.Id);
 
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timer.CancelAfter(limit);
@@ -270,7 +270,7 @@ public sealed class ScheduledPromptRunner(
         return store.FinishRun(run.Id, state, summary, cost);
     }
 
-    private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface, List<string> notes)
+    private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface, List<string> notes, long runId)
     {
         var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey) && !string.IsNullOrWhiteSpace(workspaceRoot);
         var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(schedule.AllowedCommands).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
@@ -299,7 +299,9 @@ public sealed class ScheduledPromptRunner(
 
         // The project's mcp setting (ADR 0174) adds only the tools it lists for "schedule", by name. A server picked on the schedule
         // keeps the whole server, as before.
-        var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder, dataFolder: dataFolder);
+        // ADR 0282: a listed server is told the step, the run and the project; a scheduled run has no task.
+        var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder, dataFolder: dataFolder)
+            .WithContext(new Mcp.McpRunContext(null, null, "schedule", runId.ToString(CultureInfo.InvariantCulture), projectKey));
         if (project.Servers.Count > 0)
         {
             foreach (var (name, spec) in project.Servers)

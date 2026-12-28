@@ -1,8 +1,9 @@
 import { h, clear, put, ago, ask, toast } from './dom.js';
 import { post } from './api.js';
+import { btn } from './buttons.js';
 
 /**
- * The final PR in the Pool meta line: a link to it while it is open, null otherwise (#858). Opening the draft is not here:
+ * The final PR link in the branch row of Settings in effect: a link to it while it is open, null otherwise (#858). Opening the draft is not here:
  * it is the blue step of the "ready for you" state line, or an item of the header's ⋯ menu (openFinalPr).
  */
 export function finalPrControl(key, i) {
@@ -10,11 +11,13 @@ export function finalPrControl(key, i) {
   return h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, i.draft === false ? 'Final PR ↗' : 'Final PR (draft) ↗');
 }
 
-/** The final PR of a release branch (task 804): the link while it is open, else a button that opens it when something was merged. */
-export function releaseFinalPrControl(key, i, reload, release) {
-  const link = finalPrControl(key, i);
-  if (link || !i || !i.enabled || !i.branch || !(i.merges || []).length) return link;
-  return h('button', { type: 'button', class: 'bt g pool-final-pr', 'data-part': 'final-pr', onclick: () => openFinalPr(key, i, reload, release) }, i.draft === false ? 'Open the final PR…' : 'Open the final PR (draft)…');
+/**
+ * The button that opens the final PR of a release branch (task 804): offered when the branch has merges and no PR yet, else null.
+ * It stands in the action row under the tiles (task 1257); the link of an open PR is finalPrControl.
+ */
+export function releaseFinalPrButton(key, i, reload, release) {
+  if (!i || !i.enabled || !i.branch || !(i.merges || []).length || i.finalPrUrl) return null;
+  return btn({ label: i.draft === false ? 'Open the final PR…' : 'Open the final PR (draft)…', attrs: { class: 'pool-final-pr', 'data-part': 'final-pr' }, onclick: () => openFinalPr(key, i, reload, release) });
 }
 
 /** Asks first, then pushes the integration branch and opens the final PR as a draft. True when it opened. */

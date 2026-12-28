@@ -150,7 +150,12 @@ if (dashData) {
   out.tiles = view.querySelectorAll('.tile').map(tile => text(tile.querySelector('.k')));
   out.youTile = text(part('pool-tile-you'));
   out.youHref = part('pool-tile-you').getAttribute('href');
-  out.meta = text(part('pool-meta'));
+  // Task 1257: the loose line is gone; with nothing to do nothing stands after the tiles, and the facts live in Settings in effect.
+  const cardKids = part('pool-dash').children;
+  out.afterTiles = cardKids.length - 1 - cardKids.indexOf(part('pool-tiles'));
+  out.todo = view.querySelectorAll('.pool-todo').length;
+  out.facts = text(part('pool-facts'));
+  out.accountHidden = part('pool-account').hidden === true;
   out.bar = view.querySelectorAll('.pool-bar span').length;
   const waitsLink = row('13')?.querySelector('[data-part="pool-q-waits-link"]');
   out.waitsLink = waitsLink ? `${waitsLink.textContent} -> ${waitsLink.getAttribute('href')}` : null;
@@ -163,17 +168,18 @@ if (dashData) {
 if (scenario === 'dashWarn') {
   const dash = view.querySelector('[data-part="pool-dash"]');
   out.order = dash.children.map(c => c.getAttribute('data-part') ?? c.className);
-  out.meta = dash.querySelector('[data-part="pool-meta"]').textContent;
+  out.row = view.querySelector('[data-part="pool-selfcheck"]').textContent;
   out.warning = dash.querySelector('[data-part="pool-selfcheck-warning"]')?.textContent ?? null;
 }
 if (signalCount !== undefined) {
   const dash = view.querySelector('[data-part="pool-dash"]');
-  const items = dash.querySelector('[data-part="pool-meta"]').children;
-  const link = dash.querySelector('[data-part="pool-signal-link"]');
+  const tile = dash.querySelector('[data-part="pool-tile-you"]');
   out.dash = dash.textContent.replace(/\s+/g, ' ');
-  out.link = link?.textContent ?? null;
-  out.href = link?.querySelector('a')?.getAttribute('href') ?? null;
-  out.last = items[items.length - 1].getAttribute('data-part');
+  out.tile = tile.textContent;
+  out.tag = tile.tagName;
+  out.href = tile.getAttribute('href');
+  out.title = tile.getAttribute('title');
+  out.att = String(tile.className).includes('att');
   out.lines = view.querySelectorAll('.pool-signals').length;
 }
 if (scenario === 'drag') {

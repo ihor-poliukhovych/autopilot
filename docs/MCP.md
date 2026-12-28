@@ -143,6 +143,12 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   A literal value is copied as is; a renamed variable (`"USER": "${OTHER_USER}"`) gets the value of `OTHER_USER` under the name
   `USER`; an unset `${VAR}` without a default becomes an empty value. A server without `env` is written without it. Only the MCP
   server process gets these variables: Claude Code's and the agent's shell environment stay filtered.
+- **A listed server is told which run starts it** (ADR 0282). Its `env` block also gets `AUTOPILOT_TASK_ID` (the task's id as the
+  tracker or local list has it), `AUTOPILOT_TASK_TITLE`, `AUTOPILOT_STEP` (`triage`, `investigate`, `build`, `review` or
+  `schedule`), `AUTOPILOT_RUN_ID` and `AUTOPILOT_PROJECT` (the project key). The run id is the schedule run's id for a schedule and
+  the name of the agent run's folder (for example `3-implementer`) for a pipeline step. A run without a task (a scheduled run) has
+  no task variables. A name in the server's own `env` block wins. A title arrives unchanged, a line break as one space. Built-in
+  servers and the agent's shell get nothing new.
 - The run's `mcp.json` is deleted when the agent run ends, whatever the end, and the agent's policy refuses Read, Grep, Glob and
   shell commands that name it.
 - `mcp-access.json` and the step's log line list the variable names each server got (`MCP db: query (env: DB_MCP_CONNECTION_STRING)`),

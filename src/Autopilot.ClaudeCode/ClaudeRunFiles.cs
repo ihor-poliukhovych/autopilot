@@ -172,10 +172,16 @@ public static class ClaudeRunFileWriter
                 ["command"] = server.Command,
                 ["args"] = args,
             };
-            if (server.Env is { Count: > 0 } env)
+            if (server.Env is { Count: > 0 } || server.Context is { Count: > 0 })
             {
                 var values = new JsonObject();
-                foreach (var (variable, raw) in env.OrderBy(e => e.Key, StringComparer.Ordinal))
+                foreach (var (variable, literal) in (server.Context ?? new Dictionary<string, string>()).OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    values[variable] = literal;
+                }
+
+                // The server's own env block wins, and only its values are expanded (ADR 0245).
+                foreach (var (variable, raw) in (server.Env ?? new Dictionary<string, string>()).OrderBy(e => e.Key, StringComparer.Ordinal))
                 {
                     values[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, getEnvironment);
                 }

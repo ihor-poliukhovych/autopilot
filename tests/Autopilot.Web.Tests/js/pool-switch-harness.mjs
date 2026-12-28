@@ -145,11 +145,10 @@ if (scenario === 'guard') {
 }
 
 if (scenario === 'header') {
-  // #633: the header line is a list of separate items; the final PR is a plain link.
+  // Task 1257: the branch is a row of Settings in effect, plain text (no code box) with its merged tasks and the final PR as a plain link.
   const a = await show('alpha');
-  const meta = part(a.view, 'pool-meta');
-  const items = meta.children.map(li => text(li));
+  const dd = part(a.view, 'pool-integration-branch');
   const pr = a.view.querySelector('.pool-final-pr');
-  console.log(JSON.stringify({ tag: meta.tagName, items, pr: pr ? { tag: pr.tagName, text: text(pr) } : null, raw: /\]\(|<a |\*\*/.test(text(meta)) }));
+  console.log(JSON.stringify({ tag: dd.tagName, text: text(dd), code: dd.querySelectorAll('code').length, meta: !!part(a.view, 'pool-meta'), pr: pr ? { tag: pr.tagName, text: text(pr) } : null, raw: /\]\(|<a |\*\*/.test(text(dd)) }));
   cleanup();
 }
