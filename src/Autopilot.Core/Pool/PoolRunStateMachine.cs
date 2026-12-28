@@ -137,6 +137,9 @@ public enum PoolRunEvent
 
     /// <summary>A task was triaged again for a stored result; the detail says why (ADR 0212). No state change.</summary>
     Retriage,
+
+    /// <summary>The running pool created a new integration branch at a merge after "pool integration new" (ADR 0284); the detail says what was carried or put back. No state change.</summary>
+    IntegrationSwitch,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

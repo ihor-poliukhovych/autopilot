@@ -725,6 +725,8 @@ public sealed class IntegrationService(
     /// </summary>
     public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null, Action? verifying = null)
     {
+        // ADR 0284: after "pool integration new" a running pool has no stored branch; the merge creates it, as a new run does.
+        var switchNotes = await SwitchToNewBranchAsync(ct).ConfigureAwait(false);
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);
         if (string.Equals(taskBranch, branch, StringComparison.Ordinal))
@@ -756,11 +758,55 @@ public sealed class IntegrationService(
         try
         {
             merging?.Invoke();
-            return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, verifying, ct).ConfigureAwait(false);
+            var merged = await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, verifying, ct).ConfigureAwait(false);
+            return switchNotes is null ? merged : merged with { SwitchNotes = switchNotes };
         }
         finally
         {
             _mergeGate.Release();
+        }
+    }
+
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
+
+    /// <summary>
+    /// When integration is on and no branch is stored (the person ran "pool integration new" during this run), creates the new branch
+    /// from the base branch with the carry, exactly as <see cref="EnsureBranchAsync"/> does at the start of a run. Returns the lines to
+    /// log, or null when nothing was switched.
+    /// </summary>
+    private async Task<IReadOnlyList<string>?> SwitchToNewBranchAsync(CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not null)
+        {
+            return null;
+        }
+
+        await _switchGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (CurrentBranch() is not null)
+            {
+                return null;
+            }
+
+            var branch = await EnsureBranchAsync(TimeProvider.System.GetUtcNow(), ct).ConfigureAwait(false);
+            if (branch is null)
+            {
+                return null;
+            }
+
+            var notes = new List<string> { $"The pool switched to the new integration branch {branch}, created from {BaseBranch}." };
+            if (LastCarry.Carried.Count > 0)
+            {
+                notes.Add($"Carried into {branch}: task {string.Join(", task ", LastCarry.Carried)} (merged earlier into an integration branch that never reached the base branch).");
+            }
+
+            notes.AddRange(LastCarry.PutBack.Select(p => $"Put back in the pool: task {p.WorkItemId}. The carry into {branch} failed: {p.Reason}"));
+            return notes;
+        }
+        finally
+        {
+            _switchGate.Release();
         }
     }
 
