@@ -26,9 +26,25 @@ public sealed record AssertionChange(string File, string Old, string New)
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool TestGone { get; init; }
 
-    /// <summary>Where the line was, as the park reason, the command and the task comment say it after the change; empty outside a test.</summary>
+    /// <summary>
+    /// Set when a line of an unidentified test is asked again and its earlier approval was for another state of the file. Only for
+    /// what a person reads: it is not part of what an approval covers, so an approval is stored without it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ChangedSinceApproval { get; init; }
+
+    /// <summary>
+    /// Where the line was, as the park reason, the command and the task comment say it after the change. Empty only for a record
+    /// from before test names.
+    /// </summary>
     [JsonIgnore]
-    public string Place => Test is null ? string.Empty : $" in `{Test}`" + (TestGone ? ": this test method no longer exists" : string.Empty);
+    public string Place => (Test, Unidentified) switch
+    {
+        (not null, _) => $" in `{Test}`",
+        (null, not null) => " in a test that was not identified; the approval covers only this state of the file"
+            + (ChangedSinceApproval ? " (the file changed since the approval)" : string.Empty),
+        _ => string.Empty,
+    } + (TestGone ? ": this test method no longer exists" : string.Empty);
 }
 
 /// <summary>The assertion changes a gate run held for a person (pending) or a person approved, for one task and one head commit.</summary>
@@ -89,7 +105,7 @@ public sealed class AssertionApprovalStore(string folder)
             }
 
             data.Pending.Remove(held);
-            data.Approved.Add(held with { At = at });
+            data.Approved.Add(held with { Changes = [.. held.Changes.Select(c => c with { ChangedSinceApproval = false })], At = at });
             Write(data);
             return true;
         }
@@ -175,7 +191,8 @@ public static partial class AssertionApprovals
     {
         ArgumentNullException.ThrowIfNull(changes);
         var allowed = PreApprovedPaths(taskBody);
-        var approved = (store?.ApprovedChanges(taskId) ?? []).ToList();
+        var earlierApprovals = store?.ApprovedChanges(taskId) ?? [];
+        var approved = earlierApprovals.ToList();
         bool PersonOnly(AssertionChange c) => personOnly?.Contains(c.File) == true;
         var open = changes
             .Where(c => PersonOnly(c) || !allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
@@ -185,7 +202,21 @@ public static partial class AssertionApprovals
         open.RemoveAll(c => !PersonOnly(c)
             && approved.FirstOrDefault(a => a.Test is null && a.Unidentified is null && a.File == c.File && a.Old == c.Old && a.New == c.New) is { } earlier
             && approved.Remove(earlier));
-        return open;
+        return [.. open.Select(c => ApprovedForAnotherState(c, earlierApprovals) ? c with { ChangedSinceApproval = true } : c)];
+    }
+
+    // The same line of the same file was approved, only for other states of the file than the one it has now.
+    private static bool ApprovedForAnotherState(AssertionChange change, IReadOnlyList<AssertionChange> approved)
+    {
+        if (change.Unidentified is null)
+        {
+            return false;
+        }
+
+        var states = approved.Where(a => a.File == change.File && a.Old == change.Old && a.New == change.New && a.Unidentified is not null)
+            .Select(a => a.Unidentified)
+            .ToList();
+        return states.Count > 0 && !states.Contains(change.Unidentified);
     }
 
     /// <summary>The text a held task is parked with: each changed assertion with its file, the old line and the new line.</summary>
