@@ -125,7 +125,18 @@ public sealed class PublishedBranchUpdater(
                 return new PublishedUpdateResult(false, $"the commits for the gate could not be read: {(baseCommit.Succeeded ? mergedHead : baseCommit).Output.Trim()}", agentRan);
             }
 
-            if (await gate(taskId, path, baseCommit.StandardOutput.Trim(), mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false) is { } failure)
+            string? failure;
+            try
+            {
+                failure = await gate(taskId, path, baseCommit.StandardOutput.Trim(), mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A gate that is cut off (GateTimedOutException) or fails inside is a failed update, so the task is commented and rebuilt.
+                failure = $"the gate could not finish: {ex.Message}";
+            }
+
+            if (failure is not null)
             {
                 return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan);
             }

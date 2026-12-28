@@ -554,6 +554,20 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
     }
 
+    [Fact]
+    public async Task A_gate_that_is_cut_off_pushes_nothing_and_the_task_is_commented_and_put_back_as_for_any_red_gate()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var requeue = RequeueWith(git, () => throw Autopilot.Core.Facts.GateTimedOutException.CutOff("log"), () => true);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("the gate failed after the merge: the gate could not finish", StringComparison.Ordinal));
+    }
+
     // ADR 0301
     [Fact]
     public async Task A_conflict_run_that_deletes_a_test_and_edits_a_file_outside_the_paths_pushes_nothing_and_names_the_rules()
