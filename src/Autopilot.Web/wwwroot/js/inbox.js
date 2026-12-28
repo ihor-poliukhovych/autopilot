@@ -742,15 +742,24 @@ export async function render({ view, key, rest = [] }) {
       // An open GitHub issue without a label the intake reads (ADR 0279): it becomes a task only by this click.
       const choose = async verb => {
         try {
-          await post(`${base(key)}/inbox/skipped-issue/${encodeURIComponent(item.id)}/${verb}`, undefined);
-          toast(verb === 'import' ? `Issue #${item.id} is imported as a task.` : `Issue #${item.id} is ignored.`);
+          const answer = await post(`${base(key)}/inbox/skipped-issue/${encodeURIComponent(item.id)}/${verb}`, undefined);
+          // ADR 0297: Import reads the issue again; when GitHub cannot be read the stored text is used and the toast says so.
+          toast(verb !== 'import' ? `Issue #${item.id} is ignored.`
+            : answer && answer.usedStoredText ? `Issue #${item.id} is imported as a task. GitHub could not be read, so the stored text was used.`
+            : `Issue #${item.id} is imported as a task.`);
           await load();
         } catch (e) { toast(e.message, true); }
       };
+      const idText = `#${item.id}`;
+      const author = item.issueAuthor ? h('span', { class: 'w-why', 'data-part': 'issue-author' }, `by ${item.issueAuthor}${item.issueAuthorIsBot ? ' (bot)' : ''}`) : null;
+      const issueLink = item.issueUrl && /^https:\/\/github\.com\//i.test(item.issueUrl)
+        ? h('a', { class: 'w-id', href: item.issueUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-issue', title: 'Open the issue on GitHub' }, `${idText} ↗`)
+        : h('span', { class: 'w-id' }, idText);
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), h('span', { class: 'w-id' }, `#${item.id}`), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), issueLink, title, author, h('span', { class: 'w-end' }, age)),
         decideP(item),
-        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || '')),
+        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || ''),
+          item.issueExcerpt ? h('div', { class: 'w-why wrap', 'data-part': 'issue-text', style: 'white-space: pre-wrap' }, item.issueExcerpt) : null),
         h('div', { class: 'w-acts' },
           h('button', { type: 'button', class: 'bt', 'data-action': 'ignore-issue', title: 'Hide this issue for good', onclick: () => choose('ignore') }, 'Ignore'),
           h('button', { type: 'button', class: 'bt p', 'data-action': 'import-issue', title: 'Make this issue a task', onclick: () => choose('import') }, 'Import')));

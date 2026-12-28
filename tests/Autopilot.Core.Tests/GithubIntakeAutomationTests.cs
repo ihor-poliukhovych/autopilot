@@ -483,6 +483,77 @@ public sealed class GithubIntakeAutomationTests : IDisposable
             Task.FromResult<IReadOnlyList<GitHubIssue>>([.. issues.Where(i => !Has(i, labels))]);
     }
 
+    private sealed class LiveReader(List<GitHubIssue> issues) : IGitHubIssueReader
+    {
+        public bool Fail { get; set; }
+        public bool Complete { get; set; } = true;
+        public Exception? Error { get; set; }
+
+        public Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GitHubIssue>>([]);
+
+        public Task<UnlabelledRead> ReadUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Fail ? throw (Error ?? new IntakeReadException("gh is down")) : Task.FromResult(new UnlabelledRead([.. issues], Complete));
+    }
+
+    [Fact]
+    public async Task A_card_goes_when_its_issue_closes_comes_back_on_reopen_unless_ignored_and_a_failed_or_partial_read_removes_none()
+    {
+        List<GitHubIssue> issues = [new(5, "Five", "old text", [], $"https://github.com/{Repo}/issues/5", "ann"), new(6, "Six", "six", [], $"https://github.com/{Repo}/issues/6", "bot", true), new(7, "Seven", "seven", [], "", null)];
+        var reader = new LiveReader(issues);
+        var store = new SkippedIssueStore(_workspace, "shop");
+        Task<GitHubIntakeReport> Run() => new GitHubIntakeService(_tasks, reader, _clock).RunAsync(On(), default);
+
+        await Run();
+        Assert.Equal([5, 6, 7], store.Pending(Repo).Select(s => s.Issue.Number));
+        Assert.True(store.Ignore(Repo, 7));
+
+        // A new text shows on the waiting card; a bot author is kept.
+        issues[0] = issues[0] with { Body = "new text" };
+        await Run();
+        Assert.Equal("new text", store.Get(Repo, 5)!.Issue.Body);
+        Assert.True(store.Get(Repo, 6)!.Issue.AuthorIsBot);
+
+        // A failed read, and a list that may be incomplete, remove nothing.
+        reader.Fail = true;
+        issues.Clear();
+        await Run();
+        Assert.Equal([5, 6], store.Pending(Repo).Select(s => s.Issue.Number));
+        issues.AddRange([new(5, "Five", "new text", [], $"https://github.com/{Repo}/issues/5", "ann"), new(6, "Six", "six", [], $"https://github.com/{Repo}/issues/6", "bot", true)]);
+        reader.Fail = false;
+        reader.Complete = false;
+        var removed = issues[1];
+        issues.RemoveAt(1);
+        await Run();
+        Assert.Equal([5, 6], store.Pending(Repo).Select(s => s.Issue.Number));
+
+        // A whole list without the issue closes its card; a reopened issue shows again, an ignored one never does.
+        reader.Complete = true;
+        await Run();
+        Assert.Equal([5], store.Pending(Repo).Select(s => s.Issue.Number));
+        issues.Add(removed);
+        issues.Add(new GitHubIssue(7, "Seven", "seven", [], "", null));
+        await Run();
+        Assert.Equal([5, 6], store.Pending(Repo).Select(s => s.Issue.Number));
+        Assert.Equal(SkippedIssueStore.Ignored, store.Get(Repo, 7)!.State);
+    }
+
+    [Fact]
+    public void Import_uses_the_live_issue_when_given_and_the_stored_text_otherwise()
+    {
+        var store = new SkippedIssueStore(_workspace, "shop");
+        store.Record(Repo, new GitHubIssue(8, "Eight", "stored", [], "", "ann"), _clock.GetUtcNow());
+        store.Record(Repo, new GitHubIssue(9, "Nine", "stored", [], "", "ann"), _clock.GetUtcNow());
+
+        var live = store.Import(_tasks, Repo, 8, new GitHubIssue(8, "Eight now", "live text", ["bug"], "", "ann"))!.Value.Task;
+        var stored = store.Import(_tasks, Repo, 9)!.Value.Task;
+
+        Assert.Equal("Eight now", live.Title);
+        Assert.Contains("live text", live.Body, StringComparison.Ordinal);
+        Assert.Contains("bug", live.Labels);
+        Assert.Contains("stored", stored.Body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_issue_without_a_configured_label_is_named_shown_once_and_imported_only_by_a_click()
     {
