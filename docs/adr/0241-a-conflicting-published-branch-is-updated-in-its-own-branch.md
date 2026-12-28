@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the gate of the update is replaced by [0301](0301-a-conflict-update-of-a-published-branch-runs-the-full-merge-gate-against-the-new-base.md))
 
 ## Date
 
