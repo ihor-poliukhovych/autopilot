@@ -759,7 +759,7 @@ export async function render({ view, key, rest = [] }) {
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), issueLink, title, author, h('span', { class: 'w-end' }, age)),
         decideP(item),
         detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || ''),
-          item.issueExcerpt ? h('div', { class: 'w-why wrap', 'data-part': 'issue-text', style: 'white-space: pre-wrap' }, item.issueExcerpt) : null),
+          item.issueExcerpt ? h('div', { class: 'w-why wrap issue-text', 'data-part': 'issue-text' }, item.issueExcerpt) : null),
         h('div', { class: 'w-acts' },
           h('button', { type: 'button', class: 'bt', 'data-action': 'ignore-issue', title: 'Hide this issue for good', onclick: () => choose('ignore') }, 'Ignore'),
           h('button', { type: 'button', class: 'bt p', 'data-action': 'import-issue', title: 'Make this issue a task', onclick: () => choose('import') }, 'Import')));
