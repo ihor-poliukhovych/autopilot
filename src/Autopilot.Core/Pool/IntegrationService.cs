@@ -725,7 +725,7 @@ public sealed class IntegrationService(
     /// </summary>
     public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null, Action? verifying = null)
     {
-        // ADR 0284: after "pool integration new" a running pool has no stored branch; the merge creates it, as a new run does.
+        // ADR 0291: after "pool integration new" a running pool has no stored branch; the merge creates it, as a new run does.
         var switchNotes = await SwitchToNewBranchAsync(ct).ConfigureAwait(false);
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);

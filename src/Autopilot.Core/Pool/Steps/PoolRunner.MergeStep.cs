@@ -59,7 +59,7 @@ public sealed partial class PoolRunner
         mergeStep?.End(merged is not { Merged: false }, merged is { Merged: false } ? merged.Message : null);
         if (merged?.SwitchNotes is { Count: > 0 } switchNotes)
         {
-            // ADR 0284: what a new run prints at its start is written to the events when the running pool switches.
+            // ADR 0291: what a new run prints at its start is written to the events when the running pool switches.
             c.Record(PoolRunEvent.IntegrationSwitch, c.Id, string.Join(" ", switchNotes));
         }
 

@@ -225,10 +225,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 {
     private AutopilotConfig _cachedConfig = options.Config;
 
-    /// <summary>The base branch to use now, read before each use; null or empty keeps the configured one. The pool sets it to the stored integration branch (ADR 0284).</summary>
+    /// <summary>The base branch to use now, read before each use; null or empty keeps the configured one. The pool sets it to the stored integration branch (ADR 0291).</summary>
     public Func<string?>? BaseBranchNow { get; set; }
 
-    // ADR 0284: a pool run that switched to a new integration branch gives each task started after it the new branch as its base.
+    // ADR 0291: a pool run that switched to a new integration branch gives each task started after it the new branch as its base.
     private AutopilotConfig _config
     {
         get

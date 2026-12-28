@@ -164,7 +164,7 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
-        // ADR 0284: "pool integration new" during the run is followed at the next merge; tasks started after that use the new branch.
+        // ADR 0291: "pool integration new" during the run is followed at the next merge; tasks started after that use the new branch.
         if (branch is not null)
         {
             pipeline.BaseBranchNow = () => integration.CurrentBranch();
