@@ -1033,6 +1033,202 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         Assert.NotNull(State.CurrentPause());
     }
 
+    // ---------- two updates that overlap ----------
+
+    private async Task<(PoolUpdateCoordinator First, IReadOnlyList<PausedPool> FirstPaused, PoolUpdateCoordinator Second, IReadOnlyList<PausedPool> SecondPaused)> Overlap(Action? between = null)
+    {
+        StartPool(1);
+        var first = new PoolUpdateCoordinator(_workspace, Options());
+        var second = new PoolUpdateCoordinator(_workspace, Options());
+        var running = first.Running();
+        var firstPaused = first.Pause(running, _ => { });
+        between?.Invoke();
+        var secondPaused = second.Pause(running, _ => { });
+        await first.WaitAsync(_ => { }, null, default);
+        return (first, firstPaused, second, secondPaused);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Two_updates_that_overlap_end_with_the_pool_running_and_only_the_last_one_starts_it(bool firstEndsFirst)
+    {
+        var (first, firstPaused, second, secondPaused) = await Overlap();
+
+        (firstEndsFirst ? first : second).Restore(firstEndsFirst ? firstPaused : secondPaused, _ => { });
+
+        Assert.Empty(_launched);
+        Assert.NotNull(State.CurrentPause());
+
+        (firstEndsFirst ? second : first).Restore(firstEndsFirst ? secondPaused : firstPaused, _ => { });
+
+        Assert.Single(_launched);
+        Assert.Null(State.CurrentPause());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task A_persons_pause_made_while_two_updates_overlap_is_kept(bool beforeTheSecond, bool firstEndsFirst)
+    {
+        var (first, firstPaused, second, secondPaused) = await Overlap(beforeTheSecond ? () => State.PauseByPerson(_clock) : null);
+        if (!beforeTheSecond)
+        {
+            State.PauseByPerson(_clock);
+        }
+
+        (firstEndsFirst ? first : second).Restore(firstEndsFirst ? firstPaused : secondPaused, _ => { });
+        (firstEndsFirst ? second : first).Restore(firstEndsFirst ? secondPaused : firstPaused, _ => { });
+
+        Assert.Empty(_launched);
+        Assert.NotNull(State.CurrentPause());
+    }
+
+    [Fact]
+    public async Task A_persons_pause_from_before_two_updates_is_kept()
+    {
+        State.PauseByPerson(_clock);
+        var (first, firstPaused, second, secondPaused) = await Overlap();
+
+        first.Restore(firstPaused, _ => { });
+        second.Restore(secondPaused, _ => { });
+
+        Assert.Empty(_launched);
+        Assert.NotNull(State.CurrentPause());
+    }
+
+    [Fact]
+    public async Task The_end_of_one_update_does_not_start_a_pool_that_another_one_stopped()
+    {
+        var (first, firstPaused, second, secondPaused) = await Overlap();
+        await second.StopAsync(secondPaused, _ => { }, null, default);
+
+        first.Restore(firstPaused, _ => { });
+
+        Assert.Empty(_launched);
+        second.Restore(secondPaused, _ => { });
+        Assert.Single(_launched);
+        Assert.Null(State.CurrentPause());
+    }
+
+    [Fact]
+    public async Task A_helper_script_does_not_start_a_pool_that_another_update_still_holds()
+    {
+        StartPool(1);
+        var other = new PoolUpdateCoordinator(_workspace, Options());
+        var held = other.Pause(other.Running(), _ => { });
+        var service = new UpdateService(_workspace, new UpdateOptions
+        {
+            Current = new AppVersion("0.9.0", "abc1234"),
+            Runner = new Runner(this),
+            Launcher = new Launcher(this),
+            IsProcessAlive = _alive.Contains,
+            Now = () => _clock,
+            ToolsFolder = Path.Combine(_temp, "tools"),
+            ProcessPath = Path.Combine(_temp, "tools", "autopilot.exe"),
+            RunsInPlace = false,
+            OwnPid = 777,
+            BuiltFrom = Path.Combine(_temp, "clone"),
+        });
+
+        await new PoolUpdateCoordinator(_workspace, Options()).ApplyAsync(service, Info(), null, PoolUpdateMode.Wait, null, null, default);
+
+        Assert.DoesNotContain("pool run", File.ReadAllText(Path.Combine(service.UpdatesFolder, "update.cmd")), StringComparison.Ordinal);
+        Assert.NotNull(State.CurrentPause());
+        _launched.Clear();
+        other.Restore(held, _ => { });
+        Assert.Single(_launched);
+    }
+
+    [Fact]
+    public async Task The_self_update_does_not_lift_a_pause_another_update_still_holds()
+    {
+        StartPool(1);
+        var other = new PoolUpdateCoordinator(_workspace, Options());
+        var held = other.Pause(other.Running(), _ => { });
+        var host = new SelfUpdateHost(_workspace, new SelfUpdateHostOptions
+        {
+            Repository = Path.Combine(_temp, "repo"),
+            Runner = new Runner(this),
+            Launcher = new Launcher(this),
+            Killer = new Killer(this),
+            IsProcessAlive = pid =>
+            {
+                for (var turns = 0; turns < 100 && _alive.Contains(PoolPid); turns++)
+                {
+                    _tick();
+                }
+
+                return _alive.Contains(pid);
+            },
+            Now = () => _clock,
+            UiPort = 1,
+            Scheduler = new NoScheduler(),
+            StopUi = () => false,
+        });
+        var stop = new PoolStop([], ["shop"]);
+        await host.StopPoolsAsync(_ => { }, default);
+
+        host.ResumePools(stop, _ => { });
+
+        Assert.NotNull(State.CurrentPause());
+        other.Restore(held, _ => { });
+        Assert.Null(State.CurrentPause());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_self_update_that_holds_a_pool_leaves_the_other_update_to_end_its_own_pause(bool scriptCanRun)
+    {
+        WriteStartScript();
+        StartPool(1);
+        if (!scriptCanRun)
+        {
+            File.WriteAllText(Path.Combine(_workspace.Root, "projects", "shop", "autopilot.json"), "{ not json");
+        }
+
+        var other = new PoolUpdateCoordinator(_workspace, Options());
+        var held = other.Pause(other.Running(), _ => { });
+        var self = new PoolUpdateCoordinator(_workspace, Options());
+        var mine = self.Pause(self.Running(), _ => { });
+        await other.WaitAsync(_ => { }, null, default);
+
+        Assert.True(self.HoldIfStartScript(mine[0], _ => { }));
+
+        Assert.NotNull(State.CurrentPause());
+        other.Restore(held, _ => { });
+        Assert.Null(State.CurrentPause());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pause_a_crashed_update_left_is_freed_by_the_next_update(bool poolStillRuns)
+    {
+        StartPool(1);
+        var crashed = new PoolUpdateCoordinator(_workspace, new PoolUpdateOptions
+        {
+            IsProcessAlive = _alive.Contains,
+            Now = () => _clock,
+            Launcher = new Launcher(this),
+            Killer = new Killer(this),
+            OwnPid = 555,
+        });
+        crashed.Pause(crashed.Running(), _ => { });
+        if (!poolStillRuns)
+        {
+            await new PoolUpdateCoordinator(_workspace, Options()).WaitAsync(_ => { }, null, default);
+        }
+
+        await Update();
+
+        Assert.Null(State.CurrentPause());
+        Assert.Equal(poolStillRuns ? 1 : 0, _launched.Count);
+    }
+
     // ---------- a script that was launched a moment ago ----------
 
     [Fact]

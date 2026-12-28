@@ -74,6 +74,9 @@ public sealed class PoolUpdateOptions
 
     public required IJobLauncher Launcher { get; init; }
 
+    /// <summary>The process of the update itself; a pause it leaves is abandoned once that process is gone.</summary>
+    public int OwnPid { get; init; } = Environment.ProcessId;
+
     /// <summary>Stops one process and its children. Used on the recorded pid of a pool run only.</summary>
     public required IProcessKiller Killer { get; init; }
 
@@ -94,8 +97,17 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
 {
     public const string PoolRunOwner = "pool run";
 
-    /// <summary>The pause this update left on each pool, so a pause a person sets meanwhile is told apart and kept.</summary>
-    private readonly Dictionary<string, PoolPause?> _ownPauses = new(StringComparer.Ordinal);
+    /// <summary>The pools this update paused, so a pause a person sets meanwhile is told apart and kept.</summary>
+    private readonly HashSet<string> _pausedHere = new(StringComparer.Ordinal);
+
+    /// <summary>The pools whose pause this update left to another one that still holds it.</summary>
+    private readonly HashSet<string> _handedOver = new(StringComparer.Ordinal);
+
+    /// <summary>The pools left out of the update helper's starts because another update held them.</summary>
+    private readonly HashSet<string> _notInHelper = new(StringComparer.Ordinal);
+
+    /// <summary>How this update is named on the pauses it holds: its process, and itself within the process.</summary>
+    private readonly string _holder = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{options.OwnPid}:{Guid.NewGuid():N}");
 
     /// <summary>Everything that would be interrupted, with the numbers the popover shows.</summary>
     public IReadOnlyList<RunningPool> Running()
@@ -124,14 +136,19 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         foreach (var pool in running.Where(p => p.IsPool))
         {
             var state = new PoolStateStore(workspace, pool.Key);
-            var was = state.CurrentPause() is { } existing && PoolStateStore.IsPersonPause(existing);
+            // A pause another update set is not a person's: that update still runs, or it crashed and left it.
+            var current = state.CurrentPause();
+            var holders = current is not null && state.IsUpdatePause ? state.UpdatePauseHolders : null;
+            var was = holders is null && current is not null && PoolStateStore.IsPersonPause(current);
             state.PauseByPerson(options.Now());
             if (!was)
             {
-                state.MarkUpdatePause();
+                state.MarkUpdatePause([.. (holders ?? []).Where(IsHolding), _holder]);
             }
 
-            _ownPauses[pool.Key] = state.CurrentPause();
+            _pausedHere.Add(pool.Key);
+            _handedOver.Remove(pool.Key);
+            _notInHelper.Remove(pool.Key);
             paused.Add(new PausedPool(pool.Key, was, pool.Restartable ? PoolRunCommandStore.Load(workspace, pool.Key) : null));
             log($"Paused the pool of project {pool.Key}: it starts no new task.");
         }
@@ -203,15 +220,11 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         foreach (var pool in paused)
         {
             var state = new PoolStateStore(workspace, pool.Key);
-            var ours = state.IsUpdatePause;
-            if (state.PauseByPerson(now, now: true))
+            var holders = state.IsUpdatePause ? state.UpdatePauseHolders : null;
+            state.PauseByPerson(now, now: true);
+            if (holders is not null)
             {
-                _ownPauses[pool.Key] = state.CurrentPause();
-            }
-
-            if (ours)
-            {
-                state.MarkUpdatePause();
+                state.MarkUpdatePause([.. holders]);
             }
 
             log($"Stopped the agents of project {pool.Key} (pause now). Their work is saved.");
@@ -278,6 +291,24 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
                 continue;
             }
 
+            if (HandOver(pool.Key, state))
+            {
+                log($"Another update still holds the pool of project {pool.Key} paused; the pool is started when that one ends.");
+                continue;
+            }
+
+            // From here on this update is the only one: the pause in place is its to lift or replace.
+            var replaceable = state.CurrentPause();
+            state.EndUpdatePause();
+            if (!launch && _notInHelper.Contains(pool.Key))
+            {
+                state.Resume();
+                var line = pool.Command?.Line ?? $"autopilot pool run --project {pool.Key}";
+                log($"The pool of project {pool.Key} is not among the starts of the update helper, because another update held it then. Start it yourself: {line}");
+                results.Add(new PoolRestartResult(pool.Key, false, line));
+                continue;
+            }
+
             if (PoolPid(pool.Key, state, options.Now()) is not null)
             {
                 state.Resume();
@@ -296,7 +327,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
 
             if (script.Refusal is not null)
             {
-                state.HoldStart(script.Refusal, options.Now(), _ownPauses.GetValueOrDefault(pool.Key));
+                state.HoldStart(script.Refusal, options.Now(), replaceable);
                 results.Add(NotStarted(pool.Key, script, launch, log));
                 continue;
             }
@@ -314,7 +345,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
                 }
 
                 var start = PoolScriptStarter.TryStart(workspace, pool.Key, repository, options.Launcher, options.IsProcessAlive, options.Now(),
-                    () => state.Resume(), _ownPauses.GetValueOrDefault(pool.Key));
+                    () => state.Resume(), replaceable);
                 if (start is { Outcome: ScriptStartOutcome.Refused or ScriptStartOutcome.Skipped })
                 {
                     if (start.Outcome == ScriptStartOutcome.Skipped)
@@ -390,8 +421,9 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         var state = new PoolStateStore(workspace, pool.Key);
         if (script.IsUnreadable)
         {
-            if (!PersonPausedSince(pool.Key, state))
+            if (!PersonPausedSince(pool.Key, state) && !HandOver(pool.Key, state))
             {
+                state.EndUpdatePause();
                 state.Resume();
             }
 
@@ -400,7 +432,13 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         else if (!PersonPausedSince(pool.Key, state))
         {
             var why = script.Refusal ?? $"a self-update does not run a start script; start the pool with {script.Setting} yourself";
-            state.HoldStart(why, options.Now(), _ownPauses.GetValueOrDefault(pool.Key));
+            state.HoldStart(why, options.Now(), state.CurrentPause());
+            // This pause is no longer this update's: another one that still holds the pool ends it as if it were alone.
+            if (!state.LeaveUpdatePause(_holder, IsHolding))
+            {
+                state.EndUpdatePause();
+            }
+
             log($"The pool of project {pool.Key} was not started: {why}. It stays stopped.");
         }
 
@@ -408,7 +446,66 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
     }
 
     private bool PersonPausedSince(string key, PoolStateStore state) =>
-        _ownPauses.ContainsKey(key) && state.PersonPausedOverUpdate();
+        _pausedHere.Contains(key) && state.PersonPausedOverUpdate();
+
+    private bool IsHolding(string holder) =>
+        int.TryParse(holder.Split(':')[0], System.Globalization.CultureInfo.InvariantCulture, out var pid) && (pid == options.OwnPid || options.IsProcessAlive(pid));
+
+    private bool HandOver(string key, PoolStateStore state) =>
+        _handedOver.Contains(key) || (state.LeaveUpdatePause(_holder, IsHolding) && _handedOver.Add(key));
+
+    private bool HeldByAnother(string key)
+    {
+        var held = new PoolStateStore(workspace, key).UpdatePauseHolders.Any(h => h != _holder && IsHolding(h));
+        if (held)
+        {
+            _notInHelper.Add(key);
+        }
+
+        return held;
+    }
+
+    /// <summary>
+    /// True when the self-update may lift the pause it set on a pool: no person paused it since, and no other update holds it.
+    /// </summary>
+    public bool ReleasePause(string key, Action<string> log)
+    {
+        var state = new PoolStateStore(workspace, key);
+        if (state.PersonPausedOverUpdate())
+        {
+            log($"A person paused the pool of project {key} during the update, so it stays paused.");
+            return false;
+        }
+
+        if (HandOver(key, state))
+        {
+            log($"Another update still holds the pool of project {key} paused, so it stays paused.");
+            return false;
+        }
+
+        state.EndUpdatePause();
+        return true;
+    }
+
+    /// <summary>
+    /// Lifts the pauses of updates that are gone without having lifted them (a closed terminal, a crash). Nothing is started here.
+    /// </summary>
+    public void FreeAbandonedPauses(Action<string> log)
+    {
+        foreach (var project in new ProjectRegistry(workspace).List())
+        {
+            var state = new PoolStateStore(workspace, project.Key);
+            var holders = state.UpdatePauseHolders;
+            if (holders.Count == 0 || holders.Any(IsHolding) || state.CurrentPause() is not { } pause || !PoolStateStore.IsPersonPause(pause))
+            {
+                continue;
+            }
+
+            state.EndUpdatePause();
+            state.Resume();
+            log($"Lifted the pause an update that did not finish left on the pool of project {project.Key}.");
+        }
+    }
 
     private string Repository(PausedPool pool) =>
         new ProjectRegistry(workspace).Get(pool.Key)?.RepositoryFolder ?? pool.Command?.WorkingDirectory ?? workspace.Root;
@@ -465,6 +562,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             progress?.Invoke(line);
         }
 
+        FreeAbandonedPauses(Log);
         var running = Running();
         if (mode == PoolUpdateMode.Refuse || running.Count == 0)
         {
@@ -487,7 +585,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             return new PoolUpdateOutcome(cancelled, restored, true);
         }
 
-        var again = paused.Where(p => !p.WasPaused && !PersonPausedSince(p.Key, new PoolStateStore(workspace, p.Key)))
+        var again = paused.Where(p => !p.WasPaused && !PersonPausedSince(p.Key, new PoolStateStore(workspace, p.Key)) && !HeldByAnother(p.Key))
             .Select(p => PoolStartScript.Resolve(workspace, p.Key) switch
             {
                 { IsPlain: true } => p.Command,

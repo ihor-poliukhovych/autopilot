@@ -118,6 +118,9 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    **When the settings cannot be read** (a file half written, or with an error), that one start is skipped and the
    reason is logged. No pause is stored: the next automatic start tries again.
 
+   **Two updates at once.** A pool paused by several updates is started by the last one to end. A pause left by an
+   update that did not finish (a closed terminal) is lifted by the next update.
+
    **When it cannot start.** With the settings read and the script refused or failing, the pool is **not** started with the plain `pool run`. It stays paused, with the reason
    on the Pool page (`Not started automatically: ...`), and no automatic start or scheduled start lifts that pause.
    It ends when a person starts the pool (your script, or `pool run`) or presses Resume. After an update the output

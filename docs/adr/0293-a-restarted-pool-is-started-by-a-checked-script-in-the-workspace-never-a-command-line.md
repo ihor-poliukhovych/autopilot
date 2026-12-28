@@ -51,6 +51,16 @@ scheduled start, a usage-limit restart, the Run button and a manual `pool run` d
 limit, stop time, release and integration branch are not passed to it; the Windows update helper starts the script after the
 check was made; on Linux the script inherits an ignored `SIGPIPE`.
 
+Two updates can overlap (two terminals, the CLI beside the site or the self-update). The note of an update's pause names
+every update that holds it, and only the last one to end lifts it and starts the pool; the next update frees the pause of an
+update that is gone (it does not start a pool that had already ended). Not covered: an update that failed with an error inside
+a process that goes on (the site) still counts as holding until that process ends or updates again; a process id that was
+given to another program keeps a crashed update's hold; on Windows the update helper of one update can start the pool while
+another one that began after it still waits; an
+update that begins after the pool has already ended does not hold it, so the end of an earlier one can start the pool under it
+(as before); on Windows, when the other update ends while this one installs, the pool is not among the helper's starts and the
+log says to start it by hand.
+
 ## Alternatives considered
 
 - Store the environment of the run: rejected, it would put secrets in the database.

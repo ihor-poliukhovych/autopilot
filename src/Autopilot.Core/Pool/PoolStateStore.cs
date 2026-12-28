@@ -1179,10 +1179,42 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     private string UpdatePauseName => "pool.updatePause." + projectKey;
 
-    /// <summary>Notes that the pause in place is the one an update has just set. The next <see cref="PauseByPerson"/> ends that.</summary>
-    public void MarkUpdatePause() => new WorkspaceSettings(workspace).Set(UpdatePauseName, "true");
+    /// <summary>
+    /// Notes that the pause in place is one updates have set, and which updates still hold it (none named: unknown). The next
+    /// <see cref="PauseByPerson"/> ends that.
+    /// </summary>
+    public void MarkUpdatePause(params string[] holders) => new WorkspaceSettings(workspace).Set(UpdatePauseName, string.Join(' ', holders));
 
     public bool IsUpdatePause => new WorkspaceSettings(workspace).Get(UpdatePauseName) is not null;
+
+    public IReadOnlyList<string> UpdatePauseHolders =>
+        new WorkspaceSettings(workspace).Get(UpdatePauseName)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
+    public void EndUpdatePause() => new WorkspaceSettings(workspace).Remove(UpdatePauseName);
+
+    /// <summary>
+    /// Takes <paramref name="holder"/> off the pause when another live update still holds it, and returns true. False, and nothing
+    /// changes, when no other does: the caller is the one that lifts the pause.
+    /// </summary>
+    public bool LeaveUpdatePause(string holder, Func<string, bool> isAlive)
+    {
+        var settings = new WorkspaceSettings(workspace);
+        while (settings.Get(UpdatePauseName) is { } old)
+        {
+            var others = old.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(h => h != holder && isAlive(h)).ToList();
+            if (others.Count == 0)
+            {
+                break;
+            }
+
+            if (settings.Swap(UpdatePauseName, old, string.Join(' ', others)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>True when the pool is paused by a person who did so after the update paused it (from any process).</summary>
     public bool PersonPausedOverUpdate() => CurrentPause() is { } pause && IsPersonPause(pause) && !IsUpdatePause;

@@ -181,6 +181,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
 
     public async Task<PoolStop?> StopPoolsAsync(Action<string> log, CancellationToken ct)
     {
+        _coordinator.FreeAbandonedPauses(log);
         var running = _coordinator.Running();
         var paused = _coordinator.Pause(running, log);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -207,14 +208,12 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
     {
         foreach (var key in stop.PausedByUpdate)
         {
-            var state = new PoolStateStore(workspace, key);
-            if (state.PersonPausedOverUpdate())
+            if (!_coordinator.ReleasePause(key, log))
             {
-                log($"A person paused the pool of project {key} during the update, so it stays paused.");
                 continue;
             }
 
-            state.Resume();
+            new PoolStateStore(workspace, key).Resume();
             log($"Lifted the pause of project {key}.");
         }
     }
