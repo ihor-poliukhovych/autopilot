@@ -1917,7 +1917,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .small.folder-problem { color: var(--red); }
 .sync-num { white-space: nowrap; }
 .te-inv-report { white-space: pre-wrap; }
-.tt-row.tt-ungrouped, .cg.cg-ungrouped { border-top: 1px dashed var(--line); }
+.tt .tt-row.tt-ungrouped, .tt-row.tt-ungrouped, .cg.cg-ungrouped { border-top: 1px dashed var(--line); }
 .tt-ungrouped .tt-ttl, .cg-ungrouped .cg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-pending-checked { font-size: var(--fs-sm); color: var(--muted); }
 .kb-pending-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-top: var(--sp-8); }
