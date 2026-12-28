@@ -1270,6 +1270,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
         Assert.Equal(2, triaged);
         Assert.Contains("Agent runs used: 4.", Report(), StringComparison.Ordinal); // triage, master, triage, implement
+
+        // A scheduled run reads only the out folder, so the report is copied there, with what the keeper added.
+        var copy = Path.Combine(ProjectPaths.OutFolder(repo.Root, new Ws(WorkspacePath).ProjectFolder("demo")), "POOL-REPORT.md");
+        Assert.True(File.Exists(copy));
+        Assert.Equal(Report(), File.ReadAllText(copy));
     }
 
     [Fact]
