@@ -52,6 +52,7 @@ internal static class TaskRoutes
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
         tasks.MapGet("/{id}/card", (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.CardAsync(p.Get(key), id, ct));
         tasks.MapGet("/{id}/steps", StepsAsync);
+        project.MapGet("/mcp-icons/{server}", McpIcon);
         tasks.MapPost("/{id}/check-again", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             await t.CheckAgainAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false));
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -130,6 +131,41 @@ internal static class TaskRoutes
         }
 
         steps = card is null ? steps : steps with { Stages = PipelineSteps.WithStoppedDots(PipelineSteps.WithDots(steps.Stages, card.Dots), card.Dots) };
-        return steps with { Stages = t.WithVerifyFailures(scope, id, steps.Stages) };
+        // The icons of the project MCP servers a step called, from the hook log of its run folder (ADR 0283).
+        var withFailures = t.WithVerifyFailures(scope, id, steps.Stages);
+        return steps with { Stages = PipelineMcp.Apply(withFailures, scope.AgentRuns.ForTask(id), runFolder, id, scope.Settings.Read().Config.Mcp, scope.Project.Key) };
+    }
+
+    /// <summary>
+    /// The icon file of the <c>icon</c> setting of one <c>mcp</c> entry, and nothing else: any other name, a missing file or a path that leaves
+    /// the config folder is 404 (ADR 0283).
+    /// </summary>
+    private static IResult McpIcon(string key, string server, ProjectScopes p)
+    {
+        var scope = p.Get(key);
+        var icon = scope.Settings.Read().Config.Mcp?.FirstOrDefault(e => e.Server == server)?.Icon;
+        if (icon is null || Autopilot.Core.Config.ConfigLoader.McpIconProblem(icon) is not null)
+        {
+            return Results.NotFound();
+        }
+
+        var folder = Path.GetFullPath(scope.DataFolder ?? Path.Combine(scope.Project.RepositoryFolder, Autopilot.Core.Config.AutopilotConfig.FolderName));
+        var file = Path.GetFullPath(Path.Combine(folder, icon));
+        var info = new FileInfo(file);
+        if (!file.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || !info.Exists || info.LinkTarget is not null)
+        {
+            return Results.NotFound();
+        }
+
+        var type = Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => "image/svg+xml",
+        };
+        return Results.File(File.ReadAllBytes(file), type);
     }
 }
