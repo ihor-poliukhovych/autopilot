@@ -68,9 +68,10 @@ public sealed class HomeOverviewTests(NodeRunner node) : IClassFixture<NodeRunne
           totals: { need: 5, runningPools: 1, inWork: 2, waiting: 21 },
           projects: [
             card('big', { state: 'Running', closed: 193, total: 220, percent: 87, left: 27, needCount: 5, needs: [need(1), need(2), need(3, 'bad')], big: true,
+              missingSchedules: ['prompt schedule weekly'], reinstallCommand: 'autopilot schedule reinstall --project big --yes',
               pool: pool({ inWork: 2, waiting: 21, onHold: 3, readyToMerge: 0 }), slots: [{ id: '207', title: 'Login: lock after five attempts', step: 'checks', minutes: 0 }] }),
             card('three-of-four', { closed: 3, total: 4, percent: 75, left: 1, pool: pool({ waiting: 1 }), action: 'start', lastRun: '2026-12-20T10:00:00Z' }),
-            card('empty', { state: 'No tasks yet' }),
+            card('empty', { state: 'No tasks yet', missingSchedules: ['night schedule'], reinstallCommand: 'autopilot schedule reinstall --project empty --yes' }),
             card('nearly', { closed: 199, total: 200, percent: 99, left: 1 }),
             card('broken', { error: 'autopilot.json is not valid JSON' }),
           ],
@@ -100,6 +101,7 @@ public sealed class HomeOverviewTests(NodeRunner node) : IClassFixture<NodeRunne
                 numbers: by('three-of-four').querySelectorAll('[data-part="pool-numbers"]').length, action: by('three-of-four').querySelector('[data-part="action"]').getAttribute('href') },
               empty: { bar: by('empty').querySelectorAll('[data-part="progress"]').length, numbers: by('empty').querySelectorAll('[data-part="pool-numbers"]').length, last: text(by('empty').querySelector('[data-part="last-run"]')), action: by('empty').querySelectorAll('[data-part="action"]').length },
               nearly: text(by('nearly').querySelector('[data-part="progress"]')),
+              missing: ['big', 'empty', 'nearly'].map(k => by(k).querySelectorAll('[data-part="missing-schedules"]').map(text)),
               error: text(by('broken').querySelector('[data-part="error"]')), cards: view.querySelectorAll('[data-part="card"]').length,
               summary: text(view.querySelector('[data-part="summary"]')), needsButton: view.querySelectorAll('a[href="#/needs"]').length }));
             """)) is not { } r) return;
@@ -122,6 +124,14 @@ public sealed class HomeOverviewTests(NodeRunner node) : IClassFixture<NodeRunne
         Assert.Equal(0, empty.GetProperty("action").GetInt32());
         Assert.Equal("Never run", empty.GetProperty("last").GetString());
         Assert.Equal("99%", r.GetProperty("nearly").GetString());
+        var missing = r.GetProperty("missing").EnumerateArray().Select(a => a.EnumerateArray().Select(x => x.GetString()).ToArray()).ToArray();
+        Assert.Single(missing[0]);
+        Assert.Contains("prompt schedule weekly", missing[0][0]);
+        Assert.Contains("autopilot schedule reinstall --project big --yes", missing[0][0]);
+        Assert.Single(missing[1]);
+        Assert.Contains("night schedule", missing[1][0]);
+        Assert.Contains("autopilot schedule reinstall --project empty --yes", missing[1][0]);
+        Assert.Empty(missing[2]);
         Assert.Contains("not valid JSON", r.GetProperty("error").GetString());
         Assert.Equal(5, r.GetProperty("cards").GetInt32());
         Assert.Equal("5 things wait for you. 1 pool works on 2 tasks, 21 more tasks wait.", r.GetProperty("summary").GetString());
