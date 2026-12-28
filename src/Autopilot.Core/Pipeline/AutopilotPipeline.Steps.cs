@@ -346,8 +346,8 @@ public sealed partial class AutopilotPipeline
                     var doubts = run.SelfReview?.Doubts ?? [];
                     var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
                     var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts, existing).Findings);
-                    // A changed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203).
-                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts, run.RedTests).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
+                    // A changed or removed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203, 0285).
+                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts, run.RedTests).Unapprovable);
                     findings.AddRange(guard);
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
@@ -738,6 +738,7 @@ public sealed partial class AutopilotPipeline
             Evidence evidence;
             // The changed assertions of existing tests, when approving them is all that is left (ADR 0203).
             IReadOnlyList<AssertionChange>? held = null;
+            RedTestCheck existingCheck = new([], []);
             // Advice only (task 806): the draft targets the base branch of this run, which may not be the branch of the
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
@@ -857,10 +858,9 @@ public sealed partial class AutopilotPipeline
                     // full one. An edit the implementer did not name in its doubts only warns: ADR 0092 tells agents to extend existing
                     // test files. Inside the try, so a read error ends the gate step.
                     var existingTests = await GreenTestStep.ExistingTestsAsync(p, run, ct).ConfigureAwait(false);
-                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? [], run.RedTests);
-                    var guard = existingCheck.Findings;
-                    var weakened = guard.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
-                    var unreported = guard.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
+                    existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? [], run.RedTests);
+                    var weakened = existingCheck.Findings.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
+                    var unreported = existingCheck.Findings.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
                     // Changed assertions the task text or a person approved are dropped; the rest is held for a person when nothing else rejects (ADR 0203).
                     held = RedTestGuard.ApplyApprovals(weakened, existingCheck, id, run.Item.Body, p.Options.AssertionApprovals, decision.Outcome == GateOutcome.Passed && decision.Findings.Count == 0);
 
@@ -964,7 +964,7 @@ public sealed partial class AutopilotPipeline
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
                 // Held for a person (ADR 0203): the changed assertions are all that rejects the change.
-                var holdReason = held is { Count: > 0 } && decision.Findings.All(f => f.RuleId == RedTestGuard.ExistingLoosenedRule) ? AssertionApprovals.HoldReason(held) : null;
+                var holdReason = held is { Count: > 0 } && decision.Findings.All(existingCheck.Approvable.Contains) ? AssertionApprovals.HoldReason(held) : null;
                 if (holdReason is not null)
                 {
                     p.Options.AssertionApprovals?.Hold(id, headCommit, held!, DateTimeOffset.UtcNow);

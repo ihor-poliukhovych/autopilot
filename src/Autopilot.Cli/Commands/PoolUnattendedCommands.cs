@@ -869,7 +869,7 @@ internal static class PoolUnattendedCommands
             var held = approvals.Pending(taskId);
             if (held is null)
             {
-                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved.").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved. Removed test methods, added skip markers and deleted test files cannot be approved.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 

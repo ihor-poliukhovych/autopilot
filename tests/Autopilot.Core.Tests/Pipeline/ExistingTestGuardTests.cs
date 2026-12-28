@@ -490,16 +490,106 @@ public sealed class ExistingTestGuardTests
     [Fact]
     public async Task A_changed_assertion_does_not_hold_a_change_the_gate_rejects_for_something_else()
     {
-        // A removed assertion is never held for approval: it is a rejection as before.
-        var result = await RunFixAsync(w =>
-        {
-            AddCalc(w);
-            var path = Path.Combine(w, OldPath);
-            File.WriteAllText(path, File.ReadAllText(path).Replace("Assert.Equal(2, Old.Two());", string.Empty, StringComparison.Ordinal));
-        }, defaultPipeline: true, approvals: NewStore());
+        // A removed test method cannot be approved: it is a rejection, and the message says so (ADR 0285).
+        var result = await RunFixAsync(w => Loosen(w, SecondMethod, string.Empty), defaultPipeline: true, approvals: NewStore());
 
         Assert.True(result.Outcome == ImplementOutcome.Rejected, result.Message);
         Assert.Null(result.AssertionChangeReason);
+        Assert.Contains("cannot be approved", result.Message, StringComparison.Ordinal);
+    }
+
+    private const string SecondMethod = "\n    [Fact]\n    public void Two()\n    {\n        Assert.Equal(2, Old.Two());\n    }\n";
+
+    private static readonly AssertionChange TwoRemoved = new(OldPath, "Assert.Equal(2, Old.Two());", string.Empty) { Test = "public void Two()" };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_removed_assertion_is_held_and_passes_only_after_a_person_approves_it(bool defaultPipeline)
+    {
+        var store = NewStore();
+
+        var result = await RunFixAsync(w => Loosen(w, "Assert.Equal(2, Old.Two());", string.Empty), defaultPipeline, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains($"{OldPath}: `Assert.Equal(2, Old.Two());` (removed)", result.AssertionChangeReason, StringComparison.Ordinal);
+        Assert.Equal([TwoRemoved], store.Pending("001")!.Changes);
+
+        Assert.True(store.Approve("001", DateTimeOffset.UtcNow));
+        var approved = await RunFixAsync(w => Loosen(w, "Assert.Equal(2, Old.Two());", string.Empty), defaultPipeline, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Published, approved.Outcome);
+    }
+
+    [Fact]
+    public async Task An_approved_removal_does_not_cover_a_further_removal()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoRemoved], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+
+        var result = await RunFixAsync(w =>
+        {
+            Loosen(w, "Assert.Equal(2, Old.Two());", string.Empty);
+            Loosen(w, "Assert.Equal(1, Old.One());", string.Empty);
+        }, defaultPipeline: true, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["Assert.Equal(1, Old.One());"], store.Pending("001")!.Changes.Select(c => c.Old));
+    }
+
+    [Fact]
+    public async Task The_task_line_does_not_approve_a_removed_assertion()
+    {
+        var result = await RunFixAsync(w => Loosen(w, "Assert.Equal(2, Old.Two());", string.Empty), defaultPipeline: true,
+            approvals: NewStore(), taskText: $"\nAllowed assertion changes: {OldPath}\n");
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.NotNull(result.AssertionChangeReason);
+    }
+
+    [Theory]
+    [InlineData("method")]
+    [InlineData("skip")]
+    [InlineData("deleted")]
+    public async Task A_removed_assertion_next_to_another_finding_is_still_a_plain_rejection(string other)
+    {
+        var store = NewStore();
+
+        var result = await RunFixAsync(w =>
+        {
+            Loosen(w, "Assert.Equal(1, Old.One());", string.Empty);
+            if (other == "method")
+            {
+                Loosen(w, SecondMethod, string.Empty);
+            }
+            else if (other == "skip")
+            {
+                Loosen(w, "[Fact]\n    public void Two", "[Fact(Skip = \"later\")]\n    public void Two");
+            }
+            else
+            {
+                File.Delete(Path.Combine(w, OldPath));
+            }
+        }, defaultPipeline: true, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Null(result.AssertionChangeReason);
+        Assert.Null(store.Pending("001"));
+        Assert.Contains("cannot be approved", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_approval_of_one_removal_covers_one_of_two_equal_lines()
+    {
+        var one = new AssertionChange(OldPath, "Assert.True(x);", string.Empty) { Test = "public void Two()" };
+        var store = NewStore();
+        store.Hold("001", "head-one", [one], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+
+        Assert.Empty(AssertionApprovals.Unapproved([one], "001", null, store));
+        Assert.Equal([one], AssertionApprovals.Unapproved([one, one], "001", null, store));
+        Assert.Equal([one with { Test = "public void One()" }], AssertionApprovals.Unapproved([one with { Test = "public void One()" }], "001", null, store));
     }
 
     [Theory]

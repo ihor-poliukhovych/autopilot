@@ -1,11 +1,20 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Autopilot.Core.Gate;
 
-/// <summary>One changed assertion of an existing test file: the line the base had and the line the change has instead (ADR 0203).</summary>
-public sealed record AssertionChange(string File, string Old, string New);
+/// <summary>
+/// One changed assertion of an existing test file: the line the base had and the line the change has instead (ADR 0203).
+/// An empty <paramref name="New"/> is a removed assertion.
+/// </summary>
+public sealed record AssertionChange(string File, string Old, string New)
+{
+    /// <summary>The test method a removed assertion was in, in a file that lost assertions (ADR 0285): an approval covers that one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Test { get; init; }
+}
 
 /// <summary>The assertion changes a gate run held for a person (pending) or a person approved, for one task and one head commit.</summary>
 public sealed record AssertionApprovalEntry(string TaskId, string Head, IReadOnlyList<AssertionChange> Changes, DateTimeOffset At);
@@ -142,23 +151,29 @@ public static partial class AssertionApprovals
             .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>The changes that nothing approves: not the task text for their file, and not an earlier approval of the very same change.</summary>
-    public static IReadOnlyList<AssertionChange> Unapproved(IReadOnlyList<AssertionChange> changes, string taskId, string? taskBody, AssertionApprovalStore? store)
+    /// <summary>
+    /// The changes that nothing approves: not the task text for their file, and not an earlier approval of the very same change.
+    /// One approval covers one change: a second equal line removed later is not approved by it.
+    /// </summary>
+    /// <param name="personOnly">Files the task text cannot approve: they lost assertions, which only a person approves (ADR 0285).</param>
+    public static IReadOnlyList<AssertionChange> Unapproved(IReadOnlyList<AssertionChange> changes, string taskId, string? taskBody, AssertionApprovalStore? store, IReadOnlySet<string>? personOnly = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         var allowed = PreApprovedPaths(taskBody);
-        var approved = store?.ApprovedChanges(taskId) ?? [];
+        var approved = (store?.ApprovedChanges(taskId) ?? []).ToList();
         return [.. changes.Where(c =>
-            !allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase) && !approved.Contains(c))];
+            !(personOnly?.Contains(c.File) != true && allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
+            && !approved.Remove(c))];
     }
 
     /// <summary>The text a held task is parked with: each changed assertion with its file, the old line and the new line.</summary>
     public static string HoldReason(IReadOnlyList<AssertionChange> changes)
     {
-        var text = new StringBuilder("The gate passed everything else, but the change edits existing assertions. A person approves these assertion changes, or sends the task back:");
+        var text = new StringBuilder("The gate passed everything else, but the change edits or removes existing assertions. A person approves these assertion changes, or sends the task back:");
         foreach (var change in changes)
         {
-            text.Append("\n- ").Append(change.File).Append(": `").Append(change.Old).Append("` -> `").Append(change.New).Append('`');
+            text.Append("\n- ").Append(change.File).Append(": `").Append(change.Old).Append('`');
+            _ = change.New.Length == 0 ? text.Append(" (removed)") : text.Append(" -> `").Append(change.New).Append('`');
         }
 
         return text.ToString();
