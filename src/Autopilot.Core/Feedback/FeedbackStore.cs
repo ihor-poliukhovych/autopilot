@@ -7,7 +7,7 @@ namespace Autopilot.Core.Feedback;
 /// <summary>One JSON file per report in a folder. Only redacted text is ever written.</summary>
 public sealed partial class FeedbackStore(string folder)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = SharedFormats.IndentedWebJson;
 
     public string Folder { get; } = folder;
 

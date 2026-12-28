@@ -11,7 +11,7 @@ namespace Autopilot.Cli.Commands;
 /// <summary><c>autopilot project add|list|show|remove|import-local</c>: the project registry in the workspace.</summary>
 public static class ProjectCommand
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context)
     {

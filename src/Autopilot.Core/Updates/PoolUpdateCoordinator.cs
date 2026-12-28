@@ -9,9 +9,7 @@ namespace Autopilot.Core.Updates;
 public sealed record PoolRunCommand(int Pid, string File, IReadOnlyList<string> Arguments, string WorkingDirectory)
 {
     /// <summary>The command line a person can paste.</summary>
-    public string Line => string.Join(' ', new[] { File }.Concat(Arguments).Select(Quote));
-
-    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
+    public string Line => string.Join(' ', new[] { File }.Concat(Arguments).Select(SharedFormats.QuoteCommandPart));
 }
 
 /// <summary>Remembers, per project, the command of the pool run that is going, so an update can start it again.</summary>

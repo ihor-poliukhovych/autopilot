@@ -817,7 +817,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
     }
 
-    private static readonly JsonSerializerOptions CacheJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions CacheJson = SharedFormats.IndentedWebJson;
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 

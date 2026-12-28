@@ -18,7 +18,7 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 public static class BackendCommands
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static IEnumerable<Command> Create(ProjectOptions options, CliContext context) =>
     [
@@ -623,6 +623,4 @@ public static class ProgramLocation
 
         return (processPath, []);
     }
-
-    public static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 }

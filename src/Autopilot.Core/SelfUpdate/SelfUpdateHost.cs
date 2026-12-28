@@ -232,7 +232,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
         Directory.CreateDirectory(folder);
         var name = Path.Combine(folder, $"start-{what.Split(' ')[0]}-{Path.GetFileName(Path.GetDirectoryName(exe))}.cmd");
         var logFile = Path.ChangeExtension(name, ".log");
-        var line = string.Join(' ', new[] { exe }.Concat(args).Select(Quote)) + $" >> \"{logFile}\" 2>&1";
+        var line = string.Join(' ', new[] { exe }.Concat(args).Select(SharedFormats.QuoteCommandPart)) + $" >> \"{logFile}\" 2>&1";
         if (OperatingSystem.IsWindows())
         {
             // Outside the Claude app container, and with its own console: started by WMI, not as a child of this process.
@@ -261,8 +261,6 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
             ? pid
             : throw new InvalidOperationException("The process could not be created: " + output);
     }
-
-    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 
     public void Stop(IEnumerable<StartedProcess> processes, Action<string> log)
     {
@@ -328,7 +326,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
         var count = 0;
         foreach (var project in new ProjectRegistry(workspace).List())
         {
-            var program = string.Join(' ', new[] { exe, "--project", project.Key, "--workspace", workspace.Root }.Select(Quote));
+            var program = string.Join(' ', new[] { exe, "--project", project.Key, "--workspace", workspace.Root }.Select(SharedFormats.QuoteCommandPart));
             var store = new PromptScheduleStore(workspace, project.Key);
             var jobs = new PromptScheduleJobs(store, options.Scheduler, project.Key, program);
             foreach (var schedule in store.List().Where(s => s.Enabled))

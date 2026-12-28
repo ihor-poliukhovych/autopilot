@@ -35,7 +35,7 @@ public sealed class LeaseNotConfirmedException(string message) : IntakeReadExcep
 public sealed class SourceClaimStore(string path)
 {
     private static readonly Lock Gate = new();
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = SharedFormats.IndentedWebJson;
 
     public static SourceClaimStore For(Workspace.Workspace workspace, string projectKey) =>
         new(Path.Combine(workspace.ProjectFolder(projectKey), "source-claims.json"));

@@ -549,7 +549,7 @@ internal static class PoolUnattendedCommands
 
     private static Option<bool> Json() => new("--json") { Description = "Print JSON." };
 
-    private static readonly JsonSerializerOptions JsonOut = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOut = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     // ---------- settings ----------
 

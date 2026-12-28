@@ -11,7 +11,7 @@ namespace Autopilot.Cli.Commands;
 /// <summary><c>autopilot intake github</c>: open GitHub issues become tasks in the Inbox. Reads GitHub only.</summary>
 internal static class IntakeCommand
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context) => new("intake", "Take in work from outside. Reads only; nothing is written to the source.")
     {
