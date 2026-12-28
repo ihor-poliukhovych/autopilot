@@ -98,7 +98,7 @@ internal static partial class LocalShell
     }
 
     /// <summary>A registry package: <c>name</c> or <c>@scope/name</c> with an optional <c>@version</c>; no path, URL, git, file or tarball value (ADR 0304).</summary>
-    [GeneratedRegex(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(?:@[a-z0-9._^~*+-]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(?:@(?!\.)[a-z0-9._^~*+-]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RegistryName();
 
     private static bool IsRegistryName(string value) =>
