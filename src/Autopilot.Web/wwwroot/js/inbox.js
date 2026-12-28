@@ -298,9 +298,9 @@ export async function render({ view, key, rest = [] }) {
   const reviewing = id => !!review.running && String(review.currentId) === String(id);
   const reviewOff = () => review.masterOn === false;
   const reviewBlock = () => review.running ? 'The master is reviewing. Wait until it ends.' : reviewOff() ? 'The pool master is off in the pool settings.' : null;
-  const reviewStatus = h('span', { class: 'rv-status', role: 'status', 'aria-live': 'polite', style: 'font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px' });
+  const reviewStatus = h('span', { class: 'rv-status', role: 'status', 'aria-live': 'polite' });
   const reviewButton = h('button', { type: 'button', class: 'bt', 'data-action': 'master-review-all', hidden: true, onclick: () => reviewAll() });
-  const reviewBar = h('div', { class: 'inbox-review', style: 'margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, reviewStatus, reviewButton);
+  const reviewBar = h('div', { class: 'inbox-review' }, reviewStatus, reviewButton);
 
   const stats = segmented({ items: [], label: 'Show', attrs: { class: 'bt-seg inbox-stats', 'data-part': 'filter' }, onPick: value => { filter = value; paint(); } });
   // The order of "Waits for you": oldest first (the server's order) or newest first; remembered in this browser.
@@ -466,8 +466,7 @@ export async function render({ view, key, rest = [] }) {
     const n = item.masterReview;
     if (!n) return null;
     const left = n.outcome === 'left-to-you';
-    return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason,
-      style: `white-space:normal;border-left:3px solid var(${left ? '--violet' : '--amber'});padding-left:8px` },
+    return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason },
     // "The master left this to you: The pool master left it to a person" says the same twice: the prefix alone then.
     left ? (/left (it|this) to (a person|you)/i.test(n.reason || '') ? 'The master left this to you.' : `The master left this to you: ${n.reason}`)
       : `Not reviewed: ${n.reason}`);
@@ -760,7 +759,7 @@ export async function render({ view, key, rest = [] }) {
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), issueLink, title, author, h('span', { class: 'w-end' }, age)),
         decideP(item),
         detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || ''),
-          item.issueExcerpt ? h('div', { class: 'w-why wrap', 'data-part': 'issue-text', style: 'white-space: pre-wrap' }, item.issueExcerpt) : null),
+          item.issueExcerpt ? h('div', { class: 'w-why wrap issue-text', 'data-part': 'issue-text' }, item.issueExcerpt) : null),
         h('div', { class: 'w-acts' },
           h('button', { type: 'button', class: 'bt', 'data-action': 'ignore-issue', title: 'Hide this issue for good', onclick: () => choose('ignore') }, 'Ignore'),
           h('button', { type: 'button', class: 'bt p', 'data-action': 'import-issue', title: 'Make this issue a task', onclick: () => choose('import') }, 'Import')));

@@ -132,11 +132,11 @@ function ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle }) 
   twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} Ungrouped`);
   const attrs = {
     role: 'row', tabindex: '0', 'aria-expanded': String(open), title: UNGROUPED_TIP, 'data-part': 'ungrouped',
-    style: 'border-top:1px dashed var(--line)', onclick: onToggle,
+    onclick: onToggle,
     // A key on the chevron is the button's own click; only a key on the row folds from here.
     onkeydown: ev => { if (ev.target && ev.target !== ev.currentTarget) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle(); } },
   };
-  const name = cls => h('span', { class: `${cls} muted`, style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, 'Ungrouped');
+  const name = cls => h('span', { class: `${cls} muted` }, 'Ungrouped');
   if (narrow) {
     return h('div', { class: `cg tt-item cg-ungrouped${open ? '' : ' closed'}`, ...attrs },
       twist, name('cg-name'), h('span', { class: 'cg-sum' }, text));

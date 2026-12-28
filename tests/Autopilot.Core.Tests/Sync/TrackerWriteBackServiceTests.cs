@@ -65,6 +65,33 @@ public sealed class TrackerWriteBackServiceTests : IDisposable
     private static TaskSyncEvent Started(string task = "7") => new(task, SyncEvents.Started, "started");
 
     [Fact]
+    public async Task A_tracker_project_matches_the_pool_id_to_the_external_id_never_to_the_local_number_and_logs_a_miss()
+    {
+        var copy = Task(12) with { ExternalId = "5000" };
+        var impostor = Task(5000) with { ExternalId = "7777" };
+        var lines = new List<string>();
+        var service = new TrackerWriteBackService("shop",
+            () => new SyncWriteBackConfig { Mode = WriteBackModes.On, States = new WriteBackStates { Started = "Active" } },
+            n => n == 5000 ? impostor : copy, () => _tracker, Outbox, _clock,
+            (span, _) => System.Threading.Tasks.Task.CompletedTask,
+            findTrackerTask: id => id == "5000" ? copy : id == "7777" ? impostor : null,
+            log: lines.Add);
+
+        await service.PublishAsync(Started("5000"), CancellationToken.None);
+        var call = Assert.Single(_tracker.Calls);
+        Assert.Equal("5000", call.ExternalId);
+        Assert.Equal("Active", call.State);
+        Assert.Empty(lines);
+
+        await service.PublishAsync(Started("6000"), CancellationToken.None);
+        await service.PublishAsync(new TaskSyncEvent("6000", SyncEvents.Merged, "merged"), CancellationToken.None);
+        Assert.Single(_tracker.Calls);
+        var line = Assert.Single(lines);
+        Assert.Contains("started", line);
+        Assert.Contains("6000", line);
+    }
+
+    [Fact]
     public async Task Off_by_default_writes_and_stores_nothing()
     {
         var service = new TrackerWriteBackService("shop", () => new SyncWriteBackConfig { Events = Rules }, Task, () => _tracker, Outbox);

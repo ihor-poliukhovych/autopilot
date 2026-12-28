@@ -125,6 +125,12 @@ A change that sets a new rule for the code adds it here, with the reason.
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.
 - **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes; `Endpoints.cs` lists the routes by calling one static `*Routes` class per subject (`TaskRoutes`, `KnowledgeRoutes`, `RunRoutes` and so on), and keeps the pool routes.
+- **The look lives in `app.css`: no static inline styles in `wwwroot/js`, no colours outside token definitions.** A
+  script gives an element a class; it sets `style:` only for a computed value (a progress width, `--depth`, a drag
+  offset, `flex:${n}`). A colour in `app.css` is a custom property in the `:root`, auto-dark and explicit-dark blocks,
+  and rules use `var(--...)`. Why: a constant style or colour in a script or a rule skips the tokens, so one theme or one
+  value changes and the other copies stay behind. The convention test `StyleConventionTests` fails on a new one; its
+  two lists (with a reason per entry) only shrink.
 - **Time comes from `TimeProvider`.** Code that needs the time takes the one its class has, or `TimeProvider.System`
   (`GetUtcNow`, `GetLocalNow` for local time), and tests pass `TestClock.At(...)`. Where a time is compared with a file
   time stamp, the real clock stays. Why: tests never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)).

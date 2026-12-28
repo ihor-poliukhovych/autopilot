@@ -16,6 +16,34 @@ public sealed partial class AutopilotPipeline
     /// <summary>File in the run folder naming the old merge base and the kept head of a rebuilt attempt (ADR 0240).</summary>
     public const string RebuildOriginFileName = "rebuild-origin.txt";
 
+    /// <summary>File in the run folder listing the red test files a rebuild did not bring over, one path per line.</summary>
+    public const string RebuildDroppedRedFileName = "rebuild-dropped-red.txt";
+
+    // A red file the rebuild of the attempt dropped was not removed by the implementer: the finding says so.
+    internal static async Task<IReadOnlyList<GateFinding>> ExplainRebuildDropsAsync(StepRun run, List<GateFinding> guard, CancellationToken ct)
+    {
+        var marker = Path.Combine(run.RunFolder, RebuildDroppedRedFileName);
+        if (!File.Exists(marker) || guard.Count == 0)
+        {
+            return guard;
+        }
+
+        var dropped = (await File.ReadAllLinesAsync(marker, ct).ConfigureAwait(false)).Where(l => l.Length > 0).ToList();
+        var result = new List<GateFinding>();
+        foreach (var finding in guard)
+        {
+            var path = finding.RuleId is RedTestGuard.DeletedRule or RedTestGuard.RemovedRule
+                ? dropped.FirstOrDefault(d => finding.Message.Contains(d, StringComparison.OrdinalIgnoreCase))
+                : null;
+            result.Add(path is null
+                ? finding
+                : new GateFinding(finding.RuleId,
+                    $"The rebuild of the attempt dropped the red test file {path}; the implementer did not remove it. ({finding.Message})"));
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// ADR 0240. After a rebuild, a change that removes lines the base added after the old attempt's merge base, in lines the
     /// task's own diff did not touch, is a pipeline defect: it undoes other tasks' merged work. Returns the files, empty when

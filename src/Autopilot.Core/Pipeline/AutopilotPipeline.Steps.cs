@@ -348,7 +348,7 @@ public sealed partial class AutopilotPipeline
                     var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts, existing).Findings);
                     // A changed or removed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203, 0285).
                     guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts, run.RedTests).Unapprovable);
-                    findings.AddRange(guard);
+                    findings.AddRange(await ExplainRebuildDropsAsync(run, guard, ct).ConfigureAwait(false));
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
                         break;
