@@ -153,11 +153,12 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
     }
 
     /// <summary>The source for a repository whose <paramref name="remote"/> points at GitHub, or null (no GitHub remote: the check stays on git).</summary>
-    public static async Task<ITaskPullRequestSource?> ForRepositoryAsync(string repositoryFolder, string remote, CancellationToken ct)
+    public static async Task<ITaskPullRequestSource?> ForRepositoryAsync(string repositoryFolder, string remote, CancellationToken ct,
+        Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null)
     {
         var url = await GitClient.RunAsync(repositoryFolder, ["remote", "get-url", remote], ct).ConfigureAwait(false);
         return url.Succeeded && url.StandardOutput.Contains("github.com", StringComparison.OrdinalIgnoreCase)
-            ? new GhTaskPullRequests(repositoryFolder)
+            ? new GhTaskPullRequests(repositoryFolder, run)
             : null;
     }
 

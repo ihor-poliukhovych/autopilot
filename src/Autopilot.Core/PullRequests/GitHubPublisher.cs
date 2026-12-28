@@ -223,7 +223,8 @@ public sealed partial class GitHubPublisher : IPublisher
         }
 
         var failure = GhFailure("pr merge", merge);
-        var moved = (merge.StandardError + " " + merge.StandardOutput).Contains("head", StringComparison.OrdinalIgnoreCase);
+        // What GitHub answers when the expected head is not the head; other errors may mention a head too.
+        var moved = (merge.StandardError + " " + merge.StandardOutput).Contains("Head branch was modified", StringComparison.OrdinalIgnoreCase);
         return new AutoMergeDecision(false, moved
             ? $"not auto-merged: the head of the pull request moved away from the judged commit {Short(judged)}; the change is judged again at its next publish. {failure}"
             : $"not auto-merged: {failure}", judged);

@@ -132,6 +132,20 @@ public sealed class GitHubPublisherTests
         Assert.Equal("9f3c0de1", result.AutoMerge.JudgedCommit);
     }
 
+    [Theory]
+    [InlineData("Post \"https://api.github.com/graphql\": net/http: timeout awaiting response headers")]
+    [InlineData("unknown flag: --match-head-commit")]
+    [InlineData("Head ref must be a branch")]
+    public async Task Another_failure_that_mentions_a_head_is_not_reported_as_a_moved_head(string error)
+    {
+        var run = new FakeRun { MergeExit = 1, MergeError = error };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.DoesNotContain("moved away", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task When_the_head_moved_away_from_the_judged_commit_auto_merge_is_not_on_and_the_reason_says_so()
     {

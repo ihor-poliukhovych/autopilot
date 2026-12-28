@@ -311,23 +311,15 @@ internal static class PoolUnattendedCommands
                             pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key),
                             confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
                                 .ConfirmAsync(taskId, null, wait: false, claimToken));
-                        await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                        var requeue = new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
                             new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
                             id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
-                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key))
-                            .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
-                        // ADR 0289: auto-merge stays bound to the commit it was decided for.
-                        await new Autopilot.Core.Pool.PoolAutoMergeGuard(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
-                            new PoolRunEventStore(workspace, project.Key), new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)),
-                            conflictSource, config.BaseBranch,
-                            async (url, guardToken) =>
-                            {
-                                var off = await Autopilot.Core.Process.ProcessRunner.RunAsync("gh", ["pr", "merge", url, "--disable-auto"], target.RepoRoot,
-                                    TimeSpan.FromSeconds(60), null, guardToken).ConfigureAwait(false);
-                                return off.Succeeded ? null : (string.IsNullOrWhiteSpace(off.StandardError) ? $"exit {off.ExitCode}" : off.StandardError.Trim().Split('\n')[0].Trim());
-                            }, config)
-                            .RunAsync(runId, clock.GetUtcNow(), token).ConfigureAwait(false);
+                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
+                        // ADR 0289: auto-merge stays bound to the commit it was decided for. The look comes before the requeue,
+                        // which can take long or fail, and again after it, as it may have pushed to a published branch.
+                        await IntakeConflictCheck.AutoMergeGuard(target, config, conflictTasks, conflictSource, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync)
+                            .RunAroundAsync(runId, clock.GetUtcNow, work => requeue.RunAsync(runId, head, clock.GetUtcNow(), work), token).ConfigureAwait(false);
                     }
                     : null,
                 RunningMergedCheck = target.LocalTasks is { } runningTasks && conflictSource is not null

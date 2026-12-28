@@ -21,28 +21,50 @@ later. This follows from the GraphQL schema; it was not tried on a real pull req
 ## Decision
 
 - `GitHubPublisher` passes `--match-head-commit <sha>` to `gh pr merge --auto`, where `<sha>` is the head it pushed. When gh
-  refuses because the head moved, the decision is "not on" and its reason names the judged commit.
+  refuses because the head moved ("Head branch was modified"), the decision is "not on" and its reason names the judged
+  commit. Another failure that only mentions a head is reported as it is.
 - The judged commit is stored with the task decision (`AutoMergeDecision.JudgedCommit`, in `auto-merge.json` of the project
   folder), so it survives a restart. No migration is needed.
-- The pool reads `autoMergeRequest` in its pull request listing. At each conflict check, for every open pull request of a
-  task whose decision is on and whose auto-merge is on at GitHub, a head other than the judged commit makes
-  `PoolAutoMergeGuard` run `gh pr merge --disable-auto`, store the decision as off, write the task signal
-  `auto-merge-head-moved` and comment the task with the judged and the current head. A head that is still the judged commit
-  is left alone.
-- When switching off fails, the decision stays on, the signal says that auto-merge is still on and why it could not be
-  switched off, and the next look tries again.
+- The pool reads `autoMergeRequest` in its pull request listing. `PoolAutoMergeGuard` looks at the tasks that are open and
+  whose stored decision is on. It acts only on pull requests of the own repository that belong to the task: an address a run of
+  the task published, or a branch of the task. A title never makes a pull request the task's, and a fork is never touched.
+- A pull request with auto-merge on whose head is not the judged commit gets `gh pr merge --disable-auto`, the task signal
+  `auto-merge-head-moved` and a comment with both commits. A head that is still the judged commit is left alone.
+- The decision is stored as off only when no pull request of the task is left with auto-merge on. Until then the task is
+  looked at again.
+- A failed switch-off keeps the decision on and stores it as failed, with the reason. It writes the signal
+  `auto-merge-still-on` and a comment once per pull request and head commit, and the next look tries again. The Inbox shows that
+  signal although a published task is no longer in the pool, without the 24 hour window of the other signals, until the
+  decision no longer says failed. The auto-merge row of the Pool page says "still on" with the reason.
+- A decision stored before this record is on and names no judged commit. It is unknown, so auto-merge is switched off and a
+  person is told. Only naming it was rejected: GitHub could merge a commit nobody decided on before the person reads the note,
+  while switching off costs one manual merge or one more publish.
+- The guard reads the decisions before the listing and again right before each switch-off. A decision that changed since then
+  was made by a publish: it is neither acted on nor overwritten.
+- It runs at the conflict check of a pool run, before the requeue of conflicting pull requests (which can take long or fail)
+  and again after it (which can push to a published branch), and at the end of the `github-intake` run.
 
-## Gap that remains
+## What is still not covered
 
-A push that GitHub merges before the pool looks again is not caught: the pool looks at its self-check interval, and when the
-required checks of the new head pass first, GitHub merges the pull request under the old decision.
+- A push that GitHub merges before the next look. A pool run looks at its conflict check interval (10 minutes by default)
+  while it waits for its tasks; without a pool run only the intake run looks. When the required checks of the new head pass
+  first, GitHub merges under the old decision.
+- No look at all: no pool run is alive and the GitHub intake is off or fails before its end; the project keeps its tasks in a
+  tracker; the remote is not on github.com; the task is closed although its pull request is open.
+- A listing that fails, and a pull request older than the newest 300 into the base branch.
+- The pool's own update of a published branch (ADR 0241) pushes without switching auto-merge off first; the look after the
+  requeue does it.
+- Auto-merge that a person set on a pull request whose stored decision is off is left alone.
+- A publish that ends between the second read of the decision and the switch-off has its auto-merge switched off. The stored
+  decision is the new one and says on, while GitHub waits for a person.
 
-A repository setting closes it: branch protection or a ruleset on the base branch with "Dismiss stale pull request approvals
-when new commits are pushed" together with "Require approval of the most recent reviewable push" makes a new commit need a
-fresh approval, so auto-merge waits for a person. Autopilot does not set it. Without a required approval, no repository
-setting binds auto-merge to a commit.
+A repository setting closes the gap of a late push: branch protection or a ruleset on the base branch with "Dismiss stale pull
+request approvals when new commits are pushed" together with "Require approval of the most recent reviewable push" makes a new
+commit need a fresh approval, so auto-merge waits for a person. Autopilot does not set it. Without a required approval, no
+repository setting binds auto-merge to a commit.
 
 ## Consequences
 
-- The window of an unjudged merge is the time between a push and the next look, not unlimited.
-- The conflict check makes one more `gh pr list` call per look when some decision is on.
+- With a pool run or the intake alive, the window of an unjudged merge is the time between a push and the next look.
+- Each conflict check makes up to two more `gh pr list` calls when some decision is on.
+- The intake run now writes to GitHub in one case: it switches auto-merge off (ADR 0227 made it read only).

@@ -9,8 +9,9 @@ namespace Autopilot.Core.PullRequests;
 /// The decision on auto-merge for one published pull request (ADR 0235): <see cref="On"/> when the publisher marked it ready and
 /// turned on GitHub auto-merge, otherwise false. <see cref="Reason"/> says why in one sentence and never holds a secret value in full.
 /// <see cref="JudgedCommit"/> is the commit the decision was made for (ADR 0289); null for a decision stored before it existed.
+/// <see cref="SwitchOffFailed"/>: auto-merge should be off and could not be switched off; the reason says why.
 /// </summary>
-public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null);
+public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false);
 
 /// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
 public sealed record AutoMergeOptions(
@@ -222,6 +223,21 @@ public sealed class AutoMergeStore(string folder)
             var temp = PathOfFile + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
             File.Move(temp, PathOfFile, overwrite: true);
+        }
+    }
+
+    /// <summary>Stores <paramref name="next"/> only while the task's decision is still <paramref name="expected"/>.</summary>
+    public bool Replace(string taskId, AutoMergeDecision expected, AutoMergeDecision next)
+    {
+        lock (Gate)
+        {
+            if (Read().GetValueOrDefault(taskId) != expected)
+            {
+                return false;
+            }
+
+            Set(taskId, next);
+            return true;
         }
     }
 
