@@ -15,12 +15,12 @@ public static partial class DoctorCommand
         new[] { HomeFolderCheck(config, options.HomeFolder), KnowledgeFolderCheck(config), StayHumanCheck(config, options.AutopilotMode), UsageStopCheck(config) }.OfType<CheckResult>();
 
     /// <summary>
-    /// WARN when <c>pool.budget.stopAtUsagePercent</c> is set to a value other than the default: no usage source is
-    /// connected, so the usage stop is not active. Null otherwise (the default is told in the documents).
+    /// WARN for every loaded config (the value is 80 unless set): no usage source is connected, so the usage stop of
+    /// <c>pool.budget.stopAtUsagePercent</c> is not active. Null only when there is no config.
     /// </summary>
     public static CheckResult? UsageStopCheck(AutopilotConfig? config)
     {
-        if (config is null || config.Pool.Budget.StopAtUsagePercent == new PoolBudgetConfig().StopAtUsagePercent)
+        if (config is null)
         {
             return null;
         }
