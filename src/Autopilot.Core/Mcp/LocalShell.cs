@@ -151,5 +151,61 @@ internal static partial class LocalShell
         return false;
     }
 
-    private static bool IsFile(string value) => Path.IsPathFullyQualified(value) && File.Exists(value);
+    private static readonly HashSet<string> ContainerFlags = new(StringComparer.Ordinal)
+    {
+        "--rm", "--init", "--privileged", "--read-only", "--detach", "--interactive", "--tty", "--sig-proxy", "--no-healthcheck", "-P", "--publish-all",
+    };
+
+    /// <summary>The options of <c>docker run</c> and <c>podman run</c> whose value is the next argument, or follows an "=".</summary>
+    private static readonly HashSet<string> ContainerValueOptions = new(StringComparer.Ordinal)
+    {
+        "-v", "--volume", "--mount", "--env-file", "-e", "--env", "--name", "-w", "--workdir", "-p", "--publish", "-u", "--user", "-l", "--label",
+        "--label-file", "--network", "--net", "-h", "--hostname", "--entrypoint", "--platform", "--pull", "-m", "--memory", "--cpus", "--add-host",
+        "--device", "--dns", "--restart", "--cap-add", "--cap-drop", "--security-opt", "--tmpfs", "--shm-size", "--log-driver", "--log-opt",
+        "--ulimit", "--group-add", "--expose", "--link", "--pid", "--ipc", "--uts", "--userns", "--runtime", "--cidfile", "--stop-signal",
+        "--stop-timeout", "--annotation", "--cgroupns", "--gpus",
+    };
+
+    /// <summary>
+    /// For <c>docker run</c> and <c>podman run</c> (ADR 0305): the index in <paramref name="args"/> of the first argument that is not an
+    /// option nor the value of one, which is the image; -1 for any other command, or when an option is not known (its value could be
+    /// taken for the image). The caller still judges the image's text.
+    /// </summary>
+    public static int ContainerImageIndex(string command, IReadOnlyList<string> args)
+    {
+        var name = NameOf(command);
+        if (!(name.Equals("docker", StringComparison.OrdinalIgnoreCase) || name.Equals("podman", StringComparison.OrdinalIgnoreCase))
+            || args.Count == 0 || args[0] != "run")
+        {
+            return -1;
+        }
+
+        for (var i = 1; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                return i + 1 < args.Count ? i + 1 : -1;
+            }
+
+            if (!arg.StartsWith('-'))
+            {
+                return i;
+            }
+
+            var option = arg.Contains('=', StringComparison.Ordinal) ? arg[..arg.IndexOf('=', StringComparison.Ordinal)] : arg;
+            if (ContainerValueOptions.Contains(option))
+            {
+                i += option == arg ? 1 : 0;
+            }
+            else if (!(ContainerFlags.Contains(arg) || (arg.Length > 1 && arg[1] != '-' && arg.Skip(1).All(c => c is 'i' or 't' or 'd'))))
+            {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsFile(string value) =>Path.IsPathFullyQualified(value) && File.Exists(value);
 }

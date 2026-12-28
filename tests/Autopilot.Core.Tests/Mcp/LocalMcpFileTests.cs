@@ -65,6 +65,51 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Contains("problems", Record(access), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("docker", "run", "mcp/server")]
+    [InlineData("podman", "run", "mcp/server")]
+    [InlineData("/usr/bin/docker", "run", "-i", "--rm", "-e", "KEY=v", "mcp/server")]
+    [InlineData("podman", "run", "-it", "--name=kb", "--env", "A=b", "ghcr.io/owner/repo:1.0")]
+    [InlineData("docker", "run", "--", "owner/repo")]
+    public void An_image_after_docker_or_podman_run_is_passed_on_unchanged(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        var access = Resolve("kb");
+
+        Assert.Equal(args, access.Servers["kb"].Args);
+    }
+
+    [Theory]
+    [InlineData("docker", "run", "-v", "./data:/data", "mcp/server")]
+    [InlineData("docker", "run", "--volume=./data:/data", "mcp/server")]
+    [InlineData("podman", "run", "--mount", "type=bind,src=./d,dst=/d", "mcp/server")]
+    [InlineData("docker", "run", "--env-file", "./x.env", "mcp/server")]
+    [InlineData("docker", "run", "--env-file=./x.env", "mcp/server")]
+    [InlineData("docker", "run", "-v", "./data:/data")]
+    [InlineData("docker", "run", "--unknown-option", "./x", "mcp/server")]
+    [InlineData("docker", "run", "mcp/server", "data/index")]
+    [InlineData("docker", "run", "./image")]
+    [InlineData("docker", "exec", "mcp/server")]
+    [InlineData("docker", "mcp/server")]
+    [InlineData("kb-server", "run", "mcp/server")]
+    public void A_path_or_a_slash_value_other_than_the_image_is_still_judged(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Fact]
+    public void An_image_name_that_names_a_file_next_to_the_local_file_is_judged_as_a_path()
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "mcp"));
+        File.WriteAllText(Path.Combine(Project, "mcp", "server"), string.Empty);
+        Local(Server("docker", "run", "mcp/server"));
+
+        Assert.Equal(["run", Path.Combine(Project, "mcp", "server")], Resolve("kb").Servers["kb"].Args);
+    }
+
     [Fact]
     public void What_names_a_file_or_folder_next_to_the_local_file_becomes_a_full_path()
     {

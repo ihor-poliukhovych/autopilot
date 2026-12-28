@@ -138,7 +138,8 @@ internal static partial class LocalMcpFile
             throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs" + how);
         }
 
-        var resolved = args.Select((x, i) => Argument(x, folder, i)).ToList();
+        var image = LocalShell.ContainerImageIndex(program, args);
+        var resolved = args.Select((x, i) => i == image && IsImageName(x, folder) ? x : Argument(x, folder, i)).ToList();
         RequireFullScript(program, resolved, folder);
         if (LocalShell.RunsTheWorktree(program, resolved))
         {
@@ -187,6 +188,16 @@ internal static partial class LocalMcpFile
             .SelectMany(folder => extensions.Select(e => Path.Combine(folder, command + e)))
             .FirstOrDefault(File.Exists);
     }
+
+    /// <summary>
+    /// The image after <c>docker run</c> (ADR 0305): a registry name with a tag or digest, such as <c>mcp/server</c>. Not one that starts
+    /// like a path, nor one that names a file or folder next to the file; those are judged as any argument.
+    /// </summary>
+    private static bool IsImageName(string value, string folder) =>
+        ImageName().IsMatch(value) && !File.Exists(Combine(folder, value)) && !Directory.Exists(Combine(folder, value));
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9._\-/:@]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex ImageName();
 
     private static string Argument(string argument, string folder, int index)
     {
