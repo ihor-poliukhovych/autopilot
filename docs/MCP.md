@@ -115,7 +115,7 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
     path of its script.
   - A launcher that looks in the worktree and cannot be checked is left out (ADR 0284): `env`, `wsl`, `busybox`, `fish`, `deno`,
     `tsx`, an interpreter with a version in its name (`python3.12`, `node22`), every `npm` except `--version` and `exec` or `x`
-    of a named package with only options such as `-y` before `--` (the package's own options go after `--`, as in `npm exec pkg -- --port 1`; `--package` is not accepted), and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
+    of a named package with only options such as `-y` before `--` (the package's own options go after `--`, as in `npm exec pkg -- --port 1`; `--package=pkg`, `--package pkg` and `-p pkg` are accepted before `--` only for a plain registry name such as `@scope/pkg@1.2`, ADR 0304), and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
   - The list of launchers is not complete. For example `bunx`, `uv run`, `ts-node` and `nohup node server` are kept, though each
     can take files of the worktree.
   - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`
