@@ -76,7 +76,7 @@ public static class WorkspaceCommand
                 return ExitCodes.Ok;
             }
 
-            store.Add(full, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            store.Add(full, LocalTaskService.DefaultAuthor(), TimeProvider.System.GetUtcNow());
             await context.Out.WriteLineAsync($"Approved {full} for the research runs of the project.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

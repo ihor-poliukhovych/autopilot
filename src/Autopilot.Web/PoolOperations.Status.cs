@@ -23,7 +23,7 @@ public sealed partial class PoolOperations
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key) { ProcessStartedAt = scope.Options.ProcessStartedAt ?? PoolStateStore.ReadProcessStart };
 
         // A run that was killed leaves its slots 'working': a run with no sign of life for a few minutes is dead.
-        state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
+        state.ReleaseDead(scope.Options.Clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
         var entries = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
         var integrationService = Integration(scope, view.Config);
@@ -51,14 +51,14 @@ public sealed partial class PoolOperations
 
         // #575: running slots left behind by a pool that died are not running; the page says they were left over.
         var alive = TaskOperations.PoolAlive(scope, state);
-        var oldBeat = alive ? state.LiveWithOldBeat(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) : null;
+        var oldBeat = alive ? state.LiveWithOldBeat(scope.Options.Clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) : null;
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
         var runViews = TaskOperations.RunViews(scope, allSlots.Select(s => s.WorkItemId));
         var currentPause = await PoolRestarts.MarkAsync(scope, state.CurrentPause(), ct).ConfigureAwait(false);
         var personPause = PersonPauseStatus(currentPause, slotList);
-        var now = DateTimeOffset.UtcNow;
+        var now = scope.Options.Clock.GetUtcNow();
 
         // #523: whom each task waits for. Merged and running tasks do not wait.
         var releases = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
@@ -107,7 +107,7 @@ public sealed partial class PoolOperations
             Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Event == PoolRunEvent.TaskSignal ? TaskSignal.Parse(e)?.Line ?? e.Detail : e.Detail) { TaskId = e.TaskId })],
             Queue = queue,
             Plan = string.Equals(pool.Overlap, Autopilot.Core.Config.PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase) ? state.Plan() : null,
-            AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
+            AgentRunsToday = state.AgentRunsInLastDay(scope.Options.Clock.GetUtcNow()),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Release = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail,
@@ -119,9 +119,9 @@ public sealed partial class PoolOperations
             AutoMerge = PoolAutoMergeView.For(new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)), titles),
             Ratings = PoolRatingView.For(new Autopilot.Core.PullRequests.ChangeRatingStore(scope.Workspace.ProjectFolder(scope.Project.Key)),
                 integrated.Concat(events.MergedTaskIds()).Concat(closed).ToHashSet(StringComparer.Ordinal), titles),
-            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
-            TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
-            InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
+            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, scope.Options.Clock.GetUtcNow(), alive, start, idle: !alive && queue.Count == 0),
+            TaskSignals = TaskSignalViews(events, scope.Options.Clock.GetUtcNow()),
+            InboxSignals = TaskOperations.SignalItems(scope, entries, scope.Options.Clock.GetUtcNow()).Count,
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -228,7 +228,7 @@ public sealed partial class PoolOperations
                 state.Unpark(id);
                 if (runId is not null)
                 {
-                    events.Append(runId, PoolRunEvent.TaskDropped, DateTimeOffset.UtcNow, id, "Removed from the pool: the task is closed.");
+                    events.Append(runId, PoolRunEvent.TaskDropped, scope.Options.Clock.GetUtcNow(), id, "Removed from the pool: the task is closed.");
                 }
             }
 
@@ -251,7 +251,7 @@ public sealed partial class PoolOperations
     {
         var which = PoolTaskList.ParseScope(scopeName);
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
+        state.ReleaseDead(scope.Options.Clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
         var entries = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
 
@@ -486,7 +486,7 @@ public sealed partial class PoolOperations
 
     /// <summary>Undoes a decision of the pool master: its answer leaves the task, the task goes back in the pool.</summary>
     public bool RevertDecision(ProjectScope scope, long id) =>
-        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.Triage);
+        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow(), scope.Triage);
 
     public bool Unpark(ProjectScope scope, string id)
     {
@@ -509,7 +509,7 @@ public sealed partial class PoolOperations
         {
             try
             {
-                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow());
             }
             catch (InvalidOperationException ex)
             {
@@ -534,7 +534,7 @@ public sealed partial class PoolOperations
             if (byMaster)
             {
                 new PoolStateStore(scope.Workspace, scope.Project.Key).AddDecision(id, "answer", "Acceptance test removal",
-                    "Removed acceptance test " + string.Join(", ", removed.Select(r => r.Number)), string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, DateTimeOffset.UtcNow);
+                    "Removed acceptance test " + string.Join(", ", removed.Select(r => r.Number)), string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, scope.Options.Clock.GetUtcNow());
             }
 
             return true;
@@ -595,7 +595,7 @@ public sealed partial class PoolOperations
     public bool StopSlot(ProjectScope scope, string id)
     {
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        return TaskOperations.PoolAlive(scope, state) && state.RequestSlotStop(id, DateTimeOffset.UtcNow);
+        return TaskOperations.PoolAlive(scope, state) && state.RequestSlotStop(id, scope.Options.Clock.GetUtcNow());
     }
 
     /// <summary>
@@ -604,7 +604,7 @@ public sealed partial class PoolOperations
     /// </summary>
     public Task<PoolStatusView> PauseAsync(ProjectScope scope, bool now, CancellationToken ct)
     {
-        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(DateTimeOffset.UtcNow, now);
+        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(scope.Options.Clock.GetUtcNow(), now);
         return StatusAsync(scope, ct);
     }
 
@@ -646,7 +646,7 @@ public sealed partial class PoolOperations
         if (events.LatestRunId() is { } runId
             && PoolRunStatusFolder.Fold(events.Read(runId)).State.Sub is PoolRunSubStatus.PausedInfrastructure or PoolRunSubStatus.PausedBudget)
         {
-            events.Append(runId, PoolRunEvent.Resume, DateTimeOffset.UtcNow, detail: "Resumed by a person.");
+            events.Append(runId, PoolRunEvent.Resume, scope.Options.Clock.GetUtcNow(), detail: "Resumed by a person.");
         }
 
         if (scope.Pool.List().Count == 0)

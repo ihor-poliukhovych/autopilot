@@ -305,7 +305,7 @@ public sealed class Workspace
                 record.CommandText = "INSERT INTO schema_version (version, name, applied_at) VALUES ($v, $n, $t)";
                 record.Parameters.AddWithValue("$v", migration.Version);
                 record.Parameters.AddWithValue("$n", migration.Name);
-                record.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                record.Parameters.AddWithValue("$t", TimeProvider.System.GetUtcNow().ToString("o", CultureInfo.InvariantCulture));
                 record.ExecuteNonQuery();
             }
 

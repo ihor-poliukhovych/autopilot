@@ -135,7 +135,7 @@ public sealed class SelfUpdateOptions
     /// <summary>A phase that is older than this is not "in flight": the process that set it is gone.</summary>
     public TimeSpan InFlightLimit { get; init; } = TimeSpan.FromHours(6);
 
-    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Now { get; init; } = () => TimeProvider.System.GetUtcNow();
 
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = (span, ct) => Task.Delay(span, ct);
 }
@@ -205,7 +205,7 @@ public sealed class SelfUpdateStore(string workspaceRoot, WorkspaceSettings? set
     public void Log(string line)
     {
         Directory.CreateDirectory(Folder);
-        File.AppendAllText(LogPath, DateTimeOffset.UtcNow.ToString("u", CultureInfo.InvariantCulture) + " " + line + Environment.NewLine);
+        File.AppendAllText(LogPath, TimeProvider.System.GetUtcNow().ToString("u", CultureInfo.InvariantCulture) + " " + line + Environment.NewLine);
     }
 }
 

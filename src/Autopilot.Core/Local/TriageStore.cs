@@ -20,7 +20,7 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
     public async Task SaveAsync(WorkItem item, TriageResult result, CancellationToken ct)
     {
         Directory.CreateDirectory(Folder);
-        var record = new TriageRecord(item.Id, item.Title, DateTimeOffset.UtcNow, result, TextHash(item), Prompts.TriagePromptVersion.Current, LabelHash(item));
+        var record = new TriageRecord(item.Id, item.Title, TimeProvider.System.GetUtcNow(), result, TextHash(item), Prompts.TriagePromptVersion.Current, LabelHash(item));
         await File.WriteAllTextAsync(JsonPath(item.Id), JsonSerializer.Serialize(record, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(MarkdownPath(item.Id), ToMarkdown(item.Id, item.Title, result), ct).ConfigureAwait(false);
     }

@@ -70,7 +70,7 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
     public async Task<KbAskAnswer> AskAsync(string question, string repositoryFolder, string runDirectory, CancellationToken ct)
     {
         var request = BuildRequest(question, repositoryFolder, runDirectory);
-        var started = DateTime.UtcNow;
+        var started = TimeProvider.System.GetUtcNow().UtcDateTime;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(KbAskLimits.Timeout);
         AgentRunResult run;
@@ -83,7 +83,7 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
             throw new KbAskFailedException($"The run was stopped after {(int)KbAskLimits.Timeout.TotalSeconds} seconds.");
         }
 
-        var seconds = (int)Math.Round((DateTime.UtcNow - started).TotalSeconds);
+        var seconds = (int)Math.Round((TimeProvider.System.GetUtcNow().UtcDateTime - started).TotalSeconds);
         if (!run.Succeeded) throw new KbAskFailedException(PlainMessage(run));
         var used = run.Usage.InputTokens + run.Usage.OutputTokens + run.Usage.CacheCreationInputTokens;
         if (used > KbAskLimits.MaxTokens) throw new KbAskFailedException($"The run used more than {KbAskLimits.MaxTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} tokens and was not accepted.");

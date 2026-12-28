@@ -77,7 +77,7 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO jobs (id, project_key, work_item_id, status, created_at, log_path, kind) VALUES ($i, $k, $w, 'queued', $t, $l, $n)",
-            ("$i", id), ("$k", projectKey), ("$w", workItemId), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$l", logPath), ("$n", kind));
+            ("$i", id), ("$k", projectKey), ("$w", workItemId), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$l", logPath), ("$n", kind));
         return Get(id)!;
     }
 
@@ -120,7 +120,7 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "UPDATE jobs SET status = 'running', pid = $p, started_at = $t WHERE id = $i AND status IN ('queued', 'running')",
-            ("$p", pid), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$i", id));
+            ("$p", pid), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$i", id));
     }
 
     public void SetStep(string id, string step)
@@ -134,7 +134,7 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "UPDATE jobs SET status = $s, message = $m, finished_at = $t WHERE id = $i AND status IN ('queued', 'running')",
-            ("$s", Name(status)), ("$m", message), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$i", id));
+            ("$s", Name(status)), ("$m", message), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$i", id));
     }
 
     /// <summary>
@@ -165,7 +165,7 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
 
         Finish(id, JobStatus.Cancelled, "Cancelled by a person.");
         // The killed process cannot end its own step.
-        new Runs.AgentRunStore(workspace, projectKey).StopRunning(job.WorkItemId, DateTimeOffset.UtcNow, "stopped by a person");
+        new Runs.AgentRunStore(workspace, projectKey).StopRunning(job.WorkItemId, TimeProvider.System.GetUtcNow(), "stopped by a person");
         return true;
     }
 
@@ -196,8 +196,8 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
 
         const string message = "The process ended without finishing the job.";
         Db.Execute(connection, "UPDATE jobs SET status = 'failed', message = $m, finished_at = $t WHERE id = $i AND status = 'running'",
-            ("$m", message), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$i", job.Id));
-        return job with { Status = JobStatus.Failed, Message = message, FinishedAt = DateTimeOffset.UtcNow };
+            ("$m", message), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$i", job.Id));
+        return job with { Status = JobStatus.Failed, Message = message, FinishedAt = TimeProvider.System.GetUtcNow() };
     }
 
     private static string Name(JobStatus status) => status.ToString().ToLowerInvariant();

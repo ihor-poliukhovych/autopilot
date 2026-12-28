@@ -14,7 +14,7 @@ public sealed class SettingsChangeStore(Workspace.Workspace workspace, string pr
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO settings_changes (project_key, at, field, old_value, new_value) VALUES ($k, $t, $f, $o, $n)",
-            ("$k", projectKey), ("$t", Db.Stamp(at ?? DateTimeOffset.UtcNow)), ("$f", field), ("$o", oldValue), ("$n", newValue));
+            ("$k", projectKey), ("$t", Db.Stamp(at ?? TimeProvider.System.GetUtcNow())), ("$f", field), ("$o", oldValue), ("$n", newValue));
     }
 
     /// <summary>Newest first.</summary>

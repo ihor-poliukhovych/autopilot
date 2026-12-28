@@ -110,7 +110,7 @@ internal static class ProjectRoutes
             var scope = p.Get(key);
             var inRelease = await QualityInsights.InReleaseAsync(scope, release, ct).ConfigureAwait(false);
             var steps = scope.AgentRuns.All().Where(r => inRelease?.Invoke(r.TaskId) ?? true);
-            var now = DateTimeOffset.UtcNow;
+            var now = scope.Options.Clock.GetUtcNow();
             var shown = int.TryParse(weeks, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n is 4 or 8 or 12 ? n : 4;
             return Autopilot.Core.Runs.UsageInsights.Build(steps) with
             {

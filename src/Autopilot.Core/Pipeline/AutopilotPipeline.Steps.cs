@@ -967,7 +967,7 @@ public sealed partial class AutopilotPipeline
                 var holdReason = held is { Count: > 0 } && decision.Findings.All(f => f.RuleId == RedTestGuard.ExistingLoosenedRule) ? AssertionApprovals.HoldReason(held) : null;
                 if (holdReason is not null)
                 {
-                    p.Options.AssertionApprovals?.Hold(id, headCommit, held!, DateTimeOffset.UtcNow);
+                    p.Options.AssertionApprovals?.Hold(id, headCommit, held!, (p.Options.Clock ?? TimeProvider.System).GetUtcNow());
                     p.Write($"{id}: merge gate: held for a person, who approves the changed assertions");
                 }
 

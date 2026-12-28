@@ -77,7 +77,7 @@ public static class UiCommand
                 {
                     try
                     {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(started.SignInAddress ?? started.Address) { UseShellExecute = true });
+                        Autopilot.Core.Process.ProcessStarter.Start(new System.Diagnostics.ProcessStartInfo(started.SignInAddress ?? started.Address) { UseShellExecute = true });
                     }
                     catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
                     {
@@ -147,10 +147,10 @@ public static class UiCommand
                 context.Out.WriteLine($"Stopping the UI (pid {running.Pid}).");
                 // The UI process only: a pool or a job started from it keeps working.
                 (context.ProcessKiller ?? new Autopilot.Core.Jobs.SingleProcessKiller()).Kill(running.Pid);
-                var deadline = DateTime.UtcNow + (context.UiStopTimeout ?? TimeSpan.FromSeconds(30));
+                var deadline = TimeProvider.System.GetUtcNow().UtcDateTime + (context.UiStopTimeout ?? TimeSpan.FromSeconds(30));
                 while (alive(running.Pid))
                 {
-                    if (DateTime.UtcNow >= deadline)
+                    if (TimeProvider.System.GetUtcNow().UtcDateTime >= deadline)
                     {
                         await context.Error.WriteLineAsync($"The UI (pid {running.Pid}) did not stop in time. Close it yourself, then run 'autopilot ui restart' again.").ConfigureAwait(false);
                         return ExitCodes.Failure;

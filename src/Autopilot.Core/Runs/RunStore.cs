@@ -141,7 +141,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         Db.Execute(connection,
             "INSERT INTO runs (project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, branch, message, model, model_source, effort, effort_source, pull_request, gated_head) " +
             "VALUES ($k, $i, $j, $s, $f, $o, $v, $h, $w, $b, $m, $md, $ms, $ef, $es, $pr, $gh)",
-            ("$k", projectKey), ("$i", result.WorkItemId), ("$j", jobId), ("$s", Db.Stamp(startedAt)), ("$f", Db.Stamp(DateTimeOffset.UtcNow)),
+            ("$k", projectKey), ("$i", result.WorkItemId), ("$j", jobId), ("$s", Db.Stamp(startedAt)), ("$f", Db.Stamp(TimeProvider.System.GetUtcNow())),
             ("$o", result.Outcome.ToString().ToLowerInvariant()), ("$v", verdict), ("$h", result.Decision?.HighRisk == true ? 1 : 0),
             ("$w", verdict == "passed" ? 1 : 0), ("$b", result.BranchName), ("$m", result.Message),
             ("$md", resolved?.Model), ("$ms", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.ModelSource)),
@@ -190,7 +190,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = Open();
         return Db.Execute(connection, "UPDATE runs SET human_decision = $d, human_decided_at = $t, decision_source = $s WHERE project_key = $k AND id = $i",
-            ("$d", decision.ToString().ToLowerInvariant()), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$s", DecisionSources.Name(DecisionSource.Person)), ("$k", projectKey), ("$i", runId)) > 0;
+            ("$d", decision.ToString().ToLowerInvariant()), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$s", DecisionSources.Name(DecisionSource.Person)), ("$k", projectKey), ("$i", runId)) > 0;
     }
 
     /// <summary>
@@ -205,7 +205,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         return Db.Execute(connection,
             "UPDATE runs SET human_decision = $d, human_decided_at = $t, decision_source = $s WHERE project_key = $k AND id = $i " +
             "AND (human_decision IS NULL OR ($r = 1 AND decision_source IN ('merged', 'merged-with-changes')))",
-            ("$d", decision.ToString().ToLowerInvariant()), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$s", DecisionSources.Name(source)),
+            ("$d", decision.ToString().ToLowerInvariant()), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())), ("$s", DecisionSources.Name(source)),
             ("$r", replaceMerge), ("$k", projectKey), ("$i", runId)) > 0;
     }
 

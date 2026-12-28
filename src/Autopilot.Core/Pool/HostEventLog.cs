@@ -30,7 +30,7 @@ public sealed class WindowsHostEventLog : IHostEventLog
             info.ArgumentList.Add(arg);
         }
 
-        using var process = System.Diagnostics.Process.Start(info);
+        using var process = Autopilot.Core.Process.ProcessStarter.Start(info);
         if (process is null)
         {
             return null;

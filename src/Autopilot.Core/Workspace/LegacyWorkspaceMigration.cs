@@ -59,7 +59,7 @@ public static class LegacyWorkspaceMigration
         }
 
         var note = $"This folder was {legacy} before Autopilot was renamed from Dev Autopilot.{Environment.NewLine}"
-            + $"It was moved here on {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm} UTC. Nothing in it was changed.{Environment.NewLine}"
+            + $"It was moved here on {TimeProvider.System.GetUtcNow():yyyy-MM-dd HH:mm} UTC. Nothing in it was changed.{Environment.NewLine}"
             + $"A project whose settings name the old solution or paths needs those edited by hand.{Environment.NewLine}";
         try
         {

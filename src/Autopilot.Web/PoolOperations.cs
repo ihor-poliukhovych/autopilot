@@ -198,7 +198,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
 
                 state.Resume();
             }
-            else if (pause.RetryAt is { } until && until > DateTimeOffset.UtcNow)
+            else if (pause.RetryAt is { } until && until > scope.Options.Clock.GetUtcNow())
             {
                 throw new ConflictException($"Paused until {until.ToLocalTime():HH:mm}: {pause.Reason}");
             }
@@ -238,7 +238,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
     {
         var pool = ReadPool(scope);
         return !pool.Integration.Enabled ? null
-            : IntegrationService.StoredBranch(scope.Workspace, scope.Project.Key) ?? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow);
+            : IntegrationService.StoredBranch(scope.Workspace, scope.Project.Key) ?? IntegrationService.GroupBranchName(pool.Integration, groupId, scope.Options.Clock.GetUtcNow());
     }
 
     /// <summary>
@@ -348,7 +348,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
             Until = p.Until,
             Unattended = p.Unattended,
             When = p.When,
-            TimeZone = TimeZoneInfo.Local.Id + " (UTC" + (TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.UtcNow) is var o && o >= TimeSpan.Zero ? "+" : "-") + o.ToString(@"hh\:mm") + ")",
+            TimeZone = TimeZoneInfo.Local.Id + " (UTC" + (TimeZoneInfo.Local.GetUtcOffset(TimeProvider.System.GetUtcNow()) is var o && o >= TimeSpan.Zero ? "+" : "-") + o.ToString(@"hh\:mm") + ")",
             Concurrency = pool.Concurrency,
             StopAtUsagePercent = pool.Budget.StopAtUsagePercent,
         };

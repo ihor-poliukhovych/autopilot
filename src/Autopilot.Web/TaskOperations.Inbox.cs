@@ -136,7 +136,7 @@ public sealed partial class TaskOperations
             ? new[] { new InboxItem(InboxKinds.SyncFailing, InboxKinds.SyncId, "The sync command is failing", warning.Since, warning.Message, null) }
             : [];
         var selfUpdate = new Autopilot.Core.SelfUpdate.SelfUpdateStore(scope.Workspace.Root, null) is { Alert: { } selfAlert } updateStore
-            ? new[] { new InboxItem(InboxKinds.SelfUpdate, InboxKinds.SelfUpdate, "The pool's self-update needs a look", updateStore.AlertAt ?? DateTimeOffset.UtcNow, selfAlert, null) }
+            ? new[] { new InboxItem(InboxKinds.SelfUpdate, InboxKinds.SelfUpdate, "The pool's self-update needs a look", updateStore.AlertAt ?? scope.Options.Clock.GetUtcNow(), selfAlert, null) }
             : [];
         // The gate found failing tests on a base commit (ADR 0162): one item per base commit, whichever tasks were gated on it.
         var baseRed = new Autopilot.Core.Gate.BaseRedStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Current()
@@ -225,7 +225,7 @@ public sealed partial class TaskOperations
         var triaging = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Triage).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
         return MasterReviewScope.Create(entries, store, scope.LocalTasks, new QuestionDismissals(scope.Workspace, scope.Project.Key),
             new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains)
-            .ForMode(scope.Settings.Read().Config.Pool, store, options.IsProcessAlive, DateTimeOffset.UtcNow);
+            .ForMode(scope.Settings.Read().Config.Pool, store, options.IsProcessAlive, scope.Options.Clock.GetUtcNow());
     }
 
     /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
@@ -265,7 +265,7 @@ public sealed partial class TaskOperations
         }
         else
         {
-            eligible = arrivals ? MasterArrival.New(entries, known, store, DateTimeOffset.UtcNow) : MasterReviewEligibility.Eligible(entries, known);
+            eligible = arrivals ? MasterArrival.New(entries, known, store, scope.Options.Clock.GetUtcNow()) : MasterReviewEligibility.Eligible(entries, known);
             if (eligible.Count == 0)
             {
                 throw new ArgumentException("No question of the Inbox can be reviewed by the master outside the pool.");
@@ -273,7 +273,7 @@ public sealed partial class TaskOperations
         }
 
         var token = Guid.NewGuid().ToString("N");
-        if (!store.Review(options.IsProcessAlive).TryBegin(token, 0, eligible.Count, DateTimeOffset.UtcNow))
+        if (!store.Review(options.IsProcessAlive).TryBegin(token, 0, eligible.Count, scope.Options.Clock.GetUtcNow()))
         {
             throw new ConflictException("A review of this project already runs.");
         }
@@ -295,7 +295,7 @@ public sealed partial class TaskOperations
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            store.Review().End(token, $"The review could not be started: {ex.Message}", DateTimeOffset.UtcNow);
+            store.Review().End(token, $"The review could not be started: {ex.Message}", scope.Options.Clock.GetUtcNow());
             throw;
         }
 
@@ -317,7 +317,7 @@ public sealed partial class TaskOperations
 
         var config = scope.Settings.Read().Config.Pool;
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        var now = DateTimeOffset.UtcNow;
+        var now = scope.Options.Clock.GetUtcNow();
         if (!IntakePoolReview.Active(config, store) || !PoolMasterReview.MasterOn(config, store)
             || store.Review(options.IsProcessAlive).Current() is { Running: true }
             || store.CurrentPause() is { } pause && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is not { } until || until > now)
@@ -371,7 +371,7 @@ public sealed partial class TaskOperations
             return day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
         }
 
-        var since = DateTimeOffset.UtcNow.AddDays(-56);
+        var since = scope.Options.Clock.GetUtcNow().AddDays(-56);
         var answered = store.Decisions(1000)
             .Where(d => d.RevertedAt is null && d.CreatedAt >= since && d.Kind is DecisionKinds.Answer or DecisionKinds.AlreadyDone or DecisionKinds.PersonTask)
             .Select(d => Week(d.CreatedAt)).ToList();
@@ -395,7 +395,7 @@ public sealed partial class TaskOperations
         if (kind == InboxKinds.Question)
         {
             // #826: the row says who and when, for a tracker item too; a local task also gets a history entry.
-            new QuestionDismissals(scope.Workspace, scope.Project.Key).Dismiss(item.Id, item.CreatedAt, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.LocalTasks);
+            new QuestionDismissals(scope.Workspace, scope.Project.Key).Dismiss(item.Id, item.CreatedAt, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow(), scope.LocalTasks);
         }
         else
         {
@@ -440,7 +440,7 @@ public sealed partial class TaskOperations
     // In Autopilot mode the master reviews these too: the item says so, and why it was left to you.
     private static InboxItem ForYou(ProjectScope scope, WorkItemListEntry i, MasterReviewScope reviewScope, IReadOnlyDictionary<string, MasterReviewNote> notes)
     {
-        var at = scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow;
+        var at = scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : scope.Options.Clock.GetUtcNow();
         var item = new InboxItem(InboxKinds.ForYou, i.Id, i.Title, at, null, null);
         return !reviewScope.ByRule ? item : item with
         {
@@ -453,7 +453,7 @@ public sealed partial class TaskOperations
     public async Task<IReadOnlyList<InboxItem>> InboxSignalsAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
-        return [.. SignalItems(scope, entries, DateTimeOffset.UtcNow).Where(i => ReleaseCatalog.Matches(release, entries[i.Id].Release))];
+        return [.. SignalItems(scope, entries, scope.Options.Clock.GetUtcNow()).Where(i => ReleaseCatalog.Matches(release, entries[i.Id].Release))];
     }
 
     /// <summary>
@@ -502,7 +502,7 @@ public sealed partial class TaskOperations
         var signalAt = TaskSignal.Since(events, DateTimeOffset.MinValue)
             .Where(s => s.TaskId == id && s.Kind == kind && (s.Head ?? string.Empty) == (head ?? string.Empty))
             .Max(s => (DateTimeOffset?)s.At);
-        new InboxSignalDismissals(scope.Workspace, scope.Project.Key).Add(id, kind, head, signalAt, DateTimeOffset.UtcNow);
+        new InboxSignalDismissals(scope.Workspace, scope.Project.Key).Add(id, kind, head, signalAt, scope.Options.Clock.GetUtcNow());
     }
 
     /// <summary>
@@ -595,7 +595,7 @@ public sealed partial class TaskOperations
     private static AskedAgainView? AskedAgainOf(ProjectScope scope, string id, string reason, IReadOnlyList<string> options)
     {
         var answered = EarlierAnswers.Answered(TaskQuestions.For(scope, id));
-        return EarlierAnswers.Match(reason, options, answered, DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow) is { } earlier
+        return EarlierAnswers.Match(reason, options, answered, scope.Options.Clock.GetUtcNow() - EarlierAnswers.AskedAgainWindow) is { } earlier
             ? new AskedAgainView(earlier.Answer!, earlier.AnsweredAt!.Value)
             : null;
     }

@@ -205,14 +205,14 @@ public static class PipelineCommands
     private static async Task<int> JoinRunningTriageAsync(TaskRunLock locks, JobService jobs, string jobId, string projectKey, string itemId, TextWriter log, TimeSpan poll, CancellationToken ct)
     {
         var timeout = TimeSpan.FromMinutes(RoleConfig.DefaultTimeoutMinutes(AgentRole.Triage));
-        var started = DateTimeOffset.UtcNow;
+        var started = TimeProvider.System.GetUtcNow();
         var first = locks.TriageHolder(projectKey, itemId);
         var pid = first?.Pid;
         while (locks.TriageHolder(projectKey, itemId) is { } holder)
         {
             pid = holder.Pid;
             jobs.SetStep(jobId, $"Waiting for the triage already running (process {holder.Pid})");
-            if (DateTimeOffset.UtcNow - started > timeout)
+            if (TimeProvider.System.GetUtcNow() - started > timeout)
             {
                 var message = $"The other triage of #{itemId} did not end in time.";
                 await log.WriteLineAsync(message).ConfigureAwait(false);
@@ -320,7 +320,7 @@ public static class PipelineCommands
         }
 
         using var held = new ProjectRunLock(target.Workspace, context.IsProcessAlive).Acquire(target.Project.Key, jobId is null ? "implement" : $"job {jobId}");
-        var started = DateTimeOffset.UtcNow;
+        var started = TimeProvider.System.GetUtcNow();
         var result = await implement().ConfigureAwait(false);
         new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context, result.WorkItemId));
         ParkHeldAssertions(target, result);
@@ -339,7 +339,7 @@ public static class PipelineCommands
             return;
         }
 
-        new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key).Park(result.WorkItemId, null, reason, DateTimeOffset.UtcNow, Autopilot.Core.Pool.ParkCode.AssertionChanges);
+        new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key).Park(result.WorkItemId, null, reason, TimeProvider.System.GetUtcNow(), Autopilot.Core.Pool.ParkCode.AssertionChanges);
     }
 
     private static async Task<int> StartDetachedAsync(ProjectTarget target, string itemId, CliContext context, string? source, bool noPublish)
@@ -439,7 +439,7 @@ public static class PipelineCommands
             var target = projectOption.Resolve(parse);
             return WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
-                var started = DateTimeOffset.UtcNow;
+                var started = TimeProvider.System.GetUtcNow();
                 var summary = await pipeline.RunAsync(max, ct).ConfigureAwait(false);
                 if (target.Project is not null && target.Workspace is not null)
                 {
