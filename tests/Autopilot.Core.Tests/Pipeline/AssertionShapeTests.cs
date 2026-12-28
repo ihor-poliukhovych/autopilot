@@ -50,7 +50,7 @@ public sealed class AssertionShapeTests : IDisposable
         Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
         Assert.Equal([new AssertionChange("tests/T.cs",
             "Check(await logic.DoAsync(id), Status.NotFound, \"There is no such item.\");",
-            "Check(await logic.DoAsync(id), Status.NotFound, \"Not found.\");")], check.Changes);
+            "Check(await logic.DoAsync(id), Status.NotFound, \"Not found.\");") { Test = "public async Task Missing()" }], check.Changes);
     }
 
     [Fact]

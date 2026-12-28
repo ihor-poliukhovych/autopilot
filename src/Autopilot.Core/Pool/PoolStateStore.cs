@@ -470,6 +470,12 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             StartTaskIdle(connection, workItemId, TaskWaitKinds.Parked, at);
             return 0;
         });
+        // A task parked for another reason was not held by its last run: an older hold can no longer be approved (ADR 0285).
+        if (code is not null and not ParkCode.AssertionChanges)
+        {
+            new Gate.AssertionApprovalStore(workspace.ProjectFolder(projectKey)).Clear(workItemId);
+        }
+
         if (int.TryParse(workItemId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
         {
             Sync.TaskEventLog.For(workspace, projectKey).Record(Sync.TaskEventNames.Parked, number, $"{category}|{reason}", e => e with { Reason = reason }, at);

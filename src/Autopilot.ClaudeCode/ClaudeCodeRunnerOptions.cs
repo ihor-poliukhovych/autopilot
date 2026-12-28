@@ -70,6 +70,15 @@ public sealed record ClaudeCodeRunnerOptions
     /// <summary>Reads an environment variable of Autopilot's own process (the key of an api runner). Null: the real environment. For tests.</summary>
     public Func<string, string?>? GetEnvironmentVariable { get; init; }
 
+    /// <summary>
+    /// Where the sessions Autopilot starts are recorded, so a run that was killed hard is cleaned up later (ADR 0287).
+    /// Null: nothing is recorded and nothing is swept.
+    /// </summary>
+    public ClaudeSessionRecords? Sessions { get; init; }
+
+    /// <summary>Takes one line about a problem that does not change a run's result. Null: nothing is written.</summary>
+    public Action<string>? Log { get; init; }
+
     /// <summary>Optional <c>--max-turns</c> limit. Null means no limit beyond the hook's tool call limit.</summary>
     public int? MaxTurns { get; init; }
 }

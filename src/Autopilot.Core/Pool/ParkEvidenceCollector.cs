@@ -90,7 +90,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
             return [];
         }
 
-        var head = (await git.ResolveBranchAsync(baseBranch(), ct).ConfigureAwait(false))?.Commit;
+        var head = (await ReadBaseAsync(workItemId, ct).ConfigureAwait(false))?.Commit;
         var failedBase = BaseCommit(runFolder);
         var changed = failedBase is null ? null : await ChangedOnTaskBranchAsync(workItemId, failedBase, ct).ConfigureAwait(false);
         var files = head is null ? [] : await FilesAtAsync(head, ct).ConfigureAwait(false);
@@ -222,7 +222,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
 
         var branch = "refs/heads/" + await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         var branchFiles = await FilesAtAsync(branch, ct).ConfigureAwait(false);
-        var head = (await git.ResolveBranchAsync(baseBranch(), ct).ConfigureAwait(false))?.Commit;
+        var head = (await ReadBaseAsync(workItemId, ct).ConfigureAwait(false))?.Commit;
         var known = branchFiles.Count > 0 ? branchFiles : head is null ? [] : await FilesAtAsync(head, ct).ConfigureAwait(false);
         var failedBase = BaseCommit(runFolder);
         var changed = failedBase is null ? null : await ChangedOnTaskBranchAsync(workItemId, failedBase, ct).ConfigureAwait(false);
@@ -322,11 +322,13 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
             return new DoneProof(false, ["Triage gave no acceptance criteria, so nothing could be checked."]);
         }
 
-        var head = (await git.ResolveBranchAsync(baseBranch(), ct).ConfigureAwait(false))?.Commit;
-        if (head is null)
+        var read = await ReadBaseAsync(workItemId, ct).ConfigureAwait(false);
+        if (read is null)
         {
             return new DoneProof(false, [$"The branch {baseBranch()} was not found."]);
         }
+
+        var head = read.Commit;
 
         var files = await FilesAtAsync(head, ct).ConfigureAwait(false);
         var lines = new List<string>();
@@ -353,12 +355,48 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
 
         if (!proven)
         {
-            return new DoneProof(false, lines);
+            return new DoneProof(false, lines, read.Description);
         }
 
         var failure = await RunTestsAsync(workItemId, head, [.. tests.Distinct(StringComparer.Ordinal)], ct).ConfigureAwait(false);
-        lines.Add(failure ?? $"The named tests passed on {baseBranch()} at {head[..8]}.");
-        return new DoneProof(failure is null, lines);
+        lines.Add(failure ?? $"The named tests passed on {read.Description}.");
+        return new DoneProof(failure is null, lines, read.Description);
+    }
+
+    /// <summary>The commit a proof reads: the ref it came from and its hash.</summary>
+    public sealed record BaseRead(string Commit, string Ref)
+    {
+        /// <summary>For example "origin/main at 1a2b3c4d".</summary>
+        public string Description => $"{Ref} at {Commit[..Math.Min(8, Commit.Length)]}";
+    }
+
+    /// <summary>Reads triage's stored base commit of a task; a test or the pool sets it. Null: nothing stored.</summary>
+    public Func<string, CancellationToken, Task<string?>>? TriageBaseCommit { get; init; }
+
+    /// <summary>
+    /// The one commit the master reads, the proof checks and the failure facts use: the rule of triage
+    /// (<see cref="GitClient.ResolveBaseAsync"/>, the remote branch when the local one is only behind). When triage stored the
+    /// commit it read and the resolved base is an ancestor of it, the stored commit is used, never an older one.
+    /// </summary>
+    public async Task<BaseRead?> ReadBaseAsync(string workItemId, CancellationToken ct)
+    {
+        var resolved = await git.ResolveBaseAsync(baseBranch(), config.Remote, ct).ConfigureAwait(false);
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        var commit = resolved.Branch.Commit;
+        var name = resolved.Branch.ShortRef;
+        var stored = TriageBaseCommit is null ? null : await TriageBaseCommit(workItemId, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(stored) && stored != commit
+            && await git.TryGetCommitAsync(stored, ct).ConfigureAwait(false) is { } full && full != commit
+            && await git.IsAncestorAsync(commit, full, ct).ConfigureAwait(false))
+        {
+            return new BaseRead(full, "the commit triage read");
+        }
+
+        return new BaseRead(commit, name);
     }
 
     private async Task<string?> ProblemOfAsync(string head, IReadOnlyList<string> files, DoneClaim claim, CancellationToken ct)

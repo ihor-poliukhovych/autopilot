@@ -15,7 +15,7 @@ public sealed class CommandLineLimitGateTests
     private static readonly string[] ManyClasses = [.. Enumerable.Range(0, 150).Select(i => $"Feature{i:D3}".PadRight(60, 'x') + "Tests")];
 
     /// <summary>Runs no process: writes the TRX file each test command asks for, with the classes its filter names.</summary>
-    private sealed class FakeLauncher : IProcessLauncher
+    internal sealed class FakeLauncher : IProcessLauncher
     {
         public List<string> BaseTestRuns { get; } = [];
 
@@ -26,6 +26,11 @@ public sealed class CommandLineLimitGateTests
 
         /// <summary>The number (from 1) of the filtered base run that crashes without a result.</summary>
         public int CrashingBaseRun { get; init; }
+
+        /// <summary>
+        /// Scripts one filtered base run: it gets the run's number (from 1) and results folder. Null: the run goes on as usual.
+        /// </summary>
+        public Func<int, string, ProcessResult?>? BaseRun { get; init; }
 
         public Task<ProcessResult> RunShellAsync(ShellLaunch launch, CancellationToken ct)
         {
@@ -49,10 +54,15 @@ public sealed class CommandLineLimitGateTests
                     return Result(1, "crash");
                 }
 
+                if (BaseRun?.Invoke(BaseTestRuns.Count, ResultsFolder(command)) is { } scripted)
+                {
+                    return Task.FromResult(scripted);
+                }
+
                 tests = [.. Classes(command).Select(c => ($"Demo.Tests.{c}.Works", c == FailingClass ? "Failed" : "Passed"))];
             }
 
-            var folder = Regex.Match(command, "--results-directory \"([^\"]+)\"").Groups[1].Value;
+            var folder = ResultsFolder(command);
             Directory.CreateDirectory(folder);
             var failed = tests.Count(t => t.Outcome == "Failed");
             File.WriteAllText(Path.Combine(folder, "result.trx"), $"""
@@ -63,6 +73,9 @@ public sealed class CommandLineLimitGateTests
                 """);
             return Result(failed > 0 ? 1 : 0, "ran");
         }
+
+        public static string ResultsFolder(string command) =>
+            Regex.Match(command, "--results-directory \"([^\"]+)\"").Groups[1].Value;
 
         public static IEnumerable<string> Classes(string command) =>
             Regex.Matches(command, @"FullyQualifiedName~Demo\.Tests\.(\w+)\.").Select(m => m.Groups[1].Value);

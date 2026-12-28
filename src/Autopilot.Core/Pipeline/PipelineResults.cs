@@ -62,7 +62,7 @@ public sealed record ImplementResult(
     public string? BaseRedReason { get; init; }
 
     /// <summary>
-    /// Set on a rejected run whose only finding is a changed assertion of an existing test (ADR 0203): the text lists each change.
+    /// Set on a rejected run whose only findings are changed or removed assertions of existing tests (ADR 0203, 0285): the text lists each change.
     /// The pool parks the task with <c>ParkCode.AssertionChanges</c> for a person to approve instead of retrying.
     /// </summary>
     public string? AssertionChangeReason { get; init; }
