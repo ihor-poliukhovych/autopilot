@@ -471,4 +471,62 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         // Task 1182 removes the old rule on purpose: a prompt schedule may repeat every N minutes too.
         Assert.Equal("every 30 min", store.Add(new PromptSchedule("x", "X", "p", "daily", "08:00") { EveryMinutes = 30 }).When);
     }
+
+    private sealed class LabelAwareReader(List<GitHubIssue> issues) : IGitHubIssueReader
+    {
+        private static bool Has(GitHubIssue i, IReadOnlyList<string> labels) => i.Labels.Intersect(labels, StringComparer.OrdinalIgnoreCase).Any();
+
+        public Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GitHubIssue>>([.. issues.Where(i => Has(i, labels))]);
+
+        public Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GitHubIssue>>([.. issues.Where(i => !Has(i, labels))]);
+    }
+
+    [Fact]
+    public async Task An_issue_without_a_configured_label_is_named_shown_once_and_imported_only_by_a_click()
+    {
+        // The schema comes from migration 048 (a new assertion; the older version checks stay as they are).
+        Assert.True(Ws.LatestVersion >= 48);
+        List<GitHubIssue> issues = [Issue(41), new(891, "Plain <b>form</b> report", "It fails.", [], $"https://github.com/{Repo}/issues/891", "someone"), new(893, "Another", "", [], "", "someone")];
+        GithubIntakeAutomation Run() => new(_tasks, new LabelAwareReader(issues), List, (id, _) =>
+        {
+            _triage[id] = "agent-ready";
+            return Task.FromResult(true);
+        }, new CountingAgentRunBudget(100), null, clock: _clock);
+        var store = new SkippedIssueStore(_workspace, "shop");
+
+        var first = await Run().RunAsync(On(), default);
+
+        // The run names the skipped issues and creates a task only for the labelled one.
+        Assert.Contains("2 open issues skipped: no configured label (#891, #893)", first.Text, StringComparison.Ordinal);
+        Assert.Single(_tasks.List(includeClosed: true));
+        Assert.Equal([891, 893], store.Pending(Repo).Select(s => s.Issue.Number));
+
+        var second = await Run().RunAsync(On(), default);
+
+        // A later run makes no second card, and a quiet run says so in its first line.
+        Assert.Equal("Nothing new: 1 issues read, 1 already imported, 2 open issues skipped: no configured label (#891, #893).", second.Text);
+        Assert.Equal(2, store.Pending(Repo).Count);
+        Assert.Single(_tasks.List(includeClosed: true));
+
+        // Import is the click: the same task a normal intake import makes, and a second click makes none.
+        var (task, outcome) = store.Import(_tasks, Repo, 891)!.Value;
+        var expected = GitHubIntakeService.ToImport(Repo, issues[1], GitHubIntakeService.ExternalId(Repo, 891));
+        Assert.Equal(ImportOutcome.Created, outcome);
+        Assert.Equal(expected.Title, task.Title);
+        Assert.Equal(expected.Body, task.Body);
+        Assert.Equal(expected.Labels, task.Labels);
+        Assert.Equal(GitHubIntakeService.ExternalId(Repo, 891), task.ExternalId);
+        Assert.Null(store.Import(_tasks, Repo, 891));
+        Assert.Equal(2, _tasks.List(includeClosed: true).Count);
+
+        // Ignore ends the other card for good.
+        Assert.True(store.Ignore(Repo, 893));
+        _triage[task.Id] = "agent-ready";
+        var third = await Run().RunAsync(On(), default);
+        Assert.Empty(store.Pending(Repo));
+        Assert.DoesNotContain("skipped", third.Text, StringComparison.Ordinal);
+        Assert.Equal("Nothing new: 1 issues read, 1 already imported.", third.Text);
+    }
 }

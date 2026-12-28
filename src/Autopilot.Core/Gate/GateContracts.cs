@@ -50,6 +50,9 @@ public sealed record TestFacts(
     /// <summary>With gate.scope "ci" (ADR 0236): the test filter each test project ran with ("project: filter"). Empty for every other scope.</summary>
     public IReadOnlyList<string> TestFilters { get; init; } = [];
 
+    /// <summary>The shell did not start a test command of the branch because its line is too long (issue 973): no test failed.</summary>
+    public bool CommandTooLong { get; init; }
+
     /// <summary>With gate.scope "ci": where the base result came from (a fresh run, the cache, or another task's run). Null for every other scope.</summary>
     public string? BaseResultSource { get; init; }
 

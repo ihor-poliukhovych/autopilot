@@ -123,7 +123,8 @@ public sealed class InboxPageTests
             globalThis.localStorage = { getItem: k => mem.has(k) ? mem.get(k) : null, setItem: (k, v) => mem.set(k, String(v)) };
             """ + Setup + """
             const ids = () => rows().map(e => e.attrs['data-id']);
-            const sub = () => text(find(view, e => has(e, 'sub'))[0]);
+            // the Oldest/Newest switch says the order: no "oldest first" label repeats it in the heading (task 1214)
+            const sub = () => find(find(view, e => e.tag === 'section' && e.attrs['data-part'] === 'waits')[0], e => has(e, 'sub')).length;
             const pick = v => find(view, e => e.attrs['data-value'] === v && e.tag === 'button' && e.attrs['aria-pressed'] !== undefined && (e.attrs['data-value'] === 'oldest' || e.attrs['data-value'] === 'newest'))[0].listeners.click();
             const out = { unknown: ids(), subUnknown: sub(), openUnknown: rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']) };
             pick('newest'); await flush();
@@ -140,9 +141,9 @@ public sealed class InboxPageTests
         if (r is not { } v) return;
         string[] ids(string n) => [.. v.GetProperty(n).EnumerateArray().Select(x => x.GetString()!)];
         Assert.Equal(["pool", "454", "297", "321"], ids("unknown"));
-        Assert.Equal("oldest first", v.GetProperty("subUnknown").GetString());
+        Assert.Equal(0, v.GetProperty("subUnknown").GetInt32());
         Assert.Equal(["321", "297", "454", "pool"], ids("newest"));
-        Assert.Equal("newest first", v.GetProperty("subNewest").GetString());
+        Assert.Equal(0, v.GetProperty("subNewest").GetInt32());
         Assert.Equal("newest", v.GetProperty("stored").GetString());
         Assert.Equal(["321", "297", "454", "pool"], ids("reloaded"));
         Assert.Equal(ids("openUnknown"), ids("openNewest"));
@@ -329,8 +330,16 @@ public sealed class InboxPageTests
             const changeList = find(row('12'), e => e.attrs['data-part'] === 'assertion-changes')[0];
             const changeClasses = [...changeList.set];
             const changeCode = find(changeList, e => e.tag === 'code').map(text);
+            // task 1214: one plain sentence, one blue button, code only under a closed "Details", and no note field until "Send back with a note" is clicked
+            const noteBefore = find(row('10'), e => e.attrs['data-part'] === 'retry-note').length;
+            const details = find(row('12'), e => e.tag === 'details');
+            const detailsInfo = details.map(e => ({ open: e.attrs.open ?? null, summary: text(find(e, x => x.tag === 'summary')[0]) }));
+            const codeOutsideDetails = find(row('12'), e => e.tag === 'code').filter(c => !details.some(d => find(d, x => x === c).length)).length;
+            const sentence = text(find(row('12'), e => e.attrs['data-part'] === 'decide')[0]);
+            const primaries = visible(row('12')).filter(e => has(e, 'p')).map(text);
             await act('10', 'retry-with-note').listeners.click();
             await flush();
+            const noteAfterClick = find(row('10'), e => e.attrs['data-part'] === 'retry-note').length;
             const withoutNote = api.calls.filter(c => c.method === 'POST').length;
             find(row('10'), e => e.attrs['data-part'] === 'retry-note')[0].value = 'Use the new helper.';
             await act('10', 'retry-with-note').listeners.click();
@@ -343,7 +352,7 @@ public sealed class InboxPageTests
             const posts = api.calls.filter(c => c.method === 'POST');
             const left = rows().length;
             stop();
-            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, ratingTexts, pipelineLink, approveButtons, changes, changeClasses, changeCode, withoutNote, posts, left }));
+            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, ratingTexts, pipelineLink, approveButtons, changes, changeClasses, changeCode, withoutNote, posts, left, noteBefore, noteAfterClick, detailsInfo, codeOutsideDetails, sentence, primaries }));
             """, ParkedApi);
         if (r is not { } v) return;
         Assert.Equal(["Take it myself", "Send back with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
@@ -373,6 +382,14 @@ public sealed class InboxPageTests
         Assert.Equal("block", css.Value(".inbox ul.w-why[data-part=\"assertion-changes\"] code", "display"));
         Assert.Equal("pre-wrap", css.Value(".inbox ul.w-why[data-part=\"assertion-changes\"] code", "white-space"));
         Assert.Equal("normal", css.Value(".inbox .w-why", "white-space", "(max-width: 640px)"));
+        Assert.Equal(0, v.GetProperty("noteBefore").GetInt32());
+        Assert.Equal(1, v.GetProperty("noteAfterClick").GetInt32());
+        var detailInfo = Assert.Single(v.GetProperty("detailsInfo").EnumerateArray());
+        Assert.Equal("Details", detailInfo.GetProperty("summary").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, detailInfo.GetProperty("open").ValueKind);
+        Assert.Equal(0, v.GetProperty("codeOutsideDetails").GetInt32());
+        Assert.StartsWith("The gate held #12 because it edits existing assertions.", v.GetProperty("sentence").GetString(), StringComparison.Ordinal);
+        Assert.Equal(["Send back with a note"], v.GetProperty("primaries").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
         var posts = v.GetProperty("posts").EnumerateArray().ToList();
         Assert.Equal(
@@ -380,6 +397,111 @@ public sealed class InboxPageTests
             posts.Select(p => p.GetProperty("url").GetString()));
         Assert.Equal("Use the new helper.", posts[0].GetProperty("body").GetProperty("text").GetString());
         Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    private const string GroupApi = """
+        export const calls = [];
+        const change = (file, o, n) => [{ file, old: o, new: n }];
+        const same = change('tests/PoolResourceGateTests.cs', 'Assert.Equal(2, x);', 'Assert.Equal(3, x);');
+        const parked = (id, changes, reason) => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T0' + (id % 10) + ':00:00Z', parkReason: reason, leftover: reason, question: null, assertionChanges: changes });
+        let items = [
+          parked('20', same, 'The gate held the change.'),
+          parked('21', same, 'The gate held the change.'),
+          parked('22', change('tests/OtherTests.cs', 'A', 'B'), 'The gate held the change.'),
+          parked('23', undefined, 'The research run failed: no worktree.'),
+          { kind: 'question', id: '24', title: 'Task 24', createdAt: '2026-11-29T04:00:00Z', parkReason: null,
+            masterReview: { outcome: 'left-to-you', reason: 'The pool master left it to a person', at: '2026-11-29T05:00:00Z' },
+            question: { id: '24', title: 'Task 24', question: 'Which one?\nSee ADR 0028 and `Foo.Bar`.', stale: false, canAnswer: true, options: ['A', 'B'], recommended: 1, reason: 'it is the smaller change.', inPool: false } },
+          { kind: 'base-red', id: 'base', title: 'The base is red', createdAt: '2026-11-29T01:00:00Z', parkReason: 'Failing: Autopilot.Web.Tests.InboxPageTests.X', question: null },
+          { kind: 'schedule', id: 's1', title: 'Schedule Daily stopped: out of time', createdAt: '2026-11-29T02:00:00Z', parkReason: 'Schedule Daily stopped: out of time', question: null },
+        ];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.includes('/inbox/master-weekly')) return [{ week: '2026-12-21', answered: 14, left: { security: 2 } }, { week: '2026-12-14', answered: 9, left: {} }];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          const m = /\/parked\/(\d+)\//.exec(url);
+          if (m) items = items.filter(i => i.id !== m[1]);
+          return {};
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void Waiting_cards_are_amber_and_failures_red_same_check_cards_are_grouped_and_repeated_texts_and_old_weeks_are_hidden()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const tone = id => ({ ring: has(find(row(id), e => has(e, 'ring'))[0], 'q') ? 'amber' : 'red', age: has(find(row(id), e => has(e, 'age'))[0], 'amber') ? 'amber' : 'red',
+              chip: find(row(id), e => has(e, 'kind'))[0].className });
+            const groups = find(view, e => e.attrs['data-part'] === 'group');
+            const approve = id => find(row(id), e => e.attrs['data-action'] === 'approve-assertions');
+            const inGroup = id => groups.some(g => find(g, e => e === row(id)).length > 0);
+            const weekly = () => find(view, e => e.attrs['data-part'] === 'weekly').map(text);
+            const more = () => find(view, e => e.attrs['data-action'] === 'weekly-more')[0];
+            const out = {
+              tones: { parked: tone('20'), research: tone('23'), question: tone('24'), base: tone('base'), schedule: tone('s1') },
+              groups: groups.length, heading: text(find(groups[0], e => e.attrs['data-part'] === 'group-head')[0]),
+              members: ['20', '21', '22'].map(inGroup), approveCounts: ['20', '21', '22'].map(id => approve(id).length),
+              groupCode: find(groups[0], e => e.tag === 'code').length, rowCode: find(row('20'), e => e.tag === 'code').length + find(row('21'), e => e.tag === 'code').length,
+              masterLeft: text(find(row('24'), e => e.attrs['data-part'] === 'master-review')[0]),
+              question: text(find(row('24'), e => e.attrs['data-part'] === 'decide')[0]),
+              scheduleBody: find(row('s1'), e => has(e, 'w-why')).length,
+              weeklyBefore: weekly(), moreLabel: text(more()),
+              baseSaid: text(find(row('base'), e => e.attrs['data-part'] === 'decide')[0]),
+              baseDetails: find(row('base'), e => e.tag === 'details').map(d => ({ open: !!d.attrs.open, names: text(d).includes('Autopilot.Web.Tests.InboxPageTests') })),
+            };
+            more().listeners.click();
+            out.weeklyAfter = weekly(); out.lessLabel = text(more());
+            await approve('21')[0].listeners.click(); await flush();
+            out.posts = api.calls.filter(c => c.method === 'POST').map(c => c.url);
+            out.groupsAfter = find(view, e => e.attrs['data-part'] === 'group').length;
+            out.left = rows().map(e => e.attrs['data-id']);
+            stop();
+            console.log(JSON.stringify(out));
+            """, GroupApi);
+        if (r is not { } v) return;
+        var tones = v.GetProperty("tones");
+        foreach (var amber in new[] { "parked", "question" })
+        {
+            Assert.Equal("amber", tones.GetProperty(amber).GetProperty("ring").GetString());
+            Assert.Equal("amber", tones.GetProperty(amber).GetProperty("age").GetString());
+            Assert.Equal("kind q", tones.GetProperty(amber).GetProperty("chip").GetString());
+        }
+        foreach (var red in new[] { "research", "base", "schedule" })
+        {
+            Assert.Equal("red", tones.GetProperty(red).GetProperty("ring").GetString());
+            Assert.Equal("red", tones.GetProperty(red).GetProperty("age").GetString());
+            Assert.Equal("kind act", tones.GetProperty(red).GetProperty("chip").GetString());
+        }
+        Assert.Equal(1, v.GetProperty("groups").GetInt32());
+        Assert.Equal("2 tasks changed the same check in PoolResourceGateTests", v.GetProperty("heading").GetString());
+        Assert.Equal([true, true, false], v.GetProperty("members").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal([1, 1, 1], v.GetProperty("approveCounts").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal(2, v.GetProperty("groupCode").GetInt32()); // the old and new text, once for the group
+        Assert.Equal(0, v.GetProperty("rowCode").GetInt32());
+        Assert.Equal("The master left this to you.", v.GetProperty("masterLeft").GetString());
+        var sentence = v.GetProperty("question").GetString()!;
+        Assert.Equal("Which one? Recommended: B (it is the smaller change).", sentence);
+        Assert.Equal(0, v.GetProperty("scheduleBody").GetInt32());
+        Assert.DoesNotContain("InboxPageTests", v.GetProperty("baseSaid").GetString());
+        var baseDetails = v.GetProperty("baseDetails").EnumerateArray().ToList();
+        Assert.Single(baseDetails);
+        Assert.False(baseDetails[0].GetProperty("open").GetBoolean());
+        Assert.True(baseDetails[0].GetProperty("names").GetBoolean());
+        Assert.Equal(["Week of 2026-12-21: the master answered 14, left 2 to you (security and the gate 2)"], v.GetProperty("weeklyBefore").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Show more", v.GetProperty("moreLabel").GetString());
+        Assert.Equal(2, v.GetProperty("weeklyAfter").GetArrayLength());
+        Assert.Equal("Show less", v.GetProperty("lessLabel").GetString());
+        // only the task whose button was clicked is approved
+        Assert.Equal(["/projects/k/pool/parked/21/approve-assertions"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()).Where(u => u!.Contains("/approve-assertions", StringComparison.Ordinal)));
+        Assert.Equal(0, v.GetProperty("groupsAfter").GetInt32());
+        Assert.Contains("20", v.GetProperty("left").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("21", v.GetProperty("left").EnumerateArray().Select(x => x.GetString()));
     }
 
     private const string EveryCardApi = """
@@ -604,7 +726,7 @@ public sealed class InboxPageTests
             console.log(JSON.stringify(result));
             """, Api);
         if (r is not { } v) return;
-        Assert.Equal(["t|", "w-id|#524", "w|The merge gate rejected the change (1 finding).", "a|Task problem, not Autopilot", "bt quiet undo|Undo"],
+        Assert.Equal(["t|", "w-id|#524", "a|Task problem, not Autopilot"],
             v.GetProperty("cells").EnumerateArray().Select(x => x.GetString()!).Select((c, i) => i == 0 ? "t|" : c));
         Assert.Contains("524", v.GetProperty("href").GetString(), StringComparison.Ordinal);
         Assert.Equal("button", v.GetProperty("role").GetString());
@@ -634,8 +756,9 @@ public sealed class InboxPageTests
         var steps = v.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("expanded").GetString() + "/" + s.GetProperty("full").GetBoolean()).ToArray();
         Assert.Equal(["true/True", "false/False", "true/True", "false/False", "false/False", "false/False"], steps);
         Assert.True(v.GetProperty("enterPrevented").GetBoolean());
+        // the opened part holds the question, the reason and Undo; the answer is already whole on the line
         Assert.Contains("The merge gate rejected the change (1 finding).", v.GetProperty("full").GetString(), StringComparison.Ordinal);
-        Assert.Contains("Task problem, not Autopilot", v.GetProperty("full").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Undo", v.GetProperty("full").GetString(), StringComparison.Ordinal);
         Assert.True(v.GetProperty("opened").GetBoolean());
     }
 
@@ -684,7 +807,7 @@ public sealed class InboxPageTests
         phone = phone[..phone.IndexOf("\n}", StringComparison.Ordinal)];
         Assert.Matches(@"\.inbox \.dec-line \{[^}]*min-height: 44px", phone);
         Assert.Matches(@"\.inbox \.dec \.undo \{[^}]*min-height: 44px[^}]*min-width: 44px", phone);
-        Assert.Matches(@"\.inbox \.dec \.w \{[^}]*text-overflow: ellipsis", css);
+        Assert.Matches(@"\.inbox \.dec \.a \{[^}]*white-space: normal", css);
         Assert.Matches(@"\.inbox \.dec-line \{[^}]*minmax\(0, 1fr\)", css);
         Assert.Matches(@"\.inbox \.dec-full\[hidden\] \{ display: none", css);
     }
@@ -828,7 +951,7 @@ public sealed class InboxPageTests
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             const row = id => rows().find(e => e.attrs['data-id'] === id);
-            const out = { why: find(row('52'), e => has(e, 'w-why')).map(text), openButton: find(row('52'), e => e.attrs['data-action'] === 'open-question').length,
+            const out = { why: find(row('52'), e => has(e, 'w-say')).map(text), openButton: find(row('52'), e => e.attrs['data-action'] === 'open-question').length,
               link: find(row('52'), e => e.attrs['data-action'] === 'open-tracker').length };
             find(row('52'), e => e.attrs['data-action'] === 'open-question')[0].listeners.click(); await flush();
             const list = find(row('52'), e => e.tag === 'ol' && e.attrs['data-part'] === 'tracker-options')[0];
@@ -898,7 +1021,7 @@ public sealed class InboxPageTests
             console.log(JSON.stringify(out));
             """, KindsApi);
         if (r is not { } v) return;
-        Assert.Equal("bt quiet", v.GetProperty("scheduleClass").GetString());
+        Assert.Equal("bt p", v.GetProperty("scheduleClass").GetString()); // the only step of a schedule card is its one blue button
         Assert.Equal(["Open Automations"], v.GetProperty("link").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["30", "31", "32"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["s1", "30", "31", "32"], v.GetProperty("restored").EnumerateArray().Select(x => x.GetString()));
@@ -917,6 +1040,7 @@ public sealed class InboxPageTests
               trackerButtons: find(row('30'), e => e.tag === 'button').length,
               trackerLink: find(row('30'), e => e.attrs['data-action'] === 'open-tracker').map(e => [text(e), e.attrs.href]),
             };
+            await find(row('31'), e => e.attrs['data-action'] === 'retry-with-note')[0].listeners.click(); await flush(); // opens the note
             find(row('31'), e => e.attrs['data-part'] === 'retry-note')[0].value = 'Try again.';
             await find(row('31'), e => e.attrs['data-action'] === 'retry-with-note')[0].listeners.click(); await flush();
             out.toast = text(find(box, e => has(e, 'toast')).at(-1));

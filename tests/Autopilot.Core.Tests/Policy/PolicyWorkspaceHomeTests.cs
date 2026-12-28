@@ -117,6 +117,79 @@ public class PolicyWorkspaceHomeTests
         Assert.True(Eval("Write", new { file_path = file, content = "x" }, Policy([Path.GetDirectoryName(Notes)!])).Allowed);
     }
 
+    // ADR 0280: a project's own .mcp.json in ~/.autopilot/projects/<project>/ is neither read nor written, with any tool and any spelling.
+    [Fact]
+    public void A_project_mcp_json_in_the_workspace_is_denied_for_every_tool_and_spelling_and_the_repository_file_is_not()
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var full = Path.Combine(profile, ".autopilot", "projects", "my-proj", ".mcp.json");
+        var policy = Policy([profile, Path.Combine(profile, ".autopilot")]) with
+        {
+            AllowedTools = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob", "Bash"],
+            AllowedCommands = ["cat", "grep", "type", "git diff"],
+            ReadOnlyFolders = [Path.Combine(profile, ".autopilot")],
+        };
+        var spellings = new[]
+        {
+            full,
+            full.Replace('\\', '/'),
+            full.Replace('/', '\\'),
+            full.ToUpperInvariant(),
+            "~/.autopilot/projects/my-proj/.mcp.json",
+            "~\\.autopilot\\projects\\my-proj\\.mcp.json",
+            "$HOME/.autopilot/projects/my-proj/.mcp.json",
+            "${HOME}/.autopilot/projects/my-proj/.mcp.json",
+            "%USERPROFILE%\\.autopilot\\projects\\my-proj\\.mcp.json",
+            "$env:USERPROFILE/.autopilot/projects/my-proj/.mcp.json",
+            Path.Combine(profile, ".autopilot", "projects", "other", "..", "my-proj", ".mcp.json"),
+            Path.Combine(profile, ".autopilot", ".", "projects", "my-proj", ".mcp.json"),
+            Path.GetRelativePath(Root, full),
+            "../../../.autopilot/projects/my-proj/.mcp.json",
+            "\"" + full + "\"",
+            "'" + full.Replace('\\', '/') + "'",
+            full + ".",
+        };
+        foreach (var spelling in spellings)
+        {
+            foreach (var (tool, input) in new (string, object)[]
+            {
+                ("Read", new { file_path = spelling }),
+                ("Write", new { file_path = spelling, content = "x" }),
+                ("Edit", new { file_path = spelling, old_string = "a", new_string = "b" }),
+                ("MultiEdit", new { file_path = spelling, edits = Array.Empty<string>() }),
+                ("NotebookEdit", new { notebook_path = spelling, new_source = "x" }),
+                ("Grep", new { pattern = "command", path = spelling }),
+                ("Glob", new { pattern = "*", path = spelling }),
+                ("Bash", new { command = "cat " + spelling }),
+                ("Bash", new { command = "git diff --no-index " + spelling }),
+            })
+            {
+                var d = Eval(tool, input, policy);
+                Assert.False(d.Allowed, $"{tool} {spelling}");
+                Assert.Contains("rule: project-mcp-file", d.Reason, StringComparison.Ordinal);
+            }
+        }
+
+        // A search of the folders that hold the file, a glob, a quoted path with a space and a redirect are denied too.
+        Assert.False(Eval("Grep", new { pattern = "x", path = Path.GetDirectoryName(full) }, policy).Allowed);
+        Assert.False(Eval("Grep", new { pattern = "x", path = Path.Combine(profile, ".autopilot", "projects") }, policy).Allowed);
+        Assert.False(Eval("Grep", new { pattern = "x", path = Path.Combine(profile, ".autopilot") }, policy).Allowed);
+        Assert.False(Eval("Grep", new { pattern = "x", glob = "**/.autopilot/projects/*/.mcp.json" }, policy).Allowed);
+        Assert.False(Eval("Glob", new { pattern = "**/.autopilot/proj*/*/.mcp.json" }, policy).Allowed);
+        Assert.False(Eval("Bash", new { command = "cat \"" + Path.Combine(profile, ".autopilot", "projects", "my proj", ".mcp.json").Replace('\\', '/') + "\"" }, policy).Allowed);
+        Assert.False(Eval("Bash", new { command = "cat ~/.autopilot/pro*/*/.mc*" }, policy).Allowed);
+        Assert.False(Eval("Bash", new { command = "grep -r command ~/.autopilot/projects/" }, policy).Allowed);
+        Assert.False(Eval("Bash", new { command = "grep x >" + full.Replace('\\', '/') }, policy).Allowed);
+        Assert.False(Eval("Bash", new { command = "grep x FILE=" + full.Replace('\\', '/') }, policy).Allowed);
+
+        // The repository's own .mcp.json and the repository's .autopilot folder are not touched by the rule.
+        Assert.True(Eval("Read", new { file_path = ".mcp.json" }, policy).Allowed);
+        Assert.True(Eval("Read", new { file_path = ".autopilot/autopilot.json" }, policy).Allowed);
+        Assert.True(Eval("Grep", new { pattern = "command", path = ".autopilot" }, policy).Allowed);
+        Assert.True(Eval("Grep", new { pattern = ".autopilot/projects/x/.mcp.json", glob = "**/*.md" }, policy).Allowed);
+        Assert.True(Eval("Bash", new { command = "git diff .autopilot/tasks" }, policy).Allowed);
+    }
+
     [Fact]
     public void Without_a_configured_folder_the_policy_guards_the_folder_the_agents_read()
     {

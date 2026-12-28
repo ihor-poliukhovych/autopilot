@@ -64,7 +64,7 @@ public static class ParkedEndings
         var held = approvals.Pending(id) ?? throw new InvalidOperationException($"Task {number} has no assertion changes waiting for approval.");
         approvals.Approve(id, now);
         tasks.Comment(number, "Approved the assertion changes the gate held (head " + held.Head[..Math.Min(12, held.Head.Length)] + "):\n\n"
-            + string.Join("\n", held.Changes.Select(c => $"- {c.File}: `{c.Old}` -> `{c.New}`")), author);
+            + string.Join("\n", held.Changes.Select(c => $"- {c.File}: `{c.Old}`" + (c.New.Length == 0 ? " (removed)" : $" -> `{c.New}`"))), author);
         state.Unpark(id);
         pool.Add(id);
     }

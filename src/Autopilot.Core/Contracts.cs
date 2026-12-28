@@ -329,7 +329,9 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.WebFetchHosts"/>.</summary>
     IReadOnlyList<string>? WebFetchHosts = null,
     /// <summary>See <see cref="Policy.ToolPolicy.KnowledgeFolder"/>.</summary>
-    string? KnowledgeFolder = null);
+    string? KnowledgeFolder = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.RunConfigFolders"/>.</summary>
+    IReadOnlyList<string>? RunConfigFolders = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
@@ -344,7 +346,11 @@ public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath,
 /// The <c>env</c> block of the server's <c>.mcp.json</c> entry, names and raw values as written (<c>${VAR}</c> and
 /// <c>${VAR:-default}</c> are expanded by <see cref="Mcp.McpEnvironment"/> when the run's mcp.json is written). Null: none.
 /// </param>
-public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env = null);
+/// <param name="Context">
+/// The <c>AUTOPILOT_*</c> variables of the run that starts a listed project server (ADR 0282): literal values, never expanded, and a name
+/// in <paramref name="Env"/> wins. Null for every built-in server.
+/// </param>
+public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env = null, IReadOnlyDictionary<string, string>? Context = null);
 
 public sealed record TokenUsage(long InputTokens, long OutputTokens, long CacheReadInputTokens, long CacheCreationInputTokens)
 {

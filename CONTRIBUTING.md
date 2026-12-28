@@ -124,7 +124,7 @@ A change that sets a new rule for the code adds it here, with the reason.
 - **Core is divided by subject, with no controllers.** Autopilot is a command-line tool with a local web page. A
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.
-- **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes, one file that lists the routes.
+- **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes; `Endpoints.cs` lists the routes by calling one static `*Routes` class per subject (`TaskRoutes`, `KnowledgeRoutes`, `RunRoutes` and so on), and keeps the pool routes.
 - **Time comes from `TimeProvider`.** Code that needs the time takes one, and tests pass `TestClock.At(...)`. Why: tests
   never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)). A few older places still read
   `DateTimeOffset.UtcNow`; do not copy them.

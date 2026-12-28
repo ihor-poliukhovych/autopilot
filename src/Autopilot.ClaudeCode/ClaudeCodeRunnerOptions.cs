@@ -15,6 +15,9 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public required string HookCommand { get; init; }
 
+    /// <summary>The root of the workspace in use; the policy guards the projects' own files in it. Null: the default one.</summary>
+    public string? WorkspaceRoot { get; init; }
+
     /// <summary>
     /// How long one run may take when the role's own <c>timeoutMinutes</c> is not set. Null: the role's default
     /// (60 minutes for the implementer, 30 for the others, see <c>RoleConfig.DefaultTimeoutMinutes</c>).

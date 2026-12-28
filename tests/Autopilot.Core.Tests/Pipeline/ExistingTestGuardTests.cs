@@ -520,6 +520,50 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void A_removed_assertion_is_paired_only_with_an_added_one_of_the_same_test_method()
+    {
+        // One loses its assertion; the added one sits in Two, so the removed one has no new line. Two's extra pairs with nothing.
+        var check = Check(OldText
+            .Replace("        Assert.Equal(1, Old.One());\n", string.Empty, StringComparison.Ordinal)
+            .Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(2, Old.Two());\n        Assert.Equal(9, Old.Nine());", StringComparison.Ordinal));
+
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", string.Empty)], check.Changes);
+
+        // Two removed and one added in the same method: paired in order, the extra one is empty.
+        var same = Check(OldText.Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());", StringComparison.Ordinal)
+            .Replace("Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);", StringComparison.Ordinal));
+        Assert.Equal([
+            new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);"),
+            new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], same.Changes);
+    }
+
+    [Fact]
+    public void A_changed_assertion_on_a_badly_indented_closing_line_is_still_held()
+    {
+        // The line starts with } and is indented less than the method, so the method blocks cut it off; the change must still be listed.
+        const string before = "public class T\n{\n    [Fact]\n    public void One()\n    {\n        Run(() =>\n        {\n            x();\n}).Should().Be(1);\n}\n";
+        var folder = Worktree(null);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, OldPath), before.Replace("Be(1)", "Be(2)", StringComparison.Ordinal));
+            var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, before)]), folder, []);
+
+            Assert.Equal([new AssertionChange(OldPath, "}).Should().Be(1);", string.Empty)], check.Changes);
+
+            var weakened = check.Findings.Where(f => f.RuleId == RedTestGuard.ExistingLoosenedRule).ToList();
+            Assert.NotEmpty(weakened);
+            var open = RedTestGuard.ApplyApprovals(weakened, check, "001", null, NewStore(), otherwisePassed: true);
+
+            Assert.Equal(check.Changes, open);
+            Assert.NotEmpty(weakened);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public async Task The_green_step_rejects_an_unreported_edit_to_an_existing_test()
     {
         var result = await RunFixAsync(worktree =>

@@ -38,7 +38,10 @@ export async function mcpBody(body, key, draft) {
   };
 
   body.append(h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'Servers of this project\'s .mcp.json that its agents may use. Name the exact tools each step may call; a step with no tool gets nothing from the server. A wildcard is refused. Prefer read-only tools: Autopilot cannot tell whether an outside tool writes. Credentials stay in the server\'s own environment, never here.')));
+    h('div', { class: 'purpose' }, 'Servers of this project\'s own .mcp.json (in its folder of the workspace, next to autopilot.json) and of the repository\'s .mcp.json that its agents may use. The same name in both: the project\'s own file wins. Agent tools cannot read or write the project\'s own file. Name the exact tools each step may call; a step with no tool gets nothing from the server. A wildcard is refused. Prefer read-only tools: Autopilot cannot tell whether an outside tool writes. Credentials stay in the server\'s own environment, never here.')));
+  for (const problem of view.problems || []) {
+    body.append(h('div', { class: 'banner warn', 'data-part': 'mcp-problem' }, problem));
+  }
   if (names.length === 0) {
     body.append(h('p', { class: 'hint', 'data-part': 'mcp-none' }, 'No MCP servers in the project\'s .mcp.json.'));
     return;
@@ -55,8 +58,11 @@ export async function mcpBody(body, key, draft) {
 
     const toggle = h('input', { type: 'checkbox', 'data-mcp-switch': row.server, checked: row.on });
     toggle.addEventListener('change', () => { row.on = toggle.checked; fields.hidden = !row.on; sync(); });
+    const origin = (view.origins || []).find(o => o.server === row.server);
     body.append(h('section', { class: 'card stack', 'data-mcp-row': row.server },
       h('label', {}, toggle, ' ', h('b', {}, row.server)),
+      origin ? h('div', { class: 'hint mono', 'data-mcp-origin': row.server }, `from ${origin.source === 'project' ? 'the project\'s own .mcp.json' : 'the repository\'s .mcp.json'}: ${origin.file}`) : null,
+      origin && origin.overrides ? h('div', { class: 'banner warn', 'data-mcp-overrides': row.server }, 'The project\'s own .mcp.json has a server of this name, and it is used instead of the one in the repository\'s .mcp.json.') : null,
       missing ? h('div', { class: 'banner warn' }, 'This server is listed but is not in .mcp.json. Runs go on without it.') : null,
       fields));
   }

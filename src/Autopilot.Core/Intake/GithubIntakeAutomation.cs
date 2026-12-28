@@ -26,7 +26,8 @@ public sealed record GithubIntakeAutomationReport(
     IReadOnlyList<string>? NotQueued = null,
     IReadOnlyList<string>? WaitingForPerson = null,
     string? MasterReview = null,
-    int MasterAnswered = 0)
+    int MasterAnswered = 0,
+    IReadOnlyList<int>? SkippedNoLabel = null)
 {
     public bool Succeeded => Error is null;
 
@@ -47,12 +48,16 @@ public sealed record GithubIntakeAutomationReport(
             static string Ids(IEnumerable<string> ids) => string.Join(", ", ids.Select(i => "#" + i));
             var waiting = WaitingForPerson ?? [];
             var waitingText = waiting.Count == 0 ? string.Empty : $"{waiting.Count} open {(waiting.Count == 1 ? "task waits" : "tasks wait")} for a person ({Ids(waiting)})";
+            // The open issues without a configured label are never imported by the run; the line names them so they are not unseen (ADR 0279).
+            var skipped = SkippedNoLabel ?? [];
+            var skippedText = skipped.Count == 0 ? string.Empty
+                : $", {skipped.Count} open {(skipped.Count == 1 ? "issue" : "issues")} skipped: no configured label ({Ids(skipped.Select(n => n.ToString(CultureInfo.InvariantCulture)))})";
             if (!HasNews)
             {
                 // A run with nothing new but waiting tasks must not read like a quiet one (#901).
                 return waiting.Count == 0
-                    ? $"{NothingNew} {IssuesRead} issues read, {AlreadyImported} already imported."
-                    : $"Nothing new, but {waitingText}. {IssuesRead} issues read, {AlreadyImported} already imported.";
+                    ? $"{NothingNew} {IssuesRead} issues read, {AlreadyImported} already imported{skippedText}."
+                    : $"Nothing new, but {waitingText}. {IssuesRead} issues read, {AlreadyImported} already imported{skippedText}.";
             }
 
             var text = new StringBuilder();
@@ -74,6 +79,7 @@ public sealed record GithubIntakeAutomationReport(
                 text.Append(CultureInfo.InvariantCulture, $" ({Ids(AddedToPool)})");
             }
 
+            text.Append(skippedText);
             text.Append('.');
             text.AppendLine();
             if (MasterReview is not null)
@@ -261,7 +267,7 @@ public sealed class GithubIntakeAutomation(
         return new GithubIntakeAutomationReport(import.CreatedTasks.Count + import.AlreadyImported, import.CreatedTasks, import.AlreadyImported, triaged,
             readyCount, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued,
             after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "needs-human", Stale: false }).Select(e => e.Id).ToList(),
-            reviewed is null ? null : "Pool master review: " + reviewed.Summary, reviewed?.Answered ?? 0);
+            reviewed is null ? null : "Pool master review: " + reviewed.Summary, reviewed?.Answered ?? 0, import.SkippedNoLabel);
     }
 
     private static bool IsGithub(WorkItemListEntry e) => e.Labels?.Contains(GitHubIntakeService.FromGithubLabel, StringComparer.OrdinalIgnoreCase) == true;

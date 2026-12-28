@@ -6,10 +6,10 @@ namespace Autopilot.Core.Gate;
 public static partial class GateScopeSelector
 {
     /// <summary>
-    /// The longest class filter a changed web file may produce. cmd.exe takes 8191 characters for the whole command line, with the
-    /// project path and the logger arguments beside the filter. A longer filter runs the project without one.
+    /// The longest class filter, whatever kind of file changed. cmd.exe takes 8191 characters for the whole command line, with the
+    /// project path and the logger arguments beside the filter. A longer filter runs the project without one (issue 973).
     /// </summary>
-    private const int MaxWebFilterLength = 7000;
+    internal const int MaxFilterLength = 7000;
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
 

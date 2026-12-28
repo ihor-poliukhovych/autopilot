@@ -12,10 +12,10 @@ public sealed record InvestigateAccess(IReadOnlyDictionary<string, McpServerSpec
     /// The access of an investigation. The <c>investigate</c> entries of the project's <c>mcp</c> setting win; only when it lists none
     /// does <c>investigate.mcp</c> apply (ADR 0174).
     /// </summary>
-    public static InvestigateAccess Resolve(InvestigateConfig config, string repositoryFolder, IReadOnlyList<McpServerAccess>? mcp = null)
+    public static InvestigateAccess Resolve(InvestigateConfig config, string repositoryFolder, IReadOnlyList<McpServerAccess>? mcp = null, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var access = Mcp.ProjectMcpAccess.Resolve(mcp, "investigate", repositoryFolder, config.Mcp);
+        var access = Mcp.ProjectMcpAccess.Resolve(mcp, "investigate", repositoryFolder, config.Mcp, dataFolder);
         return new InvestigateAccess(access.Servers, access.Tools, access.Missing);
     }
 

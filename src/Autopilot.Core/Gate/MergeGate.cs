@@ -181,6 +181,10 @@ public static class MergeGate
                             $"Tests failed on a clean checkout of the branch that do not fail on the base: {FailedList(split.New, tests)}. See the gate log."));
                     }
                 }
+                else if (tests.CommandTooLong && FailedList(null, tests) is null)
+                {
+                    findings.Add(new("tests.pass", "The test command did not start on a clean checkout of the branch: the command line is too long for the shell. See the gate log."));
+                }
                 else
                 {
                     findings.Add(new("tests.pass", FailedList(null, tests) is { } named

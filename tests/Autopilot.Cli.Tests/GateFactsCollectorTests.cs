@@ -1454,6 +1454,8 @@ public sealed class GateFactsCollectorTests
         Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
         Assert.Contains("the full test projects are not started", tests.Log, StringComparison.Ordinal);
+        Assert.Single(lines, l => l.Contains("gate-head always-run stage started", StringComparison.Ordinal));
+        Assert.Single(lines, l => l.Contains("gate-head always-run stage ended: failed, the round stops here", StringComparison.Ordinal));
 
         // The early stop counted only the always-run tests: that is no count drop (the base ran more).
         Assert.NotNull(tests.CountsNotComparable);
@@ -1476,10 +1478,46 @@ public sealed class GateFactsCollectorTests
         Assert.Contains(lines, l => l.Contains("gate-head always-run test started", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
         Assert.Equal(3, tests.TestCountAfter);
+        Assert.Single(lines, l => l.Contains("gate-head always-run stage ended: passed", StringComparison.Ordinal));
 
         var (plainLines, plain, _, _) = await CollectWithAlwaysRunAsync(true, []);
         Assert.True(plain.TestsSucceeded, plain.Log);
-        Assert.DoesNotContain(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
+        Assert.Contains(plainLines, l => l.Contains("gate-head test started", StringComparison.Ordinal));
+        var skipped = Assert.Single(plainLines, l => l.Contains("always-run", StringComparison.Ordinal));
+        Assert.Contains("stage skipped: gate.alwaysRunTests is empty", skipped, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("echo tests", "commands.test is not plain dotnet test")]
+    [InlineData("dotnet test \"Autopilot.slnx\"", "gate.testReport is set")]
+    public async Task The_always_run_stage_says_why_it_is_skipped_when_the_test_command_or_report_rules_it_out(string testCommand, string reason)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig
+            {
+                AlwaysRunTests = [new AlwaysRunTest { Project = "tests/OtherTests/OtherTests.csproj", Filter = "FullyQualifiedName~Conventions" }],
+                TestReport = reason.Contains("testReport", StringComparison.Ordinal) ? new TestReportConfig { Path = "report.xml" } : new TestReportConfig(),
+            },
+            Commands = new CommandsConfig { Build = "echo ok", Test = testCommand },
+        };
+        var lines = new List<string>();
+        using var _ = GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
+
+        await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        var skipped = Assert.Single(lines, l => l.Contains("always-run", StringComparison.Ordinal));
+        Assert.Contains($"stage skipped: {reason}", skipped, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -877,7 +877,7 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
             foreach (var change in held.Changes)
             {
-                await context.Out.WriteLineAsync($"- {change.File}: {change.Old} -> {change.New}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"- {change.File}: {change.Old}{(change.New.Length == 0 ? " (removed)" : " -> " + change.New)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;

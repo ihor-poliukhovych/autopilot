@@ -120,17 +120,36 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
         return new GitHubIntakeReport(created, already, skipped, null, await UnlabelledAsync(repository!, config.Labels, ct).ConfigureAwait(false));
     }
 
-    /// <summary>The open issues with none of the configured labels. Best effort: a failed read only means no list.</summary>
+    /// <summary>
+    /// The open issues with none of the configured labels. Each new one is stored once, so its Inbox card shows once; nothing
+    /// is imported here (ADR 0279). Best effort: a failed read only means no list.
+    /// </summary>
     private async Task<IReadOnlyList<int>> UnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
+        IReadOnlyList<GitHubIssue> issues;
         try
         {
-            return await reader.ListUnlabelledAsync(repository, labels, ct).ConfigureAwait(false);
+            issues = await reader.ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false);
         }
         catch (IntakeReadException)
         {
             return [];
         }
+
+        var store = new SkippedIssueStore(tasks.Workspace, tasks.ProjectKey);
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var waiting = new List<int>();
+        foreach (var issue in issues.Where(i => i.Number > 0))
+        {
+            store.Record(repository, issue, now);
+            // An issue a person ignored or imported by its card is not a skipped one any more.
+            if (store.Get(repository, issue.Number)?.State == SkippedIssueStore.Shown)
+            {
+                waiting.Add(issue.Number);
+            }
+        }
+
+        return waiting;
     }
 
     /// <summary>The task for an issue. Labels and the link are ours; only the title and the quoted text come from the issue.</summary>

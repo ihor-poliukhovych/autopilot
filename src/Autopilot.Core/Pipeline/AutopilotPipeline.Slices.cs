@@ -372,7 +372,10 @@ public sealed partial class AutopilotPipeline
             {
                 var file = $"slice-{step.Number}-{name}.txt";
                 await File.WriteAllTextAsync(Path.Combine(runFolder, file), result.Output, ct).ConfigureAwait(false);
-                return new SliceCheckFailure($"the {name} command failed after the slice (output in {file})", name, result.Output);
+                var what = Process.CommandLineLimit.Refused(result.Output)
+                    ? $"the {name} command did not start: the command line is too long for the shell (output in {file})"
+                    : $"the {name} command failed after the slice (output in {file})";
+                return new SliceCheckFailure(what, name, result.Output);
             }
 
             async Task<SliceCommandResult> RunOneAsync()

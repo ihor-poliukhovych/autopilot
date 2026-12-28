@@ -31,6 +31,12 @@ autopilot intake github --project <key> --once
   it creates nothing, and it never overwrites a task a person edited. It is the same path as the tracker import (`LocalTaskService.Import`).
 - Every new task is an ordinary Inbox task, triaged by the automation (see below).
 - The task page shows a "GitHub #N" link to the issue, and the task stays editable.
+- An open issue with none of the configured labels is never imported by a run, because anyone can open an issue in a public
+  repository. The report names it in its first line (`... 2 open issues skipped: no configured label (#891, #893)`, also in
+  a "Nothing new" report). Each new one gets one Inbox card with **Import** and **Ignore** (ADR 0279). Import is a person's
+  click and makes the task like any other import (same external id, labels and sanitised text; a second import makes no
+  duplicate). Ignore ends the card for good. A run never makes a second card for the same issue; the shown and ignored
+  issues are kept in the workspace table `skipped_issues`.
 - Settings shows the last check (time, the new tasks, how many were already imported) and a "Check now" button.
 - The "Check now" button starts the automation below once.
 

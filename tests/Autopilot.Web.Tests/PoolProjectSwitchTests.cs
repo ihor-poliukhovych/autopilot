@@ -101,15 +101,15 @@ public sealed class PoolProjectSwitchTests
     }
 
     [Fact]
-    public void The_header_line_items_are_separate_and_the_final_PR_is_a_plain_link()
+    public void The_integration_branch_row_is_plain_text_with_the_merged_tasks_and_the_final_PR_as_a_plain_link()
     {
         var r = Run("header");
-        Assert.Equal("UL", r.GetProperty("tag").GetString());
-        var items = r.GetProperty("items").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(3, items.Length); // #648: the items are the dashboard meta line now; no started time here, no slot count
-        Assert.Equal("integration/alpha", items[0]);
-        Assert.Equal("Final PR (draft) ↗", items[1]); // #858: a plain link to the open PR
-        Assert.StartsWith("1 task merged", items[2]);
+        Assert.Equal("DD", r.GetProperty("tag").GetString());
+        Assert.StartsWith("integration/alpha1 task merged", r.GetProperty("text").GetString());
+        Assert.EndsWith("Final PR (draft) ↗", r.GetProperty("text").GetString());
+        Assert.Equal(0, r.GetProperty("code").GetInt32()); // plain text that wraps, not a code box
+        Assert.False(r.GetProperty("meta").GetBoolean());
+        Assert.Equal("A", r.GetProperty("pr").GetProperty("tag").GetString()); // #858: a plain link to the open PR
         Assert.False(r.GetProperty("raw").GetBoolean());
     }
 }

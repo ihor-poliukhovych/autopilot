@@ -23,7 +23,7 @@ public static partial class DoctorCommand
     /// </summary>
     public static async Task<CheckResult?> McpServersCheckAsync(string projectRoot, AutopilotConfig config, CancellationToken ct,
         Func<Autopilot.Core.McpServerSpec, string, CancellationToken, Task<McpProbeResult?>>? probe = null,
-        Func<string, string?>? getEnvironment = null)
+        Func<string, string?>? getEnvironment = null, string? dataFolder = null)
     {
         getEnvironment ??= Environment.GetEnvironmentVariable;
         var listed = (config.Mcp ?? []).Select(m => m.Server).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
@@ -32,14 +32,33 @@ public static partial class DoctorCommand
             return null;
         }
 
-        var found = Autopilot.Core.Scheduling.ScheduledPromptRunner.McpServersOf(projectRoot, listed);
-        var problems = listed.Where(s => !found.ContainsKey(s)).Select(s => $"\"{s}\" is not in .mcp.json").ToList();
+        // ADR 0280: the project's own .mcp.json first, then the repository's; the check names the file of each server.
+        var lookup = Autopilot.Core.Mcp.ProjectMcpFiles.Find(projectRoot, dataFolder, listed);
+        var found = lookup.Servers;
+        var notes = new List<string>();
+        foreach (var (name, source) in lookup.Sources.OrderBy(s => s.Key, StringComparer.Ordinal))
+        {
+            if (source.Kind == Autopilot.Core.Mcp.ProjectMcpFiles.ProjectKind)
+            {
+                notes.Add($"\"{name}\" comes from {source.File}" + (source.OverridesRepository ? ", and overrides the server of the same name in the repository's .mcp.json" : string.Empty));
+            }
+        }
+
+        var problems = listed.Where(s => !found.ContainsKey(s))
+            .Select(s => lookup.Problems is not null && lookup.Problems.TryGetValue(s, out var why) ? $"\"{s}\" is left out: {why}"
+                : lookup.LocalFile is null ? $"\"{s}\" is not in .mcp.json" : $"\"{s}\" is neither in {lookup.LocalFile} nor in the repository's .mcp.json").ToList();
         var skipped = new List<string>();
         foreach (var (name, spec) in found)
         {
             var result = await (probe ?? ProbeMcpServerAsync)(spec, projectRoot, ct).ConfigureAwait(false);
             if (result is not null)
             {
+                // ADR 0280: the command line of a server of the project's own file is never printed, so neither is a reason that quotes it.
+                if (lookup.Sources.TryGetValue(name, out var from) && from.Kind == Autopilot.Core.Mcp.ProjectMcpFiles.ProjectKind)
+                {
+                    result = result with { Reason = result.Skip ? "its command was not found or cannot be started" : "it ends at once" };
+                }
+
                 if (result.Skip)
                 {
                     skipped.Add($"\"{name}\" was not probed: {result.Reason}");
@@ -60,13 +79,13 @@ public static partial class DoctorCommand
 
         if (problems.Count > 0)
         {
-            return new CheckResult(CheckStatus.Warn, "MCP servers", string.Join("; ", problems.Concat(skipped)) + ". Runs go on without them.",
+            return new CheckResult(CheckStatus.Warn, "MCP servers", string.Join("; ", problems.Concat(skipped).Concat(notes)) + ". Runs go on without them.",
                 "Add the server to .mcp.json or take it out of the mcp setting, and make sure its command runs on this computer.");
         }
 
         return skipped.Count > 0
-            ? new CheckResult(CheckStatus.Skip, "MCP servers", string.Join("; ", skipped))
-            : new CheckResult(CheckStatus.Ok, "MCP servers", $"{listed.Count} listed, all start");
+            ? new CheckResult(CheckStatus.Skip, "MCP servers", string.Join("; ", skipped.Concat(notes)))
+            : new CheckResult(CheckStatus.Ok, "MCP servers", $"{listed.Count} listed, all start" + (notes.Count > 0 ? "; " + string.Join("; ", notes) : string.Empty));
     }
 
     /// <summary>What a probe found: a server that did not start (WARN) or one that cannot be probed the way a run starts it (SKIP).</summary>

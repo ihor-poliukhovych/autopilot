@@ -491,7 +491,7 @@ public static partial class DoctorCommand
                 await Report(repoAssetsCheck).ConfigureAwait(false);
             }
 
-            if (await McpServersCheckAsync(projectRoot, config, ct).ConfigureAwait(false) is { } mcpCheck)
+            if (await McpServersCheckAsync(projectRoot, config, ct, dataFolder: options.DataFolder).ConfigureAwait(false) is { } mcpCheck)
             {
                 await Report(mcpCheck).ConfigureAwait(false);
             }

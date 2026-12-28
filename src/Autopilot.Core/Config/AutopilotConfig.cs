@@ -250,7 +250,8 @@ public sealed record AutopilotConfig
     public InvestigateConfig Investigate { get; init; } = new();
 
     /// <summary>
-    /// MCP servers of the project's <c>.mcp.json</c> its agents may use, with the exact tools each step may call (ADR 0174).
+    /// MCP servers of the project's own <c>.mcp.json</c> (in its workspace folder, the one that wins) or the repository's <c>.mcp.json</c>
+    /// that its agents may use, with the exact tools each step may call (ADR 0174, 0280).
     /// Unset: no project MCP server in any run, as before.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

@@ -96,22 +96,22 @@ public sealed class InboxMasterReviewPageTests
             """, Api);
         if (r is not { } v) return;
         var outside = v.GetProperty("outside");
-        Assert.Equal("t w-id op w a bt quiet undo", string.Join(' ', outside.GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
+        Assert.Equal("t w-id op a", string.Join(' ', outside.GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
         Assert.Contains("has-op", outside.GetProperty("cls").GetString(), StringComparison.Ordinal);
-        Assert.Equal("t w-id w a bt quiet undo", string.Join(' ', v.GetProperty("plain").GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
+        Assert.Equal("t w-id a", string.Join(' ', v.GetProperty("plain").GetProperty("kids").EnumerateArray().Select(x => x.GetString())));
         Assert.DoesNotContain("has-op", v.GetProperty("plain").GetProperty("cls").GetString(), StringComparison.Ordinal);
         Assert.Equal(["Foo.Bar"], v.GetProperty("code").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Which Foo.Bar one?", v.GetProperty("question").GetString());
 
         var css = CssSheet.Load();
-        // desktop (1024 px): five columns without the label, six with it; the label column is its own, Undo is the last (auto) column of the same row
-        Assert.Equal("48px 44px minmax(0, 1fr) minmax(0, max-content) auto", css.Value(".inbox .dec-line", "grid-template-columns"));
-        Assert.Equal("48px 44px max-content minmax(0, 1fr) minmax(0, max-content) auto", css.Value(".inbox .dec-line.has-op", "grid-template-columns"));
+        // desktop (1024 px): three columns without the label, four with it; the answer takes the rest and is whole (Undo is in the opened part)
+        Assert.Equal("48px 44px minmax(0, 1fr)", css.Value(".inbox .dec-line", "grid-template-columns"));
+        Assert.Equal("48px 44px max-content minmax(0, 1fr)", css.Value(".inbox .dec-line.has-op", "grid-template-columns"));
         Assert.Equal("nowrap", css.Value(".inbox .dec .op", "white-space"));
         // narrow (390 px)
         const string narrow = "(max-width: 640px)";
-        Assert.Equal("36px 40px minmax(0, 1fr) minmax(0, 9ch) auto", css.Value(".inbox .dec-line", "grid-template-columns", narrow));
-        Assert.Equal("36px 40px minmax(0, 8ch) minmax(0, 1fr) minmax(0, 9ch) auto", css.Value(".inbox .dec-line.has-op", "grid-template-columns", narrow));
+        Assert.Equal("36px 40px minmax(0, 1fr)", css.Value(".inbox .dec-line", "grid-template-columns", narrow));
+        Assert.Equal("36px 40px minmax(0, 8ch) minmax(0, 1fr)", css.Value(".inbox .dec-line.has-op", "grid-template-columns", narrow));
         Assert.Equal("normal", css.Value(".inbox .dec .op", "white-space", narrow));
         // the weekly lines have inner padding; badges never shrink
         Assert.Equal("0 16px", css.Value(".inbox .w-why.weekly", "padding"));

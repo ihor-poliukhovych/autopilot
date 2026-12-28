@@ -247,6 +247,9 @@ public static class InboxKinds
     /// <summary>A recorded answer proposes to remove acceptance tests (ADR 0257): a person or the master confirms with one button. The id is the task id.</summary>
     public const string AcceptanceRemoval = "at-removal";
 
+    /// <summary>An open GitHub issue the intake skipped for having no configured label (ADR 0279): Import or Ignore. The id is the issue number.</summary>
+    public const string SkippedIssue = "skipped-issue";
+
     public const string SyncId = "sync";
 
     /// <summary>

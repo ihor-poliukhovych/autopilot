@@ -61,7 +61,7 @@ public static class PolicyJson
 /// <summary>Builds the content of the files the runner writes before it starts Claude Code.</summary>
 public static class ClaudeRunFileWriter
 {
-    public static ToolPolicy BuildPolicy(AgentRunRequest request, ClaudeRunFiles files)
+    public static ToolPolicy BuildPolicy(AgentRunRequest request, ClaudeRunFiles files, string? workspaceRoot = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(files);
@@ -90,7 +90,9 @@ public static class ClaudeRunFileWriter
             AllowedUrlHosts: request.AllowedUrlHosts is { Count: > 0 } hosts ? hosts : null,
             WebFetchHosts: request.WebFetchHosts,
             HiddenFiles: [Path.GetFullPath(files.McpConfigFile)],
-            KnowledgeFolder: string.IsNullOrWhiteSpace(request.KnowledgeFolder) ? null : request.KnowledgeFolder);
+            KnowledgeFolder: string.IsNullOrWhiteSpace(request.KnowledgeFolder) ? null : request.KnowledgeFolder,
+            WorkspaceProjectsFolder: new Autopilot.Core.Workspace.Workspace(workspaceRoot ?? Autopilot.Core.Workspace.Workspace.ResolveRoot(null)).ProjectsFolder,
+            RunConfigFolders: request.RunConfigFolders is { Count: > 0 } runConfigs ? runConfigs : null);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>
@@ -170,10 +172,16 @@ public static class ClaudeRunFileWriter
                 ["command"] = server.Command,
                 ["args"] = args,
             };
-            if (server.Env is { Count: > 0 } env)
+            if (server.Env is { Count: > 0 } || server.Context is { Count: > 0 })
             {
                 var values = new JsonObject();
-                foreach (var (variable, raw) in env.OrderBy(e => e.Key, StringComparer.Ordinal))
+                foreach (var (variable, literal) in (server.Context ?? new Dictionary<string, string>()).OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    values[variable] = literal;
+                }
+
+                // The server's own env block wins, and only its values are expanded (ADR 0245).
+                foreach (var (variable, raw) in (server.Env ?? new Dictionary<string, string>()).OrderBy(e => e.Key, StringComparer.Ordinal))
                 {
                     values[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, getEnvironment);
                 }
@@ -196,7 +204,7 @@ public static class ClaudeRunFileWriter
         ClaudeRunFiles files = ClaudeRunFiles.For(request.RunDirectory);
         Directory.CreateDirectory(files.RunDirectory);
 
-        File.WriteAllText(files.PolicyFile, PolicyJson.Serialize(BuildPolicy(request, files)));
+        File.WriteAllText(files.PolicyFile, PolicyJson.Serialize(BuildPolicy(request, files, options.WorkspaceRoot)));
         File.WriteAllText(
             files.SettingsFile,
             BuildSettingsJson(BuildHookCommand(options.HookCommand, files.PolicyFile), options.HookTimeoutSeconds));
