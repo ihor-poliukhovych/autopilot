@@ -107,11 +107,19 @@ public sealed class ProjectRenameTests : IDisposable
         var duplicate = Path.Combine(records, "a-duplicate.json");
         File.WriteAllText(duplicate, """{"CheckpointFolder":"x","CheckpointFolder":"y"}""");
 
-        new ProjectRename(workspace).Apply("old-key", "new-key");
+        var duplicateLast = Path.Combine(records, "z-duplicate.json");
+        File.WriteAllText(duplicateLast, """{"CheckpointFolder":"x","CheckpointFolder":"y"}""");
+        var mine2 = Record("mine-2", Path.Combine(workspace.ProjectFolder("old-key"), "out", "runs", "2"));
+
+        // The rename succeeds: it returns its plan and throws nothing.
+        var plan = new ProjectRename(workspace).Apply("old-key", "new-key");
+        Assert.Equal(workspace.ProjectFolder("new-key"), plan.NewFolder);
 
         Assert.Equal("""{"CheckpointFolder":"x","CheckpointFolder":"y"}""", File.ReadAllText(duplicate));
+        Assert.Equal("""{"CheckpointFolder":"x","CheckpointFolder":"y"}""", File.ReadAllText(duplicateLast));
 
         static string? Folder(string file) => System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("CheckpointFolder").GetString();
+        Assert.Equal(Path.Combine(workspace.ProjectFolder("new-key"), "out", "runs", "2"), Folder(mine2));
         Assert.Equal(Path.Combine(workspace.ProjectFolder("new-key"), "out", "runs", "1"), Folder(mine));
         Assert.Equal(Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"), Folder(other));
         Assert.Equal("not json", File.ReadAllText(broken));
