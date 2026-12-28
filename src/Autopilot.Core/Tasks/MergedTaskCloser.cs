@@ -12,7 +12,8 @@ namespace Autopilot.Core.Tasks;
 /// <paramref name="PullRequestUrl"/> is set when the evidence is a merged pull request (ADR 0121) instead of the branch tip.
 /// </summary>
 /// <param name="AlreadyClosed">The task was closed before its merge was found: only the merge is recorded.</param>
-public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false);
+/// <param name="Into">The branch the work was found in when it is not the base branch (the task's release branch, ADR 0295); null means the base branch.</param>
+public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false, string? Into = null);
 
 /// <summary>The result of closing one task with a merge lookup: whether it changed, the merged pull request recorded (or null), why the lookup was skipped (or null).</summary>
 public sealed record CloseWithMergeResult(bool Changed, string? MergedPullRequest, string? LookupSkipped);
@@ -32,12 +33,23 @@ public sealed class MergedTaskCloser(
     Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
     Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin",
     AutopilotConfig? naming = null, string? closedCheckedFile = null,
-    Func<(string Ref, IReadOnlyList<IntegrationMerge> Merges)?>? integration = null)
+    Func<(string Ref, IReadOnlyList<IntegrationMerge> Merges)?>? integration = null,
+    Func<LocalTask, string?>? releaseBranch = null)
 {
     private readonly DecisionDeriver _decisions = new(runs, git, baseBranch, remote);
 
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
+
+    /// <summary>
+    /// The release-branch lookup every path that builds a closer for the released check passes, so each gives the same answer:
+    /// the branch of the task's <c>release:</c> label, or null for a task without a release.
+    /// </summary>
+    public static Func<LocalTask, string?> ReleaseBranchLookup(AutopilotConfig config, string repositoryFolder)
+    {
+        var catalog = Config.ReleaseCatalog.For(config.Releases, repositoryFolder);
+        return task => catalog.BranchOf(task.Labels, null);
+    }
 
     /// <summary>The open tasks that are already in the base branch, in task order. Nothing is changed.</summary>
     /// <param name="lookupPullRequests">
@@ -68,13 +80,17 @@ public sealed class MergedTaskCloser(
                 continue;
             }
 
-            if (baseRef is not null && lastRuns.TryGetValue(task.Id, out var run)
+            if (lastRuns.TryGetValue(task.Id, out var run)
                 && string.Equals(run.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(run.Branch)
-                && await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false) is { } tip
-                && await git.IsAncestorAsync(tip, baseRef, ct).ConfigureAwait(false))
+                && await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false) is { } tip)
             {
-                found.Add(new ReleasedTask(task.Number, task.Title, run.Branch, tip));
-                continue;
+                // ADR 0295: a task built from a release branch is released once its work is in that branch, or in the base.
+                var into = await ContainingBranchAsync(task, tip, baseRef, ct).ConfigureAwait(false);
+                if (into is not null)
+                {
+                    found.Add(new ReleasedTask(task.Number, task.Title, run.Branch, tip, Into: into == baseBranch ? null : into));
+                    continue;
+                }
             }
 
             rest.Add(task);
@@ -124,6 +140,43 @@ public sealed class MergedTaskCloser(
         PullRequestNote = notes.Count == 0 ? null : string.Join(Environment.NewLine, notes);
         MarkChecked(checkedNow);
         return found.OrderBy(t => t.Number).ToList();
+    }
+
+    /// <summary>The release branch of the task, or null for a task without a release or one whose release branch is the base.</summary>
+    private string? ReleaseBranchOf(LocalTask task) =>
+        releaseBranch?.Invoke(task) is { Length: > 0 } b && !string.Equals(b, baseBranch, StringComparison.Ordinal) ? b : null;
+
+    /// <summary>
+    /// The branches of the releases that open tasks were built from: a task that is not closed, whose last run has a branch,
+    /// and whose release has a branch other than the base. The released check fetches only these besides the base.
+    /// </summary>
+    public IReadOnlyList<string> OpenReleaseBranches()
+    {
+        if (releaseBranch is null)
+        {
+            return [];
+        }
+
+        var lastRuns = runs.LastRuns();
+        return tasks.List().Where(t => lastRuns.TryGetValue(t.Id, out var run) && !string.IsNullOrEmpty(run.Branch))
+            .Select(ReleaseBranchOf).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+    }
+
+    // The release branch first (its remote copy, else the local one), then the base; the name of the branch that holds the tip, or null.
+    private async Task<string?> ContainingBranchAsync(LocalTask task, string tip, string? baseRef, CancellationToken ct)
+    {
+        if (ReleaseBranchOf(task) is { } release)
+        {
+            var tracking = $"{remote}/{release}";
+            var releaseRef = await git.TryGetCommitAsync(tracking, ct).ConfigureAwait(false) is not null ? tracking
+                : await git.TryGetCommitAsync(release, ct).ConfigureAwait(false) is not null ? release : null;
+            if (releaseRef is not null && await git.IsAncestorAsync(tip, releaseRef, ct).ConfigureAwait(false))
+            {
+                return release;
+            }
+        }
+
+        return baseRef is not null && await git.IsAncestorAsync(tip, baseRef, ct).ConfigureAwait(false) ? baseBranch : null;
     }
 
     private TaskPullRequestMatcher Matcher() => new(naming ?? new AutopilotConfig(), tasks.List(includeClosed: true));
@@ -198,7 +251,8 @@ public sealed class MergedTaskCloser(
         {
             var by = task.PullRequestUrl is null ? string.Empty : $" by the merged pull request {task.PullRequestUrl}";
             var commit = task.Sha.Length == 0 ? string.Empty : $" as {Short(task.Sha)}";
-            tasks.AppendHistory(task.Number, "released", $"Released in {baseBranch}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
+            var into = task.Into ?? baseBranch;
+            tasks.AppendHistory(task.Number, "released", $"Released in {into}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
 
             // ADR 0110: "released" is written before "closed(released)"; a second call for the same commit records nothing new.
             var pullRequest = FinalPullRequest();
@@ -214,7 +268,7 @@ public sealed class MergedTaskCloser(
                     StopReason = detail?.StopReason,
                     ReviewNotRun = detail?.ReviewNotRun == true ? true : null,
                     Commit = task.Sha.Length == 0 ? null : task.Sha,
-                    BaseBranch = baseBranch,
+                    BaseBranch = into,
                     Branch = task.Branch.Length == 0 ? null : task.Branch,
                     PullRequest = pullRequest,
                     MergedPullRequest = task.PullRequestUrl,
