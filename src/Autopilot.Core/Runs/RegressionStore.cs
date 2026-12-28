@@ -37,14 +37,14 @@ public sealed partial class RegressionStore(Workspace.Workspace workspace, strin
     public bool Record(string workItemId, string kind, string source = "", DateTimeOffset? now = null)
     {
         using var connection = workspace.Open();
-        return RecordIn(connection, workItemId, kind, source, now ?? DateTimeOffset.UtcNow);
+        return RecordIn(connection, workItemId, kind, source, now ?? TimeProvider.System.GetUtcNow());
     }
 
     /// <summary>A reopened task: one 'reopened' link when the task was merged within <see cref="WindowDays"/> days, none otherwise.</summary>
     public bool RecordReopened(string workItemId, DateTimeOffset? now = null)
     {
         using var connection = workspace.Open();
-        return RecordReopenedIn(connection, workItemId, now ?? DateTimeOffset.UtcNow);
+        return RecordReopenedIn(connection, workItemId, now ?? TimeProvider.System.GetUtcNow());
     }
 
     /// <summary>
@@ -54,7 +54,7 @@ public sealed partial class RegressionStore(Workspace.Workspace workspace, strin
     public int RecordBugTask(int bugNumber, string title, string? body, DateTimeOffset? now = null)
     {
         using var connection = workspace.Open();
-        return RecordBugTaskIn(connection, bugNumber, title, body, now ?? DateTimeOffset.UtcNow);
+        return RecordBugTaskIn(connection, bugNumber, title, body, now ?? TimeProvider.System.GetUtcNow());
     }
 
     /// <summary>The same as <see cref="RecordReopened"/>, on a connection (a transaction of the caller).</summary>

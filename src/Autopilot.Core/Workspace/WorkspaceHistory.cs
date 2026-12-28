@@ -495,7 +495,7 @@ public sealed class WorkspaceHistory
             return;
         }
 
-        var now = DateTimeOffset.Now;
+        var now = TimeProvider.System.GetLocalNow();
         var signature = repo.Config.BuildSignature(now) ?? new Signature("Autopilot", "autopilot@localhost", now);
         Retry(() => repo.Commit(subject, signature, signature, new CommitOptions { AllowEmptyCommit = allowEmpty }));
         ClearError();

@@ -50,7 +50,7 @@ public sealed record MasterReviewScope(
 
         var parsed = TriageQuestion.Resolve(triage.Reason, triage.Options, triage.Recommended);
         var answered = EarlierAnswers.Answered(EarlierAnswers.Questions(detail.History, detail.Comments));
-        return EarlierAnswers.Match(triage.Reason, parsed.Options, answered, DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow) is not null;
+        return EarlierAnswers.Match(triage.Reason, parsed.Options, answered, TimeProvider.System.GetUtcNow() - EarlierAnswers.AskedAgainWindow) is not null;
     }
 }
 

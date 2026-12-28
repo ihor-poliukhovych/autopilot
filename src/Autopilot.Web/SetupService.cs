@@ -361,7 +361,7 @@ public sealed partial class SetupService(WebUiOptions options)
                 {
                     lock (_passedLock)
                     {
-                        _passed[key] = new PassedBuild(build, test, DateTimeOffset.UtcNow);
+                        _passed[key] = new PassedBuild(build, test, options.Clock.GetUtcNow());
                     }
                 }
                 else
@@ -553,7 +553,7 @@ public sealed partial class SetupService(WebUiOptions options)
             DisplayName: NameOf(draft), BaseBranch: config.BaseBranch, TaskSource: draft.TaskSource));
         ConfigLoader.Save(config, scope.Project.RepositoryFolder, scope.DataFolder);
         var history = new SettingsChangeStore(options.Workspace, scope.Project.Key);
-        var now = DateTimeOffset.UtcNow;
+        var now = options.Clock.GetUtcNow();
         foreach (var (field, oldValue, newValue) in changes)
         {
             history.Append(field, oldValue.ToString(System.Globalization.CultureInfo.InvariantCulture), newValue.ToString(System.Globalization.CultureInfo.InvariantCulture), now);

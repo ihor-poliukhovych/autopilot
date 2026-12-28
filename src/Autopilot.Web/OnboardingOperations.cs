@@ -112,7 +112,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
                 return entry.View;
             }
 
-            running = new OnboardingStateView(Running, "The analysis runs in the background. The project can be used meanwhile.", Estimate(), StartedAt: DateTimeOffset.UtcNow);
+            running = new OnboardingStateView(Running, "The analysis runs in the background. The project can be used meanwhile.", Estimate(), StartedAt: scope.Options.Clock.GetUtcNow());
             entry.View = running;
         }
 
@@ -120,7 +120,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
         var run = new OnboardingAnalysisRun(analyst, new KbProposalStore(scope.Workspace, scope.Project.Key), entry.Budget, DefaultLimits);
         var token = lifetime.ApplicationStopping;
         Action<OnboardingRunResult>? after = automatic ? result => AcceptStyleRule(scope, result) : null;
-        _ = Task.Run(() => RunAsync(entry, run, folder, running.StartedAt, token, after), CancellationToken.None);
+        _ = Task.Run(() => RunAsync(entry, run, folder, running.StartedAt, scope.Options.Clock, token, after), CancellationToken.None);
         return running;
     }
 
@@ -162,7 +162,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
 
         try
         {
-            StyleRuleAutoAccept.Apply(new ProjectRegistry(scope.Options.Workspace), scope.Project.Key, DateOnly.FromDateTime(DateTime.Now));
+            StyleRuleAutoAccept.Apply(new ProjectRegistry(scope.Options.Workspace), scope.Project.Key, DateOnly.FromDateTime(scope.Options.Clock.GetLocalNow().DateTime));
             KbUpdateFlow.Invalidate(scope);
         }
         catch (Exception e) when (e is KbProposalException or WorkspaceException or IOException or UnauthorizedAccessException)
@@ -282,7 +282,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
         }
     }
 
-    private static async Task RunAsync(ProjectAnalysis entry, OnboardingAnalysisRun run, string folder, DateTimeOffset? started, CancellationToken token, Action<OnboardingRunResult>? after = null)
+    private static async Task RunAsync(ProjectAnalysis entry, OnboardingAnalysisRun run, string folder, DateTimeOffset? started, TimeProvider clock, CancellationToken token, Action<OnboardingRunResult>? after = null)
     {
         OnboardingStateView view;
         try
@@ -295,11 +295,11 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
                 OnboardingRunOutcome.SkippedBudget => (SkippedBudget, "The analysis was skipped: no agent run is left in the budget."),
                 _ => (StoppedByLimit, $"The analysis stopped at its limit; {result.Added} proposals made before it were kept."),
             };
-            view = new OnboardingStateView(state, message, Estimate(), result.Added, result.Dropped, result.StepsUsed, result.TokensUsed, started, DateTimeOffset.UtcNow);
+            view = new OnboardingStateView(state, message, Estimate(), result.Added, result.Dropped, result.StepsUsed, result.TokensUsed, started, clock.GetUtcNow());
         }
         catch (Exception ex)
         {
-            view = new OnboardingStateView(Failed, $"The analysis failed: {ex.Message}", Estimate(), StartedAt: started, FinishedAt: DateTimeOffset.UtcNow);
+            view = new OnboardingStateView(Failed, $"The analysis failed: {ex.Message}", Estimate(), StartedAt: started, FinishedAt: clock.GetUtcNow());
         }
 
         lock (entry)

@@ -173,7 +173,7 @@ public static partial class DoctorCommand
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
             if (target.Project is { } doctorProject && target.Workspace is { } doctorWorkspace)
             {
-                DoctorLastRun.Save(doctorWorkspace, doctorProject.Key, new DoctorLastRun(DateTimeOffset.UtcNow, failed));
+                DoctorLastRun.Save(doctorWorkspace, doctorProject.Key, new DoctorLastRun(TimeProvider.System.GetUtcNow(), failed));
             }
 
             await context.Out.WriteLineAsync().ConfigureAwait(false);

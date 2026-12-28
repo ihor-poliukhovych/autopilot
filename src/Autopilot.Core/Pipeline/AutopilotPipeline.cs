@@ -462,11 +462,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return numbers.DefaultIfEmpty(0).Max() + 1;
     }
 
-    private static async Task AppendRunLogAsync(string runFolder, int number, AgentRole role, AgentRunResult result, CancellationToken ct)
+    private static async Task AppendRunLogAsync(string runFolder, int number, AgentRole role, AgentRunResult result, TimeProvider clock, CancellationToken ct)
     {
         var entry = new
         {
-            timestamp = DateTimeOffset.UtcNow,
+            timestamp = clock.GetUtcNow(),
             run = number,
             role = role.ToString().ToLowerInvariant(),
             succeeded = result.Succeeded,

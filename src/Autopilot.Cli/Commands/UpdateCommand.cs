@@ -119,7 +119,7 @@ public static class UpdateCommand
         var coordinator = new PoolUpdateCoordinator(workspace, new PoolUpdateOptions
         {
             IsProcessAlive = context.Updates?.IsProcessAlive ?? context.IsProcessAlive ?? Autopilot.Core.Pool.ProjectRunLock.IsAlive,
-            Now = context.Updates?.Now ?? (() => DateTimeOffset.UtcNow),
+            Now = context.Updates?.Now ?? (() => TimeProvider.System.GetUtcNow()),
             Launcher = context.JobLauncher ?? new Autopilot.Core.Jobs.DetachedProcessLauncher(),
             Killer = context.ProcessKiller ?? new Autopilot.Core.Jobs.ProcessTreeKiller(),
             Poll = context.Updates is null ? TimeSpan.FromSeconds(2) : TimeSpan.FromMilliseconds(10),

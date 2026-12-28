@@ -70,7 +70,7 @@ public static class ProjectAutoSetupRunner
             decisions = [.. decisions, styleDecision];
         }
 
-        var record = new AutoSetupRecord(now ?? DateTimeOffset.UtcNow, decisions, before, AutoSetupPrevious.Of(result.Config));
+        var record = new AutoSetupRecord(now ?? TimeProvider.System.GetUtcNow(), decisions, before, AutoSetupPrevious.Of(result.Config));
         Store(registry, project, record);
         return record;
     }
@@ -122,7 +122,7 @@ public static class ProjectAutoSetupRunner
         if (record is null)
         {
             var values = AutoSetupPrevious.Of(ConfigLoader.Load(project.RepositoryFolder, registry.Workspace.ProjectFolder(project.Key)));
-            record = new AutoSetupRecord(now ?? DateTimeOffset.UtcNow, [], values, values);
+            record = new AutoSetupRecord(now ?? TimeProvider.System.GetUtcNow(), [], values, values);
         }
 
         record = record with { Decisions = [.. record.Decisions.Where(d => d.Item != decision.Item), decision], Acknowledged = false };

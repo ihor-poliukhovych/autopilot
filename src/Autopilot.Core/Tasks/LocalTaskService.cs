@@ -259,7 +259,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             return false;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         Db.Execute(connection, "UPDATE tasks SET title = $title, body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$title", newTitle), ("$body", newBody), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
         AddHistory(connection, number, HistoryKind.Updated, $"Text changed by {author ?? DefaultAuthor()}.", null, now);
@@ -285,13 +285,13 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         var state = new PoolStateStore(workspace, projectKey);
         if (state.Slots().Any(s => s.State == "running" && s.WorkItemId == task.Id)
-            && state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, ProjectRunLock.IsAlive, Environment.ProcessId))
+            && state.IsRunAlive(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, ProjectRunLock.IsAlive, Environment.ProcessId))
         {
             throw new WorkspaceException($"Task {number} is being worked on right now; it cannot be changed until the run ends.");
         }
 
         var changes = new List<string>();
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         if (title is not null)
         {
             var newTitle = RequireTitle(title);
@@ -468,7 +468,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         if (task.ParentNumber != parentNumber)
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = TimeProvider.System.GetUtcNow();
             Db.Execute(connection, "UPDATE tasks SET parent_number = $p, updated_at = $t WHERE project_key = $k AND number = $n",
                 ("$p", parentNumber), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
             AddHistory(connection, number, HistoryKind.Updated, parentNumber is null ? "Parent cleared." : $"Parent set to #{parentNumber}.", null, now);
@@ -582,7 +582,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var transaction = connection.BeginTransaction();
         var gone = Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND external_id IS NOT NULL AND state = $s", ("$k", projectKey), ("$s", OpenState))
             .Where(t => !listed.Contains(t.ExternalId!)).ToList();
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         foreach (var task in gone)
         {
             Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $c WHERE project_key = $k AND number = $n",
@@ -662,7 +662,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         using var connection = workspace.Open();
         RequireTask(connection, number);
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         var who = author ?? DefaultAuthor();
         using var command = Db.Command(connection,
             "INSERT INTO task_comments (project_key, task_number, author, body, created_at) VALUES ($k, $n, $a, $b, $t); SELECT last_insert_rowid()",
@@ -687,7 +687,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
-        var labelsAt = DateTimeOffset.UtcNow;
+        var labelsAt = TimeProvider.System.GetUtcNow();
         var labels = task.Labels.ToList();
         var removed = NormalizeLabels(remove);
         labels.RemoveAll(l => removed.Contains(l, StringComparer.OrdinalIgnoreCase));
@@ -701,7 +701,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         if (!labels.SequenceEqual(task.Labels, StringComparer.Ordinal))
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = TimeProvider.System.GetUtcNow();
             Db.Execute(connection, "UPDATE tasks SET labels_json = $l, updated_at = $t WHERE project_key = $k AND number = $n",
                 ("$l", JsonSerializer.Serialize(labels)), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
             AddHistory(connection, number, HistoryKind.Labels, "Labels: " + (labels.Count == 0 ? "(none)" : string.Join(", ", labels)), null, now);
@@ -727,7 +727,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     {
         using var connection = workspace.Open();
         RequireTask(connection, number);
-        AddHistory(connection, number, kind, summary, detail, DateTimeOffset.UtcNow);
+        AddHistory(connection, number, kind, summary, detail, TimeProvider.System.GetUtcNow());
     }
 
     /// <summary>Creates the task for an external id, or updates it when title, body, labels, link or state differ.</summary>
@@ -761,7 +761,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         Db.Execute(connection,
             "UPDATE tasks SET title = $t, body = $b, labels_json = $l, state = $s, external_url = $u, updated_at = $now, closed_at = $c WHERE project_key = $k AND number = $n",
             ("$t", title), ("$b", item.Body), ("$l", JsonSerializer.Serialize(labels)), ("$s", item.Closed ? ClosedState : OpenState), ("$u", item.Url),
@@ -844,7 +844,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     {
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
-        var now = Db.Stamp(DateTimeOffset.UtcNow);
+        var now = Db.Stamp(TimeProvider.System.GetUtcNow());
         foreach (var id in commentIds)
         {
             Db.Execute(connection, "UPDATE task_comments SET synced_at = $t WHERE id = $i AND project_key = $k", ("$t", now), ("$i", id), ("$k", projectKey));
@@ -895,7 +895,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             number = wanted;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         Db.Execute(connection,
             "INSERT INTO tasks (project_key, number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at, parent_number) "
             + "VALUES ($k, $n, $t, $b, $s, $l, $e, $u, $a, $now, $now, $c, $p)",
@@ -963,7 +963,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             return false;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetUtcNow();
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", close ? ClosedState : OpenState), ("$c", close ? Db.Stamp(now) : null), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
         AddHistory(connection, number, close ? HistoryKind.Closed : HistoryKind.Reopened, (close ? "Closed" : "Reopened") + $" by {author ?? DefaultAuthor()}.", null, now);

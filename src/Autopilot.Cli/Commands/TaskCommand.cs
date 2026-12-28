@@ -74,7 +74,7 @@ public static class TaskCommand
             }
 
             var who = LocalTaskService.DefaultAuthor();
-            var check = service.GoalChecks.Set(number, text, parse.GetValue(rounds), parse.GetValue(minutes), parse.GetValue(spend), who, DateTimeOffset.UtcNow);
+            var check = service.GoalChecks.Set(number, text, parse.GetValue(rounds), parse.GetValue(minutes), parse.GetValue(spend), who, TimeProvider.System.GetUtcNow());
             service.AppendHistory(number, LocalTaskService.HistoryKind.Updated, $"Goal check set by {who}.", GoalCheckText(check));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(check, Json) : $"Task {number} goal check: {GoalCheckText(check)}").ConfigureAwait(false);
             return ExitCodes.Ok;

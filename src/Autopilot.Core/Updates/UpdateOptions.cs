@@ -79,7 +79,7 @@ public sealed class UpdateOptions
     /// <summary>Sleeps between two looks. Null really waits; tests make it instant.</summary>
     public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
 
-    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Now { get; init; } = () => TimeProvider.System.GetUtcNow();
 
     /// <summary>The folder of global .NET tools. Null means the one of the person (.dotnet/tools).</summary>
     public string? ToolsFolder { get; init; }

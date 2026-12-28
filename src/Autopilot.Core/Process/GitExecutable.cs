@@ -56,7 +56,7 @@ public static class GitExecutable
     public static System.Diagnostics.Process? Start(ProcessStartInfo info)
     {
         Apply(info);
-        return System.Diagnostics.Process.Start(info);
+        return ProcessStarter.Start(info);
     }
 
     /// <summary>Points a start of <c>git</c> at the real executable and sets up its environment. Other programs are untouched.</summary>

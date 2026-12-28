@@ -30,7 +30,7 @@ internal static class PoolSignalsCommand
             }
 
             var to = parse.GetValue(until);
-            var from = parse.GetValue(since) ?? (to ?? DateTimeOffset.UtcNow).AddHours(-back);
+            var from = parse.GetValue(since) ?? (to ?? TimeProvider.System.GetUtcNow()).AddHours(-back);
             var signals = TaskSignal.Since(new PoolRunEventStore(workspace, project.Key), from).Where(s => to is null || s.At < to).ToList();
             if (parse.GetValue(json))
             {

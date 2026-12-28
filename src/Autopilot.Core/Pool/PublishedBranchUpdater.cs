@@ -125,7 +125,7 @@ public sealed class PublishedBranchUpdater(
                 var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
                 if (pushedHead.Succeeded)
                 {
-                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), DateTimeOffset.UtcNow);
+                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), TimeProvider.System.GetUtcNow());
                 }
             }
 

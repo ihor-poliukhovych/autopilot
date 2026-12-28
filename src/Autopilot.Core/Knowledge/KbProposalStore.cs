@@ -8,7 +8,7 @@ namespace Autopilot.Core.Knowledge;
 public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTimeOffset>? now = null)
 {
     private const string Columns = "id, kind, target_path, content, reason, source_task_ids, status, created_at, decided_at, rewrite_reason, keeper_prompt_version, base_commit, revision, edited";
-    private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<DateTimeOffset> _now = now ?? (() => TimeProvider.System.GetUtcNow());
 
     /// <summary>
     /// Adds a pending proposal; returns null when an equal one was rejected before or is still pending.

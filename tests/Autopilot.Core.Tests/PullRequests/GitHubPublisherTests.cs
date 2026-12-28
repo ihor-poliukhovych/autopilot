@@ -37,6 +37,8 @@ public sealed class GitHubPublisherTests
 
         public int MergeExit { get; set; }
 
+        public int DisableExit { get; set; }
+
         public Task<ProcessResult> Run(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
         {
             var list = args.ToArray();
@@ -64,6 +66,7 @@ public sealed class GitHubPublisherTests
                 "pr edit" => Ok(string.Empty),
                 "log --format=%B" => Ok(Log),
                 "pr ready" => Ok(string.Empty),
+                "pr merge" when list.Contains("--disable-auto") => DisableExit == 0 ? Ok(string.Empty) : Fail(DisableExit, "cannot disable"),
                 "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, "Pull request is not mergeable"),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
@@ -134,6 +137,63 @@ public sealed class GitHubPublisherTests
         Assert.True(result.Succeeded, result.Error);
         Assert.False(result.AutoMerge!.On);
         Assert.Contains("Pull request is not mergeable", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    private const string PrWithAutoMerge = "[{\"number\":7,\"url\":\"https://github.com/acme/widgets/pull/7\",\"autoMergeRequest\":{\"enabledAt\":\"2026-12-28T10:00:00Z\"}}]";
+
+    private static int IndexOf(FakeRun run, Func<(string File, string[] Args), bool> match) => run.Calls.FindIndex(c => match(c));
+
+    [Fact]
+    public async Task A_second_publish_rated_medium_switches_auto_merge_off_before_the_push_and_does_not_switch_it_on()
+    {
+        var run = new FakeRun();
+        var first = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+        Assert.True(first.AutoMerge!.On, first.AutoMerge.Reason);
+        Assert.DoesNotContain(run.Calls, c => c.Args.Contains("--disable-auto"));
+
+        run.Calls.Clear();
+        run.PrList = PrWithAutoMerge;
+        var request = RequestWithDiff(CleanDiff);
+        request = request with { Evidence = request.Evidence with { Review = request.Evidence.Review! with { ShippingRisk = new ChangeRating("medium", "Touches the cache.") } } };
+
+        var second = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(second.Succeeded, second.Error);
+        Assert.False(second.AutoMerge!.On);
+        Assert.Contains("medium", second.AutoMerge.Reason, StringComparison.Ordinal);
+        var off = IndexOf(run, c => c.File == "gh" && c.Args.Contains("--disable-auto") && c.Args.Contains("7"));
+        var push = IndexOf(run, c => c.File == "git" && c.Args[0] == "push");
+        Assert.True(off >= 0 && push >= 0 && off < push);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args.Contains("--auto"));
+    }
+
+    [Fact]
+    public async Task A_second_publish_rated_low_switches_auto_merge_off_before_the_push_and_on_again_after_it()
+    {
+        var run = new FakeRun { PrList = PrWithAutoMerge };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.AutoMerge!.On, result.AutoMerge.Reason);
+        var off = IndexOf(run, c => c.File == "gh" && c.Args.Contains("--disable-auto"));
+        var push = IndexOf(run, c => c.File == "git" && c.Args[0] == "push");
+        var ready = IndexOf(run, c => c.File == "gh" && c.Args[1] == "ready");
+        var on = IndexOf(run, c => c.File == "gh" && c.Args.Contains("--auto"));
+        Assert.True(off >= 0 && off < push && push < ready && ready < on);
+    }
+
+    [Theory]
+    [InlineData(1, "[]")]
+    [InlineData(0, "not json")]
+    public async Task When_auto_merge_cannot_be_switched_off_or_its_state_is_unknown_nothing_is_pushed(int disableExit, string prList)
+    {
+        var run = new FakeRun { DisableExit = disableExit, PrList = disableExit == 0 ? prList : PrWithAutoMerge };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(disableExit == 0 ? "not known whether auto-merge is on" : "could not be switched off", result.Error ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "git" && c.Args[0] == "push");
     }
 
     [Theory]

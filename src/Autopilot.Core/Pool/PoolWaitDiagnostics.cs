@@ -90,7 +90,7 @@ public sealed class SystemProcessProbe : IProcessProbe
             else
             {
                 var start = new System.Diagnostics.ProcessStartInfo("ps", "-A -o pid=,ppid=") { RedirectStandardOutput = true, UseShellExecute = false };
-                using var ps = System.Diagnostics.Process.Start(start);
+                using var ps = Autopilot.Core.Process.ProcessStarter.Start(start);
                 var text = ps?.StandardOutput.ReadToEnd() ?? string.Empty;
                 ps?.WaitForExit(2000);
                 foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
