@@ -686,7 +686,8 @@ public static class TaskCommand
             new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
             () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                 Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
-            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), naming: config);
+            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), naming: config,
+            releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
     }
 
     private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
@@ -713,7 +714,8 @@ public static class TaskCommand
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                     Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
                 await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
-                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote, config);
+                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote, config,
+                releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             if (closer.PullRequestNote is { } note)
             {
