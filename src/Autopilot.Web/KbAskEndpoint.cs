@@ -25,7 +25,8 @@ public static class KbAskEndpoint
         try
         {
             // RequestAborted cancels the run: the browser's Cancel, or leaving the page.
-            var answer = await ask.AskAsync(question, scope.Project.RepositoryFolder, runFolder, ct).ConfigureAwait(false);
+            var places = new KbAskPlaces(HomeEnabled(scope), KnowledgeHomePages.Folder(scope), KnowledgeFolderPages.Configured(scope));
+            var answer = await ask.AskAsync(question, scope.Project.RepositoryFolder, runFolder, ct, places).ConfigureAwait(false);
             return Results.Ok(new { state = answer.State, answer = answer.Answer, sources = answer.Sources.Select(s => new { path = s.Path, title = s.Title, kind = s.Kind }), seconds = answer.Seconds });
         }
         catch (KbAskFailedException ex)
@@ -37,6 +38,12 @@ public static class KbAskEndpoint
             try { if (Directory.Exists(runFolder)) Directory.Delete(runFolder, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a temp folder; the system clears it */ }
         }
+    }
+
+    private static bool HomeEnabled(ProjectScope scope)
+    {
+        try { return HomeKnowledge.Resolve(scope.Settings.Read().Config); }
+        catch (Autopilot.Core.Config.ConfigException) { return true; }
     }
 
     private static IResult Failure(int status, string message) => Results.Json(new { error = message, problems = new[] { message } }, statusCode: status);
