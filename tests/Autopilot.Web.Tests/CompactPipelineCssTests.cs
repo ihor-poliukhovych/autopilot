@@ -14,7 +14,7 @@ public sealed class CompactPipelineCssTests
         throw new FileNotFoundException("app.css");
     }
 
-    // The GoOps look of the Pipeline table and the detail panel (#571, D-055).
+    // The panel look of the Pipeline table and the detail panel (#571, D-055).
     [Theory]
     [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 240px 70px; }")]
     [InlineData(".plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }")]

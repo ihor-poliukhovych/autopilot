@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// #574, part 5 of the GoOps look: the Pool page with tiles, slots with their own stepper, the queue, events and the
+/// #574, part 5 of the panel look: the Pool page with tiles, slots with their own stepper, the queue, events and the
 /// settings in effect; with the honest waiting counts of #523 and the estimate of #525. The mapping runs in Node.
 /// </summary>
 public sealed class PoolPageLookTests

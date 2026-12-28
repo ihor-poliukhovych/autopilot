@@ -202,7 +202,7 @@ public sealed record PromptRun(string ScheduleId, long Id, DateTimeOffset Starte
     public bool NeedsLook => PromptRunRules.NeedsLook(State, Summary);
 }
 
-/// <summary>When a run needs a person to look at it. Ported from AutomationLogic in the Go-OPS tools.</summary>
+/// <summary>When a run needs a person to look at it. Ported from the earlier Autopilot.</summary>
 public static partial class PromptRunRules
 {
     public const int SummaryLength = 2000;

@@ -23,7 +23,7 @@ import {
   poolStateLine, poolAccountLine, signInLines, signInSettingsHref,
 } from './poolstatus.js';
 
-// The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
+// The Pool page in the panel look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
 // mode banner, six number tiles, the progress with honest waiting counts (#523) and the estimate (#525), the running
 // slots each with a small stepper, the queue, the events and the settings in effect. It reads everything again every 10 s.
 
