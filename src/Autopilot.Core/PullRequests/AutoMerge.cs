@@ -56,16 +56,25 @@ public static class AutoMergeRules
         return [.. paths.Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>The warning rule of a security task made agent-ready by a person's answer (ADR 0307): a person reviews its pull request.</summary>
+    public const string AnsweredSecurityRule = "security.answered-hold";
+
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson);
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson, answeredSecurity);
 
     /// <summary>The same decision plus ADR 0246: only a change rated low shipping risk is merged without a person; a missing, medium or high rating names itself in the reason.</summary>
-    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson);
+    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson, answeredSecurity);
 
-    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson)
+    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson, string? answeredSecurity)
     {
+        // ADR 0307: a security task made agent-ready by a person's answer is held for a person's review, never auto-merged.
+        if (!string.IsNullOrWhiteSpace(answeredSecurity))
+        {
+            return $"not auto-merged: the task is about security or authentication and was made agent-ready by a person's answer ({answeredSecurity}); a person reviews the pull request";
+        }
+
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
         if (!string.IsNullOrWhiteSpace(contradictsPerson))
         {

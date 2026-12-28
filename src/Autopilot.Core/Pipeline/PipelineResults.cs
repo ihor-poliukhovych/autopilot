@@ -76,7 +76,7 @@ public sealed record ImplementResult(
     /// person, so its pull request waits for a person's review. Null for any other result.
     /// </summary>
     public GateFinding? NeedsPersonHold =>
-        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId == "paths.needs-person") : null;
+        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId is "paths.needs-person" or PullRequests.AutoMergeRules.AnsweredSecurityRule) : null;
 }
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>

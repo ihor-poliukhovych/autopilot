@@ -204,7 +204,8 @@ public sealed partial class GitHubPublisher : IPublisher
             return new AutoMergeDecision(false, "not auto-merged: the commit messages could not be read for the leak check");
         }
 
-        if (AutoMergeRules.WhyNotRated(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput, request.Evidence.Review?.ShippingRisk, request.Evidence.SecondOpinionNotRun, request.Evidence.Review?.ContradictsPerson) is { } why)
+        if (AutoMergeRules.WhyNotRated(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput, request.Evidence.Review?.ShippingRisk, request.Evidence.SecondOpinionNotRun, request.Evidence.Review?.ContradictsPerson,
+                request.Decision.Warnings.FirstOrDefault(w => w.RuleId == AutoMergeRules.AnsweredSecurityRule)?.Message) is { } why)
         {
             return new AutoMergeDecision(false, why);
         }

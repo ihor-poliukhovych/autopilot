@@ -12,6 +12,23 @@ internal static class NeedsPersonHold
     /// <summary>The gate finding for a change to a built-in needs-person path.</summary>
     public const string Rule = "paths.needs-person";
 
+    /// <summary>
+    /// ADR 0307: a task about security or authentication that a person answered is agent-ready, but its pull request is held as a
+    /// draft for a person and never auto-merged. The warning travels with the passed decision like the needs-person path hold.
+    /// Null for a task without an answer or a task not about security.
+    /// </summary>
+    public static GateFinding? AnsweredSecurity(string title, string body, IReadOnlyList<Tasks.TaskQuestion> earlier, IReadOnlyList<string> localAnswers)
+    {
+        if (Tasks.EarlierAnswers.Answered(earlier).Count == 0 && localAnswers.Count == 0)
+        {
+            return null;
+        }
+
+        return Pool.MasterGuard.IsSecurityOrAuth(title + "\n" + body)
+            ? new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, "The task is about security or authentication and a person's answer made it agent-ready.")
+            : null;
+    }
+
     /// <summary>Takes the finding out of the decision. Passed when nothing else was found.</summary>
     public static GateDecision Strip(GateDecision decision, out GateFinding? needsPerson)
     {
@@ -48,8 +65,7 @@ internal static class NeedsPersonHold
             return decision;
         }
 
-        var note = needsPerson.Message + " A person reviews this change; it is not auto-merged.";
-        write($"{id}: merge gate: held as a draft for a person ({needsPerson.Message})");
+        var note = needsPerson.Message + " A person reviews this change; it is not auto-merged.";        write($"{id}: merge gate: held as a draft for a person ({needsPerson.Message})");
         await File.AppendAllTextAsync(log, $"{Environment.NewLine}gate hold: {note}{Environment.NewLine}", ct).ConfigureAwait(false);
         return new GateDecision(GateOutcome.Passed, decision.Findings)
         {
