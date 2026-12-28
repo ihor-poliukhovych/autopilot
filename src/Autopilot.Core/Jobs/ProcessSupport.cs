@@ -30,6 +30,47 @@ public sealed class DetachedProcessLauncher : IJobLauncher
         using var process = Autopilot.Core.Process.ProcessStarter.Start(startInfo) ?? throw new InvalidOperationException($"{fileName} could not be started.");
         return process.Id;
     }
+
+    public StartedScript LaunchScript(string script, string workingDirectory)
+    {
+        ProcessStartInfo startInfo;
+        if (!OperatingSystem.IsWindows())
+        {
+            // Nowhere: a pipe to this program breaks when it exits, and a log could keep what the script prints of its environment.
+            startInfo = new ProcessStartInfo("/bin/sh") { WorkingDirectory = workingDirectory, CreateNoWindow = true, UseShellExecute = false };
+            foreach (var argument in new[] { "-c", "exec \"$0\" </dev/null >/dev/null 2>&1", script })
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+        }
+        else
+        {
+            var wrapper = Path.Combine(Path.GetDirectoryName(script)!, Updates.PoolStartScript.WindowsWrapperName);
+            File.WriteAllText(wrapper, WindowsStartScript(script));
+            startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"\"{wrapper}\"\"")
+            {
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+        }
+
+        var process = Autopilot.Core.Process.ProcessStarter.Start(startInfo) ?? throw new InvalidOperationException($"{script} could not be started.");
+        return new StartedScript(process.Id, wait =>
+        {
+            using (process)
+            {
+                return process.WaitForExit(wait) ? process.ExitCode : null;
+            }
+        });
+    }
+
+    /// <summary>
+    /// The batch file that starts a script on Windows: cmd.exe looks in the current folder (the repository) first for a bare
+    /// name, unless the variable set here says not to.
+    /// </summary>
+    public static string WindowsStartScript(string script) =>
+        "@echo off\r\nset \"NoDefaultCurrentDirectoryInExePath=1\"\r\n\"" + script.Replace("%", "%%", StringComparison.Ordinal) + "\"\r\n";
 }
 
 /// <summary>

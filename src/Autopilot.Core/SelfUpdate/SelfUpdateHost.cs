@@ -181,6 +181,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
 
     public async Task<PoolStop?> StopPoolsAsync(Action<string> log, CancellationToken ct)
     {
+        _coordinator.FreeAbandonedPauses(log);
         var running = _coordinator.Running();
         var paused = _coordinator.Pause(running, log);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -198,13 +199,20 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
             return null;
         }
 
-        return new PoolStop([.. paused.Where(p => !p.WasPaused && p.Command is not null).Select(p => p.Command!)], [.. paused.Where(p => !p.WasPaused).Select(p => p.Key)]);
+        // A pool with a start script is not started with the new build's program, and keeps its pause (ADR 0293).
+        var ours = paused.Where(p => !p.WasPaused && !_coordinator.HoldIfStartScript(p, log)).ToList();
+        return new PoolStop([.. ours.Where(p => p.Command is not null).Select(p => p.Command!)], [.. ours.Select(p => p.Key)]);
     }
 
     public void ResumePools(PoolStop stop, Action<string> log)
     {
         foreach (var key in stop.PausedByUpdate)
         {
+            if (!_coordinator.ReleasePause(key, log))
+            {
+                continue;
+            }
+
             new PoolStateStore(workspace, key).Resume();
             log($"Lifted the pause of project {key}.");
         }
