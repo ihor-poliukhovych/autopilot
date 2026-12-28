@@ -105,9 +105,10 @@ public sealed class PoolAutoMergeGuard(
     public async Task<IReadOnlyList<string>> RunAsync(string runId, DateTimeOffset now, CancellationToken ct = default)
     {
         // Read before the listing: a decision that differs later is newer than what the listing shows.
-        // Only open tasks are looked at: a closed or missing task causes no listing.
-        var openTasks = tasks.List().Where(t => !t.Closed).ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var decisions = store.All().Where(d => d.Value.On && openTasks.ContainsKey(d.Key)).ToList();
+        // Only open tasks are looked at: a closed or missing task causes no listing. The exception is a closed task whose
+        // switch-off failed: the pool closes it when GitHub merges the pull request, and the guard must report that once.
+        var openTasks = tasks.List(includeClosed: true).ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var decisions = store.All().Where(d => d.Value.On && openTasks.TryGetValue(d.Key, out var t) && (!t.Closed || d.Value.SwitchOffFailed)).ToList();
         if (decisions.Count == 0)
         {
             return [];

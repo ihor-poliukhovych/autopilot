@@ -1065,6 +1065,8 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.True(store.Get(_task.Id)!.SwitchOffFailed);
 
         _source.Listed = [new TaskPullRequest("#1 Add the thing", Url(7), state, Head: "autopilot/1", HeadSha: HeadB, AutoMergeOn: false)];
+        // The pool's merged-pull-request check closes the task before the guard's next look.
+        _tasks.Close(_task.Number);
         await guard.RunAsync("run1", DateTimeOffset.UtcNow);
 
         Assert.False(store.Get(_task.Id)!.On);
