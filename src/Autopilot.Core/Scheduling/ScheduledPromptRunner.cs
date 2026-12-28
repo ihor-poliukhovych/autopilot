@@ -326,7 +326,10 @@ public sealed class ScheduledPromptRunner(
         if (hasCli && readOnlyFolders is { Count: > 0 })
         {
             preface = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
-                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}")) + "\n\n---\n\n" + preface;
+                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}"))
+                + "\n\nA search of these folders needs a filter that cannot match a run's mcp.json: give Grep a glob, and Glob a pattern, "
+                + "that names one file or ends in an extension other than json, such as \"*.log\", \"**/*.md\" or \"**/*.{md,jsonl}\"."
+                + "\n\n---\n\n" + preface;
         }
 
         // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.

@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Core.Policy;
 
 /// <summary>
-/// A run's <c>mcp.json</c> holds the expanded env and the arguments of its MCP servers. A run that may read a project's out folder
-/// (<see cref="ToolPolicy.RunConfigFolders"/>) must not read, search or write the mcp.json of any run there. A search returns text of
-/// whatever it walks, so a Grep of a folder that may hold such a file needs a filter that cannot match it.
+/// A run's <c>mcp.json</c> holds the expanded env and the arguments of its MCP servers. No run may read, search or write the mcp.json
+/// of a run: neither in a folder of run folders it may read (<see cref="ToolPolicy.RunConfigFolders"/>) nor in a project folder of the
+/// workspace (<see cref="ToolPolicy.WorkspaceProjectsFolder"/>), where the out folders and <c>schedule-runs</c> of every project are. A
+/// search returns text of whatever it walks, and a Glob returns names, so a Grep or a Glob of a folder that may hold such a file needs a
+/// filter that cannot match it.
 /// </summary>
 internal static partial class RunConfigGuard
 {
@@ -17,20 +19,35 @@ internal static partial class RunConfigGuard
     /// <summary>File types of Grep that never include a .json file.</summary>
     private static readonly HashSet<string> SafeTypes = new(StringComparer.Ordinal) { "md", "markdown", "txt", "log" };
 
+    /// <summary>The folders of a project's folder in the workspace that hold the folders of runs.</summary>
+    private static readonly HashSet<string> RunFolderNames = new(StringComparer.OrdinalIgnoreCase) { "out", "schedule-runs" };
+
     /// <summary>The reason to deny the call, or null.</summary>
     public static string? Problem(string tool, JsonElement input, ToolPolicy policy)
     {
-        if (policy.RunConfigFolders is not { Count: > 0 } folders || input.ValueKind != JsonValueKind.Object)
+        var projectsFolder = policy.WorkspaceProjectsFolder;
+        var projects = !string.IsNullOrWhiteSpace(projectsFolder) && Path.IsPathFullyQualified(projectsFolder) ? PolicyPath.Parts(projectsFolder, string.Empty) : null;
+        if ((projects is null && policy.RunConfigFolders is not { Count: > 0 }) || input.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        var roots = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathFullyQualified(f))
+        var roots = (policy.RunConfigFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathFullyQualified(f))
             .Select(f => (Folder: f, Parts: PolicyPath.Parts(f, string.Empty))).ToList();
+        var tree = PolicyPath.Parts(policy.WorktreeRoot, string.Empty);
+
+        // A path in a project's folder of the workspace. Not in "related" (read-only copies of other repositories), and not in the
+        // worktree of a run that itself works inside a project folder: those files are a repository's, not a run's.
+        bool InProject(List<string> p) =>
+            projects is not null && p.Count >= projects.Count + 2
+            && projects.Select((part, i) => PolicyPath.CanBe(p[i], part)).All(x => x)
+            && !PolicyPath.Same(p[projects.Count + 1], "related")
+            && !(PolicyPath.StartsWith(tree, projects) && PolicyPath.StartsWith(p, tree));
+
         bool IsConfig(string raw)
         {
             var p = PolicyPath.Parts(raw, policy.WorktreeRoot);
-            return p.Count > 0 && PolicyPath.Same(p[^1], FileName) && roots.Any(r => PolicyPath.StartsWith(p, r.Parts));
+            return p.Count > 0 && PolicyPath.Same(p[^1], FileName) && (InProject(p) || roots.Any(r => PolicyPath.StartsWith(p, r.Parts)));
         }
 
         if (tool == "Bash")
@@ -53,29 +70,43 @@ internal static partial class RunConfigGuard
 
         var from = Text(input, "path") ?? policy.WorktreeRoot;
         var parts = PolicyPath.Parts(from, policy.WorktreeRoot);
-        var inside = roots.Any(r => PolicyPath.StartsWith(parts, r.Parts));
+        var inProject = InProject(parts);
+        var inside = roots.Any(r => PolicyPath.StartsWith(parts, r.Parts))
+            || (inProject && RunFolderNames.Contains(parts[projects!.Count + 1]));
         var above = roots.Where(r => PolicyPath.StartsWith(r.Parts, parts)).ToList();
-        if (!inside && above.Count == 0)
+        if (!inside && !inProject && above.Count == 0)
         {
             return null;
         }
 
+        var pattern = tool == "Glob" ? Text(input, "pattern") : null;
         if (tool == "Glob")
         {
-            var name = (Text(input, "pattern") ?? string.Empty).Replace('\\', '/').Split('/')[^1];
-            return name.Contains("mcp", StringComparison.OrdinalIgnoreCase) && PolicyPath.CanBe(name, FileName) ? $"the pattern names a run's MCP config: {Rule}" : null;
+            var name = (pattern ?? string.Empty).Replace('\\', '/').Split('/')[^1];
+            if (name.Contains("mcp", StringComparison.OrdinalIgnoreCase) && PolicyPath.CanBe(name, FileName))
+            {
+                return $"the pattern names a run's MCP config: {Rule}";
+            }
         }
 
         // A single file that is not a config (checked above) holds nothing of one.
-        if (File.Exists(Path.GetFullPath(from, policy.WorktreeRoot)) || Excludes(Text(input, "glob"), Text(input, "type")))
+        if (File.Exists(Path.GetFullPath(from, policy.WorktreeRoot))
+            || (tool == "Glob" ? Excludes(pattern, null) : Excludes(Text(input, "glob"), Text(input, "type"))))
         {
             return null;
         }
 
-        // Inside the out folder a run can start at any moment; above it (the whole repository) only what is there now counts.
-        return inside || above.Any(r => HoldsConfig(r.Folder))
-            ? $"a search of this folder can return the text of a run's mcp.json; add a glob such as \"*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}"
-            : null;
+        // Inside an out folder or schedule-runs a run can start at any moment; elsewhere only what is there now counts.
+        var holds = inside || above.Any(r => HoldsConfig(r.Folder))
+            || (inProject && HoldsConfig(Path.Combine([projectsFolder!, .. parts.Skip(projects!.Count)])));
+        if (!holds)
+        {
+            return null;
+        }
+
+        return tool == "Glob"
+            ? $"a listing of this folder can name a run's mcp.json; use a pattern such as \"**/*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}"
+            : $"a search of this folder can return the text of a run's mcp.json; add a glob such as \"*.md\", \"*.log\" or \"**/*.{{md,jsonl}}\": {Rule}";
     }
 
     private static string? Text(JsonElement input, string field) =>
@@ -86,8 +117,8 @@ internal static partial class RunConfigGuard
     private static partial Regex SimpleGlob();
 
     /// <summary>
-    /// True when the filter of a Grep cannot match a file named mcp.json. Only simple shapes of a glob are known to be safe; every
-    /// other one counts as able to. A glob, when given, wins over the type.
+    /// True when the filter of a Grep, or the pattern of a Glob, cannot match a file named mcp.json. Only simple shapes of a glob are
+    /// known to be safe; every other one counts as able to. A glob, when given, wins over the type.
     /// </summary>
     private static bool Excludes(string? glob, string? type)
     {

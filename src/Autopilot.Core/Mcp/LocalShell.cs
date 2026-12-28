@@ -1,11 +1,50 @@
+using System.Text.RegularExpressions;
+
 namespace Autopilot.Core.Mcp;
 
 /// <summary>
 /// A shell as the command of a server of the project's own <c>.mcp.json</c> (ADR 0280) looks up what it is given in the current
-/// folder, which is the agent's worktree. It is kept only when what it runs is the full path of a file that exists.
+/// folder, which is the agent's worktree. It is kept only when what it runs is the full path of a file that exists. Other launchers that
+/// look there cannot be checked and are never kept (<see cref="IsUncheckedLauncher"/>).
 /// </summary>
-internal static class LocalShell
+internal static partial class LocalShell
 {
+    private static readonly HashSet<string> Launchers = new(StringComparer.OrdinalIgnoreCase) { "env", "wsl", "busybox", "fish", "deno", "tsx" };
+
+    /// <summary>The words of <c>npm</c> and <c>bun</c> that run a script of the <c>package.json</c> of the current folder.</summary>
+    private static readonly HashSet<string> ScriptVerbs = new(StringComparer.OrdinalIgnoreCase) { "run", "run-script", "rum", "urn", "start", "stop", "restart", "test", "tst", "t" };
+
+    private static readonly string[] ProgramExtensions = [".exe", ".cmd", ".bat", ".com"];
+
+    /// <summary>An interpreter with a version in its name, such as <c>python3.12</c> or <c>node22</c>; <c>python3</c> is checked as <c>python</c> is.</summary>
+    [GeneratedRegex(@"^(?!python3$)(?:python|pythonw|pypy|py|node|nodejs|ruby|php|perl)-?\d+(?:\.\d+)*t?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex VersionedInterpreter();
+
+    /// <summary>True when the command starts something from the current folder that Autopilot cannot check. <paramref name="args"/> are as written.</summary>
+    public static bool IsUncheckedLauncher(string command, IReadOnlyList<string> args)
+    {
+        var name = NameOf(command);
+        if (Launchers.Contains(name) || VersionedInterpreter().IsMatch(name))
+        {
+            return true;
+        }
+
+        if (!name.Equals("npm", StringComparison.OrdinalIgnoreCase) && !name.Equals("bun", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // "exec" and "x" run a package, as npx does; what follows them is the package's.
+        return args.TakeWhile(a => a is not ("--" or "exec" or "x")).Any(ScriptVerbs.Contains);
+    }
+
+    private static string NameOf(string command)
+    {
+        var name = command[(command.LastIndexOfAny(['/', '\\']) + 1)..];
+        var extension = ProgramExtensions.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        return extension is null ? name : name[..^extension.Length];
+    }
+
     private static readonly HashSet<string> PosixShells = new(StringComparer.OrdinalIgnoreCase) { "bash", "sh", "zsh", "dash" };
 
     private static readonly HashSet<string> PosixOptions = new(StringComparer.Ordinal) { "-c", "-e", "-u", "-l", "--login", "--noprofile", "--norc" };
@@ -17,12 +56,7 @@ internal static class LocalShell
     /// <summary>True when the command is a shell and what it runs is not a full path that exists.</summary>
     public static bool RunsTheWorktree(string command, IReadOnlyList<string> args)
     {
-        var name = command[(command.LastIndexOfAny(['/', '\\']) + 1)..];
-        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            name = name[..^4];
-        }
-
+        var name = NameOf(command);
         var i = 0;
         if (name.Equals("cmd", StringComparison.OrdinalIgnoreCase))
         {

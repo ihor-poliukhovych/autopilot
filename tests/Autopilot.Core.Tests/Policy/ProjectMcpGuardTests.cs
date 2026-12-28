@@ -181,6 +181,123 @@ public sealed class ProjectMcpGuardTests : IDisposable
     public void A_search_of_the_out_folder_with_a_safe_glob_is_allowed(string glob) =>
         Allowed("Grep", new { pattern = "x", path = Out, glob });
 
+    private string Projects => Path.Combine(Workspace, "projects");
+
+    /// <summary>The mcp.json of a run in a folder of a project in the workspace; the file is made when <paramref name="create"/>.</summary>
+    private string ConfigIn(params string[] folders)
+    {
+        var folder = Path.Combine([Projects, .. folders]);
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, "mcp.json");
+        File.WriteAllText(file, "{}");
+        return file;
+    }
+
+    [Theory]
+    [InlineData("demo", "schedule-runs")]
+    [InlineData("other", "schedule-runs")]
+    [InlineData("other", "out")]
+    [InlineData("demo", "pool-master")]
+    public void The_mcp_json_of_every_run_folder_of_the_workspace_is_denied(string project, string runs)
+    {
+        var config = ConfigIn(project, runs, "s", "1", "agent");
+        var folder = Path.Combine(Projects, project, runs);
+        // A run with a folder of run folders of its own, and a run with none: the rule does not need one.
+        foreach (var policy in new[] { Policy(), Policy() with { RunConfigFolders = null } })
+        {
+            foreach (var (tool, input) in new (string, object)[]
+            {
+                ("Read", new { file_path = config }),
+                ("Write", new { file_path = config, content = "x" }),
+                ("Edit", new { file_path = config, old_string = "a", new_string = "b" }),
+                ("Grep", new { pattern = "x", path = config }),
+                ("Grep", new { pattern = "x", path = folder }),
+                ("Grep", new { pattern = "x", path = folder, glob = "*.json" }),
+                ("Grep", new { pattern = "x", path = Path.Combine(folder, "s", "1") }),
+                ("Glob", new { pattern = "**/*", path = folder }),
+                ("Glob", new { pattern = "**/{mcp.json,zz/q}", path = folder }),
+                ("Glob", new { pattern = "{**/,}mcp.json", path = folder }),
+            })
+            {
+                var decision = Eval(policy, tool, input);
+                Assert.False(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}");
+                Assert.Contains("rule: run-mcp-config", decision.Reason, StringComparison.Ordinal);
+            }
+
+            Assert.False(Eval(policy, "Bash", new { command = "cat " + config.Replace('\\', '/') }).Allowed);
+            foreach (var (tool, input) in new (string, object)[]
+            {
+                ("Grep", new { pattern = "x", path = folder, glob = "*.log" }),
+                ("Grep", new { pattern = "x", path = folder, glob = "**/*.{md,jsonl}" }),
+                ("Glob", new { pattern = "**/*.log", path = folder }),
+                ("Glob", new { pattern = "*/run.log", path = folder }),
+            })
+            {
+                var decision = Eval(policy, tool, input);
+                Assert.True(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}: {decision.Reason}");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("**/*")]
+    [InlineData("*.json")]
+    [InlineData("*.{md,json}")]
+    [InlineData("{runs,x}/*.md")]
+    [InlineData("**/{mcp.json,zz/q}")]
+    [InlineData("{**/,}mcp.json")]
+    [InlineData("**/{a/b,mcp.json}")]
+    [InlineData("mc?.json")]
+    [InlineData("runs/*")]
+    public void A_listing_of_the_out_folder_with_any_other_pattern_is_denied(string pattern) =>
+        Denied("run-mcp-config", "Glob", new { pattern, path = Out });
+
+    [Fact]
+    public void Another_folder_of_a_project_needs_a_filter_only_when_it_holds_a_run_config()
+    {
+        var tasks = Path.Combine(Projects, "other", "tasks");
+        Directory.CreateDirectory(tasks);
+        Allowed("Grep", new { pattern = "x", path = tasks });
+        Allowed("Glob", new { pattern = "*", path = tasks });
+
+        ConfigIn("other", "tasks", "7");
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = tasks });
+        Denied("run-mcp-config", "Glob", new { pattern = "*", path = tasks });
+    }
+
+    [Fact]
+    public void A_repository_file_in_a_copy_of_a_related_repository_or_in_a_worktree_is_not_a_run_config()
+    {
+        var related = ConfigIn("demo", "related", "lib");
+        Allowed("Read", new { file_path = related });
+
+        var worktree = Path.GetDirectoryName(ConfigIn("demo", "out", "evals", "wt"))!;
+        var policy = Policy() with { WorktreeRoot = worktree, RunConfigFolders = null };
+        Assert.True(Eval(policy, "Read", new { file_path = "mcp.json" }).Allowed);
+        Assert.False(Eval(policy, "Read", new { file_path = ConfigIn("demo", "out", "evals", "runs") }).Allowed);
+    }
+
+    [Fact]
+    public async Task A_scheduled_prompt_says_which_filters_a_search_of_the_out_folder_needs()
+    {
+        var store = new PromptScheduleStore(new Ws(Workspace), "demo");
+        store.Add(new PromptSchedule("s", "S", "Say hello.", "daily", "23:59"));
+        var agent = new Recorder();
+
+        await new ScheduledPromptRunner(store, agent, Root, Path.Combine(Workspace, "runs"), [], buildFolder: _temp, projectKey: "demo",
+            workspaceRoot: Workspace, readOnlyFolders: [Out]).RunAsync(store.Get("s")!, false, default);
+
+        var prompt = agent.Request!.Prompt;
+        Assert.Contains("a filter that cannot match a run's mcp.json", prompt, StringComparison.Ordinal);
+        foreach (var filter in new[] { "*.log", "**/*.md", "**/*.{md,jsonl}" })
+        {
+            Assert.Contains($"\"{filter}\"", prompt, StringComparison.Ordinal);
+            Allowed("Grep", new { pattern = "x", path = Out, glob = filter });
+            Allowed("Glob", new { pattern = filter, path = Out });
+        }
+    }
+
     [Fact]
     public async Task A_scheduled_request_names_its_out_folder_as_a_folder_of_run_configs()
     {

@@ -104,6 +104,7 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   - A server is left out when one of them looks like a relative path (it has a `/` or `\`, a file extension such as `.js`, or it
     is `.` or `..`) and nothing of that name is there. The same for the script of `node`, `python`, `ruby`, `php` or `perl`.
     Values with a slash that are not paths, such as a container image name, are left out too.
+    An argument (or the value of `--name=`) that is one `${NAME}` and holds a relative path is left out too (ADR 0284).
   - An entry with a `cwd` is left out.
   - A bare command (`kb-server`) is written into the run's config as the full path that `PATH` gives; empty and relative entries of
     `PATH` are skipped.
@@ -112,9 +113,12 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
     `pwsh -File C:/tools/start.ps1`). On Windows, instead of `"command": "cmd", "args": ["/c", "npx", "-y", "<package>"]` write
     `"command": "npx", "args": ["-y", "<package>"]`; better, install the package once and write `"command": "node"` with the full
     path of its script.
+  - A launcher that looks in the worktree and cannot be checked is left out (ADR 0284): `env`, `wsl`, `busybox`, `fish`, `deno`,
+    `tsx`, `npm run` and `bun run` (also `start`, `test` and the other words that run a `package.json` script), and an interpreter
+    with a version in its name (`python3.12`, `node22`). Write the program itself (`python3`, `node`) with the full path of its script.
   - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`
-    (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `npm run`,
-    `bun run`, `deno`, `tsx`, `dotnet run`, a batch file that calls a bare program name, a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
+    (Python searches the current folder first), `npx <package>` (it uses a `node_modules` of the current folder), `pnpm`, `yarn`,
+    `bun <script>` without `run`, `dotnet run`, a batch file that calls a bare program name, a relative path in an `env` value and a path glued to a short option. Use full paths to installed programs and scripts.
 - **A project file that cannot be used fails closed.** When the file cannot be read or is not the expected JSON, no listed server is
   taken from the repository's file in its place; a broken entry blocks only its own name. The run log, `autopilot doctor` and the
   Settings page name the file and the problem.
@@ -122,8 +126,8 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   This is not a wall around the file: code that an agent's build or test runs executes as your own operating system user and can
   open it, as it can any other file of yours. So do not put secret values in it. Write `${NAME}` (or `${NAME:-default}`) in `env`
   and set the variable for Autopilot: the value is expanded only into the run's own mcp.json, which is deleted when the run ends.
-  A run that may read a project's out folder cannot read another run's mcp.json with its tools (rule `run-mcp-config`); its
-  content search of that folder needs a `glob` that cannot match it, such as `*.md`.
+  No run can read another run's mcp.json with its tools, in any `out` or `schedule-runs` folder of the workspace (rule
+  `run-mcp-config`, ADR 0284). A Grep or a Glob of such a folder needs a glob or pattern that cannot match it, such as `*.md`.
 - A listed server that `.mcp.json` does not have is skipped and the run goes on. `autopilot doctor` and the Settings page warn
   about it; `autopilot doctor` also warns about a server that ends at once when started.
 - `investigate.mcp` keeps working. When the `investigate` entries of `mcp` list a tool, they win and `investigate.mcp` is not

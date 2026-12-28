@@ -8,7 +8,8 @@ namespace Autopilot.Core.Mcp;
 /// a <c>cwd</c> in the run's mcp.json), so a relative path would name a file an agent can write, and that code would get the server's
 /// env. Every path is therefore made absolute from the folder of the file, and a server is left out, with a reason, when that is not
 /// possible. A bare command is the file of that name next to the
-/// project's file, else the full path that PATH gives. A shell is kept only for a full path (<see cref="LocalShell"/>).
+/// project's file, else the full path that PATH gives. A shell is kept only for a full path, and a launcher that cannot be checked
+/// is never kept (<see cref="LocalShell"/>).
 /// </summary>
 internal static partial class LocalMcpFile
 {
@@ -23,6 +24,9 @@ internal static partial class LocalMcpFile
 
     /// <summary>After one of these, what follows is not a script file.</summary>
     private static readonly HashSet<string> NoScript = new(StringComparer.Ordinal) { "-m", "-c", "-e", "-p", "--eval", "--print" };
+
+    /// <summary>For php, <c>-c</c> names an ini file and <c>-e</c> only adds debug information: a script still follows.</summary>
+    private static readonly HashSet<string> PhpNotCode = new(StringComparer.Ordinal) { "-c", "-e" };
 
     /// <summary>Options whose value is the next argument and is not the script.</summary>
     private static readonly HashSet<string> TakesValue = new(StringComparer.Ordinal) { "-r", "--require", "--import", "--loader", "-W", "-X" };
@@ -126,6 +130,11 @@ internal static partial class LocalMcpFile
         }
 
         var program = Command(command.GetString()!, folder);
+        if (LocalShell.IsUncheckedLauncher(program, args))
+        {
+            throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs");
+        }
+
         var resolved = args.Select((x, i) => Argument(x, folder, i)).ToList();
         RequireFullScript(program, resolved, folder);
         if (LocalShell.RunsTheWorktree(program, resolved))
@@ -201,8 +210,14 @@ internal static partial class LocalMcpFile
                 return prefix + expanded;
             }
 
-            // A value that is one reference and nothing else (a key, a name) stays as written.
-            return value.IndexOf('}', StringComparison.Ordinal) == value.Length - 1 ? argument : throw new Problem(what);
+            // A value that is one reference and nothing else (a key, a name) stays as written, unless what it holds is a relative path.
+            if (value.IndexOf('}', StringComparison.Ordinal) != value.Length - 1)
+            {
+                throw new Problem(what);
+            }
+
+            return !IsRelativePath(expanded, folder) ? argument
+                : throw new Problem($"has an argument (number {index + 1}) that is a reference to a relative path; put a full path in the variable");
         }
 
         // A full path, or a Windows switch such as /c.
@@ -233,28 +248,53 @@ internal static partial class LocalMcpFile
             return argument;
         }
 
-        var looksLikePath = value is "." or ".." || value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
-            || PathExtensions.Contains(Path.GetExtension(value));
-        return looksLikePath ? throw new Problem(what) : argument;
+        return LooksLikePath(value) ? throw new Problem(what) : argument;
+    }
+
+    private static bool LooksLikePath(string value) =>
+        value is "." or ".." || value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
+        || PathExtensions.Contains(Path.GetExtension(value));
+
+    /// <summary>
+    /// True when the value of a variable, not a full path, would be read as a path from the current folder: it looks like one (an option
+    /// with a slash too), or a file or folder of that name is next to the project's file.
+    /// </summary>
+    private static bool IsRelativePath(string value, string folder)
+    {
+        if (value.Length == 0 || IsSwitch(value) || ScopedPackage().IsMatch(value))
+        {
+            return false;
+        }
+
+        if (value.StartsWith('-'))
+        {
+            return value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal);
+        }
+
+        var path = Combine(folder, value);
+        return File.Exists(path) || Directory.Exists(path) || (!value.Contains("://", StringComparison.Ordinal) && LooksLikePath(value));
     }
 
     /// <summary><c>node server</c> runs <c>server.js</c> of the current folder, so the script of an interpreter must end as a full path.</summary>
     private static void RequireFullScript(string command, List<string> args, string folder)
     {
-        if (!Interpreters.Contains(Path.GetFileNameWithoutExtension(command)))
+        var interpreter = Path.GetFileNameWithoutExtension(command);
+        if (!Interpreters.Contains(interpreter))
         {
             return;
         }
 
+        var php = interpreter.Equals("php", StringComparison.OrdinalIgnoreCase);
+
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
-            if (NoScript.Contains(arg))
+            if (NoScript.Contains(arg) && !(php && PhpNotCode.Contains(arg)))
             {
                 return;
             }
 
-            if (TakesValue.Contains(arg))
+            if (TakesValue.Contains(arg) || (php && arg == "-c"))
             {
                 i++;
                 continue;

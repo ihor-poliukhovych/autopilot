@@ -168,6 +168,108 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Equal("dotnet", Path.GetFileNameWithoutExtension(command), ignoreCase: true);
     }
 
+    [Theory]
+    [InlineData("env", "node")]
+    [InlineData("/usr/bin/env", "kb-server")]
+    [InlineData("wsl", "kb-server")]
+    [InlineData("WSL.EXE", "kb-server")]
+    [InlineData("busybox", "sh")]
+    [InlineData("fish", "start")]
+    [InlineData("deno", "run", "server.ts")]
+    [InlineData("tsx", "server.ts")]
+    [InlineData("tsx.cmd", "server.ts")]
+    [InlineData("npm", "run", "server")]
+    [InlineData("npm.cmd", "--silent", "run", "server")]
+    [InlineData("npm", "run-script", "server")]
+    [InlineData("npm", "start")]
+    [InlineData("bun", "run", "server")]
+    [InlineData("python3.12", "server.py")]
+    [InlineData("python2", "server.py")]
+    [InlineData("node22", "server.js")]
+    [InlineData("ruby3.2", "server.rb")]
+    [InlineData("php8.3", "server.php")]
+    [InlineData("/usr/bin/perl5.36", "server.pl")]
+    public void A_launcher_that_cannot_be_checked_leaves_the_server_out(string command, params string[] args)
+    {
+        // The files the arguments name are there, so only the launcher is what leaves the server out.
+        foreach (var name in new[] { "server", "server.ts", "server.py", "server.js", "server.rb", "server.php", "server.pl", "run" })
+        {
+            File.WriteAllText(Path.Combine(Project, name), string.Empty);
+        }
+
+        Repository("""{ "mcpServers": { "kb": { "command": "repo-kb" } } }""");
+        Local(Server(command, args));
+
+        var access = Resolve("kb");
+
+        Assert.Empty(access.Servers);
+        Assert.Equal(["kb"], access.Missing);
+        Assert.Contains("launcher", Record(access), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("npm", "exec", "kb-server", "start")]
+    [InlineData("npm", "--version")]
+    [InlineData("python3", "-m", "kb")]
+    [InlineData("envoy", "serve")]
+    public void A_program_that_is_not_such_a_launcher_is_kept(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        Assert.Equal(["kb"], Resolve("kb").Servers.Keys);
+    }
+
+    [Theory]
+    [InlineData("-c", "php.ini", "server")]
+    [InlineData("-e", "server")]
+    public void A_php_option_that_is_not_code_does_not_end_the_check_of_the_script(params string[] args)
+    {
+        File.WriteAllText(Path.Combine(Project, "php.ini"), string.Empty);
+        Local(Server("php", args));
+        Assert.Empty(Resolve("kb").Servers);
+
+        File.WriteAllText(Path.Combine(Project, "server.py"), string.Empty);
+        Assert.Equal(Path.Combine(Project, "server.py"), Resolve("kb").Servers["kb"].Args[^1]);
+    }
+
+    [Theory]
+    [InlineData("tools/server.js")]
+    [InlineData("./server")]
+    [InlineData("..")]
+    [InlineData("server.js")]
+    [InlineData("data")]
+    [InlineData("-r./hook")]
+    public void An_argument_that_is_a_reference_to_a_relative_path_leaves_the_server_out_without_the_value(string value)
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "data"));
+        foreach (var arg in new[] { "${KB_UNSET_REFERENCE:-" + value + "}", "--config=${KB_UNSET_REFERENCE:-" + value + "}" })
+        {
+            Local(Server("kb-server", arg));
+
+            var access = Resolve("kb");
+
+            Assert.Empty(access.Servers);
+            var record = Record(access);
+            Assert.Contains("argument (number 1)", record, StringComparison.Ordinal);
+            if (value.Length > 2)
+            {
+                Assert.DoesNotContain(value, record, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("a-key")]
+    [InlineData("https://example.org/x")]
+    [InlineData("@scope/pkg")]
+    public void An_argument_that_is_a_reference_to_no_path_stays_as_written(string value)
+    {
+        var arg = "${KB_UNSET_REFERENCE:-" + value + "}";
+        Local(Server("kb-server", arg));
+
+        Assert.Equal([arg], Resolve("kb").Servers["kb"].Args);
+    }
+
     [Fact]
     public void A_local_entry_with_a_cwd_is_left_out_because_Claude_Code_ignores_it()
     {
