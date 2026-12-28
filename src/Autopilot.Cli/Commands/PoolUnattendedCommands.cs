@@ -896,7 +896,7 @@ internal static class PoolUnattendedCommands
             var held = approvals.Pending(taskId);
             if (held is null)
             {
-                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved.").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved. Removed test methods, added skip markers and deleted test files cannot be approved.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
@@ -904,7 +904,7 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
             foreach (var change in held.Changes)
             {
-                await context.Out.WriteLineAsync($"- {change.File}: {change.Old}{(change.New.Length == 0 ? " (removed)" : " -> " + change.New)}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"- {change.File}: {change.Old}{(change.New.Length == 0 ? " (removed)" : " -> " + change.New)}{change.Place}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;

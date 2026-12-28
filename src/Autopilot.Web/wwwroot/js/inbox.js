@@ -171,7 +171,7 @@ function detailsOf(...parts) {
 export function decideLine(item) {
   if (item.kind === 'parked') {
     return item.assertionChanges?.length
-      ? `The gate held #${item.id} because it edits existing assertions. Decide whether this change is wanted: approve it, or send the task back with a note.`
+      ? `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`
       : stopsHere(item)
         ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
         : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
@@ -197,12 +197,13 @@ const decideP = item => {
 
 /** The same changed assertions in several tasks: one key, null for a task without held changes. */
 const changeKey = item => (item.kind === 'parked' && item.assertionChanges?.length
-  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new]).sort()) : null);
+  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new, c.test ?? '', !!c.testGone]).sort()) : null);
 
 const testNames = changes => [...new Set(changes.map(c => String(c.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')))].join(', ');
 
 const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...changes.map(c =>
-  h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']))));
+  h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']),
+    ...(c.test ? [' in ', h('span', { class: 'ac-test' }, c.test)] : []), ...(c.testGone ? [': this test method no longer exists'] : []))));
 
 /** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {

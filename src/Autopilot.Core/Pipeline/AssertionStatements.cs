@@ -44,14 +44,14 @@ internal static partial class AssertionStatements
     private static partial Regex PythonDeclaration();
 
     // What may stand between a parameter list and a body: a constraint or a return type.
-    [GeneratedRegex(@"\G\s*(?:(?:where\b|:)[^{;=]*)?(?<open>\{|=>)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\s*(?:(?:where\b|throws\b|:)[^{;=]*)?(?<open>\{|=>)", RegexOptions.CultureInvariant)]
     private static partial Regex BodyStart();
 
     /// <summary>The names of the methods of the file whose body asserts, directly or through another of them.</summary>
     public static HashSet<string> Helpers(string content, string path, Regex assertion)
     {
         var lines = Read(content, path);
-        var methods = Methods(lines, path);
+        var methods = Declarations(lines, path);
         var helpers = methods.Where(m => m.Body.Any(assertion.IsMatch)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         while (helpers.Count > 0)
         {
@@ -68,13 +68,13 @@ internal static partial class AssertionStatements
         return helpers;
     }
 
-    /// <summary>One entry per assertion, in the order of the lines. A statement on one line is that line.</summary>
-    public static List<Assertion> Of(string content, string path, Regex assertion, IReadOnlySet<string> helpers)
+    /// <summary>One entry per assertion, in the order of the lines, with its line. A statement on one line is that line.</summary>
+    public static List<(int At, Assertion Assertion)> Of(string content, string path, Regex assertion, IReadOnlySet<string> helpers)
     {
         var lines = Read(content, path);
         var python = IsPython(path);
         var calls = helpers.Count > 0 ? CallOf(helpers) : null;
-        var declarations = calls is null ? [] : Methods(lines, path).Select(m => (m.Line, m.Name)).ToHashSet();
+        var declarations = calls is null ? [] : Declarations(lines, path).Select(m => (m.Line, m.Name)).ToHashSet();
         var spans = new SortedDictionary<int, (int From, int To)>();
         for (var i = 0; i < lines.Count; i++)
         {
@@ -89,7 +89,7 @@ internal static partial class AssertionStatements
             spans[i] = lines[i].Inside || code.Length == 0 ? (i, i) : (Start(lines, i), End(lines, i, python));
         }
 
-        var result = new List<Assertion>(spans.Count);
+        var result = new List<(int At, Assertion Assertion)>(spans.Count);
         foreach (var (at, (from, to)) in spans)
         {
             var text = new StringBuilder();
@@ -111,7 +111,7 @@ internal static partial class AssertionStatements
             }
 
             var line = assertion.IsMatch(lines[at].Raw) ? Squash(lines[at].Raw) : string.Empty;
-            result.Add(new Assertion(line, Squash(text.ToString())));
+            result.Add((at, new Assertion(line, Squash(text.ToString()))));
         }
 
         return result;
@@ -242,7 +242,7 @@ internal static partial class AssertionStatements
     private static bool Continuation(string next) =>
         new[] { ".", "?", ":", "&&", "||", "+ ", "- ", "| ", "& ", "==", "!=", "=>" }.Any(t => next.StartsWith(t, StringComparison.Ordinal));
 
-    private static List<(int Line, string Name, List<string> Body)> Methods(List<SourceLine> lines, string path)
+    private static List<(int Line, string Name, List<string> Body)> Declarations(List<SourceLine> lines, string path)
     {
         var result = new List<(int, string, List<string>)>();
         var python = IsPython(path);
