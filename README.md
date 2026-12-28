@@ -65,7 +65,7 @@ one or more implementer runs and up to two reviewer runs. `pool.budget` caps age
 stops the pool at `stopAtUsagePercent` (default 80); at the subscription limit the pool pauses until the
 reset ([docs/POOL.md](docs/POOL.md#a-configuration-example)).
 
-Supported on Windows and macOS. Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
+Supported on Windows and macOS. A release marked "not tested on macOS" went out without the macOS tests ([ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)). Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
 
 ## The safety promise
 
