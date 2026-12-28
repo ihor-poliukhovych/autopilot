@@ -48,6 +48,12 @@ public static class JobKinds
 public interface IJobLauncher
 {
     int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory);
+
+    /// <summary>
+    /// Starts a pool's start script (<c>pool.startCommand</c>). Its output must go somewhere that outlives the caller, and on
+    /// Windows it must not look up bare program names in <paramref name="workingDirectory"/>.
+    /// </summary>
+    int LaunchScript(string script, string workingDirectory) => Launch(script, [], workingDirectory);
 }
 
 /// <summary>Stops one process and its children. Tests use a fake.</summary>

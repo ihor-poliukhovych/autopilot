@@ -1164,10 +1164,32 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Db.Execute(connection,
             "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
             + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
-            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            + "WHERE pool_pause.reason = $limit OR instr(pool_pause.reason, $held) = 1 OR ($now = 1 AND pool_pause.reason <> $r)",
             ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
-            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
+            ("$limit", Evals.UsageLimit.Reason), ("$held", HeldStartPrefix), ("$now", now ? 1 : 0)) > 0;
     }
+
+    /// <summary>The start of the reason of a pool held because it could not be started automatically (ADR 0293).</summary>
+    public const string HeldStartPrefix = "Not started automatically: ";
+
+    /// <summary>
+    /// Holds the pool paused, with no retry time, because it could not be started. A person's pause is left as it is, unless it is
+    /// <paramref name="replaceable"/>, the one an update set itself. A run a person starts lifts it.
+    /// </summary>
+    public void HoldStart(string why, DateTimeOffset at, PoolPause? replaceable = null)
+    {
+        if (CurrentPause() is { } existing && IsPersonPause(existing) && existing != replaceable)
+        {
+            return;
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
+            ("$k", projectKey), ("$r", HeldStartPrefix + why.ReplaceLineEndings(" ")), ("$t", Db.Stamp(at)));
+    }
+
+    public static bool IsHeldStart(PoolPause? pause) =>
+        pause is { RetryAt: null } && pause.Reason.StartsWith(HeldStartPrefix, StringComparison.Ordinal);
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
     {

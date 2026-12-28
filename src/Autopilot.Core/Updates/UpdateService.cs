@@ -664,6 +664,12 @@ public sealed class UpdateService
 
             foreach (var run in ui.AlsoStart ?? [])
             {
+                if (run.IsStartScript)
+                {
+                    AppendStartScript(text, run);
+                    continue;
+                }
+
                 text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: {run.Line}");
                 text.AppendLine($"pushd \"{run.WorkingDirectory}\"");
                 text.AppendLine($"start \"\" {run.Line}");
@@ -672,6 +678,22 @@ public sealed class UpdateService
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");
+    }
+
+    private static void AppendStartScript(StringBuilder text, PoolRunCommand run)
+    {
+        static string Escape(string path) => path.Replace("%", "%%", StringComparison.Ordinal);
+        var script = Escape(run.File);
+        text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: \"{script}\"");
+        text.AppendLine($"pushd \"{Escape(run.WorkingDirectory)}\"");
+        // cmd.exe would look for bare program names in the repository, the current folder, first.
+        text.AppendLine("set \"NoDefaultCurrentDirectoryInExePath=1\"");
+        // 'start' on a batch file drops the quotes of a path with these characters; '@' first keeps them.
+        text.AppendLine(run.File.AsSpan().IndexOfAny("&()^") < 0
+            ? $"start \"\" \"{script}\""
+            : $"start \"\" \"%ComSpec%\" /d /c @\"{script}\"");
+        text.AppendLine("set \"NoDefaultCurrentDirectoryInExePath=\"");
+        text.AppendLine("popd");
     }
 
     /// <summary>

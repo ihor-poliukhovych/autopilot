@@ -174,6 +174,20 @@ public sealed class ScheduledProgramCliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scheduled_start_leaves_a_pool_held_for_its_start_script_alone()
+    {
+        using var repo = await AddScheduledProjectAsync();
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        state.HoldStart("the start script x does not exist", DateTimeOffset.UtcNow);
+
+        var run = await RunAsync("pool", "run", "--scheduled", "--project", "demo");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("does nothing", run.Out);
+        Assert.True(Autopilot.Core.Pool.PoolStateStore.IsHeldStart(state.CurrentPause()));
+    }
+
+    [Fact]
     public async Task A_later_scheduled_run_that_gets_going_clears_the_marker()
     {
         using var repo = await AddScheduledProjectAsync();

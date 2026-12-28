@@ -94,6 +94,9 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
 {
     public const string PoolRunOwner = "pool run";
 
+    /// <summary>The pause this update left on each pool, so a pause a person sets meanwhile is told apart and kept.</summary>
+    private readonly Dictionary<string, PoolPause?> _ownPauses = new(StringComparer.Ordinal);
+
     /// <summary>Everything that would be interrupted, with the numbers the popover shows.</summary>
     public IReadOnlyList<RunningPool> Running()
     {
@@ -123,6 +126,7 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             var state = new PoolStateStore(workspace, pool.Key);
             var was = state.CurrentPause() is { } existing && PoolStateStore.IsPersonPause(existing);
             state.PauseByPerson(options.Now());
+            _ownPauses[pool.Key] = state.CurrentPause();
             paused.Add(new PausedPool(pool.Key, was, pool.Restartable ? PoolRunCommandStore.Load(workspace, pool.Key) : null));
             log($"Paused the pool of project {pool.Key}: it starts no new task.");
         }
@@ -193,7 +197,12 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         var now = options.Now();
         foreach (var pool in paused)
         {
-            new PoolStateStore(workspace, pool.Key).PauseByPerson(now, now: true);
+            var state = new PoolStateStore(workspace, pool.Key);
+            if (state.PauseByPerson(now, now: true))
+            {
+                _ownPauses[pool.Key] = state.CurrentPause();
+            }
+
             log($"Stopped the agents of project {pool.Key} (pause now). Their work is saved.");
         }
 
@@ -252,46 +261,75 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
                 continue;
             }
 
-            state.Resume();
+            if (PersonPausedSince(pool.Key, state))
+            {
+                log($"A person paused the pool of project {pool.Key} during the update, so it stays paused.");
+                continue;
+            }
+
             if (PoolPid(pool.Key, state, options.Now()) is not null)
             {
+                state.Resume();
                 log($"The pool of project {pool.Key} is running again.");
                 continue;
             }
 
             // The setting is read and the script checked again here, right before the start (ADR 0293).
-            var choice = Choose(pool);
-            if (choice.Refusal is not null)
+            var script = PoolStartScript.Resolve(workspace, pool.Key);
+            if (script.Refusal is not null)
             {
-                var byHand = $"autopilot pool run --project {pool.Key}";
-                log($"The pool of project {pool.Key} was not started: {choice.Refusal}. It stays stopped; it is not started with the plain pool run, because that would lose the environment its start script sets. Fix pool.startCommand and start it with your script, or start it by hand: {byHand}");
-                results.Add(new PoolRestartResult(pool.Key, false, byHand));
+                state.HoldStart(script.Refusal, options.Now(), _ownPauses.GetValueOrDefault(pool.Key));
+                results.Add(NotStarted(pool.Key, script, launch, log));
                 continue;
             }
 
-            if (!launch && choice.Command is { } later)
+            if (script.IsSet)
             {
-                log($"The pool run of project {pool.Key} starts again when the update has installed: {later.Line}");
-                if (!choice.Scripted)
+                var repository = Repository(pool);
+                var run = new PoolRunCommand(0, script.Path!, [], repository, IsStartScript: true);
+                if (!launch)
                 {
-                    log(WithoutEnvironment(pool.Key, later.Line));
+                    state.Resume();
+                    log($"The pool run of project {pool.Key} starts again when the update has installed: {run.Line}");
+                    results.Add(new PoolRestartResult(pool.Key, true, run.Line));
+                    continue;
                 }
 
+                var start = PoolScriptStarter.TryStart(workspace, pool.Key, repository, options.Launcher, options.IsProcessAlive, options.Now(),
+                    () => state.Resume(), _ownPauses.GetValueOrDefault(pool.Key));
+                if (start is { Outcome: ScriptStartOutcome.Refused })
+                {
+                    results.Add(NotStarted(pool.Key, start.Script, launch, log));
+                    continue;
+                }
+
+                // Null: the setting was removed this very moment, and the pool starts the plain way below.
+                if (start is not null)
+                {
+                    log(start.Pid is { } scriptPid
+                        ? $"Started the pool run of project {pool.Key} again (process {scriptPid}): {run.Line}"
+                        : $"The pool of project {pool.Key} is being started by its start script already.");
+                    results.Add(new PoolRestartResult(pool.Key, true, run.Line));
+                    continue;
+                }
+            }
+
+            state.Resume();
+            if (!launch && pool.Command is { } later)
+            {
+                log($"The pool run of project {pool.Key} starts again when the update has installed: {later.Line}");
+                log(WithoutEnvironment(pool.Key, later.Line));
                 results.Add(new PoolRestartResult(pool.Key, true, later.Line));
                 continue;
             }
 
-            if (choice.Command is { } command && launch)
+            if (pool.Command is { } command && launch)
             {
                 try
                 {
                     var pid = options.Launcher.Launch(command.File, command.Arguments, command.WorkingDirectory);
                     log($"Started the pool run of project {pool.Key} again (process {pid}): {command.Line}");
-                    if (!choice.Scripted)
-                    {
-                        log(WithoutEnvironment(pool.Key, command.Line));
-                    }
-
+                    log(WithoutEnvironment(pool.Key, command.Line));
                     results.Add(new PoolRestartResult(pool.Key, true, command.Line));
                     continue;
                 }
@@ -309,24 +347,47 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
         return results;
     }
 
-    private sealed record StartChoice(PoolRunCommand? Command, string? Refusal, bool Scripted);
-
-    /// <summary>What starts a pool again: its checked start script, else the recorded command; or why nothing may start it.</summary>
-    private StartChoice Choose(PausedPool pool)
+    /// <summary>
+    /// For the self-update, which starts the new build's own program and so cannot run a start script: such a pool is held
+    /// paused and the reason is logged. False when the project has no start script.
+    /// </summary>
+    public bool HoldIfStartScript(PausedPool pool, Action<string> log)
     {
         var script = PoolStartScript.Resolve(workspace, pool.Key);
+        if (script.IsPlain)
+        {
+            return false;
+        }
+
+        var state = new PoolStateStore(workspace, pool.Key);
+        if (!PersonPausedSince(pool.Key, state))
+        {
+            var why = script.Refusal ?? $"a self-update does not run a start script; start the pool with {script.Setting} yourself";
+            state.HoldStart(why, options.Now(), _ownPauses.GetValueOrDefault(pool.Key));
+            log($"The pool of project {pool.Key} was not started: {why}. It stays stopped.");
+        }
+
+        return true;
+    }
+
+    private bool PersonPausedSince(string key, PoolStateStore state) =>
+        _ownPauses.TryGetValue(key, out var own) && state.CurrentPause() is { } current && PoolStateStore.IsPersonPause(current) && current != own;
+
+    private string Repository(PausedPool pool) =>
+        new ProjectRegistry(workspace).Get(pool.Key)?.RepositoryFolder ?? pool.Command?.WorkingDirectory ?? workspace.Root;
+
+    private static PoolRestartResult NotStarted(string key, PoolStartScriptResult script, bool launch, Action<string> log)
+    {
+        var helper = launch ? string.Empty : " An update helper that is already written may still start it.";
         if (!script.IsSet)
         {
-            return new StartChoice(pool.Command, null, false);
+            log($"The pool of project {key} was not started: {script.Refusal}. It stays stopped (paused). Fix the settings, then start it as you usually do.{helper}");
+            return new PoolRestartResult(key, false, null);
         }
 
-        if (script.Path is not { } path)
-        {
-            return new StartChoice(null, script.Refusal, true);
-        }
-
-        var repository = new ProjectRegistry(workspace).Get(pool.Key)?.RepositoryFolder ?? pool.Command?.WorkingDirectory ?? workspace.Root;
-        return new StartChoice(new PoolRunCommand(0, path, [], repository, IsStartScript: true), null, true);
+        var byHand = script.ByHand ?? $"autopilot pool run --project {key}";
+        log($"The pool of project {key} was not started: {script.Refusal}. It stays stopped (paused), so nothing starts it without its start script. Fix it, or start it by hand: {byHand}{helper}");
+        return new PoolRestartResult(key, false, byHand);
     }
 
     /// <summary>The warning for a restart without <c>pool.startCommand</c>. Names the project; never an environment value.</summary>
@@ -389,7 +450,13 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             return new PoolUpdateOutcome(cancelled, restored, true);
         }
 
-        var again = paused.Where(p => !p.WasPaused).Select(p => Choose(p).Command).OfType<PoolRunCommand>().ToList();
+        var again = paused.Where(p => !p.WasPaused && !PersonPausedSince(p.Key, new PoolStateStore(workspace, p.Key)))
+            .Select(p => PoolStartScript.Resolve(workspace, p.Key) switch
+            {
+                { IsPlain: true } => p.Command,
+                { Path: { } path } => new PoolRunCommand(0, path, [], Repository(p), IsStartScript: true),
+                _ => null,
+            }).OfType<PoolRunCommand>().ToList();
         var withPools = again.Count == 0 ? restart : (restart ?? new UpdateRestart(string.Empty, [])) with { AlsoStart = again };
         Log("The agents have ended. Updating.");
         var result = await service.ApplyAsync(info, progress, withPools, false, CancellationToken.None).ConfigureAwait(false);

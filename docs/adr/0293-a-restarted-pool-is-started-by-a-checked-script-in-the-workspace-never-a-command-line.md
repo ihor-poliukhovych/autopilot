@@ -18,24 +18,34 @@ database.
 
 ## Decision
 
-- A project setting `pool.startCommand` names a **script**, as a path relative to the project's folder in the Autopilot
-  workspace (`Workspace.ProjectFolder(key)`). It is never a free command line, and never a path in the repository: agents write
-  to the repository, so a task could change a script there and have it run outside the sandbox.
-- An absolute path, a path with `..`, and a file or link that resolves outside the project's workspace folder are refused.
-  The path is checked again right before every start (`PoolStartScript`).
-- With a valid script, every restart that Autopilot does itself launches it with the repository folder as working directory,
-  instead of the recorded `pool run`. On Windows the helper script starts it by its quoted path.
-- **No fallback.** When the script is missing or refused, the pool is not started with the plain `pool run`: it stays stopped,
-  and the output and `pool-update.log` name the project, say why and say how to start it by hand.
-- Without the setting the pool restarts as before, and the output names the project and says it was started without the
-  environment of the earlier run, with the command to start it by hand.
+- A project setting `pool.startCommand` names a **script**: the plain name of a regular file, not a link, directly in the
+  project's folder in the Autopilot workspace (`Workspace.ProjectFolder(key)`). No separators, no command line. The folder
+  itself may be a link. Any I/O error refuses. One strict rule was chosen over following links and allowing subfolders: the
+  subfolders are filled by other parts of Autopilot, and a chain of links is easy to get wrong.
+- On Unix the file must be executable and the interpreter of its `#!` line must exist; on Windows it is `.cmd`, `.bat` or `.exe`.
+- A repository cannot set it: `project add` and `project import-local` drop the key from the repository's settings and say so.
+- Every start Autopilot makes by itself (update, auto-start, watchdog) launches the checked script in the repository folder
+  instead of `pool run`. The check is made again right before every start (`PoolStartScript`, `PoolScriptStarter`), and a
+  claim in the workspace database keeps two starters from launching it twice.
+- The self-update starts the new build's program, which a person's script does not, so it starts no pool that has a script.
+- **No fallback.** When the script is refused or cannot be launched, the pool is held paused with a reason that starts with
+  `Not started automatically:`. Automatic and scheduled starts leave that pause alone; a person's run, Resume or Pause
+  replaces it. A pause a person set is never lifted or overwritten by it.
+- The script's output goes nowhere (a pipe to the caller would break when the caller exits, a log could keep secrets). On
+  Windows it gets `NoDefaultCurrentDirectoryInExePath=1`, because its current folder is the repository.
+- Without the setting the pool restarts as before, and the output says it was started without the environment of the earlier
+  run.
 - Values of environment variables are never stored or printed.
 
 ## Consequences
 
-Good: a pool keeps the environment its owner chose, and the script cannot be changed by an agent. Bad: the owner must write
-and place the script once; a script in the repository is not accepted. On Windows the helper script cannot check the path
-again at the moment it starts the script; the check is made when the helper is written and again when the pause is lifted.
+Good: a pool keeps the environment its owner chose, and a task cannot choose or change the script through the repository.
+Bad: the owner writes and places the script once, and reads its output only if the script keeps it.
+
+Not covered: whoever can write to the project's folder can change the script, also between the check and the start; a
+scheduled start, a usage-limit restart, the Run button and a manual `pool run` do not use the script; the earlier run's
+limit, stop time, release and integration branch are not passed to it; the Windows update helper starts the script after the
+check was made; on Linux the script inherits an ignored `SIGPIPE`.
 
 ## Alternatives considered
 

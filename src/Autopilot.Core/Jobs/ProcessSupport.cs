@@ -30,6 +30,33 @@ public sealed class DetachedProcessLauncher : IJobLauncher
         using var process = Autopilot.Core.Process.ProcessStarter.Start(startInfo) ?? throw new InvalidOperationException($"{fileName} could not be started.");
         return process.Id;
     }
+
+    public int LaunchScript(string script, string workingDirectory)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Nowhere: a pipe to this program breaks when it exits, and a log could keep what the script prints of its environment.
+            return Launch("/bin/sh", ["-c", "exec \"$0\" </dev/null >/dev/null 2>&1", script], workingDirectory);
+        }
+
+        var wrapper = Path.Combine(Path.GetDirectoryName(script)!, Updates.PoolStartScript.WindowsWrapperName);
+        File.WriteAllText(wrapper, WindowsStartScript(script));
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"\"{wrapper}\"\"")
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        using var process = Autopilot.Core.Process.ProcessStarter.Start(startInfo) ?? throw new InvalidOperationException($"{script} could not be started.");
+        return process.Id;
+    }
+
+    /// <summary>
+    /// The batch file that starts a script on Windows: cmd.exe looks in the current folder (the repository) first for a bare
+    /// name, unless the variable set here says not to.
+    /// </summary>
+    public static string WindowsStartScript(string script) =>
+        "@echo off\r\nset \"NoDefaultCurrentDirectoryInExePath=1\"\r\n\"" + script.Replace("%", "%%", StringComparison.Ordinal) + "\"\r\n";
 }
 
 /// <summary>
