@@ -116,6 +116,55 @@ public sealed class PipelineCatchUpTests
     }
 
     [Fact]
+    public async Task A_task_started_after_the_pool_switched_branches_is_cut_from_the_new_branch()
+    {
+        using var repo = await ProjectAsync();
+        await repo.GitAsync("checkout", "-q", "-b", "integration/new", "main");
+        repo.Write("src/Carried.cs", "class Carried {}\n");
+        await repo.Git.CommitAllAsync(repo.Root, "carried");
+        await repo.GitAsync("checkout", "-q", "main");
+        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n"); // the commit above took the file to the branch
+        var facts = new Facts();
+        var runner = new FakeAgentRunner((request, _) => request.Role switch
+        {
+            AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Small.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" }),
+            AgentRole.Implementer => WriteCalc(request.WorkingDirectory),
+            _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+        });
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = Config(),
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = facts,
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+            Log = new StringWriter(),
+        })
+        {
+            BaseBranchNow = () => "integration/new",
+        };
+        var triaged = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
+        Assert.True(triaged.Succeeded, triaged.ToString());
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var newHead = await repo.Git.GetCommitAsync("integration/new");
+        Assert.Equal(newHead, facts.Base);
+        Assert.True(await repo.Git.IsAncestorAsync(newHead, "autopilot/001"));
+    }
+
+    private static AgentRunResult WriteCalc(string folder)
+    {
+        File.WriteAllText(Path.Combine(folder, "src", "Calc.cs"), "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
+        return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+    }
+
+    [Fact]
     public async Task A_conflict_with_the_moved_base_is_resolved_by_the_implementer_in_place()
     {
         using var repo = await ProjectAsync();
