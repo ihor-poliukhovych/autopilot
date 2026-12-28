@@ -18,6 +18,8 @@ public sealed class UpdateCommandTests : IDisposable
     private readonly Feed _feed = new();
     private readonly List<string[]> _runs = [];
     private string _dirty = string.Empty;
+    private string _untracked = string.Empty;
+    private string _incoming = string.Empty;
     private readonly HashSet<int> _alive = [];
     private readonly List<(string File, string[] Args)> _launched = [];
 
@@ -82,7 +84,9 @@ public sealed class UpdateCommandTests : IDisposable
             owner._runs.Add(call);
             return Task.FromResult(call switch
             {
-                ["git", "status", ..] => new RunOutcome(0, owner._dirty),
+                ["git", "status", ..] => new RunOutcome(0, string.Join('\n', owner._dirty.Split('\n').Where(l => !l.StartsWith("??", StringComparison.Ordinal)))),
+                ["git", "ls-files", ..] => new RunOutcome(0, owner._untracked),
+                ["git", "diff", ..] => new RunOutcome(0, owner._incoming),
                 ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
                 ["git", "rev-list", ..] => new RunOutcome(0, "55\n"),
                 _ => new RunOutcome(0, "ok"),
@@ -450,6 +454,95 @@ public sealed class UpdateCommandTests : IDisposable
         var started = Assert.Single(_launched);
         Assert.Equal(["pool", "run", "--project", "shop"], started.Args);
         Assert.Null(new PoolStateStore(new Workspace(_temp.Combine("ws")), "shop").CurrentPause());
+    }
+
+    // ---------- checks before the first pause (issue 935) ----------
+
+    private PoolStateStore ShopState => new(new Workspace(_temp.Combine("ws")), "shop");
+
+    [Theory]
+    [InlineData("--wait")]
+    [InlineData("--force")]
+    public async Task A_clone_with_changed_tracked_files_is_refused_before_any_pool_is_paused_or_stopped(string flag)
+    {
+        _ = StartFakePool();
+        _dirty = " M src/File.cs\n";
+
+        var (exit, output) = await RunAsync(true, "update", flag);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("local changes", output, StringComparison.Ordinal);
+        Assert.Null(ShopState.CurrentPause());
+        Assert.Single(ShopState.Slots(), s => s.State == "running");
+        Assert.Empty(_launched);
+        Assert.DoesNotContain(_runs, r => r[0] == "dotnet" || r[1] == "pull");
+    }
+
+    [Fact]
+    public async Task An_untracked_file_the_pull_does_not_touch_does_not_refuse()
+    {
+        _dirty = "?? notes.md\n";
+        _untracked = "notes.md\n";
+        _incoming = "docs/new.md\n";
+        var pool = StartFakePool();
+
+        var (exit, output) = await RunAsync(true, "update", "--wait");
+        await pool;
+
+        Assert.Equal(0, exit);
+        Assert.Contains("is installed", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_untracked_file_the_pull_would_overwrite_refuses_before_any_pause()
+    {
+        _untracked = "notes.md\n";
+        _incoming = "notes.md\n";
+        _ = StartFakePool();
+
+        var (exit, output) = await RunAsync(true, "update", "--wait");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("would overwrite: notes.md", output, StringComparison.Ordinal);
+        Assert.Null(ShopState.CurrentPause());
+    }
+
+    [Fact]
+    public async Task The_source_and_version_are_named_before_the_wait_and_a_remembered_clone_says_why()
+    {
+        var other = _temp.Combine("other");
+        Directory.CreateDirectory(Path.Combine(other, ".git"));
+        await RunAsync(true, UpdateSource.Feed, "update", "--check", "--clone", other);
+        var pool = StartFakePool();
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update", "--wait");
+        await pool;
+
+        Assert.Equal(0, exit);
+        var source = output.IndexOf("Updating from the clone", StringComparison.Ordinal);
+        Assert.True(source >= 0);
+        Assert.Contains("main at 9f8e7d6", output, StringComparison.Ordinal);
+        Assert.Contains("clone chosen in Settings: " + Path.GetFullPath(other), output, StringComparison.Ordinal);
+        Assert.True(source < output.IndexOf("Paused the pool", StringComparison.Ordinal));
+        Assert.True(output.IndexOf("clone chosen in Settings", StringComparison.Ordinal) < output.IndexOf("Paused the pool", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task From_feed_forgets_the_remembered_clone_and_updates_from_nuget()
+    {
+        _feed.Versions = "\"1.0.0\"";
+        await RunAsync(true, UpdateSource.Feed, "update", "--check", "--clone", _temp.Combine("clone"));
+
+        var (exit, output) = await RunAsync(true, "update", "--from-feed");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Updating from NuGet.org", output, StringComparison.Ordinal);
+        Assert.Contains("The newest release of Autopilot is installed", output, StringComparison.Ordinal);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runs);
+        Assert.Null(new UpdateSettings(new WorkspaceSettings(new Workspace(_temp.Combine("ws")))).Clone);
+
+        var (clash, _) = await RunAsync(true, "update", "--from-feed", "--from-clone");
+        Assert.Equal(1, clash);
     }
 
     [Fact]

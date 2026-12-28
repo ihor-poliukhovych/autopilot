@@ -89,7 +89,9 @@ public sealed class PoolReleaseCliTests : IDisposable
         Assert.Contains("pool integration pr --release \"A\"", merge.Err, StringComparison.Ordinal);
 
         Assert.NotEqual(0, (await Cli("pool", "integration", "--release", "C", "--project", "demo")).Exit);
-        Assert.Equal(0, (await Cli("pool", "integration", "new", "--release", "A", "--project", "demo")).Exit);
+        var fresh = await Cli("pool", "integration", "new", "--release", "A", "--project", "demo");
+        Assert.Equal(0, fresh.Exit);
+        Assert.Contains("A pool that is running now switches to the new integration branch at its next merge", fresh.Out, StringComparison.Ordinal);
         Assert.Empty(IntegrationService.StoredReleases(workspace, "demo"));
     }
 

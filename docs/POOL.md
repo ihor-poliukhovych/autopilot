@@ -692,7 +692,7 @@ With `integration.enabled` (the default) the pool does not send each task to the
    (if `gh pr ready` fails, run it yourself and merge again) (see [GATE.md](GATE.md)).
 
 The pool refuses to use the base branch, `main` or `master` as the integration branch, and it never
-marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
+marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run. A pool that is running when it is used does not need to be started again: at its next merge it creates the new branch from the base branch, as `pool run` does (ADR 0291), tasks it starts after that are cut from the new branch, and tasks already running catch up from and merge into it. The switch, with the carried and put-back tasks, is written as an `IntegrationSwitch` event of the run. The new run or the switch carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 
