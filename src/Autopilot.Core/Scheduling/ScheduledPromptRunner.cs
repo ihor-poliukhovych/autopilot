@@ -333,7 +333,11 @@ public sealed class ScheduledPromptRunner(
                 header += $"The last pool run report (a copy of POOL-REPORT.md): {Path.Combine(outDir, Pool.PoolRunner.ReportFileName)}\n";
             }
 
-            preface = header + "\n---\n\n" + preface;
+            preface = header
+                + "\nA search of these folders needs a filter that cannot match a run's mcp.json: give Grep a glob, and Glob a pattern, "
+                + "whose last part is a plain file name, \"*.ext\" or \"*.{ext,ext}\" (never json), after folders that are plain names, \"*\" or \"**\", "
+                + "such as \"*.log\", \"**/*.md\" or \"**/*.{md,jsonl}\". Any other shape, such as \"run-*.log\", is refused."
+                + "\n\n---\n\n" + preface;
         }
 
         // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.
