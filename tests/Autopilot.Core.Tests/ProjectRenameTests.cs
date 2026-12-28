@@ -103,13 +103,53 @@ public sealed class ProjectRenameTests : IDisposable
         var other = Record("other", Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"));
         var broken = Path.Combine(records, "broken.json");
         File.WriteAllText(broken, "not json");
+        // A record with a duplicate key makes the JSON parser throw ArgumentException; it must not stop the others.
+        var duplicate = Path.Combine(records, "a-duplicate.json");
+        File.WriteAllText(duplicate, """{"CheckpointFolder":"x","CheckpointFolder":"y"}""");
 
         new ProjectRename(workspace).Apply("old-key", "new-key");
+
+        Assert.Equal("""{"CheckpointFolder":"x","CheckpointFolder":"y"}""", File.ReadAllText(duplicate));
 
         static string? Folder(string file) => System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("CheckpointFolder").GetString();
         Assert.Equal(Path.Combine(workspace.ProjectFolder("new-key"), "out", "runs", "1"), Folder(mine));
         Assert.Equal(Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"), Folder(other));
         Assert.Equal("not json", File.ReadAllText(broken));
+    }
+
+    [Fact]
+    public void Removing_a_project_with_its_data_deletes_its_recorded_sessions_and_no_others()
+    {
+        var workspace = NewWorkspace();
+        var registry = Registry(workspace);
+        Registry(workspace, "old-key-2");
+        var config = Path.Combine(_temp, "claude");
+        var slug = Directory.CreateDirectory(Path.Combine(config, "projects", "slug")).FullName;
+        var records = Directory.CreateDirectory(Path.Combine(workspace.Root, SessionRecordPaths.FolderName)).FullName;
+        string Session(string runFolder)
+        {
+            var id = Guid.NewGuid().ToString();
+            File.WriteAllText(Path.Combine(slug, id + ".jsonl"), "x");
+            Directory.CreateDirectory(Path.Combine(slug, id));
+            File.WriteAllText(Path.Combine(records, id + ".json"),
+                System.Text.Json.JsonSerializer.Serialize(new { ConfigFolders = new[] { config }, CheckpointFolder = runFolder, Owners = Array.Empty<string>() }));
+            return id;
+        }
+
+        bool Exists(string id) => File.Exists(Path.Combine(slug, id + ".jsonl")) || Directory.Exists(Path.Combine(slug, id)) || File.Exists(Path.Combine(records, id + ".json"));
+        var mine = Session(Path.Combine(workspace.ProjectFolder("old-key"), "out", "runs", "1"));
+        var sameStart = Session(Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"));
+
+        registry.Remove("old-key", deleteData: false);
+        Assert.True(Exists(mine));
+
+        registry.Add(new NewProject("old-key", Path.Combine(_temp, "repo-old-key")));
+        Directory.CreateDirectory(workspace.ProjectFolder("old-key"));
+        registry.Remove("old-key", deleteData: true);
+
+        Assert.False(Exists(mine));
+        Assert.True(Exists(sameStart));
+        Assert.False(Directory.Exists(workspace.ProjectFolder("old-key")));
     }
 
     [Fact]

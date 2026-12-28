@@ -251,6 +251,11 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         }
 
         var folder = Workspace.ProjectFolder(key);
+        if (deleteData)
+        {
+            SessionRecordPaths.DeleteInside(Workspace.Root, folder);
+        }
+
         if (deleteData && Directory.Exists(folder))
         {
             Directory.Delete(folder, recursive: true);
