@@ -17,7 +17,7 @@ public sealed class MergeBusyBranchTests : IDisposable
 {
     private const string Id = "762";
     private const string IntegrationBranch = "integration/20261205-group-767";
-    private const string Folder = "D:/GoOps/My/integ-merge2";
+    private const string Folder = "D:/Repos/person/integ-merge2";
 
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly Ws _workspace;

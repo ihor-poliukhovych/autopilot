@@ -1,7 +1,7 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// #573, the Inbox in the GoOps look: "Waits for you" (pause, parked tasks, questions, oldest first) and "Answered by
+/// #573, the Inbox in the panel look: "Waits for you" (pause, parked tasks, questions, oldest first) and "Answered by
 /// the master". The oldest question is open and highlighted; picking an option only selects it and Save saves it.
 /// </summary>
 public sealed class InboxPageTests
