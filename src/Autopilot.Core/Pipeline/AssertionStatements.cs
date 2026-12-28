@@ -48,11 +48,19 @@ internal static partial class AssertionStatements
     private static partial Regex BodyStart();
 
     /// <summary>The names of the methods of the file whose body asserts, directly or through another of them.</summary>
-    public static HashSet<string> Helpers(string content, string path, Regex assertion)
+    /// <param name="foreign">Names of assertion helpers that other files of the project declare; a name this file declares itself is
+    /// not taken over unless its own body asserts.</param>
+    public static HashSet<string> Helpers(string content, string path, Regex assertion, IReadOnlySet<string>? foreign = null)
     {
         var lines = Read(content, path);
         var methods = Declarations(lines, path);
         var helpers = methods.Where(m => m.Body.Any(assertion.IsMatch)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        if (foreign is { Count: > 0 })
+        {
+            var declared = methods.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+            helpers.UnionWith(foreign.Where(n => !declared.Contains(n)));
+        }
+
         while (helpers.Count > 0)
         {
             var calls = CallOf(helpers);
@@ -361,6 +369,9 @@ internal static partial class AssertionStatements
         var comment = false;
         var verbatim = false;
         var interpolated = false;
+        var dollars = 1;
+        // The braces of an interpolation hole that is still open at the end of a line.
+        var hole = 0;
         foreach (var raw in content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
             var inside = until is not null;
@@ -370,12 +381,18 @@ internal static partial class AssertionStatements
             {
                 if (until is not null)
                 {
+                    if (hole > 0)
+                    {
+                        i = HoleEnd(raw, i, script, python, dollars, ref hole);
+                        continue;
+                    }
+
                     var end = i;
                     // Verbatim and raw strings have no escapes.
                     var escapes = !verbatim && !comment && (python || until.Length < 3);
                     while (end < raw.Length && string.CompareOrdinal(raw, end, until, 0, until.Length) != 0)
                     {
-                        end = interpolated && IsHole(raw, end, script, python) ? HoleEnd(raw, end, script, python)
+                        end = interpolated && IsHole(raw, end, script, python, dollars) ? HoleEnd(raw, end, script, python, dollars, ref hole)
                             : end + (escapes && raw[end] == '\\' ? 2 : 1);
                     }
 
@@ -441,6 +458,7 @@ internal static partial class AssertionStatements
                     var prefix = Prefix(raw, i);
                     verbatim = !python && !script && mark == "\"" && prefix.Contains('@', StringComparison.Ordinal);
                     interpolated = script ? c == '`' : prefix.Contains('$', StringComparison.Ordinal) || (python && prefix.Contains('f', StringComparison.OrdinalIgnoreCase));
+                    dollars = Math.Max(1, prefix.Count(p => p == '$'));
                     until = mark;
                     code.Append(mark);
                     i += mark.Length;
@@ -452,7 +470,7 @@ internal static partial class AssertionStatements
             }
 
             // A plain string ends with its line.
-            if (until is "\"" or "'" && !verbatim && !raw.EndsWith('\\'))
+            if (until is "\"" or "'" && !verbatim && hole == 0 && !raw.EndsWith('\\'))
             {
                 until = null;
             }
@@ -475,22 +493,48 @@ internal static partial class AssertionStatements
         return raw[from..quote];
     }
 
-    private static bool IsHole(string raw, int at, bool script, bool python)
+    // A hole opens with as many braces as the string has "$" signs (a plain "$" string: one, and "{{" is a brace of the text).
+    private static bool IsHole(string raw, int at, bool script, bool python, int dollars)
     {
         if (script)
         {
             return raw[at] == '$' && at + 1 < raw.Length && raw[at + 1] == '{';
         }
 
-        // "{{" is a brace of the text, not a hole.
-        return raw[at] == '{' && (at + 1 >= raw.Length || raw[at + 1] != '{') && (at == 0 || raw[at - 1] != '{' || python);
+        var braces = python ? 1 : Math.Max(1, dollars);
+        for (var k = 0; k < braces; k++)
+        {
+            if (at + k >= raw.Length || raw[at + k] != '{')
+            {
+                return false;
+            }
+        }
+
+        // The last braces of a run open the hole; the ones before it are text.
+        if (at + braces < raw.Length && raw[at + braces] == '{')
+        {
+            return false;
+        }
+
+        if (braces > 1)
+        {
+            return true;
+        }
+
+        var before = 0;
+        while (at - before > 0 && raw[at - before - 1] == '{')
+        {
+            before++;
+        }
+
+        return before % 2 == 0;
     }
 
-    // The position after the brace that closes the hole, with the strings inside the hole skipped; the line's end when it does not close.
-    private static int HoleEnd(string raw, int at, bool script, bool python)
+    // The position after the brace that closes the hole, with the strings inside the hole skipped. The line's end when it does not
+    // close: "depth" then holds the braces still open, and the next line goes on inside the hole (a hole may span lines).
+    private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth)
     {
-        var depth = 0;
-        for (var i = script ? at + 1 : at; i < raw.Length; i++)
+        for (var i = script && depth == 0 ? at + 1 : at; i < raw.Length; i++)
         {
             var c = raw[i];
             if (c == '{')
@@ -506,11 +550,13 @@ internal static partial class AssertionStatements
                 var prefix = Prefix(raw, i);
                 var verbatim = prefix.Contains('@', StringComparison.Ordinal);
                 var nested = script ? c == '`' : prefix.Contains('$', StringComparison.Ordinal) || (python && prefix.Contains('f', StringComparison.OrdinalIgnoreCase));
+                var inner = Math.Max(1, prefix.Count(p => p == '$'));
                 for (i++; i < raw.Length && raw[i] != c; i++)
                 {
-                    if (nested && IsHole(raw, i, script, python))
+                    if (nested && IsHole(raw, i, script, python, inner))
                     {
-                        i = HoleEnd(raw, i, script, python) - 1;
+                        var open = 0;
+                        i = HoleEnd(raw, i, script, python, inner, ref open) - 1;
                     }
                     else if (raw[i] == '\\' && !verbatim)
                     {

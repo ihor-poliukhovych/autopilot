@@ -136,7 +136,10 @@ public static partial class RedTestGuard
     public const string ExistingLoosenedRule = "existingtest.loosened";
     public const string ExistingUnreportedRule = "existingtest.unreported";
 
-    [GeneratedRegex(@"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s", RegexOptions.CultureInvariant)]
+    // Moq: ".VerifyAll()", ".VerifyNoOtherCalls()", ".VerifySet(", ".VerifyGet(" and ".Verify(" with a lambda as its first argument
+    // (or an open bracket at the end of the line). A ".Verify(token)" of production code has no lambda: it is an action (ADR 0303).
+    // NSubstitute: ".Received(", ".DidNotReceive(" and their WithAnyArgs forms, and "Received.InOrder(".
+    [GeneratedRegex(@"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s|\.Verify(All|NoOtherCalls|Set|Get)\s*[(<]|\.Verify\s*(<[^()]*>)?\s*\(\s*(\(\s*\w*(\s*,\s*\w+)*\s*\)\s*=>|\w+\s*=>|async\s|$)|\.(Received|DidNotReceive)(WithAnyArgs)?\s*[(<]|\bReceived\s*\.\s*InOrder\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex AssertionPattern();
 
     [GeneratedRegex(@"^\s*\[\s*(Fact|Theory|Test|TestMethod|TestCase|DataTestMethod)\b|^\s*@(Test|ParameterizedTest)\b|^\s*(it|test)\s*\(|^\s*(async\s+)?def\s+test_", RegexOptions.CultureInvariant)]
@@ -157,6 +160,7 @@ public static partial class RedTestGuard
         ArgumentNullException.ThrowIfNull(doubts);
         var findings = new List<GateFinding>();
         var setup = new List<string>();
+        var projects = new ProjectHelpers();
         foreach (var path in snapshot.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -185,7 +189,7 @@ public static partial class RedTestGuard
                 continue;
             }
 
-            var problems = Compare(path, before, now);
+            var problems = Compare(path, before, now, foreign: projects.For(worktree, path));
             if (problems.Count > 0)
             {
                 findings.AddRange(problems);
@@ -218,6 +222,7 @@ public static partial class RedTestGuard
         var changes = new List<AssertionChange>();
         var approvable = new List<GateFinding>();
         var lost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var projects = new ProjectHelpers();
         foreach (var path in baseFiles.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -253,7 +258,7 @@ public static partial class RedTestGuard
             }
 
             var listed = changes.Count;
-            var problems = Compare(path, before, now, existing: true, changes, approvable);
+            var problems = Compare(path, before, now, existing: true, changes, approvable, projects.For(worktree, path));
             if (changes.Skip(listed).Any() && approvable.Any(f => f.RuleId == ExistingRemovedRule && problems.Contains(f)))
             {
                 lost.Add(path.Replace('\\', '/'));
@@ -296,7 +301,7 @@ public static partial class RedTestGuard
         return open.Count > 0 && otherwisePassed ? open : null;
     }
 
-    private static List<GateFinding> Compare(string path, string before, string now, bool existing = false, List<AssertionChange>? changes = null, List<GateFinding>? approvable = null)
+    private static List<GateFinding> Compare(string path, string before, string now, bool existing = false, List<AssertionChange>? changes = null, List<GateFinding>? approvable = null, IReadOnlySet<string>? foreign = null)
     {
         var removedRule = existing ? ExistingRemovedRule : RemovedRule;
         var skippedRule = existing ? ExistingSkippedRule : SkippedRule;
@@ -323,8 +328,8 @@ public static partial class RedTestGuard
         }
 
         // The helpers of both versions, so that a call counts the same on both sides.
-        var helpers = AssertionStatements.Helpers(before, path, AssertionPattern());
-        helpers.UnionWith(AssertionStatements.Helpers(now, path, AssertionPattern()));
+        var helpers = AssertionStatements.Helpers(before, path, AssertionPattern(), foreign);
+        helpers.UnionWith(AssertionStatements.Helpers(now, path, AssertionPattern(), foreign));
         var oldAsserts = AssertionStatements.Of(before, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
         var newAsserts = AssertionStatements.Of(now, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
         // Removed counts by the assertion lines and, with the helper calls, by the statements: neither may hide the other.
@@ -430,6 +435,90 @@ public static partial class RedTestGuard
         {
             var name = Name(method);
             changes.Add(new AssertionChange(file, name ?? method.Signature, string.Empty) { Test = name, Unidentified = name is null ? state : null, TestGone = true });
+        }
+    }
+
+    /// <summary>
+    /// The assertion helpers that the other C# files of the same test project declare (a base class, a shared support class), read
+    /// from the worktree once per project folder. The project is the nearest folder above the file that holds a *.csproj; only
+    /// C# files are followed (ADR 0303).
+    /// </summary>
+    private sealed class ProjectHelpers
+    {
+        private readonly Dictionary<string, Dictionary<string, HashSet<string>>> _projects = new(StringComparer.OrdinalIgnoreCase);
+
+        public IReadOnlySet<string>? For(string worktree, string path)
+        {
+            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var self = Path.GetFullPath(Path.Combine(worktree, path));
+            var root = Folder(Path.GetFullPath(worktree), self);
+            if (root is null)
+            {
+                return null;
+            }
+
+            if (!_projects.TryGetValue(root, out var files))
+            {
+                files = Read(root);
+                _projects[root] = files;
+            }
+
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (file, names) in files.Where(f => !string.Equals(f.Key, self, StringComparison.OrdinalIgnoreCase)))
+            {
+                result.UnionWith(names);
+            }
+
+            return result.Count == 0 ? null : result;
+        }
+
+        private static string? Folder(string worktree, string file)
+        {
+            var dir = Path.GetDirectoryName(file);
+            while (dir is not null && dir.StartsWith(worktree, StringComparison.OrdinalIgnoreCase))
+            {
+                if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.csproj").Any())
+                {
+                    return dir;
+                }
+
+                dir = Path.GetDirectoryName(dir);
+            }
+
+            return null;
+        }
+
+        private static Dictionary<string, HashSet<string>> Read(string root)
+        {
+            var contents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+            {
+                var segments = Path.GetRelativePath(root, file).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (segments.Any(s => s is "bin" or "obj"))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    contents[Path.GetFullPath(file)] = File.ReadAllText(file);
+                }
+                catch (IOException)
+                {
+                    // A file that cannot be read declares no helper we can see.
+                }
+            }
+
+            var first = contents.ToDictionary(c => c.Key, c => AssertionStatements.Helpers(c.Value, c.Key, AssertionPattern()), StringComparer.OrdinalIgnoreCase);
+            var all = first.Values.SelectMany(v => v).ToHashSet(StringComparer.Ordinal);
+            // A second pass: a helper of one file that asserts through a helper of another.
+            return all.Count == 0
+                ? first
+                : contents.ToDictionary(c => c.Key, c => AssertionStatements.Helpers(c.Value, c.Key, AssertionPattern(), all), StringComparer.OrdinalIgnoreCase);
         }
     }
 
