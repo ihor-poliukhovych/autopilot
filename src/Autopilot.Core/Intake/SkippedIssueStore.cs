@@ -17,6 +17,9 @@ public sealed class SkippedIssueStore(Workspace.Workspace workspace, string proj
     public const string Ignored = "ignored";
     public const string Imported = "imported";
 
+    /// <summary>The issue is no longer open and unlabelled on GitHub: no card, until it is open and unlabelled again (ADR 0297).</summary>
+    public const string Closed = "closed";
+
     /// <summary>Remembers the issue as shown. True when it is new (no card was made for it before), false when it is already known.</summary>
     public bool Record(string repository, GitHubIssue issue, DateTimeOffset now)
     {
@@ -27,6 +30,46 @@ public sealed class SkippedIssueStore(Workspace.Workspace workspace, string proj
             + "VALUES ($k, $r, $n, $t, $b, $u, $l, $a, $bot, $s, $at)",
             ("$k", projectKey), ("$r", repository.Trim()), ("$n", issue.Number), ("$t", issue.Title), ("$b", issue.Body), ("$u", issue.Url),
             ("$l", string.Join('\n', issue.Labels)), ("$a", issue.Author), ("$bot", issue.AuthorIsBot ? 1 : 0), ("$s", Shown), ("$at", Db.Stamp(now))) > 0;
+    }
+
+    /// <summary>
+    /// ADR 0297. Brings the cards in line with the open unlabelled issues one intake run read. A new issue gets a card; a waiting
+    /// card shows the issue's current text; a closed card whose issue is open again shows again; an ignored or imported issue never
+    /// does. When <paramref name="complete"/> is true a waiting card whose issue is not in <paramref name="open"/> (closed, or
+    /// labelled and imported) is closed. Returns the numbers of the cards that wait.
+    /// </summary>
+    public IReadOnlyList<int> Sync(string repository, IReadOnlyList<GitHubIssue> open, bool complete, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        var issues = open.Where(i => i.Number > 0).ToList();
+        foreach (var issue in issues)
+        {
+            if (!Record(repository, issue, now))
+            {
+                Refresh(repository, issue);
+            }
+        }
+
+        if (complete)
+        {
+            var numbers = issues.Select(i => i.Number).ToHashSet();
+            foreach (var gone in Pending(repository).Where(s => !numbers.Contains(s.Issue.Number)))
+            {
+                Change(repository, gone.Issue.Number, Closed);
+            }
+        }
+
+        return [.. issues.Where(i => Get(repository, i.Number)?.State == Shown).Select(i => i.Number).Order()];
+    }
+
+    private void Refresh(string repository, GitHubIssue issue)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection,
+            "UPDATE skipped_issues SET title = $t, body = $b, url = $u, labels = $l, author = $a, author_is_bot = $bot, state = $s "
+            + "WHERE project_key = $k AND repository = $r COLLATE NOCASE AND number = $n AND state IN ($s, $c)",
+            ("$t", issue.Title), ("$b", issue.Body), ("$u", issue.Url), ("$l", string.Join('\n', issue.Labels)), ("$a", issue.Author), ("$bot", issue.AuthorIsBot ? 1 : 0),
+            ("$s", Shown), ("$c", Closed), ("$k", projectKey), ("$r", repository.Trim()), ("$n", issue.Number));
     }
 
     /// <summary>The cards that wait for a person: shown and neither ignored nor imported, oldest first.</summary>
@@ -49,7 +92,7 @@ public sealed class SkippedIssueStore(Workspace.Workspace workspace, string proj
     /// A person's click: the issue becomes a task like a normal intake import (the same external id, labels and sanitised text),
     /// and a second click makes no second task. Null when there is no waiting card for the issue.
     /// </summary>
-    public (LocalTask Task, ImportOutcome Outcome)? Import(LocalTaskService tasks, string repository, int number)
+    public (LocalTask Task, ImportOutcome Outcome)? Import(LocalTaskService tasks, string repository, int number, GitHubIssue? live = null)
     {
         ArgumentNullException.ThrowIfNull(tasks);
         if (Get(repository, number) is not { State: Shown } card)
@@ -59,7 +102,9 @@ public sealed class SkippedIssueStore(Workspace.Workspace workspace, string proj
 
         var externalId = GitHubIntakeService.ExternalId(card.Repository, number);
         var known = tasks.FindByExternalId(externalId) ?? tasks.FindByIssueLink(card.Repository, number);
-        var result = known is not null ? (known, ImportOutcome.Unchanged) : tasks.Import(GitHubIntakeService.ToImport(card.Repository, card.Issue, externalId));
+        // The text as GitHub has it now (ADR 0297); the stored copy only when it could not be read.
+        var source = live is { Number: > 0 } && live.Number == number ? live : card.Issue;
+        var result = known is not null ? (known, ImportOutcome.Unchanged) : tasks.Import(GitHubIntakeService.ToImport(card.Repository, source, externalId));
         Change(repository, number, Imported);
         return result;
     }

@@ -275,6 +275,18 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     /// <summary>The acceptance tests (number and text) an <see cref="InboxKinds.AcceptanceRemoval"/> item proposes to remove; null for the other items.</summary>
     public IReadOnlyList<ProposedRemoval>? ProposedRemovals { get; init; }
 
+    /// <summary>The https github.com link of a <see cref="InboxKinds.SkippedIssue"/> card; null for the other kinds or an unsafe link (ADR 0297).</summary>
+    public string? IssueUrl { get; init; }
+
+    /// <summary>The GitHub login of the author of a skipped issue; null when unknown or for the other kinds.</summary>
+    public string? IssueAuthor { get; init; }
+
+    /// <summary>True when GitHub says the author of a skipped issue is a bot.</summary>
+    public bool IssueAuthorIsBot { get; init; }
+
+    /// <summary>The start of a skipped issue's text as plain text, cleaned like an import and cut with a marker; null for the other kinds.</summary>
+    public string? IssueExcerpt { get; init; }
+
     /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
     public PoolTaskSignalView? Signal { get; init; }
 
