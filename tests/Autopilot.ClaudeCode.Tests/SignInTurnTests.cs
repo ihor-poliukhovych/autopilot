@@ -56,6 +56,7 @@ public sealed class SignInTurnTests : IDisposable
         {
             ClaudeExecutable = Environment.ProcessPath!,
             SignIns = new ClaudeSignInRotation(ws),
+            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? Path.Combine(_dir, "default-config") : null,
             ConfigureProcess = info =>
             {
                 info.FileName = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
@@ -177,6 +178,93 @@ public sealed class SignInTurnTests : IDisposable
         Assert.True(result.SignIn == "one", result.Error);
         Assert.Single(Folders());
         Assert.True(runner.Options.SignIns!.Out().ContainsKey("one"));
+    }
+
+    /// <summary>Wraps the fake claude so that, when it starts, the session named by --session-id exists in <paramref name="configFolder"/> (as Claude Code would write it), next to an unrelated session.</summary>
+    private static ClaudeCodeRunner Seeding(ClaudeCodeRunner runner, string configFolder, string other, Action<string>? seen = null, string? defaultFolder = null)
+    {
+        var original = runner.Options.ConfigureProcess!;
+        return new ClaudeCodeRunner(runner.Options with
+        {
+            GetEnvironmentVariable = name => name == "CLAUDE_CONFIG_DIR" ? defaultFolder ?? configFolder : null,
+            ConfigureProcess = info =>
+            {
+                var given = info.ArgumentList.ToList();
+                string id = given[given.IndexOf("--session-id") + 1];
+                seen?.Invoke(id);
+                foreach (string session in new[] { id, other })
+                {
+                    string slug = Path.Combine(configFolder, "projects", "slug");
+                    Directory.CreateDirectory(Path.Combine(slug, session, "tool-results"));
+                    File.WriteAllText(Path.Combine(slug, session + ".jsonl"), "{}");
+                    File.WriteAllText(Path.Combine(slug, session, "tool-results", "a.txt"), "x");
+                }
+
+                original(info);
+            },
+        });
+    }
+
+    private static string Slug(string configFolder) => Path.Combine(configFolder, "projects", "slug");
+
+    [Fact]
+    public async Task A_run_without_a_session_id_deletes_its_own_session_in_the_sign_in_folder_and_no_other()
+    {
+        string folder = Path.Combine(_dir, "one");
+        string other = Guid.NewGuid().ToString();
+        string? id = null;
+        string fallback = Path.Combine(_dir, "default-config");
+        var runner = Seeding(Runner("one"), folder, other, s =>
+        {
+            // The same id in the default folder: it must stay, the run used the sign-in's folder.
+            id = s;
+            Directory.CreateDirectory(Slug(fallback));
+            File.WriteAllText(Path.Combine(Slug(fallback), s + ".jsonl"), "{}");
+        }, fallback);
+
+        var result = await RunAsync(runner);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.NotNull(id);
+        Assert.False(File.Exists(Path.Combine(Slug(folder), id + ".jsonl")));
+        Assert.False(Directory.Exists(Path.Combine(Slug(folder), id!)));
+        Assert.True(File.Exists(Path.Combine(Slug(folder), other + ".jsonl")));
+        Assert.True(Directory.Exists(Path.Combine(Slug(folder), other, "tool-results")));
+        Assert.True(File.Exists(Path.Combine(Slug(fallback), id + ".jsonl")));
+    }
+
+    [Fact]
+    public async Task A_run_without_a_sign_in_deletes_its_own_session_in_the_default_config_folder()
+    {
+        string folder = Path.Combine(_dir, "default-config");
+        string other = Guid.NewGuid().ToString();
+        string? id = null;
+        var runner = Seeding(Runner(), folder, other, s => id = s);
+
+        var result = await RunAsync(runner);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(File.Exists(Path.Combine(Slug(folder), id + ".jsonl")));
+        Assert.False(Directory.Exists(Path.Combine(Slug(folder), id!)));
+        Assert.True(File.Exists(Path.Combine(Slug(folder), other + ".jsonl")));
+    }
+
+    [Fact]
+    public async Task A_run_with_a_session_id_from_its_caller_keeps_that_session()
+    {
+        string folder = Path.Combine(_dir, "one");
+        string kept = Guid.NewGuid().ToString();
+        string other = Guid.NewGuid().ToString();
+        var runner = Seeding(Runner("one"), folder, other);
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        var request = TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")) with { SessionId = kept };
+
+        var result = await runner.RunAsync(request, CancellationToken.None);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(File.Exists(Path.Combine(Slug(folder), kept + ".jsonl")));
+        Assert.True(Directory.Exists(Path.Combine(Slug(folder), kept, "tool-results")));
+        Assert.True(File.Exists(Path.Combine(Slug(folder), other + ".jsonl")));
     }
 
     [Fact]

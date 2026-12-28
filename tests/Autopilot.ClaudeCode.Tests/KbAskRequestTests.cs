@@ -51,7 +51,8 @@ public class KbAskRequestTests
         Assert.Contains("WebSearch", denied);
         Assert.Equal("dontAsk", ValueOf(args, "--permission-mode"));
         Assert.Equal("20", ValueOf(args, "--max-turns"));
-        Assert.Contains("--no-session-persistence", args);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.True(Guid.TryParse(ValueOf(args, "--session-id"), out _));
         Assert.Contains("--strict-mcp-config", args);
     }
 

@@ -194,6 +194,9 @@ public class ClaudeCodeRunnerTests : IDisposable
         Assert.Contains("does not exist", result.Error);
     }
 
+    /// <summary>A config folder of this test, so no run touches the developer's real one.</summary>
+    private string? MadeUpConfig(string name) => name == "CLAUDE_CONFIG_DIR" ? Path.Combine(_dir, "claude-config") : null;
+
     [Fact]
     public async Task An_api_run_without_its_key_variable_does_not_start_and_names_the_variable()
     {
@@ -202,7 +205,7 @@ public class ClaudeCodeRunnerTests : IDisposable
         var runner = new ClaudeCodeRunner(TestData.Options() with
         {
             ClaudeExecutable = Environment.ProcessPath!,
-            GetEnvironmentVariable = _ => null,
+            GetEnvironmentVariable = MadeUpConfig,
             ConfigureProcess = _ => started = true,
         });
 
@@ -225,7 +228,7 @@ public class ClaudeCodeRunnerTests : IDisposable
         var runner = new ClaudeCodeRunner(TestData.Options() with
         {
             ClaudeExecutable = Environment.ProcessPath!,
-            GetEnvironmentVariable = name => name == "MY_KEY" ? key : null,
+            GetEnvironmentVariable = name => name == "MY_KEY" ? key : MadeUpConfig(name),
             ConfigureProcess = psi =>
             {
                 seen = new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase);
@@ -261,7 +264,7 @@ public class ClaudeCodeRunnerTests : IDisposable
         var runner = new ClaudeCodeRunner(TestData.Options() with
         {
             ClaudeExecutable = Environment.ProcessPath!,
-            GetEnvironmentVariable = name => name == "DB_CONN" ? secret : null,
+            GetEnvironmentVariable = name => name == "DB_CONN" ? secret : MadeUpConfig(name),
             ConfigureProcess = psi =>
             {
                 seen = new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase);

@@ -130,6 +130,7 @@ public sealed class ProjectRename(Workspace workspace, Func<int, bool>? isProces
         if (plan.FolderExists)
         {
             new WorkspaceHistory(workspace.Root).RecordRename(oldKey, newKey);
+            SessionRecordPaths.Move(workspace.Root, plan.OldFolder, plan.NewFolder);
         }
 
         return plan;
