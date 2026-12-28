@@ -15,7 +15,7 @@ namespace Autopilot.Core.Tasks;
 /// <param name="FromFork">The head branch is in another repository, so its name says nothing about this project's tasks.</param>
 public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null, string? Head = null,
     DateTimeOffset? MergedAt = null, bool FromFork = false, string? Mergeable = null, string? HeadSha = null,
-    IReadOnlyList<TaskPullRequestCheck>? Checks = null)
+    IReadOnlyList<TaskPullRequestCheck>? Checks = null, bool AutoMergeOn = false)
 {
     /// <summary>The checks of the head commit that finished red. Pending, skipped, cancelled and green checks are not in it.</summary>
     public IReadOnlyList<TaskPullRequestCheck> FailedChecks => (Checks ?? []).Where(c => c.IsFailed).ToList();
@@ -72,7 +72,7 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
         try
         {
             result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
-                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable,headRefOid,statusCheckRollup"], ct).ConfigureAwait(false);
+                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable,headRefOid,statusCheckRollup,autoMergeRequest"], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -98,7 +98,8 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
                 var fork = item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True;
                 list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge,
                     head.Length == 0 ? null : head, mergedAt, fork, Text(item, "mergeable") is { Length: > 0 } mergeable ? mergeable : null,
-                    Text(item, "headRefOid") is { Length: > 0 } sha ? sha : null, Checks(item)));
+                    Text(item, "headRefOid") is { Length: > 0 } sha ? sha : null, Checks(item),
+                    item.TryGetProperty("autoMergeRequest", out var amr) && amr.ValueKind == JsonValueKind.Object));
             }
 
             return new TaskPullRequestListing(list, null);

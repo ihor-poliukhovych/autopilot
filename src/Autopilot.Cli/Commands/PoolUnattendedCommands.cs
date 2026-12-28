@@ -317,6 +317,17 @@ internal static class PoolUnattendedCommands
                             id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                             new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key))
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
+                        // ADR 0289: auto-merge stays bound to the commit it was decided for.
+                        await new Autopilot.Core.Pool.PoolAutoMergeGuard(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
+                            new PoolRunEventStore(workspace, project.Key), new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)),
+                            conflictSource, config.BaseBranch,
+                            async (url, guardToken) =>
+                            {
+                                var off = await Autopilot.Core.Process.ProcessRunner.RunAsync("gh", ["pr", "merge", url, "--disable-auto"], target.RepoRoot,
+                                    TimeSpan.FromSeconds(60), null, guardToken).ConfigureAwait(false);
+                                return off.Succeeded ? null : (string.IsNullOrWhiteSpace(off.StandardError) ? $"exit {off.ExitCode}" : off.StandardError.Trim().Split('\n')[0].Trim());
+                            }, config)
+                            .RunAsync(runId, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,
                 RunningMergedCheck = target.LocalTasks is { } runningTasks && conflictSource is not null

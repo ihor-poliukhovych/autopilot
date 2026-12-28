@@ -8,8 +8,9 @@ namespace Autopilot.Core.PullRequests;
 /// <summary>
 /// The decision on auto-merge for one published pull request (ADR 0235): <see cref="On"/> when the publisher marked it ready and
 /// turned on GitHub auto-merge, otherwise false. <see cref="Reason"/> says why in one sentence and never holds a secret value in full.
+/// <see cref="JudgedCommit"/> is the commit the decision was made for (ADR 0289); null for a decision stored before it existed.
 /// </summary>
-public sealed record AutoMergeDecision(bool On, string Reason);
+public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null);
 
 /// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
 public sealed record AutoMergeOptions(

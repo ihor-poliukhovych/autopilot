@@ -89,10 +89,12 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         public List<TaskPullRequestCheck> Checks { get; } = [];
 
+        public bool AutoMergeOn { get; set; }
+
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) =>
             Task.FromResult(Failure is not null ? TaskPullRequestListing.Failed(Failure)
                 : new TaskPullRequestListing([new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable,
-                    HeadSha: HeadSha, Checks: [.. Checks])], null));
+                    HeadSha: HeadSha, Checks: [.. Checks], AutoMergeOn: AutoMergeOn)], null));
 
         public Task<string?> FailureLogAsync(TaskPullRequestCheck check, CancellationToken ct) => Task.FromResult<string?>(
             "test\tRun tests\t2026-12-19T10:00:00.0000000Z   Failed Shop.Tests.OrderTests.Totals_add_up [12 ms]\n"
@@ -590,5 +592,60 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
         Assert.Empty(_pool.List());
         Assert.Empty(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+    }
+
+    private (PoolAutoMergeGuard Guard, Autopilot.Core.PullRequests.AutoMergeStore Store, List<string> Disabled) Guard(string? disableFailure = null)
+    {
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop"));
+        store.Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on", HeadA));
+        var disabled = new List<string>();
+        var guard = new PoolAutoMergeGuard(_tasks, new RunStore(_workspace, "shop"), _events, store, _source, "main",
+            (url, _) => { disabled.Add(url); return Task.FromResult(disableFailure); });
+        return (guard, store, disabled);
+    }
+
+    [Fact]
+    public async Task Auto_merge_is_switched_off_and_a_person_told_when_the_head_is_not_the_judged_commit()
+    {
+        var (guard, store, disabled) = Guard();
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+
+        Assert.Equal([_task.Id], await guard.RunAsync("run1", DateTimeOffset.UtcNow));
+
+        Assert.Equal(["https://github.com/acme/shop/pull/7"], disabled);
+        Assert.False(store.Get(_task.Id)!.On);
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Equal(TaskSignalKinds.AutoMergeHeadMoved, signal.Kind);
+        Assert.Contains(HeadA[..12], signal.Summary, StringComparison.Ordinal);
+        Assert.Contains(HeadB[..12], signal.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Auto_merge_stays_on_when_the_head_is_still_the_judged_commit()
+    {
+        var (guard, store, disabled) = Guard();
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadA;
+
+        Assert.Empty(await guard.RunAsync("run1", DateTimeOffset.UtcNow));
+
+        Assert.Empty(disabled);
+        Assert.True(store.Get(_task.Id)!.On);
+        Assert.Empty(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+    }
+
+    [Fact]
+    public async Task A_failed_switch_off_is_not_treated_as_off_and_the_signal_says_so()
+    {
+        var (guard, store, _) = Guard("permission denied");
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+
+        Assert.Empty(await guard.RunAsync("run1", DateTimeOffset.UtcNow));
+
+        Assert.True(store.Get(_task.Id)!.On);
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Contains("switching it off failed (permission denied)", signal.Summary, StringComparison.Ordinal);
     }
 }
