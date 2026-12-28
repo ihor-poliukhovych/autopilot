@@ -447,7 +447,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     private bool CiScope => string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal);
 
-    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan);
+    // A base result made with gate.baseBuildsOnlyTestProjects on never serves a gate with it off, nor the other way round (ADR 0296).
+    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan) + (config.Gate.BaseBuildsOnlyTestProjects ? " #base-test-projects" : "");
 
     /// <summary>
     /// The test part of the cache key. An affected run counts only some projects, so the projects are part of it, and so is
@@ -863,11 +864,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// configured build command, then the test command with a TRX logger into a folder only this run
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
     /// </summary>
-    public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
-        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null,
-        IReadOnlyList<string>? baseFailed = null)
+    private async Task<CheckoutRun> CheckoutCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
+        Func<string, TestPlan>? planner, TestPlan? fixedPlan, IReadOnlyList<string>? changedPaths, IReadOnlyList<string>? baseFailed,
+        ProjectOnlyAttempt? attempt)
     {
-        ArgumentNullException.ThrowIfNull(log);
         var workItemId = name;
         var path = Path.Combine(worktreeRoot, InternalName(workItemId, label));
         if (Directory.Exists(path))
@@ -897,9 +897,22 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 }
             }
 
-            log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
-            var build = await Tracked(label, "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
-            AppendLog(log, build);
+            // The base builds only the test projects its plan runs (ADR 0296); null builds what the project configured.
+            var only = attempt is null ? null : BaseBuildProjects(path, fixedPlan);
+            ProcessResult build;
+            if (only is not null)
+            {
+                attempt!.Used = true;
+                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): only the test projects of the plan are built ({string.Join(", ", only)}), not the solution");
+                build = await BuildProjectsAsync(label, only, path, log, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
+                build = await Tracked(label, "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
+                AppendLog(log, build);
+            }
+
             if (!build.Succeeded)
             {
                 ReportHead(label, GateCheckLog.Builds, false);
@@ -1181,45 +1194,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
     }
 
-    /// <summary>
-    /// Adds the <c>gate.alwaysRunTests</c> entries to an affected plan. A project the change already picked keeps its whole run
-    /// (the entry's filter does not narrow it); a new project runs with the entry's filter. Full and build-only plans are unchanged.
-    /// </summary>
-    private TestPlan WithAlwaysRun(TestPlan plan)
-    {
-        var entries = (config.Gate.AlwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
-        if (entries.Count == 0 || !plan.IsAffected || plan.BuildOnly)
-        {
-            return plan;
-        }
-
-        var projects = plan.TestProjects.ToList();
-        var filters = plan.TestFilters.ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
-        var added = new List<string>();
-        foreach (var entry in entries)
-        {
-            var project = entry.Project.Trim().Replace('\\', '/');
-            if (projects.Contains(project, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            projects.Add(project);
-            added.Add(string.IsNullOrWhiteSpace(entry.Filter) ? project : $"{project} (filter {entry.Filter!.Trim()})");
-            if (!string.IsNullOrWhiteSpace(entry.Filter))
-            {
-                filters[project] = entry.Filter!.Trim();
-            }
-        }
-
-        return plan with
-        {
-            TestProjects = projects,
-            TestFilters = filters,
-            Description = plan.Description + (added.Count > 0 ? $"; always-run tests (gate.alwaysRunTests): {string.Join(", ", added)}" : string.Empty),
-        };
-    }
-
     private static readonly System.Text.RegularExpressions.Regex SlowTrait =
         new("Trait\\(\\s*\"Category\"\\s*,\\s*\"" + System.Text.RegularExpressions.Regex.Escape("E2E") + "\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
@@ -1298,6 +1272,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var failedComplete = true;
         var details = new List<FailedTestDetail>();
         var succeeded = true;
+        var everyProjectRanTests = true;
         ProcessResult? last = null;
         var projects = new List<(string Folder, string Command)>();
         foreach (var project in plan.TestProjects)
@@ -1362,6 +1337,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
             files += counts.Files;
             total += counts.Total;
+            everyProjectRanTests &= counts.Total > counts.Skipped;
             skipped += counts.Skipped;
             failed += counts.Failed;
             if (!counts.Found)
@@ -1382,7 +1358,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 FailedDetails = details.Count > 0 ? details : null,
             };
         return new CheckoutRun(true, succeeded, summed,
-            build, last, config.Commands.Test, Plan: plan);
+            build, last, config.Commands.Test, Plan: plan) { EveryProjectRanTests = everyProjectRanTests };
     }
 
     /// <summary>

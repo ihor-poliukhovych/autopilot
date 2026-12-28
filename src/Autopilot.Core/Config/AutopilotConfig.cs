@@ -456,6 +456,13 @@ public sealed record GateConfig
     public string Scope { get; init; } = GateScopes.Full;
 
     /// <summary>
+    /// Off by default; on, <c>gate-base</c> saves time by building only the plan's test projects, not the solution: only for test projects that reference all they need, else a removed test can pass (ADR 0296).
+    /// It can miss tests that are not compiled or have fewer cases when a project is built alone: a theory that reads the output of a
+    /// project it does not reference, or sources taken in by a <c>$(SolutionDir)</c> path.
+    /// </summary>
+    public bool BaseBuildsOnlyTestProjects { get; init; }
+
+    /// <summary>
     /// Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the
     /// whole source tree). Empty by default: plans stay as the selection made them.
     /// </summary>

@@ -34,6 +34,9 @@ public sealed record CheckoutRun(
     /// <summary>True when the round stopped after the always-run entries: the counts cover only those tests.</summary>
     public bool EarlyStop { get; init; }
 
+    /// <summary>False when one test project of an affected run reported no executed test (ADR 0296).</summary>
+    public bool EveryProjectRanTests { get; init; } = true;
+
     /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
     public IReadOnlyList<string>? TestNames => Counts.Names;
 }
