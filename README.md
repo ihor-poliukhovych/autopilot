@@ -62,8 +62,8 @@ Update with `autopilot update` ([docs/UPDATE.md](docs/UPDATE.md#upgrading)).
 
 **Cost.** Runs use your Claude subscription's usage limits, with no API billing. A task takes a triage run,
 one or more implementer runs and up to two reviewer runs. `pool.budget` caps agent runs per 24 hours and
-stops the pool at `stopAtUsagePercent` (default 80); at the subscription limit the pool pauses until the
-reset ([docs/POOL.md](docs/POOL.md#a-configuration-example)).
+at the subscription limit the pool pauses until the reset. `stopAtUsagePercent` is not active: Claude Code gives
+Autopilot no usage percentage ([docs/POOL.md](docs/POOL.md#a-configuration-example)).
 
 Supported on Windows and macOS. A release marked "not tested on macOS" went out without the macOS tests ([ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)). Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
 

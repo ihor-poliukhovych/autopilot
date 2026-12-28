@@ -291,7 +291,7 @@ public sealed record PoolBudgetConfig
     /// <summary>Most agent runs (implement attempts and master calls) in 24 hours. Null means no limit.</summary>
     public int? MaxAgentRuns { get; init; }
 
-    /// <summary>The pool stops starting tasks when the subscription usage reaches this percent, when it is known.</summary>
+    /// <summary>Not active yet: no usage source is connected, so this stops nothing. It is kept for later.</summary>
     public int StopAtUsagePercent { get; init; } = 80;
 
     /// <summary>

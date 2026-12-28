@@ -175,7 +175,7 @@ public sealed class PoolUnattendedWebTests
         var (planned, plan) = await ui.PostAsync(path + "/plan", body);
         Assert.Equal(HttpStatusCode.OK, planned);
         Assert.Contains("on 2099-01-05 at 02:00", plan.GetProperty("summary").GetString(), StringComparison.Ordinal);
-        Assert.Contains("stops at 80%", plan.GetProperty("summary").GetString(), StringComparison.Ordinal);
+        Assert.Contains("usage stop (80%) is not active", plan.GetProperty("summary").GetString(), StringComparison.Ordinal);
         Assert.NotEqual(string.Empty, plan.GetProperty("timeZone").GetString());
         Assert.Empty(ui.Scheduler.Jobs);
 
