@@ -1095,7 +1095,8 @@ switch (scenario) {
   case 'ask-phone': {
     // The Ask pane (task 728). Each scenario below draws the real knowledge.js and knowledge-ask.js.
     const answerBody = { state: 'answered', answer: 'The gate builds in a clean copy [1]. The record explains why [2]. Not a cite [9]. Code `a[1]` stays. <b>x</b>', seconds: 18,
-      sources: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr' }] };
+      sources: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr' },
+        { path: 'folder/plans/later.md', title: 'Later plan', kind: 'note' }] };
     const entryRoute = p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Opened entry', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }];
     const askRoutes = (reply) => ({ ...baseRoutes(), 'GET /projects/demo/kb/entry': entryRoute, 'POST /projects/demo/kb/ask': reply });
     const askCalls = () => calls.filter(c => c.method === 'POST' && c.path === '/projects/demo/kb/ask');
@@ -1179,6 +1180,10 @@ switch (scenario) {
       part(view, 'kb-ask-btn').click();
       await tick();
       const back = { value: part(view, 'kb-ask-input').value, question: part(view, 'kb-ask-answer')?.querySelector('.kb-ask-q').textContent ?? null, sources: part(view, 'kb-ask').querySelectorAll('.kb-ask-src').length, calls: askCalls().length };
+      // a source of the knowledge folder opens that entry in the reader
+      part(view, 'kb-ask').querySelectorAll('.kb-ask-src')[2].querySelector('a').click();
+      await tick();
+      result.folderOpened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? null, address: addresses.at(-1) };
       // a reload (a new page) starts empty and nothing went to localStorage
       const fresh = await page(['ask']);
       result.opened = opened;
