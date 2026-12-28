@@ -1166,14 +1166,80 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// </summary>
     public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
+        // A person has spoken: a pause an update set is theirs from now on, also when the record itself does not change.
+        new WorkspaceSettings(workspace).Remove(UpdatePauseName);
         using var connection = workspace.Open();
         return Db.Execute(connection,
             "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
             + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
-            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            + "WHERE pool_pause.reason = $limit OR instr(pool_pause.reason, $held) = 1 OR ($now = 1 AND pool_pause.reason <> $r)",
             ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
-            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
+            ("$limit", Evals.UsageLimit.Reason), ("$held", HeldStartPrefix), ("$now", now ? 1 : 0)) > 0;
     }
+
+    private string UpdatePauseName => "pool.updatePause." + projectKey;
+
+    /// <summary>
+    /// Notes that the pause in place is one updates have set, and which updates still hold it (none named: unknown). The next
+    /// <see cref="PauseByPerson"/> ends that.
+    /// </summary>
+    public void MarkUpdatePause(params string[] holders) => new WorkspaceSettings(workspace).Set(UpdatePauseName, string.Join(' ', holders));
+
+    public bool IsUpdatePause => new WorkspaceSettings(workspace).Get(UpdatePauseName) is not null;
+
+    public IReadOnlyList<string> UpdatePauseHolders =>
+        new WorkspaceSettings(workspace).Get(UpdatePauseName)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
+    public void EndUpdatePause() => new WorkspaceSettings(workspace).Remove(UpdatePauseName);
+
+    /// <summary>
+    /// Takes <paramref name="holder"/> off the pause when another live update still holds it, and returns true. False, and nothing
+    /// changes, when no other does: the caller is the one that lifts the pause.
+    /// </summary>
+    public bool LeaveUpdatePause(string holder, Func<string, bool> isAlive)
+    {
+        var settings = new WorkspaceSettings(workspace);
+        while (settings.Get(UpdatePauseName) is { } old)
+        {
+            var others = old.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(h => h != holder && isAlive(h)).ToList();
+            if (others.Count == 0)
+            {
+                break;
+            }
+
+            if (settings.Swap(UpdatePauseName, old, string.Join(' ', others)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when the pool is paused by a person who did so after the update paused it (from any process).</summary>
+    public bool PersonPausedOverUpdate() => CurrentPause() is { } pause && IsPersonPause(pause) && !IsUpdatePause;
+
+    /// <summary>The start of the reason of a pool held because it could not be started automatically (ADR 0293).</summary>
+    public const string HeldStartPrefix = "Not started automatically: ";
+
+    /// <summary>
+    /// Holds the pool paused, with no retry time, because it could not be started. A person's pause is left as it is, unless it is
+    /// <paramref name="replaceable"/>, the one an update set itself. A run a person starts lifts it.
+    /// </summary>
+    public void HoldStart(string why, DateTimeOffset at, PoolPause? replaceable = null)
+    {
+        if (CurrentPause() is { } existing && IsPersonPause(existing) && existing != replaceable)
+        {
+            return;
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
+            ("$k", projectKey), ("$r", HeldStartPrefix + why.ReplaceLineEndings(" ")), ("$t", Db.Stamp(at)));
+    }
+
+    public static bool IsHeldStart(PoolPause? pause) =>
+        pause is { RetryAt: null } && pause.Reason.StartsWith(HeldStartPrefix, StringComparison.Ordinal);
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
     {

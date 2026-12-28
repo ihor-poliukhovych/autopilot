@@ -1,4 +1,5 @@
 using Autopilot.Core.Pool;
+using Autopilot.Core.Updates;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
@@ -38,9 +39,7 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
                 if (!_watchdogs.TryGetValue(project.Key, out var watchdog))
                 {
                     watchdog = new PoolWatchdog(new PoolStateStore(scope.Workspace, project.Key), scope.Pool, options.IsProcessAlive ?? ProjectRunLock.IsAlive,
-                        () => options.Launcher.Launch(options.Program.File,
-                            [.. options.Program.Arguments, "pool", "run", "--project", project.Key, "--workspace", scope.Workspace.Root, "--unattended", "--started-by", "restarted by watchdog"],
-                            project.RepositoryFolder),
+                        () => Start(project, scope),
                         PoolWatchdog.DefaultLimit);
                     _watchdogs[project.Key] = watchdog;
                 }
@@ -57,5 +56,20 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
         }
 
         return started;
+    }
+
+    private int? Start(ProjectRecord project, ProjectScope scope)
+    {
+        // ADR 0293: a project with a start script is started by it or not at all.
+        var script = PoolScriptStarter.TryStart(scope.Workspace, project.Key, project.RepositoryFolder, options.Launcher,
+            options.IsProcessAlive ?? ProjectRunLock.IsAlive, options.Clock.GetUtcNow());
+        if (script is null)
+        {
+            return options.Launcher.Launch(options.Program.File,
+                [.. options.Program.Arguments, "pool", "run", "--project", project.Key, "--workspace", scope.Workspace.Root, "--unattended", "--started-by", "restarted by watchdog"],
+                project.RepositoryFolder);
+        }
+
+        return script.Outcome == ScriptStartOutcome.Started ? script.Pid : throw new PoolStartRefusedException(script.Message);
     }
 }

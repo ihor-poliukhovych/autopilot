@@ -165,6 +165,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.retry.resumeSession` | bool | `true` | acts | When true (the default, and only with Continue) Claude Code keeps the conversation of an implementer run on disk, and a run that was interrupted is resumed. |
 | `pool.selfCheckMinutes` | number | `20` | acts | How often the pool checks itself while Autopilot mode is on, in minutes. |
 | `pool.serialPaths` | list | `[]` | acts | The hot files of the serial-list mode: tasks that both name one of them do not run together. |
+| `pool.startCommand` | string | `null` | acts | pool.startCommand (ADR 0293): the plain name of a script directly in the project's folder in the Autopilot workspace (a regular file, not a link) that starts this project's pool. |
 | `pool.taskSignalNoCommitHours` | number | `3` | acts | A running task with no new commit on its branch for this many hours gets a "no-commit" task signal (ADR 0054). |
 | `pool.triage` | object |  | acts |  |
 | `pool.triage.concurrency` | number | `3` | acts | How many queued tasks are triaged at the same time, in the background while the pool works. |
