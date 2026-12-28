@@ -13,13 +13,15 @@ public sealed partial class GateFactsCollector
     /// Takes a test-step slot. A gate that has to wait writes it to the gate progress, which shows the wait on the pool slot and
     /// reports how long it took. The slot is released when the result is disposed.
     /// </summary>
-    private async Task<IDisposable> TestSlotAsync(string label, CancellationToken ct)
+    private async Task<IDisposable> TestSlotAsync(string label, CancellationToken ct, string slot = GateTestSlots.NormalSlotName)
     {
         var progress = GateProgress.Current;
         IDisposable? wait = null;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var extra = slot == GateTestSlots.ExtraSlotName;
         try
         {
-            return await TestSlots.AcquireAsync(config.Gate.MaxConcurrentTestSteps,
+            var lease = await (extra ? TestSlots.Extra : TestSlots).AcquireAsync(extra ? 1 : config.Gate.MaxConcurrentTestSteps,
                 () =>
                 {
                     progress?.Note($"{label} test {GateTestSlots.WaitingText}");
@@ -27,11 +29,38 @@ public sealed partial class GateFactsCollector
                 },
                 ct,
                 reason => progress?.Note($"the test slot folder cannot be used, so only this process's limit holds: {reason}")).ConfigureAwait(false);
+            var waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            progress?.Note($"{label} test slot: {slot}, waited {(int)waited.TotalSeconds} s");
+            return lease;
         }
         finally
         {
             wait?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Whether a failed test command of a small base run says nothing (ADR 0290): it timed out, its test host crashed, or it failed
+    /// with no failed test and no compile error. Run in the extra slot, such a result is repeated in the normal queue.
+    /// </summary>
+    internal static bool SaysNothing(ProcessResult test, int failedTests)
+    {
+        if (test.TimedOut)
+        {
+            return true;
+        }
+
+        if (test.Succeeded)
+        {
+            return false;
+        }
+
+        if (test.Output.Contains("crashed", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return failedTests == 0 && !System.Text.RegularExpressions.Regex.IsMatch(test.Output, @"error (CS|MSB|NETSDK|NU)\d+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     }
 
     /// <summary>

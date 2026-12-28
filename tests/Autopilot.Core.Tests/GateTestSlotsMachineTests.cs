@@ -126,6 +126,50 @@ public sealed class GateTestSlotsMachineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_small_run_takes_the_extra_slot_at_once_while_the_normal_slot_is_held_and_two_small_runs_do_not_overlap()
+    {
+        using var full = await Granted(Take(Pool()));
+        var waitedLarge = false;
+        var large = Take(Pool(), onWait: () => waitedLarge = true);
+        Assert.True(waitedLarge);
+
+        var waitedSmall = false;
+        var small = await Granted(Pool().Extra.AcquireAsync(1, () => waitedSmall = true, CancellationToken.None));
+        Assert.False(waitedSmall);
+
+        var second = Pool().Extra.AcquireAsync(1, null, CancellationToken.None);
+        Assert.False(second.IsCompleted);
+        Assert.False(large.IsCompleted);
+        small.Dispose();
+        using var next = await Granted(second);
+        Assert.False(large.IsCompleted);
+        full.Dispose();
+        using var last = await Granted(large);
+    }
+
+    [Fact]
+    public async Task A_small_run_that_says_nothing_in_the_extra_slot_is_repeated_in_the_normal_queue_and_only_the_second_result_counts()
+    {
+        var pool = Pool();
+        var ran = new List<string>();
+        var notes = new List<string>();
+
+        var result = await GateTestSlots.RunSmallAsync(
+            slot =>
+            {
+                ran.Add(slot);
+                return Task.FromResult((Value: slot == GateTestSlots.ExtraSlotName ? "timed out" : "passed", Untrusted: slot == GateTestSlots.ExtraSlotName));
+            },
+            slot => slot == GateTestSlots.ExtraSlotName ? pool.Extra.AcquireAsync(1, null, CancellationToken.None) : pool.AcquireAsync(1, null, CancellationToken.None),
+            notes.Add);
+
+        Assert.Equal("passed", result);
+        Assert.Equal([GateTestSlots.ExtraSlotName, GateTestSlots.NormalSlotName], ran);
+        Assert.Single(notes);
+        using var free = await Granted(Take(pool));
+    }
+
+    [Fact]
     public void A_wait_for_a_slot_shows_on_the_pool_slot_and_is_reported_with_its_minutes()
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));

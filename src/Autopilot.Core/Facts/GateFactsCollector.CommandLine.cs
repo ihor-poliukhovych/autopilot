@@ -14,12 +14,39 @@ public sealed partial class GateFactsCollector
     /// </summary>
     private async Task<bool?> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
     {
+        // A small run takes the extra slot and does not wait behind a full test step; a result that says nothing is repeated in the
+        // normal queue and only that one counts (ADR 0290).
+        if (classes.Count is > 0 and <= GateTestSlots.SmallRunMaxClasses)
+        {
+            var first = true;
+            return await GateTestSlots.RunSmallAsync(
+                async slot =>
+                {
+                    if (!first)
+                    {
+                        DeleteFolder(results);
+                        Directory.CreateDirectory(results);
+                    }
+
+                    first = false;
+                    return await RunClassesInSlotAsync(classes, path, results, log, slot == GateTestSlots.ExtraSlotName, ct).ConfigureAwait(false);
+                },
+                slot => TestSlotAsync("gate-basetests", ct, slot),
+                text => GateProgress.Current?.Note($"gate-basetests {text}")).ConfigureAwait(false);
+        }
+
+        using var normal = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
+        return (await RunClassesInSlotAsync(classes, path, results, log, false, ct).ConfigureAwait(false)).Value;
+    }
+
+    private async Task<(bool? Value, bool Untrusted)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, bool extra, CancellationToken ct)
+    {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
         var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
-        using var slot = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
+        var started = TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-2);
         for (var i = 0; i < batches.Count; i++)
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
@@ -28,22 +55,29 @@ public sealed partial class GateFactsCollector
             log.AppendLine($"== gate-basetests: {command}");
             var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
+            var untrusted = extra && SaysNothing(test, test.Succeeded ? 0 : TrxTestCounts.FailedTests(folder, started).Count);
             if (test.TimedOut)
             {
                 log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
-                return null;
+                return (null, untrusted);
             }
 
             if (!test.Succeeded && CommandLineLimit.Refused(test.Output))
             {
                 log.AppendLine("== gate-basetests: the command line is too long for the shell, so the run was not possible");
-                return null;
+                return (null, false);
+            }
+
+            if (untrusted)
+            {
+                log.AppendLine("== gate-basetests: the run in the extra test slot proves nothing");
+                return (null, true);
             }
 
             succeeded &= test.Succeeded;
         }
 
-        return succeeded;
+        return (succeeded, false);
     }
 
     /// <summary>Joins the filter parts with '|' into filters of at most <paramref name="maxLength"/> characters, in order. No part is left out.</summary>
