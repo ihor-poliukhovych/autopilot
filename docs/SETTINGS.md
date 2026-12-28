@@ -44,6 +44,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `gate.alwaysRunTests` | list |  | acts | Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the whole source tree). |
 | `gate.alwaysRunTests[].filter` | string | `null` | acts | A dotnet test --filter expression; empty runs the whole project. |
 | `gate.alwaysRunTests[].project` | string | `""` | acts | The test project (*.csproj) path relative to the checkout root. |
+| `gate.baseBuildsOnlyTestProjects` | bool | `false` | acts | Off by default; on, gate-base saves time by building only the plan's test projects, not the solution: only for test projects that reference all they need, else a removed test can pass (ADR 0296). |
 | `gate.commandTimeoutMinutes` | number | `null` | acts | How long one gate command (setup, build, or one test run) may take on a clean checkout. |
 | `gate.maxFilesChanged` | number | `null` | acts | gate.maxFilesChanged as the project set it. |
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |
