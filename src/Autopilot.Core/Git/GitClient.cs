@@ -84,12 +84,17 @@ public sealed class GitClient
             name = "repo";
         }
 
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "autopilot",
-            "worktrees",
-            $"{name}-{hash}");
+        return Path.Combine(WorktreesFolder(), $"{name}-{hash}");
     }
+
+    /// <summary>
+    /// The folder that holds the worktrees of every repository. DoNotVerify: on Linux the plain call returns an empty string
+    /// when ~/.local/share does not exist yet, and the worktree root would become a relative path.
+    /// </summary>
+    public static string WorktreesFolder() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        "autopilot",
+        "worktrees");
 
     public async Task<string> GetRepositoryRootAsync(CancellationToken ct = default)
     {
