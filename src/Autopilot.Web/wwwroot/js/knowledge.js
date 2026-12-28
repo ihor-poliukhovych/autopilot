@@ -92,8 +92,8 @@ export async function render(ctx) {
   // the button keeps the focus while the files above it are redrawn. aria-disabled, not disabled, for the same reason.
   const pendingFiles = h('div', {});
   const checkBtn = btn({ label: 'Check the pull request again', attrs: { 'data-part': 'kb-pending-refresh' }, onclick: () => checkPending() });
-  const checkedLine = h('span', { class: 'kb-pending-checked', 'data-part': 'kb-pending-checked', style: 'font-size: var(--fs-sm); color: var(--muted)' });
-  pendingList.append(pendingFiles, h('div', { class: 'kb-pending-act', style: 'display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-top: var(--sp-8)' }, checkBtn, checkedLine));
+  const checkedLine = h('span', { class: 'kb-pending-checked', 'data-part': 'kb-pending-checked' });
+  pendingList.append(pendingFiles, h('div', { class: 'kb-pending-act' }, checkBtn, checkedLine));
   let checking = false;
   const pendingBtn = h('button', { type: 'button', class: 'kb-pending-btn', 'data-part': 'kb-pending-btn', 'aria-expanded': 'false', 'aria-controls': 'kb-pending-list',
     onclick: () => { pendingList.hidden = !pendingList.hidden; pendingBtn.setAttribute('aria-expanded', String(!pendingList.hidden)); } });
