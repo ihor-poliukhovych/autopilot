@@ -21,6 +21,13 @@ public static partial class DoctorCommand
             return null;
         }
 
+        if (TestedClaudeCode.LacksOnFailure(claude.Detail))
+        {
+            return new CheckResult(CheckStatus.Warn, ClaudeVersionCheckName,
+                $"{claude.Detail}: {TestedClaudeCode.HookFailureWarning}. The oldest tested version is {TestedClaudeCode.Oldest}",
+                "Update Claude Code (claude update).");
+        }
+
         return TestedClaudeCode.Compare(claude.Detail) switch
         {
             TestedClaudeCode.Position.Newer => new CheckResult(CheckStatus.Warn, ClaudeVersionCheckName,

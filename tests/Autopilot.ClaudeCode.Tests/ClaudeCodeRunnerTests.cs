@@ -218,6 +218,32 @@ public class ClaudeCodeRunnerTests : IDisposable
         Assert.False(started);
     }
 
+    [Theory]
+    [InlineData("2.1.294 (Claude Code)", true)]
+    [InlineData("2.1.295 (Claude Code)", false)]
+    [InlineData("2.1.332 (Claude Code)", false)]
+    public async Task The_start_of_a_run_says_when_the_claude_version_does_not_block_a_failed_hook(string version, bool warns)
+    {
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        var lines = new List<string>();
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = MadeUpConfig,
+            ReadVersion = (_, _) => Task.FromResult<string?>(version),
+            Log = lines.Add,
+            ConfigureProcess = psi =>
+            {
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add("--version");
+            },
+        });
+
+        await runner.RunAsync(TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")), CancellationToken.None);
+
+        Assert.Equal(warns, lines.Any(l => l.Contains("does not block the tool call", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task An_api_run_gives_the_key_to_the_claude_process_only_and_writes_it_to_no_run_file()
     {

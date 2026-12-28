@@ -185,6 +185,12 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
                 clock.Elapsed);
         }
 
+        if (Options.ReadVersion is { } readVersion
+            && Autopilot.Core.Evals.TestedClaudeCode.LacksOnFailure(await readVersion(executable, ct).ConfigureAwait(false)))
+        {
+            Options.Log?.Invoke($"warning: {Autopilot.Core.Evals.TestedClaudeCode.HookFailureWarning}. Update Claude Code (claude update).");
+        }
+
         ClaudeRunFiles files = ClaudeRunFileWriter.Write(request, Options);
         IReadOnlyList<string> arguments = ClaudeArgumentBuilder.Build(request, files, Options);
 

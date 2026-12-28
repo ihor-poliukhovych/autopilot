@@ -311,8 +311,26 @@ public static class ProjectServices
             // The sessions of runs, so one that was killed hard is deleted later (ADR 0287).
             Sessions = workspace is null ? null : new ClaudeSessionRecords(Path.Combine(workspace.Root, ClaudeSessionRecords.FolderName)),
             Log = context.Error.WriteLine,
+            ReadVersion = ClaudeVersionProbe,
         };
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<string?>> ClaudeVersions = new(StringComparer.Ordinal);
+
+    /// <summary>The output of <c>claude --version</c>, asked once per executable and process; null when it did not answer.</summary>
+    private static Task<string?> ClaudeVersionProbe(string executable, CancellationToken ct) =>
+        ClaudeVersions.GetOrAdd(executable, async path =>
+        {
+            try
+            {
+                var result = await Autopilot.Core.Process.ProcessRunner.RunAsync(path, ["--version"], Environment.CurrentDirectory, TimeSpan.FromSeconds(10), null, ct).ConfigureAwait(false);
+                return result.ExitCode == 0 ? result.StandardOutput : null;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or OperationCanceledException)
+            {
+                return null;
+            }
+        });
 
     /// <summary>
     /// Picks the work item source and the publisher from the config. The local bundle is always
