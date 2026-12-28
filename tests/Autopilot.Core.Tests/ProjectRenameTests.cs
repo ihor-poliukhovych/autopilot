@@ -87,6 +87,32 @@ public sealed class ProjectRenameTests : IDisposable
     }
 
     [Fact]
+    public void Rename_points_the_session_records_of_its_run_folders_to_the_new_folder()
+    {
+        var workspace = NewWorkspace();
+        Registry(workspace);
+        var records = Directory.CreateDirectory(Path.Combine(workspace.Root, SessionRecordPaths.FolderName)).FullName;
+        string Record(string name, string? folder)
+        {
+            var file = Path.Combine(records, name + ".json");
+            File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new { CheckpointFolder = folder }));
+            return file;
+        }
+
+        var mine = Record("mine", Path.Combine(workspace.ProjectFolder("old-key"), "out", "runs", "1"));
+        var other = Record("other", Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"));
+        var broken = Path.Combine(records, "broken.json");
+        File.WriteAllText(broken, "not json");
+
+        new ProjectRename(workspace).Apply("old-key", "new-key");
+
+        static string? Folder(string file) => System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("CheckpointFolder").GetString();
+        Assert.Equal(Path.Combine(workspace.ProjectFolder("new-key"), "out", "runs", "1"), Folder(mine));
+        Assert.Equal(Path.Combine(workspace.ProjectFolder("old-key-2"), "out", "runs", "1"), Folder(other));
+        Assert.Equal("not json", File.ReadAllText(broken));
+    }
+
+    [Fact]
     public void A_dry_run_plans_the_move_and_the_row_counts_and_changes_nothing()
     {
         var workspace = NewWorkspace();

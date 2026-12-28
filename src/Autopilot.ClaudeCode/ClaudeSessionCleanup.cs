@@ -6,13 +6,14 @@ namespace Autopilot.ClaudeCode;
 /// </summary>
 public static class ClaudeSessionCleanup
 {
-    private const int Attempts = 3;
+    /// <summary>How often a deletion at the end of a run is tried; a sweep tries once.</summary>
+    public const int Attempts = 3;
 
     /// <summary>
-    /// False when something of the session is still there after <see cref="Attempts"/> tries; then <paramref name="log"/>
+    /// False when something of the session is still there after <paramref name="attempts"/> tries; then <paramref name="log"/>
     /// gets one line, which holds nothing of the transcript. Never throws for a file problem.
     /// </summary>
-    public static bool Delete(string? configFolder, string sessionId, Action<string>? log = null, Action<int>? pause = null)
+    public static bool Delete(string? configFolder, string sessionId, Action<string>? log = null, Action<int>? pause = null, int attempts = Attempts)
     {
         if (string.IsNullOrWhiteSpace(configFolder) || !Guid.TryParse(sessionId, out var guid))
         {
@@ -28,13 +29,29 @@ public static class ClaudeSessionCleanup
                 return true;
             }
 
-            if (attempt == Attempts)
+            if (attempt >= attempts)
             {
                 log?.Invoke($"Autopilot could not delete the stored session {id} in {configFolder} ({failure}); it stays on disk.");
                 return false;
             }
 
             (pause ?? (n => Thread.Sleep(100 * n)))(attempt);
+        }
+    }
+
+    /// <summary>True when a transcript of the session was written after <paramref name="utc"/>, or when that cannot be told.</summary>
+    public static bool WrittenAfter(string configFolder, string sessionId, DateTime utc)
+    {
+        try
+        {
+            string projects = Path.Combine(configFolder, "projects");
+            return Directory.Exists(projects) && Directory.EnumerateDirectories(projects)
+                .Select(slug => new FileInfo(Path.Combine(slug, sessionId + ".jsonl")))
+                .Any(transcript => transcript.Exists && transcript.LastWriteTimeUtc > utc);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return true;
         }
     }
 

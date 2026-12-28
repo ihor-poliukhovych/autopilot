@@ -130,13 +130,11 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         {
             Options.Sessions?.Release(stored.Id);
         }
-        else if (Options.Sessions is { } records && records.Has(stored.Id))
+        else if (Options.Sessions?.Delete(stored.Id, Options.Log) != true
+            && ClaudeSessionCleanup.Delete(stored.ConfigFolder, stored.Id, Options.Log))
         {
-            records.Delete(stored.Id, Options.Log);
-        }
-        else
-        {
-            ClaudeSessionCleanup.Delete(stored.ConfigFolder, stored.Id, Options.Log);
+            // No record, or one that cannot be read any more: the run still knows what it made.
+            Options.Sessions?.Remove(stored.Id);
         }
     }
 
@@ -253,14 +251,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         using var process = startedProcess;
-        try
-        {
-            Options.Sessions?.AddOwner(stored.Id, process.Id, process.StartTime.ToUniversalTime().Ticks);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // It ended already; there is nothing to protect.
-        }
+        Options.Sessions?.AddOwner(stored.Id, process.Id);
 
         using var lease = containment?.Attach(process);
 

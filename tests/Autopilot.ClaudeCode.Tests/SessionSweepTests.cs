@@ -1,5 +1,6 @@
 using Autopilot.Core;
 using Autopilot.Core.Pipeline;
+using Microsoft.Data.Sqlite;
 
 namespace Autopilot.ClaudeCode.Tests;
 
@@ -18,11 +19,12 @@ public sealed class SessionSweepTests : IDisposable
 
     private ClaudeSessionRecords Records => new(Path.Combine(_dir, "ws", ClaudeSessionRecords.FolderName));
 
-    /// <summary>Records of an Autopilot process that is gone: its process id now belongs to a process with another start time.</summary>
-    private ClaudeSessionRecords DeadOwner => new(Records.Folder, () => (Environment.ProcessId, 1));
+    /// <summary>Records of an Autopilot process that is gone: no process has its id.</summary>
+    private ClaudeSessionRecords DeadOwner => new(Records.Folder, () => (int.MaxValue, null));
 
     public void Dispose()
     {
+        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_dir, recursive: true);
@@ -38,7 +40,12 @@ public sealed class SessionSweepTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(Slug(config), id, "tool-results"));
         File.WriteAllText(Path.Combine(Slug(config), id + ".jsonl"), "{}");
+        Age(config, id);
     }
+
+    /// <summary>Makes the transcript older than the hour in which a sweep leaves it alone.</summary>
+    private static void Age(string config, string id) =>
+        File.SetLastWriteTimeUtc(Path.Combine(Slug(config), id + ".jsonl"), TimeProvider.System.GetUtcNow().AddHours(-2).UtcDateTime);
 
     private static bool Stored(string config, string id) =>
         File.Exists(Path.Combine(Slug(config), id + ".jsonl")) || Directory.Exists(Path.Combine(Slug(config), id));
@@ -133,19 +140,148 @@ public sealed class SessionSweepTests : IDisposable
     {
         string orphan = Guid.NewGuid().ToString();
         Seed(Config, orphan);
-        var (pid, ticks) = ThisProcess();
         DeadOwner.Begin(orphan, Config);
-        Records.AddOwner(orphan, pid, ticks);
+        Records.AddOwner(orphan, Environment.ProcessId);
 
         await Runner().RunAsync(Request(), CancellationToken.None);
 
         Assert.True(Stored(Config, orphan));
     }
 
-    private static (int, long) ThisProcess()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void On_linux_a_process_id_taken_by_another_process_does_not_keep_the_session(bool sameBoot)
     {
-        using var process = System.Diagnostics.Process.GetCurrentProcess();
-        return (process.Id, process.StartTime.ToUniversalTime().Ticks);
+        if (!OperatingSystem.IsLinux()) return;
+
+        // Same id, but a start of 1 tick after this boot, or another boot: certainly not the recorded process.
+        string boot = sameBoot ? File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim() : "another-boot";
+        string id = Guid.NewGuid().ToString();
+        Seed(Config, id);
+        new ClaudeSessionRecords(Records.Folder, () => (Environment.ProcessId, boot + "/1")).Begin(id, Config);
+
+        Records.Sweep();
+
+        Assert.False(Stored(Config, id));
+    }
+
+    [Fact]
+    public async Task A_record_whose_run_folder_is_gone_keeps_its_session()
+    {
+        string kept = Guid.NewGuid().ToString();
+        Seed(Config, kept);
+        await Checkpoint(kept);
+        DeadOwner.Begin(kept, Config, RunFolder);
+        Directory.Move(Path.Combine(_dir, "task"), Path.Combine(_dir, "moved"));
+
+        Records.Sweep();
+
+        Assert.True(Stored(Config, kept));
+        Assert.True(Records.Has(kept));
+    }
+
+    [Fact]
+    public async Task A_resumable_session_survives_a_project_rename_and_is_swept_once_its_checkpoint_drops_it()
+    {
+        var workspace = new Autopilot.Core.Workspace.Workspace(Path.Combine(_dir, "ws"));
+        string repo = Path.Combine(_dir, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new Autopilot.Core.Workspace.ProjectRegistry(workspace).Add(new Autopilot.Core.Workspace.NewProject("old-key", repo));
+        string runFolder = Path.Combine(workspace.ProjectFolder("old-key"), "out", "runs", "1");
+        string kept = Guid.NewGuid().ToString();
+        Seed(Config, kept);
+        await (new RunCheckpoint("hash") { Session = new AgentSession("implement", kept) }).SaveAsync(runFolder);
+        DeadOwner.Begin(kept, Config, runFolder);
+
+        new Autopilot.Core.Workspace.ProjectRename(workspace).Apply("old-key", "new-key");
+        SqliteConnection.ClearAllPools();
+        Records.Sweep();
+        Assert.True(Stored(Config, kept));
+
+        await (new RunCheckpoint("hash")).SaveAsync(Path.Combine(workspace.ProjectFolder("new-key"), "out", "runs", "1"));
+        Records.Sweep();
+        Assert.False(Stored(Config, kept));
+    }
+
+    [Fact]
+    public async Task A_live_process_whose_start_time_differs_is_not_swept_when_it_cannot_be_told_apart()
+    {
+        string alive = Guid.NewGuid().ToString();
+        Seed(Config, alive);
+        new ClaudeSessionRecords(Records.Folder, () => (Environment.ProcessId, null)).Begin(alive, Config);
+
+        await Runner().RunAsync(Request(), CancellationToken.None);
+
+        Assert.True(Stored(Config, alive));
+    }
+
+    [Theory]
+    [InlineData("""{"ConfigFolders":[null],"CheckpointFolder":null,"Owners":[]}""")]
+    [InlineData("""{"ConfigFolders":["/nowhere"],"CheckpointFolder":null,"Owners":[null]}""")]
+    [InlineData("""{"ConfigFolders":[""],"CheckpointFolder":null,"Owners":[]}""")]
+    [InlineData("""{"ConfigFolders":null,"CheckpointFolder":null,"Owners":null}""")]
+    [InlineData("not json")]
+    public async Task A_broken_record_neither_stops_a_run_nor_deletes_anything(string content)
+    {
+        string id = Guid.NewGuid().ToString();
+        Seed(Config, id);
+        Directory.CreateDirectory(Records.Folder);
+        File.WriteAllText(Path.Combine(Records.Folder, id + ".json"), content);
+
+        var result = await Runner().RunAsync(Request(), CancellationToken.None);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(Stored(Config, id));
+    }
+
+    [Fact]
+    public async Task A_run_whose_own_record_became_unreadable_still_deletes_its_session()
+    {
+        string? id = null;
+        var runner = Runner((s, _) =>
+        {
+            id = s;
+            File.WriteAllText(Path.Combine(Records.Folder, s + ".json"), "not json");
+        });
+
+        await runner.RunAsync(Request(), CancellationToken.None);
+
+        Assert.False(Stored(Config, id!));
+        Assert.False(Records.Has(id!));
+    }
+
+    [Fact]
+    public void A_sweep_tries_a_stuck_session_once_and_logs_that_failure_once()
+    {
+        string stuck = Guid.NewGuid().ToString();
+        Directory.CreateDirectory(Path.Combine(Slug(Config), stuck + ".jsonl"));
+        DeadOwner.Begin(stuck, Config);
+        int pauses = 0;
+
+        Records.Sweep(_log.Add, _ => pauses++);
+        Records.Sweep(_log.Add, _ => pauses++);
+
+        Assert.Equal(0, pauses);
+        Assert.Contains(stuck, Assert.Single(_log), StringComparison.Ordinal);
+        Assert.True(Records.Has(stuck));
+    }
+
+    [Fact]
+    public void A_session_written_in_the_last_hour_waits_for_a_later_sweep()
+    {
+        string resumedByHand = Guid.NewGuid().ToString();
+        Seed(Config, resumedByHand);
+        DeadOwner.Begin(resumedByHand, Config);
+        File.SetLastWriteTimeUtc(Path.Combine(Slug(Config), resumedByHand + ".jsonl"), TimeProvider.System.GetUtcNow().AddMinutes(-30).UtcDateTime);
+
+        Records.Sweep();
+        Assert.True(Stored(Config, resumedByHand));
+        Assert.True(Records.Has(resumedByHand));
+
+        Age(Config, resumedByHand);
+        Records.Sweep();
+        Assert.False(Stored(Config, resumedByHand));
     }
 
     [Fact]
