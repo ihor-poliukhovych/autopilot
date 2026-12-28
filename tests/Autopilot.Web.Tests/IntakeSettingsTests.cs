@@ -20,6 +20,62 @@ public sealed class IntakeSettingsTests
 
     private static GitHubIssue Issue(int n) => new(n, "Bug " + n, "text", ["bug"], $"https://github.com/acme/widgets/issues/{n}", "x");
 
+    private sealed class ViewReader(GitHubIssue? live) : IGitHubIssueReader
+    {
+        public Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) => Task.FromResult<IReadOnlyList<GitHubIssue>>([]);
+
+        public Task<GitHubIssue> GetIssueAsync(string repository, int number, CancellationToken ct) =>
+            live is null ? throw new IntakeReadException("gh is down") : Task.FromResult(live);
+    }
+
+    [Fact]
+    public async Task A_skipped_issue_card_carries_link_author_and_a_cut_plain_text_and_import_reads_the_issue_live_or_says_the_stored_text_was_used()
+    {
+        var longText = "<!-- hidden -->" + new string('x', 5000);
+        await using var ui = new UiFixture(issues: new ViewReader(new GitHubIssue(41, "Live title", "live text", ["bug"], "https://github.com/acme/widgets/issues/41", "ann")));
+        await ui.CreateProjectAsync();
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets" });
+        var store = new SkippedIssueStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        store.Record("acme/widgets", new GitHubIssue(41, "Old title", longText, [], "https://github.com/acme/widgets/issues/41", "robo", true), now);
+        store.Record("acme/widgets", new GitHubIssue(42, "Other", "<b>bold</b> text", [], "http://evil.example/42", "ann"), now);
+
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+
+        var cards = inbox.EnumerateArray().Where(i => i.GetProperty("kind").GetString() == "skipped-issue").ToList();
+        var first = cards.Single(c => c.GetProperty("id").GetString() == "41");
+        Assert.Equal("https://github.com/acme/widgets/issues/41", first.GetProperty("issueUrl").GetString());
+        Assert.Equal("robo", first.GetProperty("issueAuthor").GetString());
+        Assert.True(first.GetProperty("issueAuthorIsBot").GetBoolean());
+        var excerpt = first.GetProperty("issueExcerpt").GetString()!;
+        Assert.DoesNotContain("hidden", excerpt, StringComparison.Ordinal);
+        Assert.EndsWith(IssueText.CutMarker, excerpt, StringComparison.Ordinal);
+        Assert.True(excerpt.Length < IssueText.MaxExcerptLength + 20);
+        var second = cards.Single(c => c.GetProperty("id").GetString() == "42");
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("issueUrl").ValueKind);
+        Assert.Equal("<b>bold</b> text", second.GetProperty("issueExcerpt").GetString());
+
+        // Import takes the issue as it is on GitHub now.
+        var (liveStatus, liveAnswer) = await ui.PostAsync("/api/projects/demo/inbox/skipped-issue/41/import");
+        Assert.Equal(HttpStatusCode.OK, liveStatus);
+        Assert.False(liveAnswer.GetProperty("usedStoredText").GetBoolean());
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var imported = tasks.List(includeClosed: true).Single();
+        Assert.Equal("Live title", imported.Title);
+        Assert.Contains("live text", imported.Body, StringComparison.Ordinal);
+
+        // GitHub cannot be read: the stored text is used and the answer says so.
+        await using var down = new UiFixture(issues: new ViewReader(null));
+        await down.CreateProjectAsync();
+        await down.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets" });
+        new SkippedIssueStore(down.Workspace, "demo").Record("acme/widgets", new GitHubIssue(43, "Stored title", "stored text", [], "", "ann"), now);
+        var (_, stored) = await down.PostAsync("/api/projects/demo/inbox/skipped-issue/43/import");
+        Assert.True(stored.GetProperty("usedStoredText").GetBoolean());
+        var task = new LocalTaskService(down.Workspace, "demo").List(includeClosed: true).Single();
+        Assert.Equal("Stored title", task.Title);
+        Assert.Contains("stored text", task.Body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_default_view_is_off_with_the_default_labels_and_no_check()
     {

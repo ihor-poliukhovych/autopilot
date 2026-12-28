@@ -126,30 +126,19 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
     /// </summary>
     private async Task<IReadOnlyList<int>> UnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
-        IReadOnlyList<GitHubIssue> issues;
+        UnlabelledRead read;
         try
         {
-            issues = await reader.ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false);
+            read = await reader.ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false);
         }
-        catch (IntakeReadException)
+        catch (Exception ex) when (ex is IntakeReadException or System.Text.Json.JsonException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
+            // A failed read removes and changes no card (ADR 0297).
             return [];
         }
 
-        var store = new SkippedIssueStore(tasks.Workspace, tasks.ProjectKey);
-        var now = (clock ?? TimeProvider.System).GetUtcNow();
-        var waiting = new List<int>();
-        foreach (var issue in issues.Where(i => i.Number > 0))
-        {
-            store.Record(repository, issue, now);
-            // An issue a person ignored or imported by its card is not a skipped one any more.
-            if (store.Get(repository, issue.Number)?.State == SkippedIssueStore.Shown)
-            {
-                waiting.Add(issue.Number);
-            }
-        }
-
-        return waiting;
+        // An issue a person ignored or imported by its card is not a skipped one any more; a card whose issue closed goes.
+        return new SkippedIssueStore(tasks.Workspace, tasks.ProjectKey).Sync(repository, read.Issues, read.Complete, (clock ?? TimeProvider.System).GetUtcNow());
     }
 
     /// <summary>The task for an issue. Labels and the link are ours; only the title and the quoted text come from the issue.</summary>
@@ -175,7 +164,7 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
         issue.FromActionsBot && issue.Labels.Contains(PoolService.UrgentLabel, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The link only when it is a plain https link to github.com.</summary>
-    private static string? SafeUrl(string? url) =>
+    public static string? SafeUrl(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
             && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(uri.UserInfo)
             ? uri.GetLeftPart(UriPartial.Path) : null;
