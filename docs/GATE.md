@@ -39,12 +39,17 @@ that the branch grew.
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
-- Project-only base builds (ADR 0296): when the plan is affected and names its test projects, the configured build covers
+- Project-only base builds (ADR 0296), off by default: set `gate.baseBuildsOnlyTestProjects` to `true` to save the solution
+  build on the old code. Use it only when every test project references everything its tests need. It can miss: the old code can
+  count fewer tests without any failure (test cases read from the output of a project that is not referenced, or a
+  `<Compile Include="$(SolutionDir)...">` that matches nothing when a project is built alone), and then a removed test passes
+  where the configured build would reject it with `tests.count`. With the setting on, when the plan is affected and names its test projects, the configured build covers
   them, `commands.test` is plain `dotnet test` and `commands.build` is `dotnet build` with at most one target, a solution file,
   and only options that mean the same for one project, `gate-base` builds only those test projects (with what they reference),
   one after the other. The result counts only when every build and test passed, the tests were counted and every project ran
   one. Otherwise the base is built and tested again as configured, and only that result is judged and cached. `gate-head` and
-  `gate-basetests` always build as configured.
+  `gate-basetests` always build as configured. Base results made with the setting on and off are cached apart. The gate reads
+  the setting from the project's own config, never from the task's branch.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see

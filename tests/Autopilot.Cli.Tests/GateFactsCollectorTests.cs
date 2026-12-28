@@ -2040,9 +2040,9 @@ public sealed class GateFactsCollectorTests
         }
     }
 
-    private static AutopilotConfig SolutionConfig(string scope = "affected", string build = "dotnet build \"Autopilot.slnx\"") => new()
+    private static AutopilotConfig SolutionConfig(string scope = "affected", string build = "dotnet build \"Autopilot.slnx\"", bool onlyTestProjects = true) => new()
     {
-        Gate = new GateConfig { Scope = scope },
+        Gate = new GateConfig { Scope = scope, BaseBuildsOnlyTestProjects = onlyTestProjects },
         Commands = new CommandsConfig { Build = build, Test = "dotnet test \"Autopilot.slnx\"" },
     };
 
@@ -2242,6 +2242,71 @@ public sealed class GateFactsCollectorTests
         await new GateFactsCollector(repo.Git, SolutionConfig(), repo.WorktreeRoot) { Launcher = launcher }
             .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
+        Assert.Equal([SolutionBuild], launcher.Builds("gate-base"));
+    }
+
+    [Fact]
+    public async Task Without_the_setting_the_base_is_built_as_configured()
+    {
+        Assert.False(new GateConfig().BaseBuildsOnlyTestProjects);
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var (baseCommit, head) = await LibChangeAsync(repo);
+        var launcher = new RecordingLauncher();
+
+        await new GateFactsCollector(repo.Git, SolutionConfig(onlyTestProjects: false), repo.WorktreeRoot) { Launcher = launcher }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Equal([SolutionBuild], launcher.Builds("gate-base"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cached_base_result_does_not_serve_a_gate_with_the_other_value_of_the_setting(bool first)
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var (baseCommit, head) = await LibChangeAsync(repo);
+        var cache = Path.Combine(repo.WorktreeRoot, "..", "base-cache-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var launcher = new RecordingLauncher();
+            async Task RunAsync(bool onlyTestProjects)
+            {
+                launcher.Runs.Clear();
+                await new GateFactsCollector(repo.Git, SolutionConfig(onlyTestProjects: onlyTestProjects), repo.WorktreeRoot) { Launcher = launcher, BaseCacheFolder = cache }
+                    .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+            }
+
+            await RunAsync(first);
+            await RunAsync(!first);
+            Assert.Equal([first ? SolutionBuild : ProjectBuild], launcher.Builds("gate-base"));
+            await RunAsync(first);
+            Assert.Empty(launcher.Builds("gate-base"));
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+            {
+                Directory.Delete(cache, true);
+            }
+        }
+    }
+
+    // The gate reads the settings it was made with (the project's own config), never a config file of a checkout it builds. A branch
+    // that edits that file also gets a full plan, because the file belongs to no project, so no project is built by itself for it.
+    [Fact]
+    public async Task A_config_file_in_the_checkout_does_not_switch_the_setting_on()
+    {
+        var files = TwoProjectFiles();
+        files[".autopilot/autopilot.json"] = "{ \"gate\": { \"scope\": \"affected\", \"baseBuildsOnlyTestProjects\": true } }";
+        using var repo = await TestRepo.CreateAsync(files);
+        var (baseCommit, head) = await LibChangeAsync(repo);
+        var launcher = new RecordingLauncher();
+
+        var input = await new GateFactsCollector(repo.Git, SolutionConfig(onlyTestProjects: false), repo.WorktreeRoot) { Launcher = launcher }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: affected", input.Tests.Log, StringComparison.Ordinal);
         Assert.Equal([SolutionBuild], launcher.Builds("gate-base"));
     }
 

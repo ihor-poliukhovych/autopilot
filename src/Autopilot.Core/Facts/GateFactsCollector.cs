@@ -447,7 +447,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     private bool CiScope => string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal);
 
-    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan);
+    // A base result made with gate.baseBuildsOnlyTestProjects on never serves a gate with it off, nor the other way round (ADR 0296).
+    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan) + (config.Gate.BaseBuildsOnlyTestProjects ? " #base-test-projects" : "");
 
     /// <summary>
     /// The test part of the cache key. An affected run counts only some projects, so the projects are part of it, and so is

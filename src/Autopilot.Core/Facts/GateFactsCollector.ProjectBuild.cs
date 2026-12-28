@@ -89,8 +89,8 @@ public sealed partial class GateFactsCollector
     /// Builds and tests one commit in a fresh detached worktree of its own, the way the gate does: the
     /// configured build command, then the test command with a TRX logger into a folder only this run
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
-    /// The base with an affected plan is first built and tested project by project; that result is kept only when it is wholly
-    /// good, and otherwise the whole run is made again the configured way, in a new worktree (ADR 0296).
+    /// With <c>gate.baseBuildsOnlyTestProjects</c> the base with an affected plan is first built and tested project by project;
+    /// that result is kept only when it is wholly good, and otherwise the whole run is made again the configured way, in a new worktree (ADR 0296).
     /// </summary>
     public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
         Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null,
@@ -114,8 +114,11 @@ public sealed partial class GateFactsCollector
     private static bool IsWhollyGood(CheckoutRun run) =>
         run is { BuildSucceeded: true, TestsSucceeded: true, EveryProjectRanTests: true, Test.TimedOut: false, Counts: { Found: true, Failed: 0 } };
 
-    /// <summary>Whether the base may build single test projects: the build is a plain solution build and the tests are plain <c>dotnet test</c>.</summary>
-    private bool ProjectOnlyBaseBuilds => IsPlainSolutionBuild(config.Commands.Build) && IsDotnetTest(config.Commands.Test) && UsesHarnessTrx();
+    /// <summary>
+    /// Whether the base may build single test projects: the project switched it on, the build is a plain solution build and the tests
+    /// are plain <c>dotnet test</c>. The setting is the gate's own config, never a file of the checkout it judges.
+    /// </summary>
+    private bool ProjectOnlyBaseBuilds => config.Gate.BaseBuildsOnlyTestProjects && IsPlainSolutionBuild(config.Commands.Build) && IsDotnetTest(config.Commands.Test) && UsesHarnessTrx();
 
     /// <summary>
     /// The test projects of an affected plan that exist in the checkout at <paramref name="path"/>, or null when the whole configured
