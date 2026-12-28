@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
@@ -149,6 +150,34 @@ public sealed class TaskImageApiTests
         using var response = await ui.Client.GetAsync($"{Attachments}/{name}");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_project_mcp_icon_is_served_only_for_a_listed_server_with_an_existing_file()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var data = ui.Workspace.ProjectFolder("demo");
+        Directory.CreateDirectory(Path.Combine(data, "icons"));
+        File.WriteAllText(Path.Combine(data, "icons", "logs.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, data) with
+        {
+            Mcp =
+            [
+                new McpServerAccess { Server = "logs", Icon = "icons/logs.svg" },
+                new McpServerAccess { Server = "plain" },
+                new McpServerAccess { Server = "gone", Icon = "icons/gone.png" },
+            ],
+        }, ui.RepoFolder, data);
+
+        using var served = await ui.Client.GetAsync("/api/projects/demo/mcp-icons/logs");
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        Assert.Equal("image/svg+xml", served.Content.Headers.ContentType!.MediaType);
+        foreach (var name in new[] { "unknown", "plain", "gone", "..%2Fautopilot.json", "icons%2Flogs.svg" })
+        {
+            using var refused = await ui.Client.GetAsync($"/api/projects/demo/mcp-icons/{name}");
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        }
     }
 
     [Fact]

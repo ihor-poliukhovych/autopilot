@@ -619,6 +619,7 @@ public static class PipelineLiveSteps
             Model = AgentRunRoles.IsHarnessStep(run.Role) || string.IsNullOrWhiteSpace(run.Model) ? null : run.Model,
             By = run.Skipped ? null : ByOf(run),
             Rules = GateRules.GetValueOrDefault(name),
+            RunId = run.Id,
         };
     }
 
