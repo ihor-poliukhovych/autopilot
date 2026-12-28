@@ -161,20 +161,50 @@ const plain = text => String(text || '').replace(/`/g, '');
 
 const sentenceEnd = text => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-/** The closed "Details" of a card: code, files and ADRs. Nothing when every part is empty. */
+// Which Details a person opened, by card and place, so that a repaint of the card keeps it open (task 1252).
+const openDetails = new Set();
+let detailsScope = null;
+let detailsCount = 0;
+
+/** The "Details" of a card: code, files and ADRs, closed until opened. Nothing when every part is empty. */
 function detailsOf(...parts) {
   const some = parts.filter(Boolean);
-  return some.length ? h('details', { class: 'w-details', 'data-part': 'details' }, h('summary', {}, 'Details'), ...some) : null;
+  if (!some.length) return null;
+  const id = detailsScope === null ? null : `${detailsScope}#${detailsCount++}`;
+  const el = h('details', { class: 'w-details', 'data-part': 'details', open: id !== null && openDetails.has(id) }, h('summary', {}, 'Details'), ...some);
+  if (id !== null) el.addEventListener('toggle', () => { if (el.open) openDetails.add(id); else openDetails.delete(id); });
+  return el;
+}
+
+const SHORT_REASON_MAX = 140;
+
+/** The first sentence of a park reason, without backticks, cut at a word end when long (task 1252). */
+export function shortReason(item) {
+  const text = plain(firstLine(item.leftover) || firstLine(item.parkReason)).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const dep = /depends on a task that did not finish\s*\(\s*task\s+#?(\d+)/i.exec(text);
+  if (dep) return `It depends on task #${dep[1]}, which did not finish.`;
+  const stop = /[.!?](\s|$)/.exec(text);
+  let s = stop ? text.slice(0, stop.index + 1) : text;
+  if (s.length > SHORT_REASON_MAX) {
+    const cut = s.slice(0, SHORT_REASON_MAX + 1);
+    const at = cut.lastIndexOf(' ');
+    s = `${(at > 0 ? cut.slice(0, at) : s.slice(0, SHORT_REASON_MAX)).replace(/[\s.,;:!?-]+$/, '')}…`;
+  }
+  return /[.!?…]$/.test(s) ? s : `${s}.`;
 }
 
 /** The one plain sentence a card starts with: what the person decides (task 1214). */
 export function decideLine(item) {
   if (item.kind === 'parked') {
-    return item.assertionChanges?.length
-      ? `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`
-      : stopsHere(item)
-        ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
-        : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
+    if (item.assertionChanges?.length) {
+      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`;
+    }
+    const why = shortReason(item);
+    if (why) return `#${item.id}: ${why}`;
+    return stopsHere(item)
+      ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
+      : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
   }
   if (item.kind === 'done') return `Decide whether #${item.id} is already done: close it, or build it anyway.`;
   if (item.kind === 'at-removal') return `Decide whether these acceptance tests are removed from #${item.id}.`;
@@ -232,7 +262,7 @@ export async function render({ view, key, rest = [] }) {
   const expandedAnswers = new Set();
   const chosen = new Map();   // question id -> picked option index
   const noteShown = new Set();
-  const retryOpen = new Set();    // parked task id -> "Send back with a note" was clicked and its note field is open
+  const retryOpen = new Set();   // parked task id -> "Send back with a note" was clicked and its note field is open
   const retryNotes = new Map();   // parked task id -> its note field, kept so typed text survives a refresh
   const groupRows = new Map();    // change key -> { el, els }: cards with the same changed check, shown together
   let moreWeeks = false;          // the older weeks of the master's numbers
@@ -633,7 +663,8 @@ export async function render({ view, key, rest = [] }) {
       const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id), review.running, reviewOff(), reviewing(item.id), retryOpen.has(item.id), inGroup]);
       let row = rows.get(rowKey);
       if (!row || row.sig !== sig) {
-        row = makeRow(item, open, inGroup);
+        detailsScope = rowKey; detailsCount = 0;
+        try { row = makeRow(item, open, inGroup); } finally { detailsScope = null; }
         row.sig = sig;
         rows.set(rowKey, row);
       }
