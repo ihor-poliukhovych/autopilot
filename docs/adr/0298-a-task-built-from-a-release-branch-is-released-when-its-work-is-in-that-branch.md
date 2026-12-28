@@ -36,3 +36,9 @@ This refines ADR 0110. ADR 0110 is not edited.
 
 - A task of a release is done in the tracker when its pull request reaches the release branch, not when the release ships.
 - Merged pull requests are still looked up against the base branch only.
+
+## Alternatives considered
+
+- Keep looking at the base branch only: the tracker item then waits for the release to ship, which can be weeks after the work was merged.
+- Write a second event when the release reaches the base branch: the tracker item would be changed twice for the same work.
+- Fetch the branches of all releases: more calls to the remote, also for releases that no open task was built from.
