@@ -20,7 +20,12 @@ internal sealed record SettingEntry(string Path, Type Owner, PropertyInfo Proper
 /// </summary>
 internal static class SettingsInventory
 {
-    private static readonly string[] NotReaders = ["ConfigLoader", "ProjectDraft", "KnowledgeSystemPages"];
+    private static readonly string[] NotReaders =
+    [
+        "ConfigLoader", "ProjectDraft", "KnowledgeSystemPages",
+        "ProjectBasicsValidator", "KnowledgeValidator", "IntakeValidator", "SyncValidator", "PoolValidator", "ModelValidator",
+        "GateValidator", "AgentRolesValidator", "VerifyValidator", "ReviewValidator", "McpValidator", "EnvironmentValidator",
+    ];
 
     /// <summary>Members the compiler writes for a record: they touch every property and read none of them for a behaviour.</summary>
     private static readonly string[] RecordPlumbing = ["PrintMembers", "Equals", "GetHashCode", "ToString", "Deconstruct", "<Clone>$"];
