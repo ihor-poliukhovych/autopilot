@@ -66,15 +66,33 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
     /// <summary>One run. The run's mcp.json can hold expanded env values (ADR 0245), so it is deleted when the run ends, whatever the end.</summary>
     private async Task<AgentRunResult> RunOnceAsync(AgentRunRequest request, CancellationToken ct)
     {
+        // A run without a session id gets a new one, and this runner deletes that session when the run ends. A session id
+        // given by the caller (a pipeline session a retry may resume) is never deleted here.
+        string? owned = string.IsNullOrWhiteSpace(request.SessionId) ? Guid.NewGuid().ToString() : null;
+        if (owned is not null)
+        {
+            request = request with { SessionId = owned, ResumeSession = false };
+        }
+
+        var configFolder = new System.Runtime.CompilerServices.StrongBox<string?>(null);
         try
         {
-            return await RunOnceCoreAsync(request, ct).ConfigureAwait(false);
+            return await RunOnceCoreAsync(request, configFolder, ct).ConfigureAwait(false);
         }
         finally
         {
             DeleteMcpConfig(request);
+            if (owned is not null)
+            {
+                ClaudeSessionCleanup.Delete(configFolder.Value ?? DefaultConfigFolder(), owned);
+            }
         }
     }
+
+    private string DefaultConfigFolder() =>
+        (Options.GetEnvironmentVariable ?? Environment.GetEnvironmentVariable)("CLAUDE_CONFIG_DIR") is { Length: > 0 } moved
+            ? moved
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
 
     private static void DeleteMcpConfig(AgentRunRequest request)
     {
@@ -91,7 +109,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
     }
 
-    private async Task<AgentRunResult> RunOnceCoreAsync(AgentRunRequest request, CancellationToken ct)
+    private async Task<AgentRunResult> RunOnceCoreAsync(AgentRunRequest request, System.Runtime.CompilerServices.StrongBox<string?> configFolder, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
 
@@ -156,6 +174,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             }
 
             signInName = signIn.Name;
+            configFolder.Value = signIn.ConfigFolder;
             if (ClaudeAuth.ConfigFolderEnvironment(signIn.ConfigFolder) is { } folderVariables)
             {
                 foreach (var (name, value) in folderVariables)

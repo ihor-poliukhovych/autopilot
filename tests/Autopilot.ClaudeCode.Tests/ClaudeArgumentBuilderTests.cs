@@ -165,7 +165,8 @@ public class ClaudeArgumentBuilderTests
         Assert.Equal(string.Empty, ValueOf(args, "--setting-sources"));
         Assert.Contains("--strict-mcp-config", args);
         Assert.Equal(Files.McpConfigFile, ValueOf(args, "--mcp-config"));
-        Assert.Contains("--no-session-persistence", args);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.True(Guid.TryParse(ValueOf(args, "--session-id"), out _));
         Assert.DoesNotContain("--dangerously-skip-permissions", args);
         Assert.DoesNotContain("--bare", args);
     }
