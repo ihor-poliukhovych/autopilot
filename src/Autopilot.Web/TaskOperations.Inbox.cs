@@ -179,16 +179,42 @@ public sealed partial class TaskOperations
             .Where(s => tasks.FindByExternalId(GitHubIntakeService.ExternalId(s.Repository, s.Issue.Number)) is null)
             .Select(s => new InboxItem(InboxKinds.SkippedIssue, s.Issue.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 IssueText.Title(s.Issue.Title), s.ShownAt,
-                $"{s.Repository}#{s.Issue.Number} is open on GitHub but has none of the labels the intake reads, so it was not imported. Import makes it a task in the Inbox; Ignore hides it for good.", null))];
+                $"{s.Repository}#{s.Issue.Number} is open on GitHub but has none of the labels the intake reads, so it was not imported. Import makes it a task in the Inbox; Ignore hides it for good.", null)
+            {
+                IssueUrl = GitHubIntakeService.SafeUrl(s.Issue.Url),
+                IssueAuthor = string.IsNullOrWhiteSpace(s.Issue.Author) ? null : IssueText.Title(s.Issue.Author),
+                IssueAuthorIsBot = s.Issue.AuthorIsBot,
+                IssueExcerpt = IssueText.Excerpt(s.Issue.Body),
+            })];
     }
 
-    /// <summary>A person's Import click on the card of a skipped issue: the task is made like a normal intake import (ADR 0279).</summary>
-    public static object ImportSkippedIssue(ProjectScope scope, int number)
+    /// <summary>
+    /// A person's Import click on the card of a skipped issue: the task is made like a normal intake import (ADR 0279) from the issue as
+    /// GitHub has it now; when GitHub cannot be read the stored text is used and the answer says so (ADR 0297).
+    /// </summary>
+    public static async Task<object> ImportSkippedIssueAsync(ProjectScope scope, int number, CancellationToken ct)
     {
         var (tasks, repository) = SkippedTarget(scope);
-        var (task, outcome) = new SkippedIssueStore(scope.Workspace, scope.Project.Key).Import(tasks, repository, number)
+        var store = new SkippedIssueStore(scope.Workspace, scope.Project.Key);
+        if (store.Get(repository, number) is not { State: SkippedIssueStore.Shown })
+        {
+            throw new NotFoundException($"The Inbox has no skipped issue #{number}.");
+        }
+
+        GitHubIssue? live = null;
+        string? readError = null;
+        try
+        {
+            live = await (scope.Options.IssueReader ?? new DefaultIssueReader()).GetIssueAsync(repository, number, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IntakeReadException or System.Text.Json.JsonException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            readError = ex is IntakeReadException ? ex.Message : "GitHub gave an answer that could not be read.";
+        }
+
+        var (task, outcome) = store.Import(tasks, repository, number, live)
             ?? throw new NotFoundException($"The Inbox has no skipped issue #{number}.");
-        return new { imported = outcome == Autopilot.Core.Tasks.ImportOutcome.Created, id = task.Id, number = task.Number };
+        return new { imported = outcome == Autopilot.Core.Tasks.ImportOutcome.Created, id = task.Id, number = task.Number, usedStoredText = live is null, readError };
     }
 
     /// <summary>A person's Ignore click: the card goes and the issue is not shown again.</summary>
