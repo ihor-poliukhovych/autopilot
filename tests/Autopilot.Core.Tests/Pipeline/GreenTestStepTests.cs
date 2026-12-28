@@ -352,6 +352,34 @@ public sealed class GreenTestStepTests
         Assert.Contains(RedTestGuard.DeletedRule, result.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(RedPath, true)]
+    [InlineData("tests/OtherTests.cs", false)]
+    public async Task A_red_file_the_rebuild_dropped_is_named_in_the_finding_and_in_REJECTED_md(string dropped, bool explained)
+    {
+        string? projectRoot = null;
+        var setup = await CreateAsync(worktree =>
+        {
+            AddCalc(worktree);
+            File.Delete(Path.Combine(worktree, RedPath));
+            // The worktree setup clears the marker, so a rebuild writes it before the steps run: do the same here.
+            File.WriteAllText(Path.Combine(ProjectPaths.RunFolder(projectRoot!, "001"), AutopilotPipeline.RebuildDroppedRedFileName), dropped + "\n");
+        });
+        using var repo = setup.Repo;
+        projectRoot = repo.Root;
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        var rejected = await File.ReadAllTextAsync(Path.Combine(runFolder, "REJECTED.md"));
+        Assert.Contains(RedTestGuard.DeletedRule, result.Message, StringComparison.Ordinal);
+        Assert.Equal(explained, result.Message.Contains("The rebuild of the attempt dropped the red test file", StringComparison.Ordinal));
+        Assert.Equal(explained, rejected.Contains("The rebuild of the attempt dropped the red test file", StringComparison.Ordinal));
+        var finding = Assert.Single(result.Decision!.Findings, f => f.RuleId == RedTestGuard.DeletedRule);
+        Assert.Equal(explained, finding.Message.Contains("the implementer did not remove it", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_setup_fix_reported_in_the_doubts_passes()
     {
