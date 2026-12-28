@@ -121,7 +121,7 @@ public static class DiffLineOperations
         var run = scope.Runs.Get(runId) ?? throw new NotFoundException($"There is no run {runId}.");
         var saved = new LineCommentStore(scope.DataFolder).Add(
             run.WorkItemId, runId, body.File ?? string.Empty, body.Side ?? "new", body.Line ?? 0, body.Text ?? string.Empty,
-            Environment.UserName, DateTimeOffset.UtcNow);
+            Environment.UserName, scope.Options.Clock.GetUtcNow());
         return await MirrorAsync(scope, saved.Id, ct).ConfigureAwait(false);
     }
 

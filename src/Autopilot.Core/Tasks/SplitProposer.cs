@@ -47,7 +47,7 @@ public sealed class SplitProposer(IAgentRunner runner, string workingDirectory, 
         AgentRunResult run;
         try
         {
-            var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-split");
+            var folder = Path.Combine(runFolder, $"{TimeProvider.System.GetUtcNow():yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-split");
             Directory.CreateDirectory(folder);
             var role = new RoleConfig { Model = model, MaxToolCalls = 12, AllowedTools = ["Read", "Grep", "Glob"] };
             var prompt = $"Task: {title}\n\n{body}\n\nPropose the child tasks.";

@@ -1082,7 +1082,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             return "usage-limit stop";
         }
 
-        var booted = hostBooted ?? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var booted = hostBooted ?? TimeProvider.System.GetUtcNow() - TimeSpan.FromMilliseconds(Environment.TickCount64);
         if (lastBeat is { } last && booted > last && booted <= now)
         {
             return $"host restart, the machine started at {Utc(booted)}";

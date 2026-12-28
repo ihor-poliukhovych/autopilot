@@ -612,7 +612,7 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         {
             var xml = job.OnLogon && !(job.EveryMinutes is { } e && e < 1440)
                 ? LogonTaskXml(job.Command, CurrentUser(), job.WorkingDirectory)
-                : DefinitionXml(job, DateTime.Now);
+                : DefinitionXml(job, TimeProvider.System.GetLocalNow().DateTime);
             await File.WriteAllTextAsync(file, xml, System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
             var result = await _run(["/Create", "/TN", job.Name, "/XML", file, "/F"], ct).ConfigureAwait(false);
             if (!result.Succeeded)

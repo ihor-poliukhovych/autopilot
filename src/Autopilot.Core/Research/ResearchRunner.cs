@@ -36,7 +36,7 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
         // ADR 0117: a private folder the task names is read only when a person approved it; otherwise the run fails here, before it starts.
         var readable = ReadableFolders(title + " " + body);
 
-        var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{taskNumber}-research");
+        var folder = Path.Combine(runFolder, $"{TimeProvider.System.GetUtcNow().UtcDateTime:yyyyMMdd-HHmmss}-{taskNumber}-research");
         Directory.CreateDirectory(folder);
 
         string? worktree = null;

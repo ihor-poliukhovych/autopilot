@@ -54,7 +54,7 @@ public sealed partial class JobLogWriter(string logPath, Action<string> onStep) 
     private void Flush(string line)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        File.AppendAllText(logPath, $"{DateTimeOffset.Now:HH:mm:ss}  {line}{Environment.NewLine}");
+        File.AppendAllText(logPath, $"{TimeProvider.System.GetLocalNow():HH:mm:ss}  {line}{Environment.NewLine}");
         if (StepOf(line) is { } step)
         {
             onStep(step);

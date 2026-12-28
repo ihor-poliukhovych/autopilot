@@ -27,7 +27,7 @@ public sealed class DetachedProcessLauncher : IJobLauncher
             startInfo.RedirectStandardError = true;
         }
 
-        using var process = System.Diagnostics.Process.Start(startInfo) ?? throw new InvalidOperationException($"{fileName} could not be started.");
+        using var process = Autopilot.Core.Process.ProcessStarter.Start(startInfo) ?? throw new InvalidOperationException($"{fileName} could not be started.");
         return process.Id;
     }
 }

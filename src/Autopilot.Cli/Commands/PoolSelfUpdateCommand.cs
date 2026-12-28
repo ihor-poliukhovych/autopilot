@@ -65,8 +65,8 @@ internal static class PoolSelfUpdateCommand
                     }
 
                     killer.Kill(ui.Pid);
-                    var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-                    while (alive(ui.Pid) && DateTime.UtcNow < deadline)
+                    var deadline = TimeProvider.System.GetUtcNow().UtcDateTime + TimeSpan.FromSeconds(30);
+                    while (alive(ui.Pid) && TimeProvider.System.GetUtcNow().UtcDateTime < deadline)
                     {
                         Thread.Sleep(100);
                     }

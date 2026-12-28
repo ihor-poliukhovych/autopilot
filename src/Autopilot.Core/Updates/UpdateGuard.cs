@@ -13,7 +13,7 @@ public static class UpdateGuard
     public static IReadOnlyList<BusyProject> Busy(Workspace.Workspace workspace, Func<int, bool>? isAlive = null, DateTimeOffset? now = null)
     {
         var alive = isAlive ?? ProjectRunLock.IsAlive;
-        var time = now ?? DateTimeOffset.UtcNow;
+        var time = now ?? TimeProvider.System.GetUtcNow();
         var busy = new List<BusyProject>();
         IReadOnlyList<ProjectRecord> projects;
         try

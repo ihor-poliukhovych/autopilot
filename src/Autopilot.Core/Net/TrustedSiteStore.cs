@@ -52,7 +52,7 @@ public sealed class TrustedSiteStore(Workspace.Workspace workspace, string proje
 
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT OR IGNORE INTO trusted_sites (project_key, host, at) VALUES ($k, $h, $t)",
-            ("$k", projectKey), ("$h", normal), ("$t", Db.Stamp(DateTimeOffset.UtcNow)));
+            ("$k", projectKey), ("$h", normal), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())));
         return true;
     }
 
@@ -67,7 +67,7 @@ public sealed class TrustedSiteStore(Workspace.Workspace workspace, string proje
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT OR IGNORE INTO link_declines (project_key, work_item_id, host, at) VALUES ($k, $i, $h, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$h", Normalize(host) ?? host), ("$t", Db.Stamp(DateTimeOffset.UtcNow)));
+            ("$k", projectKey), ("$i", workItemId), ("$h", Normalize(host) ?? host), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())));
     }
 
     public bool IsDeclined(string workItemId, string host)

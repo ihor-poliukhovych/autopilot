@@ -85,7 +85,7 @@ public sealed class OverviewOperations(WebUiOptions options, ProjectScopes scope
         {
             var scope = scopes.Get(record.Key);
             var config = scope.Settings.Read().Config;
-            var now = DateTimeOffset.UtcNow;
+            var now = options.Clock.GetUtcNow();
             var state = new PoolStateStore(scope.Workspace, record.Key);
             var refs = new LocalTaskService(scope.Workspace, record.Key).Refs()
                 .Where(t => !t.Labels.Contains(TrackerImportService.GroupLabel, StringComparer.OrdinalIgnoreCase)).ToList();

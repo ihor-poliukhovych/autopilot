@@ -34,7 +34,7 @@ public sealed class PoolWatchdog(PoolStateStore state, PoolService pool, Func<in
             return false;
         }
 
-        var booted = hostBooted ?? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var booted = hostBooted ?? TimeProvider.System.GetUtcNow() - TimeSpan.FromMilliseconds(Environment.TickCount64);
         if (booted > last.At && booted <= now)
         {
             return false; // the host restarted: the scheduled start handles that

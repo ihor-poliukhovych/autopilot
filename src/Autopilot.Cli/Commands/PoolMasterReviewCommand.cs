@@ -37,7 +37,7 @@ internal static class PoolMasterReviewCommand
                 // A web start claimed the review before it launched this process: free the claim when the review never began.
                 if (token is not null)
                 {
-                    new PoolStateStore(workspace, project.Key).Review().End(token, reason, DateTimeOffset.UtcNow);
+                    new PoolStateStore(workspace, project.Key).Review().End(token, reason, TimeProvider.System.GetUtcNow());
                 }
             }
             try

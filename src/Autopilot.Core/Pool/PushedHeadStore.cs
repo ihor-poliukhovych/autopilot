@@ -40,7 +40,7 @@ public sealed class PushedHeadStore(Workspace.Workspace workspace, string projec
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_person_removals (project_key, work_item_id, at) VALUES ($k, $i, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(DateTimeOffset.UtcNow)));
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())));
     }
 
     /// <summary>A person added the task again (<c>pool add</c>).</summary>

@@ -59,7 +59,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         ArgumentNullException.ThrowIfNull(cases);
         ArgumentOutOfRangeException.ThrowIfLessThan(runs, 1);
 
-        var started = DateTimeOffset.Now;
+        var started = TimeProvider.System.GetLocalNow();
         var total = Stopwatch.StartNew();
         var sessionRoot = options.TempRoot is not null ? Path.GetFullPath(options.TempRoot) : Path.Combine(Path.GetTempPath(), "autopilot-evals", started.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..6]);
         Directory.CreateDirectory(sessionRoot);

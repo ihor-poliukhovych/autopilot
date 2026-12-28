@@ -293,7 +293,7 @@ public sealed partial class AutopilotPipeline
             Write(Jobs.JobLogLines.SignIn(id, roleName, usedSignIn));
         }
 
-        await AppendRunLogAsync(runFolder, number, role, result, ct).ConfigureAwait(false);
+        await AppendRunLogAsync(runFolder, number, role, result, options.Clock ?? TimeProvider.System, ct).ConfigureAwait(false);
         return result;
     }
 

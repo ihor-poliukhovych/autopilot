@@ -122,7 +122,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
 
     /// <summary>True while the pool run that owns the project's slots is alive, by the rule of <see cref="PoolStateStore.ReleaseDead"/>.</summary>
     public static bool PoolAlive(ProjectScope scope, PoolStateStore state) =>
-        state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
+        state.IsRunAlive(scope.Options.Clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
 
     /// <summary>
     /// One task with its Pipeline card, for the shared detail panel when the task is not in the page of the list the
@@ -295,7 +295,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
             return new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
-        return TaskBudget.All(new PoolStateStore(scope.Workspace, scope.Project.Key), config, DateTimeOffset.UtcNow)
+        return TaskBudget.All(new PoolStateStore(scope.Workspace, scope.Project.Key), config, scope.Options.Clock.GetUtcNow())
             .ToDictionary(p => p.Key, p => p.Value.UsedUp ? p.Value.Text + " (used up)" : p.Value.Text, StringComparer.Ordinal);
     }
 

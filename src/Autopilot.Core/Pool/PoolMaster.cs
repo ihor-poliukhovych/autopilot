@@ -748,7 +748,7 @@ public sealed class ClaudePoolMaster(
 
     private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12, bool noWorktree = false)
     {
-        var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
+        var folder = Path.Combine(runFolder, $"{TimeProvider.System.GetUtcNow().UtcDateTime:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
         var role = new RoleConfig { Model = config.Model, MaxToolCalls = maxToolCalls, AllowedTools = ["Read", "Grep", "Glob"] };
 

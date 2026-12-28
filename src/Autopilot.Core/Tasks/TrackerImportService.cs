@@ -42,7 +42,7 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         if (!dryRun)
         {
             LinkParents([.. items, .. groups ?? []], groups is not null);
-            tasks.MarkTrackerRead(DateTimeOffset.UtcNow);
+            tasks.MarkTrackerRead(TimeProvider.System.GetUtcNow());
         }
 
         return new TrackerImportReport(created, updated, unchanged, dryRun);

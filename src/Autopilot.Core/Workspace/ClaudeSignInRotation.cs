@@ -50,7 +50,7 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
             var next = Enumerable.Range(1, list.Count).Select(i => list[(at + i) % list.Count]).First(s => usable.Contains(s));
             Db.Execute(connection,
                 "INSERT INTO claude_sign_in_turn (id, last_name, updated_at) VALUES (1, $n, $t) ON CONFLICT(id) DO UPDATE SET last_name = $n, updated_at = $t",
-                ("$n", next.Name), ("$t", Db.Stamp(DateTimeOffset.UtcNow)));
+                ("$n", next.Name), ("$t", Db.Stamp(_clock.GetUtcNow())));
             Db.Execute(connection, "COMMIT");
             return next;
         }
