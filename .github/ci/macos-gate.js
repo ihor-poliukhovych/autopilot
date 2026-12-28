@@ -43,18 +43,29 @@ function withoutMacMachine(jobs) {
   return mac.length > 0 && mac.every(noMachine);
 }
 
+const failedStep = (job) => (job.steps ?? []).some((step) => step.conclusion === "failure");
+const going = (job) => job.status === "queued" || job.status === "in_progress";
+
 /**
  * What a run says about the code on macOS: "passed", "red", or null for no result. A job that ran on a machine and is
  * neither green nor lost counts as red (a failed test, a hang over the time limit, a cancel in the middle of the tests).
+ * A job that is still going is red as soon as one of its steps failed.
  */
 function macResult(jobs) {
-  const mac = jobs.filter((job) => job.name === MACOS && job.status !== "queued" && job.status !== "in_progress");
-  const red = mac.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped" && !neverRan(job) && !noMachine(job));
+  const all = jobs.filter((job) => job.name === MACOS);
+  const mac = all.filter((job) => !going(job));
+  const red = all.some((job) => going(job) && failedStep(job))
+    || mac.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped" && !neverRan(job) && !noMachine(job));
   if (red) return "red";
   return mac.some((job) => job.conclusion === "success") ? "passed" : null;
 }
 
 const neverRan = (job) => job.conclusion === "cancelled" && !job.runner_id && (job.steps ?? []).length === 0;
+
+// The tags that start a release run. A fork or another branch can neither allow nor hide anything.
+const VERSION_TAG = /^v\d+\.\d+\.\d+/;
+const ofMainOrTag = (run) => run.head_repository?.full_name === env.GH_REPO
+  && (run.head_branch === "main" || VERSION_TAG.test(run.head_branch));
 
 const day = (run) => run.created_at.slice(0, 10);
 const dayBefore = (date) => new Date(Date.parse(`${date}T00:00:00Z`) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -74,8 +85,9 @@ function refusal() {
   if (!withoutMacMachine(jobs)) return "macOS did not end for a missing or lost machine";
 
   // Newest first. A run keeps its creation time when it is run again, so a rerun is never a second day.
-  const runs = ghApi(`repos/${env.GH_REPO}/actions/workflows/release.yml/runs?branch=main&per_page=30`).workflow_runs;
-  const scheduled = runs.filter((run) => run.event === "schedule");
+  // No branch filter: a run of a version tag has the tag as its branch.
+  const runs = ghApi(`repos/${env.GH_REPO}/actions/workflows/release.yml/runs?per_page=100`).workflow_runs.filter(ofMainOrTag);
+  const scheduled = runs.filter((run) => run.event === "schedule" && run.head_branch === "main");
   if (String(scheduled[0]?.id) !== String(current.id)) return "a newer scheduled run exists";
   const before = scheduled[1];
   if (!before || before.status !== "completed" || day(before) !== dayBefore(day(current))) {
@@ -83,13 +95,14 @@ function refusal() {
   }
   if (!withoutMacMachine(jobsOf(before.id))) return "the day before macOS did not end for a missing or lost machine";
 
-  // Macos tests that really ran and failed stay in the way until a later run passes them.
+  // Macos tests that really ran and failed stay in the way until a later run of main passes them. A pass of a tag does not
+  // count: the tag may sit on an older commit. Without any pass in the list a red run could be further back, so it is a no.
   for (const run of runs) {
     const result = macResult(jobsOf(run.id));
-    if (result === "red") return `the last macOS result on main is not green (run ${Number(run.id)})`;
-    if (result === "passed") break;
+    if (result === "red") return `the last macOS result is not green (run ${Number(run.id)})`;
+    if (result === "passed" && run.head_branch === "main") return null;
   }
-  return null;
+  return "the last runs hold no macOS pass on main";
 }
 
 let why;

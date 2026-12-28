@@ -98,7 +98,7 @@ public sealed class ReleaseWorkflowTests
         Assert.Contains("        run: node .github/ci/macos-gate.js\n", gate, StringComparison.Ordinal);
         Assert.DoesNotContain(": write", gate, StringComparison.Ordinal);
         Assert.Contains("    needs: [test, macos-gate]\n", release, StringComparison.Ordinal);
-        Assert.Contains("    if: ${{ !cancelled() && needs.macos-gate.outputs.allowed == 'true' }}\n", release, StringComparison.Ordinal);
+        Assert.Contains("    if: ${{ !cancelled() && github.run_attempt == 1 && needs.macos-gate.outputs.allowed == 'true' }}\n", release, StringComparison.Ordinal);
         Assert.Contains("      NOT_TESTED_ON_MACOS: \"true\"\n", release, StringComparison.Ordinal);
         Assert.Contains("      group: release ", release, StringComparison.Ordinal);
         // The same steps as a full release, written once.

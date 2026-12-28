@@ -191,7 +191,23 @@ public sealed class ReleaseReportTests : IDisposable
 
         if (Run(jobs) is not { } calls) return;
 
-        Assert.Contains("- test (macos-latest): cancelled, it never got a runner", Assert.Single(calls), StringComparison.Ordinal);
+        // A queued job that a person cancelled has the same shape, so the words claim neither.
+        Assert.Contains("- test (macos-latest): cancelled before it ran on a runner", Assert.Single(calls), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("workflow_dispatch", "1")]
+    [InlineData("schedule", "2")]
+    public void A_run_that_cannot_publish_without_macos_does_not_say_it_may(string trigger, string attempt)
+    {
+        var jobs = Jobs(macos: "failure", release: "skipped");
+        Machine(jobs[2]!, runner: 7, test: null);
+
+        if (Run(jobs, trigger: trigger, attempt: attempt) is not { } calls) return;
+
+        var create = Assert.Single(calls);
+        Assert.Contains("Nothing was published.", create, StringComparison.Ordinal);
+        Assert.DoesNotContain("without macOS", create, StringComparison.Ordinal);
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -221,7 +237,8 @@ public sealed class ReleaseReportTests : IDisposable
 
     /// <summary>The writes the script made through `gh`, each with its body; null when Node is not installed.</summary>
     private List<string>? Run(JsonArray jobs, JsonObject? open = null, string? mergedAt = null, string compare = "ahead",
-        string repository = "o/r", string publish = "", string gitRef = "refs/heads/main")
+        string repository = "o/r", string publish = "", string gitRef = "refs/heads/main", string trigger = "schedule",
+        string attempt = "1")
     {
         var pulls = new JsonArray();
         if (mergedAt is not null)
@@ -265,6 +282,8 @@ public sealed class ReleaseReportTests : IDisposable
             ["GITHUB_SHA"] = "tested",
             ["GITHUB_REF"] = gitRef,
             ["PUBLISH"] = publish,
+            ["GITHUB_EVENT_NAME"] = trigger,
+            ["GITHUB_RUN_ATTEMPT"] = attempt,
         })
         {
             info.Environment[name] = value;

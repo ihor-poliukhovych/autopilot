@@ -208,7 +208,8 @@ jobs:
   release-without-macos:
     name: Pack, push and release without macOS
     needs: [test, macos-gate]
-    if: ${{ !cancelled() && needs.macos-gate.outputs.allowed == 'true' }}
+    # Only the first attempt: running this job again would reuse the answer the gate gave then.
+    if: ${{ !cancelled() && github.run_attempt == 1 && needs.macos-gate.outputs.allowed == 'true' }}
     runs-on: ubuntu-latest
     concurrency:
       group: release # the same queue as the release job

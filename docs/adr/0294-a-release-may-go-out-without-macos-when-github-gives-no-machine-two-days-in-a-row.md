@@ -26,22 +26,33 @@ red tests (issue 1009). The owner decided that a release may then go out, and mu
   of the API count as before, and nothing is published. A job over its time limit is not a machine problem.
 - The job `macos-gate` decides, with `.github/ci/macos-gate.js`. It says yes only when all of this holds: the run is a
   scheduled run of main and the newest scheduled run; Windows and Ubuntu are green; every attempt of its macOS job ended
-  for the machine; the scheduled run created on the day before (UTC) exists, is finished, and every attempt of its macOS job
-  ended for the machine; and the newest macOS result of the release runs on main is not red. A manual run is never one of
-  the two days. A rerun keeps the creation day of its run, so it is no second day either. A day with no scheduled run
-  breaks the row.
+  for the machine; and the scheduled run created on the day before (UTC) exists, is finished, and every attempt of its macOS
+  job ended for the machine. Only scheduled runs of main count as the two days: a manual run or a run of a tag is never one
+  of them. A rerun keeps the creation day of its run, so it is no second day either. A day with no scheduled run breaks the
+  row.
+- Red macOS tests stay in the way. The gate reads the newest 100 runs of the workflow, keeps those of this repository on
+  main or on a version tag (runs of forks and other branches count for nothing), and goes from the newest one back. A red
+  macOS result, also a failed step of a job that is still going, means no. The answer is yes only when it reaches a macOS
+  pass on main first. A pass of a tag run does not count, because a tag may sit on an older commit. No pass in the list
+  means no.
 - The job `release-without-macos` runs the steps of the `release` job (a YAML anchor, one copy), with the same
-  permissions. The `release` job is unchanged and still needs every test job green.
+  permissions, and only in the first attempt of a run: running it again would reuse the gate's old answer. The `release`
+  job keeps its conditions and still needs every test job green. Its shared step "GitHub release" changes: the title is a
+  variable and the step has `RUN_URL`, so that the release without macOS can say so.
 - The gate reads runs, jobs and job annotations: `contents`, `actions` and `checks`, all read only. It adds no write
   permission, secret or third-party action.
 - The report puts a lost runner under `release-cancelled`, not `tests-red`, by the shape of the job alone, and names for
-  each stopped job whether it never got a runner or lost it. The issue titles and labels do not change.
+  each stopped job whether it was cancelled before it ran on a runner or lost it. The report job cannot tell a queued job
+  that a person cancelled from one without a machine, so it claims neither. It names the release without macOS only in the
+  first attempt of a scheduled run of main. The issue titles and labels do not change.
 
 ## Consequences
 
-Good: a week without macOS machines no longer stops every release; a lost runner no longer looks like a broken test.
+Good: a few days without macOS machines no longer stop every release; a lost runner no longer looks like a broken test.
 
-Bad: a version can reach users without any macOS test. Two days pass before that. A test that starves the runner until it
+Bad: a version can reach users without any macOS test. Two days pass before that. A rerun never publishes without macOS,
+so a failed publish waits for the next scheduled run. When the newest 100 runs hold no macOS pass on main, nothing is
+published without macOS until a run passes there. A test that starves the runner until it
 is lost looks like a lost machine; GitHub's annotation says so itself, and after two days such a version goes out. The
 rule depends on the wording of two GitHub annotations: when GitHub changes it, nothing is published without macOS until
 the script follows. The report job runs before the publish of `release-without-macos` ends, so a failure of that publish

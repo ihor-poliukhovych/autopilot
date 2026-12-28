@@ -93,7 +93,8 @@ function failingTests(job) {
 
 function ending(job) {
   if (lostRunner(job)) return `${job.conclusion}, the runner was lost before the tests finished`;
-  return neverGotRunner(job) ? `${job.conclusion}, it never got a runner` : job.conclusion;
+  // A queued job that a person cancelled looks the same as one that GitHub gave no machine.
+  return neverGotRunner(job) ? `${job.conclusion} before it ran on a runner` : job.conclusion;
 }
 
 function bodyOf(kind, jobs) {
@@ -110,11 +111,14 @@ function bodyOf(kind, jobs) {
   }
   if (kind === "stopped") {
     const inRelease = jobs.some((job) => job.name === RELEASE_JOB && !["skipped", "did not run"].includes(job.conclusion));
-    const macMachine = env.GITHUB_REF === "refs/heads/main"
+    // Only the first attempt of a scheduled run of main can publish without macOS.
+    const macMachine = env.GITHUB_REF === "refs/heads/main" && env.GITHUB_EVENT_NAME === "schedule"
+      && env.GITHUB_RUN_ATTEMPT === "1"
       && jobs.every((job) => job.name === MACOS_JOB && (neverGotRunner(job) || lostRunner(job)));
     const published = macMachine
-      ? "When this is so in the scheduled runs of two days in a row, and Windows and Ubuntu are green, the job "
-        + "`Pack, push and release without macOS` of this run publishes a version marked \"not tested on macOS\" "
+      ? "If GitHub gave the job no machine, or lost it, in the scheduled runs of two days in a row, and Windows and Ubuntu "
+        + "are green, the job `Pack, push and release without macOS` of this run publishes a version marked "
+        + "\"not tested on macOS\" "
         + "(ADR 0294): check the run and the GitHub releases."
       : "Nothing was published.";
     return [

@@ -19,7 +19,11 @@ public sealed class ReleaseMacOsGateTests : IDisposable
         const answer = (value) => { if (value === undefined) process.exit(1); process.stdout.write(JSON.stringify(value)); };
         let m;
         if ((m = /\/actions\/runs\/(\d+)\/jobs/.exec(url))) answer({ total_count: s.jobs[m[1]].length, jobs: s.jobs[m[1]] });
-        else if (url.includes("/actions/workflows/release.yml/runs")) answer({ workflow_runs: s.runs });
+        else if (url.includes("/actions/workflows/release.yml/runs")) {
+          const query = new URL(url, "http://x/").searchParams;
+          const listed = s.runs.filter((r) => !query.get("branch") || r.head_branch === query.get("branch"));
+          answer({ workflow_runs: listed.slice(0, Number(query.get("per_page") || 30)) });
+        }
         else if ((m = /\/actions\/runs\/(\d+)$/.exec(url))) answer(s.runs.find((r) => String(r.id) === m[1]));
         else if ((m = /\/check-runs\/(\d+)\/annotations/.exec(url))) answer(s.annotations[m[1]]);
         else process.exit(1);
@@ -34,6 +38,9 @@ public sealed class ReleaseMacOsGateTests : IDisposable
     private readonly JsonObject _jobs = [];
     private readonly JsonObject _annotations = [];
     private int _nextJob = 1000;
+
+    /// <summary>Every history starts with a run that passed on macOS: without one nothing is released.</summary>
+    public ReleaseMacOsGateTests() => AddRun(900, "2026-01-01", Mac.Green, "workflow_dispatch");
 
     private enum Mac { Green, NoMachine, Lost, RedTests, CancelledByAPerson, TimedOut, FailedStepThenLost, FailedForAnotherReason }
 
@@ -103,8 +110,8 @@ public sealed class ReleaseMacOsGateTests : IDisposable
     {
         AddRun(1, "2026-03-01", Mac.NoMachine);
         _jobs["1"]!.AsArray().Add(Job("test (macos-latest)", Mac.NoMachine, attempt: 2));
-        _runs[0]!["run_attempt"] = 2;
-        _runs[0]!["run_started_at"] = "2026-03-02T18:00:00Z";
+        _runs[^1]!["run_attempt"] = 2;
+        _runs[^1]!["run_started_at"] = "2026-03-02T18:00:00Z";
 
         Assert.NotEqual(true, Allowed(1));
     }
@@ -174,6 +181,82 @@ public sealed class ReleaseMacOsGateTests : IDisposable
     }
 
     [Fact]
+    public void Without_a_macos_pass_in_the_history_nothing_is_released()
+    {
+        _runs.Clear();
+        AddRun(1, "2026-03-01", Mac.NoMachine);
+        AddRun(2, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(true, Allowed(2));
+    }
+
+    [Fact]
+    public void Red_macos_tests_do_not_drop_out_of_sight_behind_newer_runs()
+    {
+        AddRun(1, "2026-02-01", Mac.RedTests);
+        for (var i = 0; i < 101; i++) AddRun(100 + i, "2026-02-02", Mac.CancelledByAPerson, "workflow_dispatch");
+        AddRun(2, "2026-03-01", Mac.NoMachine);
+        AddRun(3, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(true, Allowed(3));
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("workflow_dispatch")]
+    public void Red_macos_tests_of_a_version_tag_run_release_nothing(string trigger)
+    {
+        AddRun(1, "2026-02-28", Mac.RedTests, trigger, branch: "v1.2.0");
+        AddRun(2, "2026-03-01", Mac.NoMachine);
+        AddRun(3, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(true, Allowed(3));
+    }
+
+    [Theory]
+    [InlineData("v1.2.0", "o/r")] // the tag may sit on an older commit of main
+    [InlineData("topic", "o/r")]
+    [InlineData("v2-rewrite", "o/r")]
+    [InlineData("main", "someone/fork")]
+    public void A_pass_outside_main_hides_no_red_macos_tests(string branch, string repository)
+    {
+        AddRun(1, "2026-02-27", Mac.RedTests);
+        AddRun(2, "2026-02-28", Mac.Green, "workflow_dispatch", branch, repository);
+        AddRun(3, "2026-03-01", Mac.NoMachine);
+        AddRun(4, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(true, Allowed(4));
+    }
+
+    [Theory]
+    [InlineData("topic", "o/r")]
+    [InlineData("v2-rewrite", "o/r")]
+    [InlineData("main", "someone/fork")]
+    public void Red_tests_and_scheduled_runs_of_other_branches_and_forks_change_nothing(string branch, string repository)
+    {
+        AddRun(1, "2026-03-01", Mac.NoMachine);
+        AddRun(2, "2026-03-01", Mac.RedTests, "schedule", branch, repository);
+        AddRun(3, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(false, Allowed(3));
+    }
+
+    [Fact]
+    public void A_manual_run_still_going_with_a_failed_macos_test_step_releases_nothing()
+    {
+        AddRun(1, "2026-03-01", Mac.NoMachine);
+        AddRun(2, "2026-03-02", Mac.NoMachine);
+        AddRun(3, "2026-03-02", Mac.RedTests, "workflow_dispatch");
+        var job = _jobs["3"]!.AsArray().Single(j => (string?)j!["name"] == "test (macos-latest)")!;
+        job["status"] = "in_progress";
+        job["conclusion"] = null;
+        _runs[^1]!["status"] = "in_progress";
+        _runs[^1]!["created_at"] = "2026-03-02T12:00:00Z";
+
+        Assert.NotEqual(true, Allowed(2));
+    }
+
+    [Fact]
     public void Another_branch_releases_nothing()
     {
         AddRun(1, "2026-03-01", Mac.NoMachine);
@@ -186,14 +269,15 @@ public sealed class ReleaseMacOsGateTests : IDisposable
 
     private static Mac Parse(string value) => Enum.Parse<Mac>(value);
 
-    private void AddRun(int id, string day, Mac mac, string trigger = "schedule")
+    private void AddRun(int id, string day, Mac mac, string trigger = "schedule", string branch = "main", string repository = "o/r")
     {
         _runs.Add(new JsonObject
         {
             ["id"] = id,
             ["event"] = trigger,
             ["status"] = "completed",
-            ["head_branch"] = "main",
+            ["head_branch"] = branch,
+            ["head_repository"] = new JsonObject { ["full_name"] = repository },
             ["run_attempt"] = 1,
             ["created_at"] = $"{day}T09:00:00Z",
         });
