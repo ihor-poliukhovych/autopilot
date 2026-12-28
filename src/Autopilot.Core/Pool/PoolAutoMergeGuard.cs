@@ -33,20 +33,72 @@ public sealed class PoolAutoMergeGuard(
         }
         finally
         {
-            await TryRunAsync(runId, now(), ct).ConfigureAwait(false);
+            // The token of the work may be cancelled (the pool was stopped right after a push): the last look has its own, bounded one.
+            using var last = new CancellationTokenSource(FinalLookTimeout);
+            await TryRunAsync(runId, now(), last.Token, ignoreCancel: true).ConfigureAwait(false);
         }
     }
 
-    private async Task TryRunAsync(string runId, DateTimeOffset now, CancellationToken ct)
+    /// <summary>How long the look after the work may take when the work was stopped.</summary>
+    public static TimeSpan FinalLookTimeout { get; } = TimeSpan.FromSeconds(90);
+
+    private async Task TryRunAsync(string runId, DateTimeOffset now, CancellationToken ct, bool ignoreCancel = false)
     {
         try
         {
             await RunAsync(runId, now, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || ignoreCancel)
         {
             // The next look tries again.
         }
+    }
+
+    /// <summary>
+    /// Right before a push of a conflict update (ADR 0288, 0301): switches auto-merge off on the open pull requests of
+    /// <paramref name="branch"/> and stores the decision of the task as off, so GitHub cannot merge the new head before it is judged. An
+    /// agent-resolved conflict says so: the shipping-risk rating given before it does not describe the new code. Null when auto-merge
+    /// is off; otherwise why it is not known to be off, and nothing may be pushed.
+    /// </summary>
+    public async Task<string?> SwitchOffBeforePushAsync(string runId, string taskId, string branch, bool agentRan, DateTimeOffset now, CancellationToken ct)
+    {
+        var listing = await pullRequests.ListAsync(baseBranch, ct).ConfigureAwait(false);
+        if (listing.Failure is not null)
+        {
+            return $"it is not known whether auto-merge is on for the pull request of {branch}: {listing.Failure}";
+        }
+
+        var why = agentRan
+            ? "an agent resolved a code conflict, so the shipping-risk rating given before it does not describe the new code; the change is judged again at its next publish"
+            : "the branch gets a new head from the base; the change is judged again at its next publish";
+        var switched = new List<string>();
+        foreach (var pr in listing.PullRequests.Where(p => p.IsOpen && p.AutoMergeOn && !p.FromFork && p.Head == branch))
+        {
+            if (await DisableAsync(pr.Url, ct).ConfigureAwait(false) is { } failure)
+            {
+                return $"auto-merge of {pr.Url} could not be switched off: {failure}";
+            }
+
+            switched.Add(pr.Url);
+        }
+
+        var decision = store.Get(taskId);
+        if (decision is { On: true } && !store.Replace(taskId, decision, new AutoMergeDecision(false, $"auto-merge switched off before the conflict update was pushed: {why}", decision.JudgedCommit)))
+        {
+            return "the stored auto-merge decision changed while it was switched off";
+        }
+
+        if (switched.Count > 0 || decision is { On: true })
+        {
+            var task = tasks.List().FirstOrDefault(t => t.Id == taskId);
+            if (task is not null)
+            {
+                Tell(runId, now, task, TaskSignalKinds.AutoMergeHeadMoved, null,
+                    $"auto-merge{(switched.Count > 0 ? " of " + string.Join(", ", switched) : string.Empty)} was switched off before the conflict update of {branch} was pushed: {why}");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The tasks whose auto-merge this look switched off.</summary>

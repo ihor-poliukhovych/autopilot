@@ -69,6 +69,29 @@ internal static partial class BaseRunProof
     /// </summary>
     private static bool IsAssertion(string message)
     {
+        // A very long message is not judged: the patterns grow with the square of its length and cannot be cancelled.
+        if (message.Length > MaxMessageLength)
+        {
+            return false;
+        }
+
+        try
+        {
+            return IsAssertionShort(message);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The longest failure message that is judged; a longer one is a doubt and the run is repeated.</summary>
+    internal const int MaxMessageLength = 50_000;
+
+    private const int MatchTimeoutMs = 2000;
+
+    private static bool IsAssertionShort(string message)
+    {
         if (HeldException().IsMatch(message))
         {
             return false;
@@ -91,20 +114,20 @@ internal static partial class BaseRunProof
     // An exception type named after the label of an actual value (xUnit also labels it Collection, Value or String), an inner
     // exception as xUnit writes it, or an assertion that itself threw. "No exception was thrown" names none.
     [GeneratedRegex(@"(\bActual\b|\bBut was\b|^Collection|^Value|^String)[^\n:]*:[\s\S]*Exception\b|^---- |Exception thrown during comparison",
-        RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+        RegexOptions.Multiline | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex HeldException();
 
-    [GeneratedRegex(@"^Assert\.(?!All\(|Collection\(|Multiple\()\w+\(\) Failure\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^Assert\.(?!All\(|Collection\(|Multiple\()\w+\(\) Failure\b", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex XunitAssertion();
 
-    [GeneratedRegex(@"^(Expected: |Assert\.That\()", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(Expected: |Assert\.That\()", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex NUnitAssertion();
 
     // NUnit writes what it got on a line of its own; a message of the test that only starts like NUnit's has none.
-    [GeneratedRegex(@"^\s*But was: ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*But was: ", RegexOptions.Multiline | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex NUnitActual();
 
-    [GeneratedRegex(@"^(Collection|String)?Assert\.(?!IsNull |[A-Za-z]*Throw)[A-Za-z]+ failed\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(Collection|String)?Assert\.(?!IsNull |[A-Za-z]*Throw)[A-Za-z]+ failed\.", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex MsTestAssertion();
 
     // The test host ended before its tests did.
