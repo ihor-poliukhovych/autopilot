@@ -36,6 +36,25 @@ public sealed class ClaudeAccountEnvironmentTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("work-sign-in")]
+    public async Task The_account_check_starts_claude_with_auto_memory_off(string? configFolder)
+    {
+        var (shell, arguments) = OperatingSystem.IsWindows()
+            ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), new[] { "/c", "set" })
+            : ("/bin/sh", new[] { "-c", "env" });
+
+        var result = await ClaudeAuth.RunClaudeAsync(shell, arguments, TimeSpan.FromMinutes(1), default, configFolder);
+
+        var lines = result.StandardOutput.ReplaceLineEndings("\n").Split('\n');
+        Assert.Contains("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", lines);
+        if (configFolder is not null)
+        {
+            Assert.Contains($"CLAUDE_CONFIG_DIR={configFolder}", lines);
+        }
+    }
+
+    [Theory]
     [InlineData("CLAUDE_CONFIG_DIR")]
     [InlineData("CLAUDE_SECURESTORAGE_CONFIG_DIR")]
     [InlineData("USER")]

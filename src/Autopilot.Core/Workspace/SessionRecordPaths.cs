@@ -14,6 +14,85 @@ public static class SessionRecordPaths
     /// <summary>The property of a record that names the run folder whose checkpoint may resume the session.</summary>
     private const string RunFolderProperty = "CheckpointFolder";
 
+    /// <summary>
+    /// Deletes the recorded sessions whose run folder lies inside <paramref name="folder"/> (a project's workspace folder being
+    /// removed with its data): the transcript and the session folder in each recorded config folder, then the record. A record
+    /// whose session cannot be deleted stays. Never throws.
+    /// </summary>
+    public static void DeleteInside(string workspaceRoot, string folder)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string prefix = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        try
+        {
+            var records = Path.Combine(workspaceRoot, FolderName);
+            foreach (var file in Directory.Exists(records) ? Directory.GetFiles(records, "*.json") : [])
+            {
+                try
+                {
+                    if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var guid)
+                        || JsonNode.Parse(File.ReadAllText(file)) is not JsonObject record
+                        || record[RunFolderProperty]?.GetValue<string>() is not { } runFolder
+                        || !runFolder.StartsWith(prefix, comparison))
+                    {
+                        continue;
+                    }
+
+                    bool deleted = true;
+                    foreach (var config in (record["ConfigFolders"] as JsonArray ?? []).Select(n => n?.GetValue<string>()))
+                    {
+                        if (config is not null && Path.IsPathFullyQualified(config))
+                        {
+                            deleted &= DeleteSession(config, guid.ToString());
+                        }
+                    }
+
+                    if (deleted)
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    // The record stays; a later sweep may still delete the session.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing is deleted when the records cannot be listed.
+        }
+    }
+
+    private static bool DeleteSession(string configFolder, string id)
+    {
+        bool ok = true;
+        string projects = Path.Combine(configFolder, "projects");
+        if (!Directory.Exists(projects))
+        {
+            return true;
+        }
+
+        foreach (var slug in Directory.EnumerateDirectories(projects))
+        {
+            try
+            {
+                File.Delete(Path.Combine(slug, id + ".jsonl"));
+                string session = Path.Combine(slug, id);
+                if (Directory.Exists(session) && (File.GetAttributes(session) & FileAttributes.ReparsePoint) == 0)
+                {
+                    Directory.Delete(session, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ok = false;
+            }
+        }
+
+        return ok;
+    }
+
     /// <summary>Points the records of run folders inside <paramref name="oldFolder"/> to <paramref name="newFolder"/>. Never throws.</summary>
     public static void Move(string workspaceRoot, string oldFolder, string newFolder)
     {
@@ -34,7 +113,7 @@ public static class SessionRecordPaths
                         File.Move(file + ".tmp", file, overwrite: true);
                     }
                 }
-                catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
                 {
                     // The record keeps the old folder, which is gone now, so a sweep keeps its session.
                 }
