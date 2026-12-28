@@ -44,6 +44,20 @@ public sealed class KnowledgePageTests
 
     internal static string[] Strings(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString() ?? "")];
 
+    [Theory]
+    [InlineData("knowledge.js")]
+    [InlineData("knowledge-bar.js")]
+    [InlineData("knowledge-groups.js")]
+    [InlineData("knowledge-entry.js")]
+    [InlineData("wizard-restart.js")]
+    [InlineData("wizard-summary.js")]
+    [InlineData("wizard-account.js")]
+    public void The_page_modules_stay_flat_in_the_js_folder_and_within_400_lines(string file)
+    {
+        var path = Find("src", "Autopilot.Web", "wwwroot", "js", file);
+        Assert.True(File.ReadAllLines(path).Length <= 400, file + " has more than 400 lines");
+    }
+
     [Fact]
     public void The_system_group_comes_first_and_a_generated_page_has_a_chip_a_source_link_and_no_edit_or_delete_button()
     {
