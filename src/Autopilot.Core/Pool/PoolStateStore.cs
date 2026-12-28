@@ -1166,6 +1166,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// </summary>
     public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
+        // A person has spoken: a pause an update set is theirs from now on, also when the record itself does not change.
+        new WorkspaceSettings(workspace).Remove(UpdatePauseName);
         using var connection = workspace.Open();
         return Db.Execute(connection,
             "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
@@ -1174,6 +1176,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
             ("$limit", Evals.UsageLimit.Reason), ("$held", HeldStartPrefix), ("$now", now ? 1 : 0)) > 0;
     }
+
+    private string UpdatePauseName => "pool.updatePause." + projectKey;
+
+    /// <summary>Notes that the pause in place is the one an update has just set. The next <see cref="PauseByPerson"/> ends that.</summary>
+    public void MarkUpdatePause() => new WorkspaceSettings(workspace).Set(UpdatePauseName, "true");
+
+    public bool IsUpdatePause => new WorkspaceSettings(workspace).Get(UpdatePauseName) is not null;
+
+    /// <summary>True when the pool is paused by a person who did so after the update paused it (from any process).</summary>
+    public bool PersonPausedOverUpdate() => CurrentPause() is { } pause && IsPersonPause(pause) && !IsUpdatePause;
 
     /// <summary>The start of the reason of a pool held because it could not be started automatically (ADR 0293).</summary>
     public const string HeldStartPrefix = "Not started automatically: ";

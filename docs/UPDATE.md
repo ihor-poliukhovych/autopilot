@@ -115,7 +115,10 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    `pool self-update` starts the new build's own program, which your script does not, so it does **not** start such a
    pool: it holds it paused and says so.
 
-   **When it cannot start.** The pool is **not** started with the plain `pool run`. It stays paused, with the reason
+   **When the settings cannot be read** (a file half written, or with an error), that one start is skipped and the
+   reason is logged. No pause is stored: the next automatic start tries again.
+
+   **When it cannot start.** With the settings read and the script refused or failing, the pool is **not** started with the plain `pool run`. It stays paused, with the reason
    on the Pool page (`Not started automatically: ...`), and no automatic start or scheduled start lifts that pause.
    It ends when a person starts the pool (your script, or `pool run`) or presses Resume. After an update the output
    and `pool-update.log` name the project, the reason and what to run.
@@ -124,6 +127,10 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
 
    - Its output is kept nowhere (on Windows it runs in a window of its own or a hidden one). Redirect to a file in
      the script if you want to keep it; Autopilot keeps none, so that no environment value lands in a file of ours.
+   - A script that exits with an error within three seconds and before any pool run holds the pool, with the exit code
+     as the reason.
+   - A **non-ASCII path** (the workspace folder, the script's name or the repository) is not supported on Windows: the
+     batch files that start the script are UTF-8 and `cmd.exe` reads them in its own code page.
    - On Windows the auto-start and the watchdog write a two-line `.pool-start.cmd` next to your script and start that.
    - **On Windows use full paths** for the programs you call. The script is started with
      `NoDefaultCurrentDirectoryInExePath=1`, so a bare name is not looked up in the repository.

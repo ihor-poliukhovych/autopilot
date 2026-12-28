@@ -28,9 +28,13 @@ database.
   instead of `pool run`. The check is made again right before every start (`PoolStartScript`, `PoolScriptStarter`), and a
   claim in the workspace database keeps two starters from launching it twice.
 - The self-update starts the new build's program, which a person's script does not, so it starts no pool that has a script.
-- **No fallback.** When the script is refused or cannot be launched, the pool is held paused with a reason that starts with
+- When the settings cannot be read, that start is skipped and logged, and no pause is stored: a file that is unreadable for a
+  moment must not stop a pool until a person looks.
+- **No fallback.** When the script is refused, cannot be launched, or exits with an error within three seconds before any pool
+  run, the pool is held paused with a reason that starts with
   `Not started automatically:`. Automatic and scheduled starts leave that pause alone; a person's run, Resume or Pause
-  replaces it. A pause a person set is never lifted or overwritten by it.
+  replaces it. A pause a person set is never lifted or overwritten by it, also a plain Pause made while an update waits: the
+  update notes that the pause is its own, and a person's Pause removes the note.
 - The script's output goes nowhere (a pipe to the caller would break when the caller exits, a log could keep secrets). On
   Windows it gets `NoDefaultCurrentDirectoryInExePath=1`, because its current folder is the repository.
 - Without the setting the pool restarts as before, and the output says it was started without the environment of the earlier

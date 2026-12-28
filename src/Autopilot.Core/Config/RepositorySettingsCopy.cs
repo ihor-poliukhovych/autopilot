@@ -12,32 +12,31 @@ public static class RepositorySettingsCopy
     /// <summary>True when the repository file set the key, which was not taken.</summary>
     public static bool Copy(string repositoryFile, string workspaceFile)
     {
+        var theirs = ConfigLoader.LoadFile(repositoryFile).Pool?.StartCommand;
         var mine = File.Exists(workspaceFile) ? StartCommandOf(workspaceFile) : null;
-        var bytes = File.ReadAllBytes(repositoryFile);
-        var spans = Values(bytes);
-        if (spans.Count == 0 && mine is null)
+        if (theirs is null && mine is null)
         {
             File.Copy(repositoryFile, workspaceFile, overwrite: true);
             return false;
         }
 
-        // The repository's values become null in place, so the comments stay.
-        var text = new List<byte>(bytes);
-        foreach (var (start, end) in spans.OrderByDescending(s => s.Start))
+        // Edited as text, so comments and keys this version does not know stay; the encoding of the file stays too.
+        var original = File.ReadAllBytes(repositoryFile);
+        using var reader = new StreamReader(new MemoryStream(original), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var text = Encoding.UTF8.GetBytes(reader.ReadToEnd());
+        var encoding = reader.CurrentEncoding;
+        var mark = encoding.GetPreamble();
+
+        var result = new List<byte>(text);
+        foreach (var (start, end, with) in Edits(text, mine).OrderByDescending(e => e.Start))
         {
-            text.RemoveRange(start, end - start);
-            text.InsertRange(start, "null"u8.ToArray());
+            result.RemoveRange(start, end - start);
+            result.InsertRange(start, Encoding.UTF8.GetBytes(with));
         }
 
-        File.WriteAllBytes(workspaceFile, [.. text]);
-        if (mine is not null)
-        {
-            // Only here the file is written anew (its comments are lost): the person's own value has to go back in.
-            var config = ConfigLoader.LoadFile(workspaceFile);
-            ConfigLoader.SaveFile(config with { Pool = (config.Pool ?? new PoolConfig()) with { StartCommand = mine } }, workspaceFile);
-        }
-
-        return spans.Count > 0;
+        var encoded = encoding.GetBytes(Encoding.UTF8.GetString([.. result]));
+        File.WriteAllBytes(workspaceFile, original.AsSpan().StartsWith(mark) ? [.. mark, .. encoded] : encoded);
+        return theirs is not null;
     }
 
     private static string? StartCommandOf(string path)
@@ -52,36 +51,79 @@ public static class RepositorySettingsCopy
         }
     }
 
-    /// <summary>Where the values of <c>pool.startCommand</c> are in the file, whatever the case of the two keys.</summary>
-    private static List<(int Start, int End)> Values(byte[] bytes)
+    /// <summary>
+    /// What to change in the text, whatever the case of the two keys: every <c>pool.startCommand</c> becomes
+    /// <paramref name="mine"/> (or null), and where there is none, <paramref name="mine"/> is put in.
+    /// </summary>
+    private static List<(int Start, int End, string With)> Edits(byte[] text, string? mine)
     {
-        var offset = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-        var reader = new Utf8JsonReader(bytes.AsSpan(offset), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        var found = new List<(int, int)>();
-        var inPool = false;
+        var value = JsonSerializer.Serialize(mine);
+        var key = "\"startCommand\": " + value;
+        var reader = new Utf8JsonReader(text, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var edits = new List<(int, int, string)>();
+        var root = -1;
+        var rootEmpty = false;
+        var hasPool = false;
         while (reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName)
+            if (root < 0)
+            {
+                root = (int)reader.BytesConsumed;
+                var next = reader;
+                rootEmpty = next.Read() && next.TokenType == JsonTokenType.EndObject;
+                continue;
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1
+                || !string.Equals(reader.GetString(), "pool", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (reader.CurrentDepth == 1)
+            hasPool = true;
+            reader.Read();
+            if (reader.TokenType == JsonTokenType.Null && mine is not null)
             {
-                inPool = string.Equals(reader.GetString(), "pool", StringComparison.OrdinalIgnoreCase);
+                edits.Add(((int)reader.TokenStartIndex, (int)reader.BytesConsumed, "{ " + key + " }"));
             }
-            else if (reader.CurrentDepth == 2 && inPool && string.Equals(reader.GetString(), "startCommand", StringComparison.OrdinalIgnoreCase))
+
+            if (reader.TokenType != JsonTokenType.StartObject)
             {
+                continue;
+            }
+
+            var brace = (int)reader.BytesConsumed;
+            var found = false;
+            var empty = true;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                empty = false;
+                var isKey = string.Equals(reader.GetString(), "startCommand", StringComparison.OrdinalIgnoreCase);
                 reader.Read();
-                if (reader.TokenType != JsonTokenType.Null)
+                var start = (int)reader.TokenStartIndex;
+                var isNull = reader.TokenType == JsonTokenType.Null;
+                reader.Skip();
+                if (isKey)
                 {
-                    var start = offset + (int)reader.TokenStartIndex;
-                    reader.Skip();
-                    found.Add((start, offset + (int)reader.BytesConsumed));
+                    found = true;
+                    if (mine is not null || !isNull)
+                    {
+                        edits.Add((start, (int)reader.BytesConsumed, value));
+                    }
                 }
+            }
+
+            if (!found && mine is not null)
+            {
+                edits.Add((brace, brace, " " + key + (empty ? " " : ",")));
             }
         }
 
-        return found;
+        if (!hasPool && mine is not null)
+        {
+            edits.Add((root, root, " \"pool\": { " + key + " }" + (rootEmpty ? " " : ",")));
+        }
+
+        return edits;
     }
 }

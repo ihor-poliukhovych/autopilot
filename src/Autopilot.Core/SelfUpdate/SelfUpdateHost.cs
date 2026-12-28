@@ -207,7 +207,14 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
     {
         foreach (var key in stop.PausedByUpdate)
         {
-            new PoolStateStore(workspace, key).Resume();
+            var state = new PoolStateStore(workspace, key);
+            if (state.PersonPausedOverUpdate())
+            {
+                log($"A person paused the pool of project {key} during the update, so it stays paused.");
+                continue;
+            }
+
+            state.Resume();
             log($"Lifted the pause of project {key}.");
         }
     }

@@ -184,6 +184,7 @@ public sealed class ScheduledProgramCliTests : IDisposable
 
         Assert.Equal(0, run.Exit);
         Assert.Contains("does nothing", run.Out);
+        Assert.Contains("does nothing", File.ReadAllText(state.PoolLogPath));
         Assert.True(Autopilot.Core.Pool.PoolStateStore.IsHeldStart(state.CurrentPause()));
     }
 

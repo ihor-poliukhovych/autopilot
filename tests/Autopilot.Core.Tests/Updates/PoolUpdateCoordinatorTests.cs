@@ -909,6 +909,33 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         Assert.Equal(withScript, PoolStateStore.IsHeldStart(State.CurrentPause()));
     }
 
+    [Fact]
+    public void The_self_update_keeps_a_pause_a_person_set_while_it_ran()
+    {
+        var host = new SelfUpdateHost(_workspace, new SelfUpdateHostOptions
+        {
+            Repository = Path.Combine(_temp, "repo"),
+            Runner = new Runner(this),
+            Launcher = new Launcher(this),
+            Killer = new Killer(this),
+            UiPort = 1,
+            Scheduler = new NoScheduler(),
+            StopUi = () => false,
+        });
+        State.PauseByPerson(_clock);
+        State.MarkUpdatePause();
+        State.PauseByPerson(_clock);
+
+        host.ResumePools(new PoolStop([], ["shop"]), _ => { });
+
+        Assert.NotNull(State.CurrentPause());
+        State.Resume();
+        State.PauseByPerson(_clock);
+        State.MarkUpdatePause();
+        host.ResumePools(new PoolStop([], ["shop"]), _ => { });
+        Assert.Null(State.CurrentPause());
+    }
+
     private PoolAutoStartResult AutoStartWithScript()
     {
         new WorkspaceSettings(_workspace).SetAutopilotMode(true);
@@ -930,6 +957,125 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
 
         Assert.Contains("set \"NoDefaultCurrentDirectoryInExePath=1\"\r\n", batch, StringComparison.Ordinal);
         Assert.EndsWith("\r\n\"D:\\a & b%%y%%\\start.cmd\"\r\n", batch, StringComparison.Ordinal);
+    }
+
+    // ---------- settings that cannot be read for a moment ----------
+
+    private string SettingsFile => Path.Combine(StartScriptsFolder, "autopilot.json");
+
+    [Fact]
+    public async Task Settings_unreadable_during_an_update_store_no_pause_and_the_next_automatic_start_works()
+    {
+        StartPool(1);
+        WriteSettings(new { });
+        File.WriteAllText(SettingsFile, "{ half");
+
+        await Update();
+
+        Assert.Null(State.CurrentPause());
+        File.WriteAllText(SettingsFile, "{ }");
+        Assert.True(AutoStartWithScript().Started);
+    }
+
+    [Fact]
+    public void An_auto_start_with_unreadable_settings_starts_nothing_and_stores_no_pause()
+    {
+        WriteSettings(new { });
+        File.WriteAllText(SettingsFile, "{ half");
+
+        var result = AutoStartWithScript();
+
+        Assert.False(result.Started);
+        Assert.Contains("cannot be read", result.Message, StringComparison.Ordinal);
+        Assert.Null(State.CurrentPause());
+        Assert.Empty(_launched);
+    }
+
+    // ---------- a person's plain Pause during an update ----------
+
+    [Fact]
+    public async Task A_plain_pause_a_person_sets_while_the_update_waits_is_kept()
+    {
+        StartPool(2);
+        var inner = _tick;
+        _tick = () =>
+        {
+            new PoolStateStore(_workspace, "shop").PauseByPerson(_clock, now: false);
+            inner();
+        };
+
+        await Update();
+
+        Assert.Empty(_launched);
+        Assert.Equal(PoolStateStore.PersonPauseReason, State.CurrentPause()?.Reason);
+    }
+
+    [Fact]
+    public async Task A_plain_pause_a_person_sets_is_kept_when_the_update_stops_the_agents()
+    {
+        StartPool(2, mergeTicks: 2);
+        var inner = _tick;
+        var paused = false;
+        _tick = () =>
+        {
+            if (!paused)
+            {
+                paused = true;
+                State.PauseByPerson(_clock);
+            }
+
+            inner();
+        };
+
+        await new PoolUpdateCoordinator(_workspace, Options()).ApplyAsync(Service(), Info(), null, PoolUpdateMode.Stop, null, null, default);
+
+        Assert.Empty(_launched);
+        Assert.NotNull(State.CurrentPause());
+    }
+
+    // ---------- a script that was launched a moment ago ----------
+
+    [Fact]
+    public async Task An_update_does_not_report_a_restart_when_the_script_was_just_launched_and_no_pool_runs()
+    {
+        WriteStartScript();
+        Assert.True(AutoStartWithScript().Started);
+        _alive.Add(99);
+        StartPool(1);
+
+        var outcome = await Update();
+
+        Assert.Single(_launched);
+        Assert.False(Assert.Single(outcome.Pools).Restarted);
+        Assert.Null(State.CurrentPause());
+    }
+
+    // ---------- a script that fails at once ----------
+
+    [Fact]
+    public async Task A_script_that_fails_at_once_holds_the_pool_with_its_exit_code()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        StartPool(1);
+        File.WriteAllText(WriteStartScript(), "#!/bin/sh\nexit 3\n");
+        var options = new PoolUpdateOptions
+        {
+            IsProcessAlive = _alive.Contains,
+            Now = () => _clock,
+            Launcher = new DetachedProcessLauncher(),
+            Killer = new Killer(this),
+            Delay = (span, _) => { _clock += span; _tick(); return Task.CompletedTask; },
+        };
+
+        var outcome = await new PoolUpdateCoordinator(_workspace, options).ApplyAsync(Service(), Info(), null, PoolUpdateMode.Wait, null, null, default);
+
+        Assert.False(Assert.Single(outcome.Pools).Restarted);
+        Assert.True(PoolStateStore.IsHeldStart(State.CurrentPause()));
+        Assert.Contains("code 3", State.CurrentPause()!.Reason, StringComparison.Ordinal);
     }
 
     // ---------- a real launch ----------

@@ -16,6 +16,9 @@ public sealed record PoolStartScriptResult(string? Setting, string? Path, string
 
     /// <summary>No script is set and nothing is wrong: the pool is started the plain way.</summary>
     public bool IsPlain => Setting is null && Refusal is null;
+
+    /// <summary>The settings could not be read: this start is skipped, and no pause is stored, so the next one tries again.</summary>
+    public bool IsUnreadable => Setting is null && Refusal is not null;
 }
 
 /// <summary>
