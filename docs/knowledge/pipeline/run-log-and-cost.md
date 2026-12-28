@@ -78,7 +78,7 @@ pick an option (it only selects), add a note, then Save. The card stays while th
 The detail on the right is the same component on both pages (D-036): task number, title and meta line, then
 the tabs **Task** (the task's text, triage, comments and history), **Pipeline** (only for a task that went
 through the pipeline: stepper, question card, Cost, Log) and **System diff** (when a diff page exists). From
-Tasks it opens on Task, from Pipeline on Pipeline. The Pipeline tab looks like the GoOps Autopilot Pipelines
+Tasks it opens on Task, from Pipeline on Pipeline. The Pipeline tab looks like the earlier Autopilot Pipelines
 panel: stations on one track, a ring on the current one, step pills, "Cost ... at API prices" and "Log".
 
 ## Running only

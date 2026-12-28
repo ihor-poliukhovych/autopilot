@@ -9,7 +9,7 @@ import { poolStateOf } from './pipeline.js';
 import { segmented, btn } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
 
-// The Inbox (#573, GoOps look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
+// The Inbox (#573, panel look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
 // "Answered by the master" (the answers of the pool master, newest first, older days too, each with Undo). The oldest question is open and
 // highlighted; "Answer" opens another one. Picking an option only selects it; "Save and continue" saves it.
 // #857 (docs/design/button-design/page-inbox.html): the counters are a filter, and every kind of item has one blue next
