@@ -2,6 +2,7 @@ using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
+using Autopilot.Core.Process;
 using Autopilot.TestSupport;
 
 namespace Autopilot.Cli.Tests;
@@ -1969,6 +1970,174 @@ public sealed class GateFactsCollectorTests
 
         Assert.Null(input.Tests.NewTestsOnBase);
         Assert.DoesNotContain("gate-basetests", input.Tests.Log);
+    }
+
+    /// <summary>Records every command and answers it without a real dotnet: a test run writes a TRX that passes the classes in its filter.</summary>
+    private sealed class RecordingLauncher(Func<string, string, bool>? failsBuild = null) : IProcessLauncher
+    {
+        private int _builds;
+
+        public List<(string Dir, string Command)> Runs { get; } = [];
+
+        public int MostBuildsAtOnce { get; private set; }
+
+        public IEnumerable<string> Builds(string label) =>
+            Runs.Where(r => r.Command.StartsWith("dotnet build", StringComparison.Ordinal) && r.Dir.Contains("@" + label + "-", StringComparison.Ordinal)).Select(r => r.Command);
+
+        public async Task<ProcessResult> RunShellAsync(ShellLaunch launch, CancellationToken ct)
+        {
+            var isBuild = launch.CommandLine.StartsWith("dotnet build", StringComparison.Ordinal);
+            lock (Runs)
+            {
+                Runs.Add((launch.WorkingDirectory, launch.CommandLine));
+                if (isBuild)
+                {
+                    MostBuildsAtOnce = Math.Max(MostBuildsAtOnce, ++_builds);
+                }
+            }
+
+            try
+            {
+                await Task.Delay(20, ct); // pause-allowed: lets overlapping builds show up in MostBuildsAtOnce; no wall-clock assertion
+                var folder = System.Text.RegularExpressions.Regex.Match(launch.CommandLine, "--results-directory \"([^\"]+)\"");
+                if (folder.Success)
+                {
+                    var classes = System.Text.RegularExpressions.Regex.Matches(launch.CommandLine, @"FullyQualifiedName~([\w.]+?)\.(?=[|""])").Select(m => m.Groups[1].Value).ToList();
+                    Directory.CreateDirectory(folder.Groups[1].Value);
+                    File.WriteAllText(Path.Combine(folder.Groups[1].Value, "r.trx"),
+                        classes.Count == 0 ? Trx(3, 0) : TrxWithResults([.. classes.Select(c => (c + ".Works", "Passed"))]));
+                }
+
+                var fails = isBuild && failsBuild?.Invoke(launch.WorkingDirectory, launch.CommandLine) == true;
+                return new ProcessResult(fails ? 1 : 0, string.Empty, string.Empty, fails ? "error CS0103: does not compile" : "ok", false, TimeSpan.Zero);
+            }
+            finally
+            {
+                if (isBuild)
+                {
+                    lock (Runs)
+                    {
+                        _builds--;
+                    }
+                }
+            }
+        }
+    }
+
+    private static AutopilotConfig SolutionConfig(string scope = "affected", string build = "dotnet build \"Autopilot.slnx\"") => new()
+    {
+        Gate = new GateConfig { Scope = scope },
+        Commands = new CommandsConfig { Build = build, Test = "dotnet test \"Autopilot.slnx\"" },
+    };
+
+    private static string NewTest(string name) => $"namespace Demo.Tests; public class {name} {{ [Fact] public void Works() {{ }} }}\n";
+
+    [Fact]
+    public async Task The_base_builds_only_the_test_projects_its_plan_runs_and_the_head_builds_the_solution()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        repo.Write("tests/LibTests/NewLibTests.cs", NewTest("NewLibTests"));
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "change lib"))!;
+        var launcher = new RecordingLauncher();
+
+        var input = await new GateFactsCollector(repo.Git, SolutionConfig(), repo.WorktreeRoot) { Launcher = launcher }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.Equal(["dotnet build \"Autopilot.slnx\""], launcher.Builds("gate-head"));
+        Assert.Equal(["dotnet build \"tests/LibTests/LibTests.csproj\""], launcher.Builds("gate-base"));
+        Assert.Equal(["dotnet build \"tests/LibTests/LibTests.csproj\""], launcher.Builds("gate-basetests"));
+        Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(input.Tests.NewTestsOnBase!).Outcome);
+        Assert.Contains("--no-build", launcher.Runs.Single(r => r.Dir.Contains("@gate-basetests-", StringComparison.Ordinal) && r.Command.StartsWith("dotnet test", StringComparison.Ordinal)).Command);
+    }
+
+    [Fact]
+    public async Task A_full_plan_and_a_build_that_is_not_a_plain_solution_build_keep_the_configured_build_on_the_base()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        repo.Write("tests/LibTests/NewLibTests.cs", NewTest("NewLibTests"));
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "change lib"))!;
+
+        foreach (var (scope, build) in new[] { ("full", "dotnet build \"Autopilot.slnx\""), ("affected", "dotnet build \"Autopilot.slnx\" && dotnet build other.slnx") })
+        {
+            var launcher = new RecordingLauncher();
+            var input = await new GateFactsCollector(repo.Git, SolutionConfig(scope, build), repo.WorktreeRoot) { Launcher = launcher }
+                .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+            Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
+            foreach (var label in new[] { "gate-head", "gate-base", "gate-basetests" })
+            {
+                Assert.True(launcher.Runs.Any(r => r.Dir.Contains("@" + label + "-", StringComparison.Ordinal) && r.Command == build), $"{scope}: {label} did not run the configured build");
+                Assert.DoesNotContain(launcher.Runs, r => r.Command.Contains("LibTests.csproj\"", StringComparison.Ordinal) && r.Command.StartsWith("dotnet build", StringComparison.Ordinal));
+            }
+        }
+
+        Assert.True(GateFactsCollector.IsPlainSolutionBuild("dotnet build \"Autopilot.slnx\" -c Release"));
+        Assert.True(GateFactsCollector.IsPlainSolutionBuild("dotnet build"));
+        Assert.False(GateFactsCollector.IsPlainSolutionBuild("dotnet build a.slnx && echo x"));
+        Assert.False(GateFactsCollector.IsPlainSolutionBuild("dotnet build a.slnx; echo x"));
+        Assert.False(GateFactsCollector.IsPlainSolutionBuild("dotnet build src/App/App.csproj"));
+        Assert.False(GateFactsCollector.IsPlainSolutionBuild("npm run build"));
+    }
+
+    [Fact]
+    public async Task A_base_result_built_for_one_project_does_not_serve_a_plan_with_two_and_builds_never_overlap()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var one = (await repo.Git.CommitAllAsync(repo.Root, "change lib"))!;
+        repo.Write("src/Other/b.cs", "class B { int y; }\n");
+        var two = (await repo.Git.CommitAllAsync(repo.Root, "change other"))!;
+        var cache = Path.Combine(repo.WorktreeRoot, "..", "base-cache-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var launcher = new RecordingLauncher();
+            GateFactsCollector Collector() => new(repo.Git, SolutionConfig(), repo.WorktreeRoot) { Launcher = launcher, BaseCacheFolder = cache };
+
+            await Collector().CollectAsync("001", baseCommit, one, NoEvidence, CancellationToken.None);
+            var again = await Collector().CollectAsync("001", baseCommit, one, NoEvidence, CancellationToken.None);
+            Assert.Contains(again.Tests.Log.Split('\n'), l => l.StartsWith("== gate-base", StringComparison.Ordinal) && l.Contains("reused the cached result", StringComparison.Ordinal));
+
+            launcher.Runs.Clear();
+            var both = await Collector().CollectAsync("001", baseCommit, two, NoEvidence, CancellationToken.None);
+
+            Assert.DoesNotContain(both.Tests.Log.Split('\n'), l => l.StartsWith("== gate-base", StringComparison.Ordinal) && l.Contains("reused the cached result", StringComparison.Ordinal));
+            Assert.Equal(["dotnet build \"tests/LibTests/LibTests.csproj\"", "dotnet build \"tests/OtherTests/OtherTests.csproj\""], launcher.Builds("gate-base"));
+            Assert.Equal(1, launcher.MostBuildsAtOnce);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+            {
+                Directory.Delete(cache, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_new_test_that_does_not_compile_on_the_base_fails_only_its_own_project()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        repo.Write("src/Other/b.cs", "class B { int y; }\n");
+        repo.Write("tests/LibTests/NewLibTests.cs", NewTest("NewLibTests"));
+        repo.Write("tests/OtherTests/NewOtherTests.cs", NewTest("NewOtherTests"));
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "change both"))!;
+        var launcher = new RecordingLauncher((dir, command) => dir.Contains("@gate-basetests-", StringComparison.Ordinal) && command.Contains("LibTests.csproj", StringComparison.Ordinal));
+
+        var input = await new GateFactsCollector(repo.Git, SolutionConfig(), repo.WorktreeRoot) { Launcher = launcher }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        var results = input.Tests.NewTestsOnBase!;
+        Assert.Equal(BaseTestOutcome.DoesNotBuildOnBase, Assert.Single(results, r => r.ClassName == "NewLibTests").Outcome);
+        Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(results, r => r.ClassName == "NewOtherTests").Outcome);
+        Assert.Equal(1, launcher.MostBuildsAtOnce);
     }
 }
 

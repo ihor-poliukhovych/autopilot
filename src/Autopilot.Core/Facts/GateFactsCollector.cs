@@ -119,7 +119,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
         }
 
-        var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct).ConfigureAwait(false);
+        var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct, after.Plan).ConfigureAwait(false);
 
         // A base whose own tests fail hides regressions in them: say so in the log, the report and the Inbox (ADR 0162).
         var baseRed = before.BuildSucceeded && before.Counts.Found && before.Counts.Failed > 0
@@ -211,7 +211,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
-        IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct)
+        IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
     {
         IReadOnlyList<ChangedTestFile> files;
         var contents = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -294,6 +294,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                         return null;
                     }
                 }
+            }
+
+            // Only a plan that names test projects narrows the build; a full plan builds the solution as before (ADR 0294).
+            var byProject = BaseBuildProjects(path, plan) is not null ? GroupByProject(path, files) : null;
+            if (byProject is not null)
+            {
+                results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
+                return await RunNewTestsPerProjectAsync(byProject, classes, path, results, log, ct).ConfigureAwait(false);
             }
 
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
@@ -897,9 +905,21 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 }
             }
 
-            log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
-            var build = await Tracked(label, "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
-            AppendLog(log, build);
+            // The base builds only the test projects its plan runs, one after the other (ADR 0294). The head always builds all.
+            var baseProjects = label == "gate-base" ? BaseBuildProjects(path, fixedPlan) : null;
+            ProcessResult build;
+            if (baseProjects is not null)
+            {
+                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): only the test projects of the plan are built ({string.Join(", ", baseProjects)}), not the solution");
+                build = await BuildProjectsAsync(label, baseProjects, path, log, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
+                build = await Tracked(label, "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
+                AppendLog(log, build);
+            }
+
             if (!build.Succeeded)
             {
                 ReportHead(label, GateCheckLog.Builds, false);
@@ -1179,45 +1199,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         {
             return TestPlan.FullByFallback($"the project files could not be read: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// Adds the <c>gate.alwaysRunTests</c> entries to an affected plan. A project the change already picked keeps its whole run
-    /// (the entry's filter does not narrow it); a new project runs with the entry's filter. Full and build-only plans are unchanged.
-    /// </summary>
-    private TestPlan WithAlwaysRun(TestPlan plan)
-    {
-        var entries = (config.Gate.AlwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
-        if (entries.Count == 0 || !plan.IsAffected || plan.BuildOnly)
-        {
-            return plan;
-        }
-
-        var projects = plan.TestProjects.ToList();
-        var filters = plan.TestFilters.ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
-        var added = new List<string>();
-        foreach (var entry in entries)
-        {
-            var project = entry.Project.Trim().Replace('\\', '/');
-            if (projects.Contains(project, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            projects.Add(project);
-            added.Add(string.IsNullOrWhiteSpace(entry.Filter) ? project : $"{project} (filter {entry.Filter!.Trim()})");
-            if (!string.IsNullOrWhiteSpace(entry.Filter))
-            {
-                filters[project] = entry.Filter!.Trim();
-            }
-        }
-
-        return plan with
-        {
-            TestProjects = projects,
-            TestFilters = filters,
-            Description = plan.Description + (added.Count > 0 ? $"; always-run tests (gate.alwaysRunTests): {string.Join(", ", added)}" : string.Empty),
-        };
     }
 
     private static readonly System.Text.RegularExpressions.Regex SlowTrait =

@@ -16,7 +16,7 @@ public sealed partial class GateFactsCollector
     /// when the run was not possible) and the folder whose result files are those of that run: <paramref name="results"/>, or
     /// for a repeated run a new one beside it (<see cref="RepeatSuffix"/>).
     /// </summary>
-    private async Task<(bool? Succeeded, string Results)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    private async Task<(bool? Succeeded, string Results)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct, string? project = null)
     {
         // A small run takes the extra slot and does not wait behind a full test step. A run there that proves nothing about the code
         // (BaseRunProof) is repeated in the normal queue and only the repeat counts (ADR 0290).
@@ -28,13 +28,13 @@ public sealed partial class GateFactsCollector
                     if (slot != GateTestSlots.ExtraSlotName)
                     {
                         var repeat = results + RepeatSuffix;
-                        var (again, _, _) = await RunClassesInSlotAsync(classes, path, repeat, false, log, ct).ConfigureAwait(false);
+                        var (again, _, _) = await RunClassesInSlotAsync(classes, path, repeat, false, log, ct, project).ConfigureAwait(false);
                         return ((again, repeat), false);
                     }
 
                     try
                     {
-                        var (value, refused, proven) = await RunClassesInSlotAsync(classes, path, results, true, log, ct).ConfigureAwait(false);
+                        var (value, refused, proven) = await RunClassesInSlotAsync(classes, path, results, true, log, ct, project).ConfigureAwait(false);
                         return ((value, results), !proven && !refused);
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -48,7 +48,7 @@ public sealed partial class GateFactsCollector
         }
 
         using var normal = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
-        return ((await RunClassesInSlotAsync(classes, path, results, false, log, ct).ConfigureAwait(false)).Value, results);
+        return ((await RunClassesInSlotAsync(classes, path, results, false, log, ct, project).ConfigureAwait(false)).Value, results);
     }
 
     /// <summary>
@@ -56,11 +56,13 @@ public sealed partial class GateFactsCollector
     /// <paramref name="prove"/>, every command of the run proves something about the code (<see cref="BaseRunProof"/>).
     /// </summary>
     private async Task<(bool? Value, bool Refused, bool Proven)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results,
-        bool prove, StringBuilder log, CancellationToken ct)
+        bool prove, StringBuilder log, CancellationToken ct, string? project = null)
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
-        var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
+        // With a project (ADR 0294) the run is that project only, without a build: it was built by itself before.
+        var plain = project is not null ? AffectedTestCommand(config.Commands.Test, project, true)
+            : IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
         var proven = prove;
@@ -68,7 +70,8 @@ public sealed partial class GateFactsCollector
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
             Directory.CreateDirectory(folder);
-            var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{batches[i]}\"", folder)!;
+            var filtered = project is not null ? AffectedTestCommand(config.Commands.Test, project, true, batches[i]) : $"{plain} --filter \"{batches[i]}\"";
+            var command = TrxTestCounts.WithTrxLogger(filtered, folder)!;
             log.AppendLine($"== gate-basetests: {command}");
             var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
