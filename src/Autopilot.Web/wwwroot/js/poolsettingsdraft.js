@@ -43,7 +43,7 @@ export function buildChange(s, draft) {
     change[name] = n;
   };
   number('maxAgentRuns', 'Most agent runs per day', 1, 100000, true);
-  number('stopAtUsagePercent', 'Stop at usage limit', 1, 100, false);
+  number('stopAtUsagePercent', 'Stop at usage limit (not active)', 1, 100, false);
   number('selfCheckMinutes', 'Self-check every (minutes)', MIN_SELF_CHECK, 1440, false);
   number('taskSignalNoCommitHours', 'Task signal after hours without a commit', 1, 168, false);
   return { change, errors };

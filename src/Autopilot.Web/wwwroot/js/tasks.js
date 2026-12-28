@@ -226,7 +226,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Integration branch'), branchCell),
       row('Agents at once', st.concurrency), row('Retries', st.retries), row('Overlap', st.overlap),
       row('Without a person', st.unattended ? 'yes' : 'no'),
-      row('Stops at usage', `${st.stopAtUsagePercent}%`),
+      row('Stops at usage', `${st.stopAtUsagePercent}% (not active: no usage source)`),
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
       group.readOnly || s.openCount < 2 ? null : h('div', { class: 'row' },

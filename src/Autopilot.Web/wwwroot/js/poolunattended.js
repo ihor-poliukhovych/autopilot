@@ -147,7 +147,7 @@ function settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit)
       setting('set-unattended', 'Run without a person', defaultHint('unattended') ?? `Questions about ${s.alwaysAsk.join(', ')} always wait for you.`, toggle('set-unattended', s.unattended, v => ({ unattended: v })), isChanged('unattended')),
       setting('set-master', 'Pool master', 'Answers questions when running without a person.', toggle('set-master', s.masterEnabled, v => ({ masterEnabled: v }))),
       setting('set-max-runs', 'Most agent runs per day', defaultHint('maxAgentRuns') ?? 'Empty means no limit.', maxRuns, isChanged('maxAgentRuns')),
-      setting('set-stop-at', 'Stop at usage limit', defaultHint('stopAtUsagePercent', '%') ?? 'Pauses at this share of the limit.',
+      setting('set-stop-at', 'Stop at usage limit', 'Not active: no usage source is connected, so this stops nothing. ' + (defaultHint('stopAtUsagePercent', '%') ?? ''),
         stopAt, isChanged('stopAtUsagePercent')),
       setting('set-integration', 'Integration branch', integrationHint, toggle('set-integration', s.integrationEnabled, v => ({ integrationEnabled: v }))),
       sched.row),
