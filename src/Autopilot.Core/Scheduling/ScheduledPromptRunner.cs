@@ -328,7 +328,8 @@ public sealed class ScheduledPromptRunner(
             preface = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
                 + string.Join("\n", readOnlyFolders.Select(f => $"- {f}"))
                 + "\n\nA search of these folders needs a filter that cannot match a run's mcp.json: give Grep a glob, and Glob a pattern, "
-                + "that names one file or ends in an extension other than json, such as \"*.log\", \"**/*.md\" or \"**/*.{md,jsonl}\"."
+                + "whose last part is a plain file name, \"*.ext\" or \"*.{ext,ext}\" (never json), after folders that are plain names, \"*\" or \"**\", "
+                + "such as \"*.log\", \"**/*.md\" or \"**/*.{md,jsonl}\". Any other shape, such as \"run-*.log\", is refused."
                 + "\n\n---\n\n" + preface;
         }
 

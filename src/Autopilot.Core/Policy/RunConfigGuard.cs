@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Core.Policy;
 
 /// <summary>
-/// A run's <c>mcp.json</c> holds the expanded env and the arguments of its MCP servers. No run may read, search or write the mcp.json
-/// of a run: neither in a folder of run folders it may read (<see cref="ToolPolicy.RunConfigFolders"/>) nor in a project folder of the
+/// A run's <c>mcp.json</c> holds the expanded env and the arguments of its MCP servers. The file tools of a run, and a shell command that names
+/// the file, are refused the mcp.json of a run: neither in a folder of run folders it may read (<see cref="ToolPolicy.RunConfigFolders"/>) nor in a project folder of the
 /// workspace (<see cref="ToolPolicy.WorkspaceProjectsFolder"/>), where the out folders and <c>schedule-runs</c> of every project are. A
 /// search returns text of whatever it walks, and a Glob returns names, so a Grep or a Glob of a folder that may hold such a file needs a
 /// filter that cannot match it.
@@ -26,29 +26,37 @@ internal static partial class RunConfigGuard
     public static string? Problem(string tool, JsonElement input, ToolPolicy policy)
     {
         var projectsFolder = policy.WorkspaceProjectsFolder;
-        var projects = !string.IsNullOrWhiteSpace(projectsFolder) && Path.IsPathFullyQualified(projectsFolder) ? PolicyPath.Parts(projectsFolder, string.Empty) : null;
+        var projects = !string.IsNullOrWhiteSpace(projectsFolder) && Path.IsPathFullyQualified(projectsFolder) ? PolicyPath.Folders(projectsFolder) : null;
         if ((projects is null && policy.RunConfigFolders is not { Count: > 0 }) || input.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
         var roots = (policy.RunConfigFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathFullyQualified(f))
-            .Select(f => (Folder: f, Parts: PolicyPath.Parts(f, string.Empty))).ToList();
-        var tree = PolicyPath.Parts(policy.WorktreeRoot, string.Empty);
+            .SelectMany(f => PolicyPath.Folders(f).Select(parts => (Folder: f, Parts: parts))).ToList();
+        var trees = PolicyPath.Folders(policy.WorktreeRoot);
 
-        // A path in a project's folder of the workspace. Not in "related" (read-only copies of other repositories), and not in the
-        // worktree of a run that itself works inside a project folder: those files are a repository's, not a run's.
-        bool InProject(List<string> p) =>
-            projects is not null && p.Count >= projects.Count + 2
-            && projects.Select((part, i) => PolicyPath.CanBe(p[i], part)).All(x => x)
-            && !PolicyPath.Same(p[projects.Count + 1], "related")
-            && !(PolicyPath.StartsWith(tree, projects) && PolicyPath.StartsWith(p, tree));
-
-        bool IsConfig(string raw)
+        // A path in a project's folder of the workspace, and the number of the part that names the folder below the project; else null.
+        // Not in "related" (read-only copies of other repositories), and not in the worktree of a run that itself works inside a
+        // project folder: those files are a repository's, not a run's.
+        int? InProject(List<string> p)
         {
-            var p = PolicyPath.Parts(raw, policy.WorktreeRoot);
-            return p.Count > 0 && PolicyPath.Same(p[^1], FileName) && (InProject(p) || roots.Any(r => PolicyPath.StartsWith(p, r.Parts)));
+            foreach (var folder in projects ?? [])
+            {
+                if (p.Count >= folder.Count + 2
+                    && folder.Select((part, i) => PolicyPath.CanBe(p[i], part)).All(x => x)
+                    && !PolicyPath.Same(p[folder.Count + 1], "related")
+                    && !trees.Any(t => PolicyPath.StartsWith(t, folder) && PolicyPath.StartsWith(p, t)))
+                {
+                    return folder.Count + 1;
+                }
+            }
+
+            return null;
         }
+
+        bool IsConfig(string raw) => PolicyPath.Readings(raw, policy.WorktreeRoot).Any(p =>
+            p.Count > 0 && PolicyPath.Same(p[^1], FileName) && (InProject(p) is not null || roots.Any(r => PolicyPath.StartsWith(p, r.Parts))));
 
         if (tool == "Bash")
         {
@@ -69,12 +77,12 @@ internal static partial class RunConfigGuard
         }
 
         var from = Text(input, "path") ?? policy.WorktreeRoot;
-        var parts = PolicyPath.Parts(from, policy.WorktreeRoot);
-        var inProject = InProject(parts);
-        var inside = roots.Any(r => PolicyPath.StartsWith(parts, r.Parts))
-            || (inProject && RunFolderNames.Contains(parts[projects!.Count + 1]));
-        var above = roots.Where(r => PolicyPath.StartsWith(r.Parts, parts)).ToList();
-        if (!inside && !inProject && above.Count == 0)
+        var readings = PolicyPath.Readings(from, policy.WorktreeRoot);
+        var inProject = readings.Select(p => (Parts: p, Below: InProject(p))).Where(x => x.Below is not null).ToList();
+        var inside = readings.Any(p => roots.Any(r => PolicyPath.StartsWith(p, r.Parts)))
+            || inProject.Any(x => RunFolderNames.Contains(x.Parts[x.Below!.Value]));
+        var above = roots.Where(r => readings.Any(p => PolicyPath.StartsWith(r.Parts, p))).ToList();
+        if (!inside && inProject.Count == 0 && above.Count == 0)
         {
             return null;
         }
@@ -97,8 +105,9 @@ internal static partial class RunConfigGuard
         }
 
         // Inside an out folder or schedule-runs a run can start at any moment; elsewhere only what is there now counts.
+        // What follows the projects folder in a reading: the project, then the folders below it.
         var holds = inside || above.Any(r => HoldsConfig(r.Folder))
-            || (inProject && HoldsConfig(Path.Combine([projectsFolder!, .. parts.Skip(projects!.Count)])));
+            || inProject.Any(x => HoldsConfig(Path.Combine([projectsFolder!, .. x.Parts.Skip(x.Below!.Value - 1)])));
         if (!holds)
         {
             return null;

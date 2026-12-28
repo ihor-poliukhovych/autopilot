@@ -278,6 +278,111 @@ public sealed class ProjectMcpGuardTests : IDisposable
         Assert.False(Eval(policy, "Read", new { file_path = ConfigIn("demo", "out", "evals", "runs") }).Allowed);
     }
 
+    [Theory]
+    [InlineData("projects/.../../other")]
+    [InlineData("$HOME/../projects/other")]
+    [InlineData("${HOME}/../projects/other")]
+    [InlineData("projects/ /../other")]
+    public void A_path_is_also_judged_as_the_file_system_resolves_its_text(string spelling)
+    {
+        ConfigIn("other", "out", "runs", "7");
+        // The text after the workspace folder is put together by hand, so no part of it is resolved before the rule sees it.
+        var project = Workspace + "/" + spelling;
+        if (!Path.GetFullPath(project).Equals(Path.Combine(Projects, "other"), StringComparison.OrdinalIgnoreCase))
+        {
+            return; // This system reads a part of the spelling as nothing.
+        }
+
+        Denied("run-mcp-config", "Read", new { file_path = project + "/out/runs/7/mcp.json" });
+        Denied("run-mcp-config", "Write", new { file_path = project + "/out/runs/9/mcp.json", content = "x" });
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = project + "/out" });
+        Denied("run-mcp-config", "Glob", new { pattern = "**/*", path = project + "/out" });
+        Denied("project-mcp-file", "Read", new { file_path = project + "/.mcp.json" });
+    }
+
+    [Fact]
+    public void An_extra_folder_that_is_a_link_to_the_workspace_is_the_workspace()
+    {
+        ConfigIn("other", "out", "runs", "7");
+        var link = Path.Combine(_temp, "extra", "ws");
+        if (!Link(link, Workspace))
+        {
+            return;
+        }
+
+        var policy = Policy() with { ExtraFolders = [link] };
+        var project = Path.Combine(link, "projects", "other");
+        LinkDenied(policy, project);
+    }
+
+    [Fact]
+    public void A_workspace_reached_through_a_link_is_the_workspace()
+    {
+        ConfigIn("other", "out", "runs", "7");
+        ConfigIn("demo", "out", "runs", "7");
+        var link = Path.Combine(_temp, "linked-workspace");
+        if (!Link(link, Workspace))
+        {
+            return;
+        }
+
+        var policy = Policy() with { WorkspaceProjectsFolder = Path.Combine(link, "projects"), RunConfigFolders = [Path.Combine(link, "projects", "demo", "out")] };
+        LinkDenied(policy, Path.Combine(Projects, "other"));
+        LinkDenied(policy with { WorkspaceProjectsFolder = null }, Path.Combine(Projects, "demo"));
+    }
+
+    private void LinkDenied(ToolPolicy policy, string project)
+    {
+        foreach (var (rule, tool, input) in new (string, string, object)[]
+        {
+            ("run-mcp-config", "Read", new { file_path = Path.Combine(project, "out", "runs", "7", "mcp.json") }),
+            ("run-mcp-config", "Write", new { file_path = Path.Combine(project, "out", "runs", "9", "mcp.json"), content = "x" }),
+            ("run-mcp-config", "Grep", new { pattern = "x", path = Path.Combine(project, "out") }),
+            ("run-mcp-config", "Glob", new { pattern = "**/*", path = Path.Combine(project, "out") }),
+        })
+        {
+            var decision = Eval(policy, tool, input);
+            Assert.False(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}");
+            Assert.Contains($"rule: {rule}", decision.Reason, StringComparison.Ordinal);
+        }
+
+        if (policy.WorkspaceProjectsFolder is not null)
+        {
+            Assert.False(Eval(policy, "Read", new { file_path = Path.Combine(project, ".mcp.json") }).Allowed);
+        }
+    }
+
+    /// <summary>False where this user may not make links (Windows without the right).</summary>
+    private static bool Link(string link, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
+    public async Task A_scheduled_prompt_names_only_the_shapes_of_a_filter_that_are_allowed()
+    {
+        var store = new PromptScheduleStore(new Ws(Workspace), "demo");
+        store.Add(new PromptSchedule("s", "S", "Say hello.", "daily", "23:59"));
+        var agent = new Recorder();
+
+        await new ScheduledPromptRunner(store, agent, Root, Path.Combine(Workspace, "runs"), [], buildFolder: _temp, projectKey: "demo",
+            workspaceRoot: Workspace, readOnlyFolders: [Out]).RunAsync(store.Get("s")!, false, default);
+
+        Assert.Contains("a plain file name, \"*.ext\" or \"*.{ext,ext}\"", agent.Request!.Prompt, StringComparison.Ordinal);
+        Assert.Contains("folders that are plain names, \"*\" or \"**\"", agent.Request!.Prompt, StringComparison.Ordinal);
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = Out, glob = "**/run-*.log" });
+        Denied("run-mcp-config", "Glob", new { pattern = "**/run-*.log", path = Out });
+    }
+
     [Fact]
     public async Task A_scheduled_prompt_says_which_filters_a_search_of_the_out_folder_needs()
     {

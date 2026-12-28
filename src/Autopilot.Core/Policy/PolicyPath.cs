@@ -18,19 +18,7 @@ internal static partial class PolicyPath
     /// <summary>The path parts of <paramref name="raw"/>, with variables and <c>~</c> expanded and <c>.</c>, <c>..</c> and empty parts taken out.</summary>
     public static List<string> Parts(string raw, string worktreeRoot)
     {
-        var text = raw.Trim().Trim('"', '\'', '`');
-        text = Variable().Replace(text, m =>
-        {
-            var name = m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["d"].Value;
-            var value = Environment.GetEnvironmentVariable(name);
-            return string.IsNullOrEmpty(value) ? m.Value : value;
-        });
-        if (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal))
-        {
-            text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/" + (text.Length > 2 ? text[2..] : string.Empty);
-        }
-
-        text = text.Replace('\\', '/');
+        var text = ExpandHome(ExpandVariables(Unquoted(raw))).Replace('\\', '/');
         var streamAt = text.IndexOf("::", StringComparison.Ordinal);
         if (streamAt >= 0)
         {
@@ -48,6 +36,116 @@ internal static partial class PolicyPath
         ExpandShortNames(parts);
         return parts;
     }
+
+    /// <summary>
+    /// Every way the text of a path can be read; a rule denies when one of them matches. The first is <see cref="Parts"/>. The others
+    /// are what the file system makes of the text, where a folder name of dots or spaces, <c>$NAME</c> and <c>~</c> may stand as
+    /// written, each also with its links resolved.
+    /// </summary>
+    public static List<List<string>> Readings(string raw, string worktreeRoot)
+    {
+        var readings = new List<List<string>> { Parts(raw, worktreeRoot) };
+        var text = Unquoted(raw);
+        if (text.Length == 0)
+        {
+            return readings;
+        }
+
+        foreach (var spelling in new[] { text, ExpandHome(text), ExpandHome(ExpandVariables(text)) }.Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                var full = Path.IsPathFullyQualified(worktreeRoot) ? Path.GetFullPath(spelling, worktreeRoot) : Path.GetFullPath(spelling);
+                AddWithLinks(readings, full);
+            }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // Not a path the file system can read; the readings of its text stay.
+            }
+        }
+
+        return readings;
+    }
+
+    /// <summary>A guarded folder by its own name and, when a link leads to it, by the name of what the link leads to.</summary>
+    public static List<List<string>> Folders(string folder)
+    {
+        var folders = new List<List<string>> { Parts(folder, string.Empty) };
+        if (Path.IsPathFullyQualified(folder))
+        {
+            try
+            {
+                AddWithLinks(folders, Path.GetFullPath(folder));
+            }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // As above: the folder is still guarded by its name.
+            }
+        }
+
+        return folders;
+    }
+
+    private static bool IsUnreadable(Exception ex) => ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException;
+
+    private static void AddWithLinks(List<List<string>> readings, string full)
+    {
+        Add(readings, Split(full));
+        Add(readings, Split(Followed(full, 0)));
+    }
+
+    /// <summary>
+    /// The path with every link in it followed, also when its last parts do not exist yet (a file that a Write would create).
+    /// <see cref="Paths.SamePathComparer.Canonical"/> gives up on such a path, so it is not used here.
+    /// </summary>
+    private static string Followed(string full, int depth)
+    {
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        var current = root;
+        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            var info = new DirectoryInfo(current);
+            if (depth < 32 && info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                // The target itself can go through a link.
+                current = Followed(target.FullName, depth + 1);
+            }
+        }
+
+        return current;
+    }
+
+    private static void Add(List<List<string>> readings, List<string> parts)
+    {
+        if (!readings.Exists(r => r.SequenceEqual(parts, StringComparer.Ordinal)))
+        {
+            readings.Add(parts);
+        }
+    }
+
+    /// <summary>The parts of an already resolved path, as written.</summary>
+    private static List<string> Split(string full)
+    {
+        var parts = full.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => p.TrimEnd('.', ' ') is { Length: > 0 } trimmed ? trimmed : p).ToList();
+        ExpandShortNames(parts);
+        return parts;
+    }
+
+    private static string Unquoted(string raw) => raw.Trim().Trim('"', '\'', '`');
+
+    private static string ExpandVariables(string text) => Variable().Replace(text, m =>
+    {
+        var name = m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["d"].Value;
+        var value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrEmpty(value) ? m.Value : value;
+    });
+
+    private static string ExpandHome(string text) =>
+        text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/" + (text.Length > 2 ? text[2..] : string.Empty)
+            : text;
 
     private static void Collapse(List<string> parts, string text)
     {

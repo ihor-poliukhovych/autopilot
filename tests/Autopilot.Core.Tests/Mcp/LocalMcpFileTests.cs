@@ -189,6 +189,17 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("ruby3.2", "server.rb")]
     [InlineData("php8.3", "server.php")]
     [InlineData("/usr/bin/perl5.36", "server.pl")]
+    [InlineData("npm", "--", "run", "server")]
+    [InlineData("npm", "run-s", "server")]
+    [InlineData("npm", "--workspace", "x", "run", "server")]
+    [InlineData("npm", "${KB_UNSET_REFERENCE:-run}", "server")]
+    [InlineData("npm", "install-test")]
+    [InlineData("npm", "exec", "-c", "npm run server")]
+    [InlineData("npm", "exec", "--call=server")]
+    [InlineData("npm")]
+    [InlineData("bun", "server.ts")]
+    [InlineData("bun", "start")]
+    [InlineData("bun", "--preload", "server.ts", "server.js")]
     public void A_launcher_that_cannot_be_checked_leaves_the_server_out(string command, params string[] args)
     {
         // The files the arguments name are there, so only the launcher is what leaves the server out.
@@ -210,6 +221,10 @@ public sealed class LocalMcpFileTests : IDisposable
     [Theory]
     [InlineData("npm", "exec", "kb-server", "start")]
     [InlineData("npm", "--version")]
+    [InlineData("npm", "-y", "exec", "kb-server")]
+    [InlineData("npm", "x", "kb-server")]
+    [InlineData("bun", "x", "kb-server")]
+    [InlineData("bun", "--version")]
     [InlineData("python3", "-m", "kb")]
     [InlineData("envoy", "serve")]
     public void A_program_that_is_not_such_a_launcher_is_kept(string command, params string[] args)
@@ -268,6 +283,31 @@ public sealed class LocalMcpFileTests : IDisposable
         Local(Server("kb-server", arg));
 
         Assert.Equal([arg], Resolve("kb").Servers["kb"].Args);
+    }
+
+    [Theory]
+    [InlineData("--config=server.json")]
+    [InlineData("--config=conf/server.json")]
+    [InlineData("--config=data")]
+    public void A_reference_to_an_option_with_a_relative_path_leaves_the_server_out(string value)
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "data"));
+        Local(Server("kb-server", "${KB_UNSET_REFERENCE:-" + value + "}"));
+
+        var access = Resolve("kb");
+
+        Assert.Empty(access.Servers);
+        Assert.DoesNotContain(value, Record(access), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_reference_to_an_option_without_a_relative_path_stays_as_written()
+    {
+        var full = Path.Combine(Project, "server.json").Replace('\\', '/');
+        var args = new[] { "${KB_UNSET_REFERENCE:---mode=fast}", "${KB_UNSET_REFERENCE:---config=" + full + "}", "${KB_UNSET_REFERENCE:---verbose}" };
+        Local(Server("kb-server", args));
+
+        Assert.Equal(args, Resolve("kb").Servers["kb"].Args);
     }
 
     [Fact]

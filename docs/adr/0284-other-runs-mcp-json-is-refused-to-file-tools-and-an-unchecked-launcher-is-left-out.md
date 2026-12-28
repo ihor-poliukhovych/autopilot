@@ -1,4 +1,4 @@
-# 0284. No run reads another run's mcp.json, and a launcher that cannot be checked is left out
+# 0284. Other runs' mcp.json is refused to file tools, and a launcher that cannot be checked is left out
 
 ## Status
 
@@ -21,27 +21,31 @@ This ADR refines ADR 0280; everything in 0280 that is not named here holds.
 ## Decision
 
 - Rule `run-mcp-config` covers every `mcp.json` in a project folder of the run's real workspace, for every role, with or without a
-  folder of run folders. Under `out` and `schedule-runs` a run can start at any moment, so a search of them always needs a safe
+  folder of run folders. It refuses a file tool (Read, Write, Edit, Grep, Glob) and a shell command that names the file. Under `out` and `schedule-runs` a run can start at any moment, so a search of them always needs a safe
   filter; another folder of a project needs one only when it holds such a file now. Not covered: `related/` (read-only copies of other
   repositories) and the run's own worktree when it lies inside a project folder.
+- A path is judged by its text and also as the file system resolves it, with links followed on both sides, for this rule and
+  for `project-mcp-file`. It is refused when any reading matches.
 - `Glob` of such a folder takes only the simple shapes of a pattern that `Grep` takes as a glob.
 - The prompt of a scheduled run that gets the `out` folder says which filters a search of it needs. The text is in the scheduled
   runner, not in the files ADR 0252 keeps for a person.
 - A server of the project's file is left out, with a reason, when its program is `env`, `wsl`, `busybox`, `fish`, `deno`, `tsx`,
-  `npm` or `bun` running a `package.json` script (`run`, `start`, `test` and their short forms), or an interpreter with a version in
-  its name (`python3.12`, `node22`). `python3` stays checked like `python`. Autopilot does not try to resolve what they run.
+  an interpreter with a version in its name (`python3.12`, `node22`), any `npm` other than `--version` and `exec` or `x` without
+  `-c`/`--call`, or any `bun` other than `--version` and `x` (Bun reads the current folder's `bunfig.toml` before it runs a file). `python3` stays checked like `python`. Autopilot does not try to resolve what they run.
 - `php -c <ini>` and `php -e` no longer end the check of the script.
-- An argument, or the value of `--name=`, that is one `${NAME}` reference and expands to a relative path leaves the server out. The
+- An argument, or the value of `--name=`, that is one `${NAME}` reference and expands to a relative path, or to an option whose
+  value is one, leaves the server out. The
   value is in no message. A reference to anything else (a key, a name, a URL) stays as written.
 
 ## Consequences
 
-Good: the expanded `env` of a run stays out of reach of other runs' file tools, and fewer programs can be fed a file of the worktree.
+Good: the file tools of one run are refused the expanded `env` of another, and fewer programs can be fed a file of the worktree.
 
 Bad: a project file that used one of these launchers stops giving its server until it names the program and full paths. A `${NAME}`
 whose value only looks like a path (a key with a slash, a MIME type) now leaves the server out, as the same literal text does.
-An agent needs a simple pattern to list an out folder. `pnpm`, `yarn`, `bun <script>` without `run`, `npx` and `python -m` are still
-not covered, and the rules still cover agent tools only, not code a build or test runs.
+An agent needs a simple pattern to list an out folder. `pnpm`, `yarn`, `npx`, `npm exec`, `bun x` and `python -m` are still not
+covered. The rules cover agent tools only, not code a build or test runs. A shell command that reaches such a file without naming it
+(a wildcard, `grep -r`) is not covered when the workspace lies inside the run's worktree.
 
 ## Alternatives considered
 

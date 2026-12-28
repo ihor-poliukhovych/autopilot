@@ -11,8 +11,8 @@ internal static partial class LocalShell
 {
     private static readonly HashSet<string> Launchers = new(StringComparer.OrdinalIgnoreCase) { "env", "wsl", "busybox", "fish", "deno", "tsx" };
 
-    /// <summary>The words of <c>npm</c> and <c>bun</c> that run a script of the <c>package.json</c> of the current folder.</summary>
-    private static readonly HashSet<string> ScriptVerbs = new(StringComparer.OrdinalIgnoreCase) { "run", "run-script", "rum", "urn", "start", "stop", "restart", "test", "tst", "t" };
+    /// <summary>Options of <c>npm</c> without a value that may stand before <c>exec</c>.</summary>
+    private static readonly HashSet<string> NpmFlags = new(StringComparer.Ordinal) { "-y", "--yes", "-s", "--silent", "-q", "--quiet" };
 
     private static readonly string[] ProgramExtensions = [".exe", ".cmd", ".bat", ".com"];
 
@@ -29,14 +29,27 @@ internal static partial class LocalShell
             return true;
         }
 
-        if (!name.Equals("npm", StringComparison.OrdinalIgnoreCase) && !name.Equals("bun", StringComparison.OrdinalIgnoreCase))
+        if (name.Equals("npm", StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            return !IsSafeNpm(args);
         }
 
-        // "exec" and "x" run a package, as npx does; what follows them is the package's.
-        return args.TakeWhile(a => a is not ("--" or "exec" or "x")).Any(ScriptVerbs.Contains);
+        // Bun reads the bunfig.toml of the current folder before it runs a file or a script, so only these two forms are kept.
+        return name.Equals("bun", StringComparison.OrdinalIgnoreCase) && !(IsVersion(args) || (args.Count > 0 && args[0] == "x"));
     }
+
+    /// <summary>
+    /// The forms of <c>npm</c> that run no script of the current folder's <c>package.json</c>: its version, and <c>exec</c> of a
+    /// package (as <c>npx</c> does) without a shell command of its own. Every other word is left out, as npm also takes short forms.
+    /// </summary>
+    private static bool IsSafeNpm(IReadOnlyList<string> args)
+    {
+        var rest = args.SkipWhile(NpmFlags.Contains).ToList();
+        return IsVersion(args) || (rest.Count > 0 && rest[0] is "exec" or "x"
+            && !rest.TakeWhile(a => a != "--").Any(a => a.StartsWith("-c", StringComparison.Ordinal) || a.StartsWith("--call", StringComparison.Ordinal)));
+    }
+
+    private static bool IsVersion(IReadOnlyList<string> args) => args.Count == 1 && args[0] is "--version" or "-v";
 
     private static string NameOf(string command)
     {

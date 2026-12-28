@@ -191,7 +191,9 @@ internal static partial class LocalMcpFile
         var prefix = string.Empty;
         var value = argument;
         var equals = argument.IndexOf('=', StringComparison.Ordinal);
-        if (equals > 0 && argument.AsSpan(0, equals).IndexOfAny('/', '\\') < 0)
+        // An "=" inside a reference (${NAME:---a=b}) is part of its default and splits nothing.
+        var inReference = argument.StartsWith("${", StringComparison.Ordinal) && equals < argument.IndexOf('}', StringComparison.Ordinal);
+        if (equals > 0 && !inReference && argument.AsSpan(0, equals).IndexOfAny('/', '\\') < 0)
         {
             prefix = argument[..(equals + 1)];
             value = argument[(equals + 1)..];
@@ -261,7 +263,14 @@ internal static partial class LocalMcpFile
     /// </summary>
     private static bool IsRelativePath(string value, string folder)
     {
-        if (value.Length == 0 || IsSwitch(value) || ScopedPackage().IsMatch(value))
+        // "--name=value" is judged by its value, as the same text written out is.
+        var equals = value.IndexOf('=', StringComparison.Ordinal);
+        if (equals > 0 && value.AsSpan(0, equals).IndexOfAny('/', '\\') < 0)
+        {
+            value = value[(equals + 1)..];
+        }
+
+        if (value.Length == 0 || IsFull(value) || IsSwitch(value) || ScopedPackage().IsMatch(value))
         {
             return false;
         }
