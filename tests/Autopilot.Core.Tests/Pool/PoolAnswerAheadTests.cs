@@ -157,6 +157,9 @@ public sealed class PoolAnswerAheadTests : IDisposable
                 ? new PoolTriage(PoolTriageState.NeedsHuman, "Which one? Option 1 (recommended) or option 2.")
                 : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
         };
+        // Task 5 depends on 4: it waits for it and is built after it, not parked as "left for a person".
+        _tasks.Infos["5"] = new PoolTaskInfo("Task 5", "Body of 5", ["src/5/**"], ["4"]);
+        _pool.Add("5");
         var (run, gate) = Start("4");
 
         await WaitAsync(() => removed);
@@ -165,6 +168,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var result = await run;
 
         Assert.Contains(result.Done, d => d.WorkItemId == "4");
+        Assert.Contains(result.Done, d => d.WorkItemId == "5");
         Assert.Empty(_state.Parked());
     }
 
