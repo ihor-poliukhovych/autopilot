@@ -81,11 +81,7 @@ public sealed partial class GitHubPublisher : IPublisher
             EnsureAgentBranch(request.BranchName);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
-            if (_autoMerge.Enabled)
-            {
-                await SwitchOffAutoMergeAsync(repository, branch, ct).ConfigureAwait(false);
-            }
-
+            await SwitchOffAutoMergeAsync(repository, branch, ct).ConfigureAwait(false);
             await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
 
             var title = Title(request);
@@ -107,51 +103,86 @@ public sealed partial class GitHubPublisher : IPublisher
     }
 
     /// <summary>
-    /// Before new commits are pushed to a branch whose open pull request has auto-merge on, switches it off: the new decision
-    /// is made afterwards and may be "not auto-merged". An unknown state counts as on: when the lookup or the switch-off fails,
-    /// nothing is pushed.
+    /// Before new commits are pushed, also with <c>publisher.autoMerge</c> off (owner decision of 2026-12-28, ADR 0288), switches
+    /// auto-merge off on every open pull request of the branch that has it on; pull requests from forks are skipped. The new decision
+    /// is made afterwards and may be "not auto-merged". Only an explicit null means off: when the lookup fails or cannot be read,
+    /// or a switch-off fails, nothing is pushed.
     /// </summary>
     private async Task SwitchOffAutoMergeAsync(string repository, string branch, CancellationToken ct)
     {
-        var list = await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url,autoMergeRequest", "--limit", "5"], ct).ConfigureAwait(false);
+        var list = await GhAsync(BranchListArguments(repository, branch), ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
             throw new GitHubPublishException($"Nothing was pushed: it is not known whether auto-merge is on for the pull request of '{branch}'. {GhFailure("pr list", list)}");
         }
 
-        string? target = null;
+        var prs = ParseBranchPullRequests(list.StandardOutput, emptyIsList: false)
+            ?? throw new GitHubPublishException($"Nothing was pushed: the answer of gh pr list for '{branch}' could not be read, so it is not known whether auto-merge is on.");
+        foreach (var pr in prs.Where(p => p.AutoMergeOn))
+        {
+            var target = pr.Number.ToString(CultureInfo.InvariantCulture);
+            var off = await GhAsync(["pr", "merge", target, "--repo", repository, "--disable-auto"], ct).ConfigureAwait(false);
+            if (!off.Succeeded)
+            {
+                throw new GitHubPublishException($"Nothing was pushed: auto-merge of pull request #{target} could not be switched off. {GhFailure("pr merge --disable-auto", off)}");
+            }
+        }
+    }
+
+    /// <summary>The lookup of the open pull requests of a branch. Forks with the same branch name are skipped afterwards, so the limit is wide.</summary>
+    private static string[] BranchListArguments(string repository, string branch) =>
+        ["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url,autoMergeRequest,isCrossRepository", "--limit", "100"];
+
+    private sealed record BranchPullRequest(int Number, string Url, bool AutoMergeOn);
+
+    /// <summary>
+    /// Reads the answer of the branch lookup; pull requests from forks are skipped. Null when it cannot be read: not an array, an item
+    /// that is not an object, a number that is not a positive number, or an <c>autoMergeRequest</c> that is neither null nor an object.
+    /// Only an explicit JSON null means auto-merge is off.
+    /// </summary>
+    private static List<BranchPullRequest>? ParseBranchPullRequests(string json, bool emptyIsList)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return emptyIsList ? [] : null;
+        }
+
         try
         {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(list.StandardOutput) ? "[]" : list.StandardOutput);
+            using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
             {
-                throw new JsonException("not an array");
+                return null;
             }
 
+            var result = new List<BranchPullRequest>();
             foreach (var item in doc.RootElement.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("autoMergeRequest", out var amr) && amr.ValueKind == JsonValueKind.Object
-                    && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number) && number > 0)
+                if (item.ValueKind != JsonValueKind.Object)
                 {
-                    target = number.ToString(CultureInfo.InvariantCulture);
-                    break;
+                    return null;
                 }
+
+                if (item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True)
+                {
+                    continue;
+                }
+
+                if (!item.TryGetProperty("autoMergeRequest", out var amr) || amr.ValueKind is not (JsonValueKind.Null or JsonValueKind.Object)
+                    || !item.TryGetProperty("number", out var n) || n.ValueKind != JsonValueKind.Number || !n.TryGetInt32(out var number) || number <= 0)
+                {
+                    return null;
+                }
+
+                var url = item.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() ?? string.Empty : string.Empty;
+                result.Add(new BranchPullRequest(number, url, amr.ValueKind == JsonValueKind.Object));
             }
+
+            return result;
         }
         catch (JsonException)
         {
-            throw new GitHubPublishException($"Nothing was pushed: the answer of gh pr list for '{branch}' could not be read, so it is not known whether auto-merge is on.");
-        }
-
-        if (target is null)
-        {
-            return;
-        }
-
-        var off = await GhAsync(["pr", "merge", target, "--repo", repository, "--disable-auto"], ct).ConfigureAwait(false);
-        if (!off.Succeeded)
-        {
-            throw new GitHubPublishException($"Nothing was pushed: auto-merge of pull request #{target} could not be switched off. {GhFailure("pr merge --disable-auto", off)}");
+            return null;
         }
     }
 
@@ -203,6 +234,7 @@ public sealed partial class GitHubPublisher : IPublisher
             EnsureAgentBranch(branch);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+            await SwitchOffAutoMergeAsync(repository, resolved, ct).ConfigureAwait(false);
             await PushAsync(resolved, item.Id, ct).ConfigureAwait(false);
             var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
             string? closeError = opened ? await CloseSupersededAsync(repository, resolved, url, ct).ConfigureAwait(false) : null;
@@ -411,13 +443,16 @@ public sealed partial class GitHubPublisher : IPublisher
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
     private async Task<(string Url, bool Opened)> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
     {
-        var list =await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
+        var list = await GhAsync(BranchListArguments(repository, branch), ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
             throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not look for its pull request. {GhFailure("pr list", list)}");
         }
 
-        var (existingNumber, existingUrl) = ReadExisting(list.StandardOutput);
+        var existing = (ParseBranchPullRequests(list.StandardOutput, emptyIsList: true)
+            ?? throw new GitHubPublishException("gh pr list gave an answer that could not be read, so it is not known whether the branch already has a pull request.")).FirstOrDefault();
+        int? existingNumber = existing?.Number;
+        var existingUrl = existing?.Url ?? string.Empty;
         if (!updateExisting && existingNumber is not null)
         {
             return (existingUrl, false);
@@ -469,7 +504,7 @@ public sealed partial class GitHubPublisher : IPublisher
     private async Task<string?> CloseSupersededAsync(string repository, string branch, string newUrl, CancellationToken ct)
     {
         var taskBranch = TaskBranchOf(branch);
-        var list = await GhAsync(["pr", "list", "--repo", repository, "--state", "open", "--json", "number,url,headRefName", "--limit", "200"], ct).ConfigureAwait(false);
+        var list = await GhAsync(["pr", "list", "--repo", repository, "--state", "open", "--json", "number,url,headRefName,isCrossRepository", "--limit", "1000"], ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
             return $"The new pull request {newUrl} was opened, but gh could not list the other open pull requests of the task, so none was closed. {GhFailure("pr list", list)}";
@@ -524,7 +559,8 @@ public sealed partial class GitHubPublisher : IPublisher
             {
                 foreach (var item in doc.RootElement.EnumerateArray())
                 {
-                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number)
+                    if (item.ValueKind == JsonValueKind.Object && !(item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True)
+                        && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number)
                         && item.TryGetProperty("headRefName", out var h) && h.ValueKind == JsonValueKind.String)
                     {
                         result.Add((number, h.GetString() ?? string.Empty));
@@ -538,31 +574,6 @@ public sealed partial class GitHubPublisher : IPublisher
         }
 
         return result;
-    }
-
-    private static (int? Number, string Url) ReadExisting(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in doc.RootElement.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number) && number > 0)
-                    {
-                        var url = item.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() ?? string.Empty : string.Empty;
-                        return (number, url);
-                    }
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            throw new GitHubPublishException("gh pr list gave an answer that could not be read, so it is not known whether the branch already has a pull request.");
-        }
-
-        return (null, string.Empty);
     }
 
     /// <summary>Refuses anything that is not a plain branch name under the agent prefix.</summary>
