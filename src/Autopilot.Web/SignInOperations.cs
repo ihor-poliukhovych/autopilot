@@ -19,7 +19,7 @@ public sealed record SignInChecked(SignInView SignIn, ClaudeAccountView Account)
 /// <summary>The answer to removing a sign-in: <paramref name="FolderDeleted"/> is true only for a folder Autopilot made inside its own sign-ins root.</summary>
 public sealed record SignInRemoved(string Name, bool FolderDeleted);
 
-/// <summary>The sign-ins of the workspace as the Settings page shows and changes them (task 850, ADR 0074 part 4).</summary>
+/// <summary>The sign-ins of the workspace as the Settings page shows and changes them (ADR 0074 part 4).</summary>
 public sealed class SignInOperations(WebUiOptions options)
 {
     private readonly Workspace _workspace = options.Workspace;

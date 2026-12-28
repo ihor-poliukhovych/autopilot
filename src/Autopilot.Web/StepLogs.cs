@@ -4,7 +4,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Maps the stored steps of a task to their agent run folders <c>out\runs\&lt;task&gt;\&lt;n&gt;-&lt;role&gt;</c> (task 604).
+/// Maps the stored steps of a task to their agent run folders <c>out\runs\&lt;task&gt;\&lt;n&gt;-&lt;role&gt;</c>.
 /// The store does not keep the folder number, so the k-th step of a folder role, in time order, gets the k-th folder of
 /// that role. A step has a log only when its folder holds a servable file; harness steps (gate, publish, merge) have none yet.
 /// </summary>

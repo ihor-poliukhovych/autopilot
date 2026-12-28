@@ -29,7 +29,7 @@ public sealed class WebUiOptions
     /// <summary>Mirrors line comments to the pull request of the project's tracker. Null means comments stay local.</summary>
     public ILineThreadMirror? LineMirror { get; set; }
 
-    /// <summary>Reads the status of a run's draft pull request on the tracker (#495). Null means a merge there is not noticed.</summary>
+    /// <summary>Reads the status of a run's draft pull request on the tracker. Null means a merge there is not noticed.</summary>
     public IDraftPullRequestReader? DraftPullRequests { get; set; }
 
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
@@ -38,7 +38,7 @@ public sealed class WebUiOptions
     /// <summary>Test seams of the Update button (fake release feed, runner, tool folder). Null means the real ones.</summary>
     public Autopilot.Core.Updates.UpdateOptions? Updates { get; init; }
 
-    /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
+    /// <summary>Reads the open GitHub issues for the intake. Null means gh, then the public REST API; a test gives a fake.</summary>
     public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
     /// <summary>Reads the remote branches a repository already knows, for releases found by <c>releases.branchPattern</c>. Null means the real reader; tests give a fixed list.</summary>
@@ -57,7 +57,7 @@ public sealed class WebUiOptions
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>
-    /// The read-only run that answers a question on the Knowledge page (task 728), made for one project. Null means the build has
+    /// The read-only run that answers a question on the Knowledge page, made for one project. Null means the build has
     /// none: the endpoint then says so with 503. A test gives one over a fake runner.
     /// </summary>
     public Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? KbAsk { get; init; }

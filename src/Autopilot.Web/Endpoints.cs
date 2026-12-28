@@ -36,7 +36,7 @@ public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTr
 
 public sealed record IdBody(string? Id);
 
-/// <summary>The body of "verified on dev / prod" (task 852): <c>stage</c> is "dev" or "prod".</summary>
+/// <summary>The body of "verified on dev / prod": <c>stage</c> is "dev" or "prod".</summary>
 public sealed record VerifyBody(string? Stage);
 
 public sealed record ParentBody(int? ParentId);
@@ -136,7 +136,7 @@ internal static class Endpoints
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false), draft = p.Get(key).Settings.Read().Config.Publisher.Draft });
-        // Task 1134 (ADR 0229): push the waiting local drafts with the current publisher. Only a click gets here; nothing publishes by itself.
+        // ADR 0229: push the waiting local drafts with the current publisher. Only a click gets here; nothing publishes by itself.
         pool.MapPost("/publish-drafts", async (string key, ProjectScopes p, CancellationToken ct) =>
         {
             var scope = p.Get(key);

@@ -34,7 +34,7 @@ public sealed record PromptScheduleBody(
 /// <summary>The Claude app tasks the person ticked in the import checklist.</summary>
 public sealed record ScheduleImportBody(string[]? TaskIds);
 
-/// <summary>The prompt schedules of a project for the Automations tab (task 585): list, one, create, change, on, off, run now, delete.</summary>
+/// <summary>The prompt schedules of a project for the Automations tab: list, one, create, change, on, off, run now, delete.</summary>
 public sealed class ScheduleOperations(WebUiOptions options)
 {
     public const int LastRuns = 7;
@@ -482,7 +482,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
     {
         var runs = store.Runs(schedule.Id, DetailRuns);
 
-        // Task 697: a scheduled run that could not open the workspace left a marker file instead of a run. Show it as a failed run
+        // A scheduled run that could not open the workspace left a marker file instead of a run. Show it as a failed run
         // (the newest one) until a later run starts, which removes the file.
         if (ScheduleFailureMarkers.Read(workspaceRoot, projectKey, schedule.Id) is { } failure && (runs.Count == 0 || runs[0].StartedAt < failure.At))
         {

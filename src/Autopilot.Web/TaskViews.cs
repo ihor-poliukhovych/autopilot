@@ -43,10 +43,10 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
 {
     public const int MaxPageSize = 200;
 
-    /// <summary>How many closed tasks one read returns when no page size is given: the most recently closed (task 927).</summary>
+    /// <summary>How many closed tasks one read returns when no page size is given: the most recently closed.</summary>
     public const int ClosedPageSize = 50;
 
-    /// <summary>The state that lists finished work instead of open work (task 927); every other state filters the open list.</summary>
+    /// <summary>The state that lists finished work instead of open work; every other state filters the open list.</summary>
     public const string ClosedState = "closed";
 
     public static readonly string[] States = ["needs-human", "agent-ready", "not-triaged", "stale", ClosedState];
@@ -199,7 +199,7 @@ public sealed record NeedsHumanItem(
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
 public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
-/// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why (#843).</summary>
+/// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why.</summary>
 /// <summary>One week of the master's answers and of what it left to you, by reason category.</summary>
 public sealed record MasterWeek(string Week, int Answered, IReadOnlyDictionary<string, int> Left);
 
@@ -229,7 +229,7 @@ public static class InboxKinds
     /// <summary>The id of the paused item: it belongs to the pool, not to a task.</summary>
     public const string PausedId = "pool";
 
-    /// <summary>The sync command is failing: one item for the project, not one per event (#588).</summary>
+    /// <summary>The sync command is failing: one item for the project, not one per event.</summary>
     public const string SyncFailing = "sync";
 
     /// <summary>A Claude Code sign-in lost its login (ADR 0074): one item per sign-in, until a person signs in there again. The pool uses the other sign-ins.</summary>
@@ -253,7 +253,7 @@ public static class InboxKinds
     public const string SyncId = "sync";
 
     /// <summary>
-    /// The newest task signal of a running pool task (task 830). It is something to look at, not something that waits
+    /// The newest task signal of a running pool task. It is something to look at, not something that waits
     /// for a person: it is listed apart (GET inbox/signals) and is in no waiting count.
     /// </summary>
     public const string Signal = "signal";
@@ -290,7 +290,7 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
     public PoolTaskSignalView? Signal { get; init; }
 
-    /// <summary>True when the pool master may review this question outside the pool (#843); false for the other kinds.</summary>
+    /// <summary>True when the pool master may review this question outside the pool; false for the other kinds.</summary>
     public bool MasterReviewEligible { get; init; }
 
     /// <summary>Why a review left this question to a person or held it; null when there is no current note.</summary>
@@ -303,13 +303,13 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     public MasterAnswerDiagnosis? Master { get; init; }
 
     /// <summary>
-    /// Who must approve the task's change, from the approval tier its gate recorded (task 201). Advice only: it
+    /// Who must approve the task's change, from the approval tier its gate recorded. Advice only: it
     /// names the missing approvers and changes nothing about merging. Null when the task has no gate report.
     /// </summary>
     public string? Approval { get; init; }
 
     /// <summary>
-    /// Set on a parked task of a tracker project (#857): the task's link in its tracker, or empty when it has none.
+    /// Set on a parked task of a tracker project: the task's link in its tracker, or empty when it has none.
     /// The card then says "Answer in its tracker" instead of offering endings that only local tasks have. Null for local tasks.
     /// </summary>
     public string? TrackerUrl { get; init; }
@@ -318,7 +318,7 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     public Autopilot.Core.ChangeRatings? Ratings { get; init; }
 }
 
-/// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
+/// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group.</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt, bool OutsidePool = false);
 
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>

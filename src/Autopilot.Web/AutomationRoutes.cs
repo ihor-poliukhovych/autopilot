@@ -8,7 +8,7 @@ internal static class AutomationRoutes
 {
     public static void Map(RouteGroupBuilder project)
     {
-        // ----- automations: prompts that run on a schedule (task 585) -----
+        // ----- automations: prompts that run on a schedule -----
         var schedules = project.MapGroup("/schedules");
         schedules.MapGet("/", (string key, ProjectScopes p, ScheduleOperations o, CancellationToken ct) => o.ListAsync(p.Get(key), ct));
         schedules.MapPost("/", async (string key, PromptScheduleBody b, ProjectScopes p, ScheduleOperations o, CancellationToken ct) =>

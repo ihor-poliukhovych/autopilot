@@ -4,7 +4,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-/// <summary>Task 1199: every minute, starts the pool of a project again when its heartbeat is stale and the machine did not restart.</summary>
+/// <summary>Every minute, starts the pool of a project again when its heartbeat is stale and the machine did not restart.</summary>
 public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scopes)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);

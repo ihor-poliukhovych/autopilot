@@ -4,7 +4,7 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Looks for events that an automation waits for (task 585, slice 7). The UI process runs it every minute: when an event is
+/// Looks for events that an automation waits for. The UI process runs it every minute: when an event is
 /// due for an automation that is on, it starts <c>schedule tick</c> as a background process, which runs the agent. The once-only
 /// key makes a second start harmless: an event fires an automation once.
 /// </summary>

@@ -15,7 +15,7 @@ public sealed record ModelChangeBody(string? Model, string? Effort, string? Tria
 /// <summary>One role with the value the resolver picks and where it comes from.</summary>
 public sealed record RoleModelView(string Role, string Model, string ModelSource, string Effort, string EffortSource, string? ConfiguredModel);
 
-/// <summary>The settings of one level (project, pool or task) and the resolved role values (D-resolver, task 314).</summary>
+/// <summary>The settings of one level (project, pool or task) and the resolved role values (D-resolver).</summary>
 public sealed record ModelSettingsView(
     string Level,
     string? Model,
