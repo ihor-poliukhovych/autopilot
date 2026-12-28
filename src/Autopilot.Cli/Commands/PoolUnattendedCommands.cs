@@ -576,7 +576,7 @@ internal static class PoolUnattendedCommands
         var concurrency = new Option<int?>("--concurrency") { Description = $"How many agents work at once, 1 to {PoolConfig.MaxConcurrency}. Takes effect for the next task a running pool starts." };
         var master = new Option<bool?>("--master") { Description = "true or false: the pool master answers questions and classifies failures." };
         var maxRuns = new Option<int?>("--max-agent-runs") { Description = "Most agent runs in 24 hours." };
-        var stopAt = new Option<int?>("--stop-at-usage") { Description = "Stop starting tasks at this percent of the subscription limit, when it is known." };
+        var stopAt = new Option<int?>("--stop-at-usage") { Description = "Saved, but not active: no usage source is connected, so the usage stop does nothing." };
         var integration = new Option<bool?>("--integration") { Description = "true or false: task PRs go into an integration branch. Turning it off sends each task PR straight to the base branch." };
         var command = new Command("settings", "Show the pool settings, or change them with the options.") { unattended, concurrency, master, maxRuns, stopAt, integration };
         command.SetAction(async (parse, _) =>
@@ -601,6 +601,7 @@ internal static class PoolUnattendedCommands
                 var pool = view.Config.Pool;
                 await context.Out.WriteLineAsync(poolChange.Count > 0 ? "Saved." : "Pool settings:").ConfigureAwait(false);
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(pool, ConfigLoader.JsonOptions)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"Note: budget.stopAtUsagePercent ({pool.Budget.StopAtUsagePercent}) is not active: no usage source is connected, so the usage stop does nothing.").ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
             catch (SettingsInvalidException ex)

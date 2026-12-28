@@ -127,7 +127,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.autoStart` | bool | `true` | acts | pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the pool is not paused (ADR 0204). |
 | `pool.budget` | object |  | acts |  |
 | `pool.budget.maxAgentRuns` | number | `null` | acts | Most agent runs (implement attempts and master calls) in 24 hours. |
-| `pool.budget.stopAtUsagePercent` | number | `80` | acts | The pool stops starting tasks when the subscription usage reaches this percent, when it is known. |
+| `pool.budget.stopAtUsagePercent` | number | `80` | acts | Not active yet: no usage source is connected, so this stops nothing. |
 | `pool.budget.taskHours` | number | `24` | acts | The budget of one task in hours since its first work run. |
 | `pool.budget.taskRuns` | number | `8` | acts | The budget of one task (task 748): most work runs (implement, retry and research) since its budget started. |
 | `pool.concurrency` | number | `1` | acts | How many agents work at once, 1 to MaxConcurrency. |

@@ -90,6 +90,23 @@ public sealed class DoctorHomeFolderTests : IDisposable
     }
 
     [Fact]
+    public void Doctor_warns_that_the_usage_stop_is_not_active_when_stopAtUsagePercent_is_set()
+    {
+        Assert.Null(DoctorCommand.UsageStopCheck(null));
+        foreach (var json in new[] { "{}", """{ "pool": { "budget": { "stopAtUsagePercent": 80 } } }""" })
+        {
+            var byDefault = DoctorCommand.UsageStopCheck(ConfigLoader.Parse(json));
+            Assert.Equal(CheckStatus.Warn, byDefault!.Status);
+            Assert.Contains("not active", byDefault.Detail, StringComparison.Ordinal);
+        }
+
+        var warn = DoctorCommand.UsageStopCheck(ConfigLoader.Parse("""{ "pool": { "budget": { "stopAtUsagePercent": 60 } } }"""));
+        Assert.Equal(CheckStatus.Warn, warn!.Status);
+        Assert.Equal("pool.budget.stopAtUsagePercent", warn.Name);
+        Assert.Contains("not active", warn.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_project_with_home_false_is_not_warned()
     {
         var home = LinkedHome();

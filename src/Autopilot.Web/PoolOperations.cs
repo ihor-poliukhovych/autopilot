@@ -311,7 +311,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
         var summary = plan.ToString() + Environment.NewLine
             + $"  At the start the pool takes up to {plan.Limit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "all"} task(s), {pool.Concurrency} agent(s) at a time"
             + (plan.Unattended ? ", without a person" : string.Empty)
-            + $", and stops at {pool.Budget.StopAtUsagePercent}% of the usage limit when that is known.";
+            + $". The usage stop ({pool.Budget.StopAtUsagePercent}%) is not active: no usage source is connected.";
         return View(plan, summary, await ListAsync(scope, ct).ConfigureAwait(false), pool);
     }
 
