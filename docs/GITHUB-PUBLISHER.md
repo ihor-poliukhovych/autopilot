@@ -28,6 +28,12 @@ enabled and required checks. Any other change stays for a person, and the reason
 pattern and where it matched, never the matched text) is shown on the Pool page and on the task. The task closes when the pull
 request is merged, as with `closeOnMerge`.
 
+**Before every push** ([ADR 0288](adr/0288-auto-merge-is-checked-before-every-push-of-a-branch-with-an-open-pull-request.md), also
+with `publisher.autoMerge` off) the publisher looks up the open pull requests of the branch and switches auto-merge off on each one
+that has it on. With the setting off it is not switched on again. A failed, timed-out or unreadable lookup (empty answer, a missing
+or unexpected `autoMergeRequest`, a number that is not a number) blocks the push, and the error says why; only an explicit
+`null` means auto-merge is off. Pull requests from forks with the same branch name are ignored.
+
 If the push or the pull request fails, the local draft stays, the error is reported (it says when the branch was pushed) and the
 task is not lost. `--no-publish` and `--source local` keep the draft local.
 
