@@ -165,10 +165,26 @@ public class ClaudeArgumentBuilderTests
         Assert.Equal(string.Empty, ValueOf(args, "--setting-sources"));
         Assert.Contains("--strict-mcp-config", args);
         Assert.Equal(Files.McpConfigFile, ValueOf(args, "--mcp-config"));
-        Assert.DoesNotContain("--no-session-persistence", args);
-        Assert.True(Guid.TryParse(ValueOf(args, "--session-id"), out _));
         Assert.DoesNotContain("--dangerously-skip-permissions", args);
         Assert.DoesNotContain("--bare", args);
+    }
+
+    public static TheoryData<AgentRole> Roles() => new(Enum.GetValues<AgentRole>());
+
+    /// <summary>ADR 0287: every role (triage, implementer, reviewer, the master, scheduled and KB runs use the same builder) starts a new, persisted session, so ADR 0221's id match holds.</summary>
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void A_run_without_a_session_starts_a_new_persisted_session_for_every_role(AgentRole role)
+    {
+        var request = TestData.Request() with { Role = role, SessionId = null };
+
+        var first = ClaudeArgumentBuilder.Build(request, Files, TestData.Options());
+        var second = ClaudeArgumentBuilder.Build(request, Files, TestData.Options());
+
+        Assert.DoesNotContain("--no-session-persistence", first);
+        Assert.DoesNotContain("--resume", first);
+        Assert.True(Guid.TryParse(ValueOf(first, "--session-id"), out _));
+        Assert.NotEqual(ValueOf(first, "--session-id"), ValueOf(second, "--session-id"));
     }
 
     [Theory]
