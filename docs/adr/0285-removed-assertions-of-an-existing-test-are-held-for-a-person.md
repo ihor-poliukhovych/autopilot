@@ -23,8 +23,16 @@ This supersedes the part of ADR 0203 that makes a removed assertion a plain reje
   a person. The list shows each removed line as `(removed)`, and `autopilot pool approve-assertions` or the Inbox approves it.
 - Only a person's approval passes a file that lost assertions. A line `Allowed assertion changes:` in the task text does not,
   because an agent can write a task text. It still works for a file that lost none.
-- An approval covers exactly the listed changes. A removed line is recorded with its test method, and one approval covers one
-  change: a second equal line removed later, or the same line removed from another test, is held again.
+- An approval covers exactly the listed changes. Every changed or removed line is compared within its own test method and
+  recorded with the name of that method, and one approval covers one change: a second equal line removed later, or the same
+  line removed from another test, is held again. An approval recorded before this record names no test; it still covers its
+  change in a file that lost no assertion.
+- A test method is known by its name and its class or suite. When a test of the old file no longer exists and the change is
+  held (another test was added, so no method count fell), the hold says so: it names each such test with "this test method
+  no longer exists", also a test that had no assertion line to list, in the park reason, the command output, the task comment
+  and the Inbox. A renamed test reads the same way. A test removed with none added stays a plain rejection, and a rename that
+  keeps every assertion line in the file is not held.
+- A hold ends when a new run of the task starts, and when the pool parks the task for another reason.
 - A removed test method, an added skip or ignore marker and a deleted test file stay a plain rejection. The finding says that
   it cannot be approved and what to do instead: keep the test, or a person makes that change in a commit on the base branch
   and the task runs again. With such a finding, or any other one, nothing is held.
@@ -34,9 +42,10 @@ This supersedes the part of ADR 0203 that makes a removed assertion a plain reje
 
 Good: a task that removes a feature can get through, and a person sees every removed line.
 
-Bad: test methods are counted, not matched by name. A change that removes one test method and adds another is held for its
-assertions instead of rejected; the person sees the removed lines, not that a method is gone. An approval of equal lines in
-one test method does not say which of them was removed.
+Bad: a change that removes one test method and adds another is held for its assertions instead of rejected, and a person
+decides it with the list. Moving assertions between tests is noticed only when the file also loses or changes one; then the
+moved lines are listed as removed from their old test. An approval of equal lines in one test method does not say which of
+them was removed. The methods are found by reading brackets, not by parsing.
 
 ## Alternatives considered
 

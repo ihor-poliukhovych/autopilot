@@ -325,13 +325,12 @@ public static partial class RedTestGuard
         // The helpers of both versions, so that a call counts the same on both sides.
         var helpers = AssertionStatements.Helpers(before, path, AssertionPattern());
         helpers.UnionWith(AssertionStatements.Helpers(now, path, AssertionPattern()));
-        var oldAsserts = AssertionStatements.Of(before, path, AssertionPattern(), helpers);
-        var newAsserts = AssertionStatements.Of(now, path, AssertionPattern(), helpers);
+        var oldAsserts = AssertionStatements.Of(before, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
+        var newAsserts = AssertionStatements.Of(now, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
         // Removed counts by the assertion lines and, with the helper calls, by the statements: neither may hide the other.
         var removed = Math.Max(
             oldLines.Count(l => AssertionPattern().IsMatch(l)) - newLines.Count(l => AssertionPattern().IsMatch(l)),
             oldAsserts.Count - newAsserts.Count);
-        var added = new List<AssertionStatements.Assertion>();
         var remaining = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
         var missing = new List<AssertionStatements.Assertion>();
         foreach (var line in oldAsserts)
@@ -343,25 +342,6 @@ public static partial class RedTestGuard
             else
             {
                 missing.Add(line);
-            }
-        }
-
-        // The new lines no old line accounts for, in order: what a changed assertion became.
-        var unmatched = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
-        foreach (var line in oldAsserts)
-        {
-            if (unmatched.TryGetValue(line, out var left) && left > 0)
-            {
-                unmatched[line] = left - 1;
-            }
-        }
-
-        foreach (var line in newAsserts)
-        {
-            if (unmatched.TryGetValue(line, out var left) && left > 0)
-            {
-                unmatched[line] = left - 1;
-                added.Add(line);
             }
         }
 
@@ -377,72 +357,70 @@ public static partial class RedTestGuard
             if (changes is not null && missing.Count > 0 && missing.Count >= removed)
             {
                 approvable?.Add(finding);
-                ListChanges(path, before, now, helpers, missing, added, removed, changes);
+                ListChanges(path, before, now, helpers, changes);
             }
         }
 
         return found;
     }
 
-    private static void ListChanges(string path, string before, string now, IReadOnlySet<string> helpers, List<AssertionStatements.Assertion> missing, List<AssertionStatements.Assertion> added, int removed, List<AssertionChange> changes)
+    // The lines each test method lost, each paired in order with a line that method gained. Compared per method, so that a line
+    // is listed under the test that lost it, whatever another test holds (ADR 0285).
+    private static void ListChanges(string path, string before, string now, IReadOnlySet<string> helpers, List<AssertionChange> changes)
     {
-        // A removed assertion is paired, in order, only with an added one of the same test method; else New stays empty.
-        var addedByKey = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
-        var addedLeft = added.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
-        foreach (var (key, line) in KeyedAssertions(now, path, helpers))
+        var file = path.Replace('\\', '/');
+        var old = AssertionStatements.Owned(before, path, AssertionPattern(), helpers);
+        var current = AssertionStatements.Owned(now, path, AssertionPattern(), helpers);
+        var kept = current.GroupBy(a => (a.Owner?.Id, a.Assertion)).ToDictionary(g => g.Key, g => g.Count());
+        var lost = old.Where(a =>
         {
-            if (addedLeft.TryGetValue(line, out var n) && n > 0)
+            var key = (a.Owner?.Id, a.Assertion);
+            if (kept.TryGetValue(key, out var left) && left > 0)
             {
-                addedLeft[line] = n - 1;
-                if (!addedByKey.TryGetValue(key, out var q))
-                {
-                    addedByKey[key] = q = new Queue<string>();
-                }
-
-                q.Enqueue(line.Text);
+                kept[key] = left - 1;
+                return false;
             }
+
+            return true;
+        }).ToList();
+        var gained = current.Where(a =>
+        {
+            var key = (a.Owner?.Id, a.Assertion);
+            if (kept.TryGetValue(key, out var left) && left > 0)
+            {
+                kept[key] = left - 1;
+                return true;
+            }
+
+            return false;
+        }).GroupBy(a => a.Owner?.Id ?? string.Empty).ToDictionary(g => g.Key, g => new Queue<string>(g.Select(a => a.Assertion.Text)), StringComparer.Ordinal);
+
+        var methods = AssertionStatements.Methods(before, path);
+        var repeated = methods.GroupBy(m => m.Signature, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        string Name(AssertionStatements.Owner owner) => repeated.Contains(owner.Signature) ? $"{owner.Container} > {owner.Signature}" : owner.Signature;
+        var tests = Blocks(before).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
+        var present = AssertionStatements.Methods(now, path).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var gone = methods.Where(m => tests.Contains(m.Signature) && !present.Contains(m.Id)).ToList();
+        foreach (var (owner, assertion) in lost)
+        {
+            var next = gained.TryGetValue(owner?.Id ?? string.Empty, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
+            changes.Add(new AssertionChange(file, assertion.Text, next)
+            {
+                Test = owner is null ? null : Name(owner),
+                TestGone = owner is not null && gone.Contains(owner),
+            });
         }
 
-        var missingLeft = missing.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
-        foreach (var (key, line) in KeyedAssertions(before, path, helpers))
+        // A test that is gone and held no line of its own to list is still named.
+        foreach (var method in gone.Where(m => !lost.Any(a => a.Owner == m)))
         {
-            if (missingLeft.TryGetValue(line, out var n) && n > 0)
-            {
-                missingLeft[line] = n - 1;
-                var next = addedByKey.TryGetValue(key, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
-                changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, next)
-                {
-                    // Which test lost it, so that an approval does not cover the same line of another test.
-                    Test = removed > 0 && next.Length == 0 ? key : null,
-                });
-            }
-        }
-
-        // A missing assertion the walk did not find (a badly indented closing line) is still held, with an empty New.
-        foreach (var (line, n) in missingLeft)
-        {
-            for (var i = 0; i < n; i++)
-            {
-                changes.Add(new AssertionChange(path.Replace('\\', '/'), line.Text, string.Empty));
-            }
+            changes.Add(new AssertionChange(file, Name(method), string.Empty) { Test = Name(method), TestGone = true });
         }
     }
 
     // What a person can do instead of an approval, for a finding no approval covers (ADR 0285).
     private static string CannotBeApproved(string instead, string yourself) =>
         $"This cannot be approved: {instead}, or a person makes a commit on the base branch to {yourself} and the task runs again.";
-
-    // Each assertion with the key of its test method (empty before the first test method).
-    private static List<(string Key, AssertionStatements.Assertion Line)> KeyedAssertions(string content, string path, IReadOnlySet<string> helpers)
-    {
-        var result = new List<(string Key, AssertionStatements.Assertion Line)>();
-        foreach (var (key, text) in Blocks(content).Prepend((string.Empty, Preamble(content))))
-        {
-            result.AddRange(AssertionStatements.Of(text, path, AssertionPattern(), helpers).Select(line => (key, line)));
-        }
-
-        return result;
-    }
 
     // A test method as a block of lines: from its marker line to the line before the next method's marker. The key is the first
     // line that is not an attribute (the method signature, or the it(...) line), so the same method has the same key in two versions.

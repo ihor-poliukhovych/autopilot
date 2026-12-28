@@ -662,6 +662,42 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_approve_assertions_names_the_test_of_each_removal_in_its_output_and_comment()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("held"); // 1
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/A.cs", "Assert.True(x)", string.Empty) { Test = "public void A()", TestGone = true }], DateTimeOffset.UtcNow);
+        new PoolStateStore(ws, "demo").Park("1", null, "The gate holds assertion changes.", DateTimeOffset.UtcNow);
+
+        var ok = await Cli("pool", "approve-assertions", "1", "--project", "demo");
+
+        const string Place = "in `public void A()`: this test method no longer exists";
+        Assert.Contains("Assert.True(x) (removed) " + Place, ok.Out, StringComparison.Ordinal);
+        Assert.Contains("`Assert.True(x)` (removed) " + Place, Assert.Single(tasks.Show(1)!.Comments).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hold_ends_when_the_task_is_parked_for_another_reason()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        new Autopilot.Core.Tasks.LocalTaskService(ws, "demo").Add("held"); // 1
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        var state = new PoolStateStore(ws, "demo");
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/A.cs", "a", "b")], DateTimeOffset.UtcNow);
+        state.Park("1", null, "Held.", DateTimeOffset.UtcNow, ParkCode.AssertionChanges);
+        Assert.NotNull(approvals.Pending("1"));
+
+        state.Park("1", null, "Triage asks a person.", DateTimeOffset.UtcNow, ParkCode.AlwaysHuman);
+
+        Assert.Null(approvals.Pending("1"));
+        Assert.Equal(1, (await Cli("pool", "approve-assertions", "1", "--project", "demo")).Exit);
+    }
+
+    [Fact]
     public void Pool_approve_assertions_is_a_direct_child_of_pool_and_on_no_agent_allow_list()
     {
         var pool = CliApp.CreateRootCommand(new CliContext(TextReader.Null, new StringWriter(), new StringWriter())).Subcommands.Single(c => c.Name == "pool");

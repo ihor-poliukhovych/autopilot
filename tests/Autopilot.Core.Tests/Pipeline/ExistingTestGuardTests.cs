@@ -330,7 +330,7 @@ public sealed class ExistingTestGuardTests
 
     private static AssertionApprovalStore NewStore() => new(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]));
 
-    private static readonly AssertionChange TwoChanged = new(OldPath, "Assert.Equal(2, Old.Two());", "Assert.NotNull(Old.Two());");
+    private static readonly AssertionChange TwoChanged = new(OldPath, "Assert.Equal(2, Old.Two());", "Assert.NotNull(Old.Two());") { Test = "public void Two()" };
 
     [Fact]
     public async Task A_changed_assertion_without_approval_is_held_with_the_list_not_just_rejected()
@@ -419,6 +419,42 @@ public sealed class ExistingTestGuardTests
         Assert.True(last.BaseInHead,"the base the gate compares with must be contained in the gated head");
     }
 
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("method")]
+    public async Task A_run_that_ends_without_a_hold_drops_the_earlier_one(string change)
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoChanged], DateTimeOffset.UtcNow);
+
+        var result = await RunFixAsync(w =>
+        {
+            AddCalc(w);
+            if (change == "method")
+            {
+                Loosen(w, SecondMethod, string.Empty);
+            }
+        }, defaultPipeline: true, approvals: store);
+
+        Assert.Null(result.AssertionChangeReason);
+        Assert.Null(store.Pending("001"));
+        Assert.False(store.Approve("001", DateTimeOffset.UtcNow));
+    }
+
+    // An older approval does not make a held, unapproved checkpoint count as approved: the task is implemented again.
+    [Fact]
+    public async Task A_rerun_without_approval_implements_again_even_with_an_older_approval()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [new AssertionChange(OldPath, "a", "b")], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+        var runs = new int[1];
+
+        await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, implementerRuns: runs, betweenRuns: () => Assert.NotNull(store.Pending("001")));
+
+        Assert.Equal(2, runs[0]);
+    }
+
     [Fact]
     public async Task A_new_head_with_further_assertion_changes_needs_a_new_approval()
     {
@@ -467,7 +503,7 @@ public sealed class ExistingTestGuardTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains("`Assert.Equal(3, Old.Two());`", result.AssertionChangeReason, StringComparison.Ordinal);
         Assert.DoesNotContain("Assert.NotNull(Old.Two());", result.AssertionChangeReason, StringComparison.Ordinal);
-        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], store.Pending("001")!.Changes);
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());") { Test = "public void Two()" }], store.Pending("001")!.Changes);
     }
 
     [Fact]
@@ -606,7 +642,7 @@ public sealed class ExistingTestGuardTests
     {
         var check = Check(OldText.Replace("Assert.Equal(2, Old.Two())", "Assert.Equal(3, Old.Two())", StringComparison.Ordinal));
 
-        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], check.Changes);
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());") { Test = "public void Two()" }], check.Changes);
     }
 
     [Fact]
@@ -617,14 +653,14 @@ public sealed class ExistingTestGuardTests
             .Replace("        Assert.Equal(1, Old.One());\n", string.Empty, StringComparison.Ordinal)
             .Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(2, Old.Two());\n        Assert.Equal(9, Old.Nine());", StringComparison.Ordinal));
 
-        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", string.Empty)], check.Changes);
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", string.Empty) { Test = "public void One()" }], check.Changes);
 
         // Two removed and one added in the same method: paired in order, the extra one is empty.
         var same = Check(OldText.Replace("Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());", StringComparison.Ordinal)
             .Replace("Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);", StringComparison.Ordinal));
         Assert.Equal([
-            new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);"),
-            new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], same.Changes);
+            new AssertionChange(OldPath, "Assert.Equal(1, Old.One());", "Assert.True(Old.One() == 1);") { Test = "public void One()" },
+            new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());") { Test = "public void Two()" }], same.Changes);
     }
 
     [Fact]
@@ -638,7 +674,7 @@ public sealed class ExistingTestGuardTests
             File.WriteAllText(Path.Combine(folder, OldPath), before.Replace("Be(1)", "Be(2)", StringComparison.Ordinal));
             var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, before)]), folder, []);
 
-            Assert.Equal([new AssertionChange(OldPath, "}).Should().Be(1);", string.Empty)], check.Changes);
+            Assert.Equal([new AssertionChange(OldPath, "}).Should().Be(1);", "}).Should().Be(2);") { Test = "public void One()" }], check.Changes);
 
             var weakened = check.Findings.Where(f => f.RuleId == RedTestGuard.ExistingLoosenedRule).ToList();
             Assert.NotEmpty(weakened);

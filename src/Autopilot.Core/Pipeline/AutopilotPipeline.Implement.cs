@@ -191,6 +191,9 @@ public sealed partial class AutopilotPipeline
             saved = null;
         }
 
+        // A new run holds its own changes: what an earlier run held can no longer be approved.
+        options.AssertionApprovals?.Clear(id);
+
         // ADR 0086: the pool master rewrote the task as a simpler one with a fresh budget, and the text differs from the one
         // the last attempt worked on (or no checkpoint is left): the new attempt starts from the base branch.
         var freshStart = FreshStart.IsMarked(runFolder) && stored?.TextHash != textHash;

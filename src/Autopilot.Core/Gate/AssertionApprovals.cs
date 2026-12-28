@@ -11,9 +11,17 @@ namespace Autopilot.Core.Gate;
 /// </summary>
 public sealed record AssertionChange(string File, string Old, string New)
 {
-    /// <summary>The test method a removed assertion was in, in a file that lost assertions (ADR 0285): an approval covers that one.</summary>
+    /// <summary>The test method the line was in (ADR 0285): an approval covers the change in that one. Null outside every method.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Test { get; init; }
+
+    /// <summary>The test method is not in the changed file any more.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TestGone { get; init; }
+
+    /// <summary>Where the line was, as the park reason, the command and the task comment say it after the change; empty outside a test.</summary>
+    [JsonIgnore]
+    public string Place => Test is null ? string.Empty : $" in `{Test}`" + (TestGone ? ": this test method no longer exists" : string.Empty);
 }
 
 /// <summary>The assertion changes a gate run held for a person (pending) or a person approved, for one task and one head commit.</summary>
@@ -161,9 +169,16 @@ public static partial class AssertionApprovals
         ArgumentNullException.ThrowIfNull(changes);
         var allowed = PreApprovedPaths(taskBody);
         var approved = (store?.ApprovedChanges(taskId) ?? []).ToList();
-        return [.. changes.Where(c =>
-            !(personOnly?.Contains(c.File) != true && allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
-            && !approved.Remove(c))];
+        bool PersonOnly(AssertionChange c) => personOnly?.Contains(c.File) == true;
+        var open = changes
+            .Where(c => PersonOnly(c) || !allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
+            .Where(c => !approved.Remove(c))
+            .ToList();
+        // An approval recorded without a test (before ADR 0285) still covers its change in a file that lost no assertion.
+        open.RemoveAll(c => !PersonOnly(c)
+            && approved.FirstOrDefault(a => a.Test is null && a.File == c.File && a.Old == c.Old && a.New == c.New) is { } earlier
+            && approved.Remove(earlier));
+        return open;
     }
 
     /// <summary>The text a held task is parked with: each changed assertion with its file, the old line and the new line.</summary>
@@ -174,6 +189,7 @@ public static partial class AssertionApprovals
         {
             text.Append("\n- ").Append(change.File).Append(": `").Append(change.Old).Append('`');
             _ = change.New.Length == 0 ? text.Append(" (removed)") : text.Append(" -> `").Append(change.New).Append('`');
+            text.Append(change.Place);
         }
 
         return text.ToString();
