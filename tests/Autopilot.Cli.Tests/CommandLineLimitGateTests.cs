@@ -111,6 +111,27 @@ public sealed class CommandLineLimitGateTests
     }
 
     [Fact]
+    public async Task A_small_base_run_that_crashes_in_the_extra_slot_is_run_again_in_the_normal_queue_and_only_the_rerun_counts()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("tests/Demo.Tests/SmallTests.cs", "namespace Demo.Tests;\npublic class SmallTests { [Fact] public void Works() { } }\n");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "add test"))!;
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = "dotnet test" } };
+        var launcher = new FakeLauncher { CrashingBaseRun = 1, FailingClass = "SmallTests" };
+        var lines = new List<string>();
+        using var scope = GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = launcher }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Equal(2, launcher.BaseTestRuns.Count);
+        Assert.Equal(BaseTestOutcome.FailsOnBase, Assert.Single(input.Tests.NewTestsOnBase!).Outcome);
+        Assert.Contains(lines, l => l.Contains("gate-basetests test slot: extra, waited", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("gate-basetests test slot: normal, waited", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_refused_command_is_named_as_the_cause_instead_of_a_failed_test()
     {
         var input = await CollectAsync(new FakeLauncher { RefusesHead = true });

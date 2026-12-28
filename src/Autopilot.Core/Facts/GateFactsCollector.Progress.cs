@@ -13,20 +13,29 @@ public sealed partial class GateFactsCollector
     /// Takes a test-step slot. A gate that has to wait writes it to the gate progress, which shows the wait on the pool slot and
     /// reports how long it took. The slot is released when the result is disposed.
     /// </summary>
-    private async Task<IDisposable> TestSlotAsync(string label, CancellationToken ct)
+    private async Task<IDisposable> TestSlotAsync(string label, CancellationToken ct, bool extra = false)
     {
         var progress = GateProgress.Current;
         IDisposable? wait = null;
+        var started = DateTimeOffset.UtcNow;
+        Action? onWait = () =>
+        {
+            progress?.Note($"{label} test {GateTestSlots.WaitingText}");
+            wait = progress?.SlotWait(label);
+        };
+        Action<string> onUnusable = reason => progress?.Note($"the test slot folder cannot be used, so only this process's limit holds: {reason}");
         try
         {
-            return await TestSlots.AcquireAsync(config.Gate.MaxConcurrentTestSteps,
-                () =>
-                {
-                    progress?.Note($"{label} test {GateTestSlots.WaitingText}");
-                    wait = progress?.SlotWait(label);
-                },
-                ct,
-                reason => progress?.Note($"the test slot folder cannot be used, so only this process's limit holds: {reason}")).ConfigureAwait(false);
+            var slot = extra
+                ? await TestSlots.AcquireExtraAsync(onWait, ct, onUnusable).ConfigureAwait(false)
+                : await TestSlots.AcquireAsync(config.Gate.MaxConcurrentTestSteps, onWait, ct, onUnusable).ConfigureAwait(false);
+            if (label == "gate-basetests")
+            {
+                var seconds = (int)Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds);
+                progress?.Note($"{label} test slot: {(extra ? "extra" : "normal")}, waited {seconds} s");
+            }
+
+            return slot;
         }
         finally
         {

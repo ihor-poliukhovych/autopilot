@@ -54,6 +54,28 @@ public sealed class GateTestSlotsMachineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_small_run_takes_the_extra_slot_at_once_while_the_normal_slot_is_held_and_two_small_runs_never_overlap()
+    {
+        var normal = await Granted(Take(Pool()));
+        var waited = 0;
+
+        // Another pool holds the normal slot: a small run still starts at once, a normal request waits.
+        var small = Pool().AcquireExtraAsync(() => waited++, CancellationToken.None);
+        Assert.True(small.IsCompleted);
+        Assert.Equal(0, waited);
+        Assert.False(Take(Pool()).IsCompleted);
+
+        // A second small run, also from another pool, waits for the first one.
+        var second = Pool().AcquireExtraAsync(() => waited++, CancellationToken.None);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(1, waited);
+
+        (await small).Dispose();
+        using var lease = await Granted(second);
+        normal.Dispose();
+    }
+
+    [Fact]
     public async Task A_pool_that_waits_is_served_before_the_next_gate_of_the_pool_that_released()
     {
         var a = Pool();

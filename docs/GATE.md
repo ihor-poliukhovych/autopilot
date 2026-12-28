@@ -44,6 +44,10 @@ that the branch grew.
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
   "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
   branch, to the slice commands and to the named-test rerun of a parked task.
+- The run of the new tests on the old code (`gate-basetests`) with at most 5 test classes uses an extra slot of its own (ADR 0286):
+  it does not wait for the normal slots, and at most one such run is active in the workspace (lock files `extra-*.lock` in
+  `gate-test-slots`). If it times out, crashes its test host or fails with no failed test, it is run again in the normal queue and
+  only that result counts. `gate-progress.txt` says `gate-basetests test slot: extra` or `normal`, and how long it waited.
 - At most `gate.maxConcurrentTestSteps` gate test steps run at once (default 1, at least 1; ADR 0262), counted over every pool
   that uses the same workspace folder. A gate that has to wait writes `waiting for another gate's tests` to `gate-progress.txt`,
   `pool status` shows `waits for a test slot` with the minutes, and the wait does not count against the task's hours or a

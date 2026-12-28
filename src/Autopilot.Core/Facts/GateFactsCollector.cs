@@ -313,16 +313,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
             DeleteFolder(results);
             Directory.CreateDirectory(results);
-            var started = DateTime.UtcNow.AddSeconds(-2);
             var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
-            if (await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false) is not { } succeeded)
+            var (succeeded, counts, failed) = await RunBaseWithExtraSlotAsync(qualified, path, results, log, ct).ConfigureAwait(false);
+            if (succeeded is null)
             {
                 return null;
             }
 
-            var counts = ReadCounts(results, started, log);
-            var failed = TrxTestCounts.FailedTests(results, started);
-            if (failed.Count == 0 && (!counts.Found || !succeeded))
+            if (failed.Count == 0 && (!counts.Found || succeeded != true))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
                 log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");

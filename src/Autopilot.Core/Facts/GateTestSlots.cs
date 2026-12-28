@@ -19,8 +19,8 @@ public sealed class GateTestSlots
     /// <summary>The folder of the slot files, inside the workspace folder.</summary>
     public const string FolderName = "gate-test-slots";
 
-    /// <summary>The file a process holds while it waits for a slot file, so only one waiting gate of the machine looks at a time.</summary>
-    private const string TurnFile = "turn.lock";
+    /// <summary>The most test classes a <c>gate-basetests</c> run may name and still use the extra slot (ADR 0286).</summary>
+    public const int MaxExtraClasses = 5;
 
     private static readonly ConcurrentDictionary<string, GateTestSlots> ByFolder =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -34,14 +34,37 @@ public sealed class GateTestSlots
     private readonly Lock _lock = new();
     private readonly LinkedList<Waiter> _waiters = new();
     private readonly TimeSpan _poll;
+    private readonly string _prefix;
+    private GateTestSlots? _extra;
     private int _active;
     private int _warned;
     private long _yieldUntil;
 
     public GateTestSlots(string? folder = null, TimeSpan? pollInterval = null)
+        : this(folder, pollInterval, string.Empty)
+    {
+    }
+
+    private GateTestSlots(string? folder, TimeSpan? pollInterval, string prefix)
     {
         Folder = folder;
         _poll = pollInterval ?? TimeSpan.FromSeconds(1);
+        _prefix = prefix;
+    }
+
+    /// <summary>
+    /// The extra slot (ADR 0286): one slot of its own, with its own lock files in the same folder, so at most one small run holds
+    /// it in the workspace and it never waits for the normal slots.
+    /// </summary>
+    public Task<IDisposable> AcquireExtraAsync(Action? onWait, CancellationToken ct, Action<string>? onUnusable = null)
+    {
+        GateTestSlots extra;
+        lock (_lock)
+        {
+            extra = _extra ??= new GateTestSlots(Folder, _poll, "extra-");
+        }
+
+        return extra.AcquireAsync(1, onWait, ct, onUnusable);
     }
 
     /// <summary>The folder of the slot files; null when the limit holds inside this process only.</summary>
@@ -156,7 +179,7 @@ public sealed class GateTestSlots
         try
         {
             Directory.CreateDirectory(Folder);
-            waiter.Turn ??= TryHold(Path.Combine(Folder, TurnFile));
+            waiter.Turn ??= TryHold(Path.Combine(Folder, _prefix + "turn.lock"));
             if (waiter.Turn is null)
             {
                 return false;
@@ -165,7 +188,7 @@ public sealed class GateTestSlots
             // The highest slot first: a pool with a lower limit can use only the low ones.
             for (var number = limit; number >= 1 && slot is null; number--)
             {
-                slot = TryHold(Path.Combine(Folder, $"slot-{number}.lock"));
+                slot = TryHold(Path.Combine(Folder, $"{_prefix}slot-{number}.lock"));
             }
 
             if (slot is null)

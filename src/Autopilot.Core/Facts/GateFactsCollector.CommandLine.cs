@@ -12,14 +12,14 @@ public sealed partial class GateFactsCollector
     /// one, and every command writes under <paramref name="results"/>, so they are read together. Returns whether all commands
     /// passed, or null when the run was not possible.
     /// </summary>
-    private async Task<bool?> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    private async Task<bool?> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct, bool extraSlot = false)
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
         var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
-        using var slot = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
+        using var slot = await TestSlotAsync("gate-basetests", ct, extraSlot).ConfigureAwait(false);
         for (var i = 0; i < batches.Count; i++)
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
@@ -44,6 +44,32 @@ public sealed partial class GateFactsCollector
         }
 
         return succeeded;
+    }
+
+    /// <summary>
+    /// Runs the classes on the base and reads the result. A small run uses the extra slot (ADR 0286); when it gives no failed test
+    /// (timeout, crash, no result), it is run again in the normal queue and only that result is returned.
+    /// </summary>
+    private async Task<(bool? Succeeded, TrxCounts Counts, IReadOnlyList<string> Failed)> RunBaseWithExtraSlotAsync(
+        IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    {
+        var small = classes.Count <= GateTestSlots.MaxExtraClasses;
+        while (true)
+        {
+            var started = DateTime.UtcNow.AddSeconds(-2);
+            var succeeded = await RunClassesOnBaseAsync(classes, path, results, log, ct, small).ConfigureAwait(false);
+            var counts = succeeded is null ? new TrxCounts(0, 0, 0, 0) : ReadCounts(results, started, log);
+            IReadOnlyList<string> failed = succeeded is null ? [] : TrxTestCounts.FailedTests(results, started);
+            if (!small || (succeeded is not null && (failed.Count > 0 || (counts.Found && succeeded == true))))
+            {
+                return (succeeded, counts, failed);
+            }
+
+            log.AppendLine("== gate-basetests: the run in the extra slot gave no failed test, so it is run again in the normal queue");
+            DeleteFolder(results);
+            Directory.CreateDirectory(results);
+            small = false;
+        }
     }
 
     /// <summary>Joins the filter parts with '|' into filters of at most <paramref name="maxLength"/> characters, in order. No part is left out.</summary>
