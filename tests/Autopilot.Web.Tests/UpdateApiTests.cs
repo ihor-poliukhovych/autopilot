@@ -50,6 +50,7 @@ public sealed class UpdateApiTests : IDisposable
             return Task.FromResult(call switch
             {
                 ["git", "status", ..] => new RunOutcome(0, string.Empty),
+                ["git", "ls-files", ..] => new RunOutcome(0, string.Empty),
                 ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
                 ["git", "rev-list", ..] => new RunOutcome(0, "55\n"),
                 _ => new RunOutcome(0, "ok"),
@@ -291,7 +292,7 @@ public sealed class UpdateApiTests : IDisposable
         // While it waits: the pool is paused, nothing is installed yet.
         Assert.NotNull(state.CurrentPause());
         Assert.Equal("wait", waiting.GetProperty("mode").GetString());
-        Assert.Empty(runner.Calls);
+        Assert.DoesNotContain(runner.Calls, c => c[0] == "dotnet" || c[1] == "pull");
 
         EndFakePool(state, alive);
         var progress = await FinishedUpdateAsync(ui);
@@ -322,7 +323,7 @@ public sealed class UpdateApiTests : IDisposable
         Assert.True(progress.GetProperty("cancelled").GetBoolean());
         Assert.Equal("refused", progress.GetProperty("result").GetString());
         Assert.Null(state.CurrentPause());
-        Assert.Empty(runner.Calls);
+        Assert.DoesNotContain(runner.Calls, c => c[0] == "dotnet" || c[1] == "pull");
     }
 
     [Fact]

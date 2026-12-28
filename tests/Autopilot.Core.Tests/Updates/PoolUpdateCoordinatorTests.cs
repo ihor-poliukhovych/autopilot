@@ -80,6 +80,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
                 ["git", "status", ..] => new RunOutcome(0, string.Empty),
                 ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
                 ["git", "rev-list", ..] => new RunOutcome(0, "55\n"),
+                ["git", "ls-files", ..] => new RunOutcome(0, string.Empty),
                 _ => new RunOutcome(0, "ok"),
             });
         }
@@ -102,8 +103,16 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         },
     };
 
-    private UpdateService Service() => new(_workspace, new UpdateOptions
+    private sealed class Versions(string json) : HttpMessageHandler
     {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"versions\":[" + json + "]}") });
+    }
+
+    private UpdateService Service(string versions = "\"1.0.0\"") => new(_workspace, new UpdateOptions
+    {
+        Http = new HttpClient(new Versions(versions)),
+        Packages = new PackageFeedOptions { VersionsUrl = "https://feed.test/index.json" },
         Current = new AppVersion("0.9.0", "abc1234"),
         Runner = new Runner(this),
         Launcher = new Launcher(this),
@@ -230,6 +239,63 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         Assert.Contains(log, l => l.StartsWith("Paused the pool of project shop", StringComparison.Ordinal));
         Assert.Contains(log, l => l.StartsWith("Waiting for 3 running agents", StringComparison.Ordinal));
         Assert.Contains(log, l => l.StartsWith("Started the pool run of project shop again", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(PoolUpdateMode.Wait)]
+    [InlineData(PoolUpdateMode.Stop)]
+    public async Task With_nothing_newer_to_install_no_pool_is_paused_and_no_agent_is_stopped(PoolUpdateMode mode)
+    {
+        StartPool(2);
+        var coordinator = new PoolUpdateCoordinator(_workspace, Options());
+
+        var outcome = await coordinator.ApplyAsync(Service("\"0.9.0\""), Info(), null, mode, null, null, default);
+
+        Assert.Equal(UpdateState.Refused, outcome.Result.State);
+        Assert.Contains("nothing newer", outcome.Result.Message, StringComparison.Ordinal);
+        Assert.Null(State.CurrentPause());
+        Assert.Equal(2, State.Slots().Count(s => s.State == "running"));
+        Assert.Empty(_killed);
+        Assert.Empty(_runs);
+        Assert.Contains("Updating from NuGet.org", PoolUpdateCoordinator.ReadLog(Service()).First(), StringComparison.Ordinal);
+    }
+
+    private sealed class Head7 : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"sha\":\"abc1234def5678\",\"commit\":{\"message\":\"fix: x\"}}") });
+    }
+
+    [Theory]
+    [InlineData(PoolUpdateMode.Wait)]
+    [InlineData(PoolUpdateMode.Stop)]
+    public async Task With_a_clone_already_at_the_head_of_main_no_pool_is_paused_and_no_agent_is_stopped(PoolUpdateMode mode)
+    {
+        StartPool(2);
+        var clone = new UpdateService(_workspace, new UpdateOptions
+        {
+            Http = new HttpClient(new Head7()),
+            Current = new AppVersion("0.9.0", "abc1234"),
+            Runner = new Runner(this),
+            Launcher = new Launcher(this),
+            IsProcessAlive = _alive.Contains,
+            Now = () => _clock,
+            ToolsFolder = Path.Combine(_temp, "tools"),
+            ProcessPath = Path.Combine(_temp, "tools", "autopilot.exe"),
+            RunsInPlace = true,
+            BuiltFrom = Path.Combine(_temp, "clone"),
+        }, UpdateSource.Clone);
+        var coordinator = new PoolUpdateCoordinator(_workspace, Options());
+
+        var outcome = await coordinator.ApplyAsync(clone, Info(), null, mode, null, null, default);
+
+        Assert.Equal(UpdateState.Refused, outcome.Result.State);
+        Assert.Contains("nothing newer", outcome.Result.Message, StringComparison.Ordinal);
+        Assert.Null(State.CurrentPause());
+        Assert.Equal(2, State.Slots().Count(s => s.State == "running"));
+        Assert.Empty(_killed);
+        Assert.Empty(_launched);
+        Assert.DoesNotContain(_runs, r => r is ["git", "pull", ..] or ["dotnet", ..]);
     }
 
     [Fact]

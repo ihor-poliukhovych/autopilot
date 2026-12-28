@@ -322,10 +322,22 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
             progress?.Invoke(line);
         }
 
+        foreach (var line in service.DescribeSource(info))
+        {
+            Log(line);
+        }
+
         var running = Running();
         if (mode == PoolUpdateMode.Refuse || running.Count == 0)
         {
             return new PoolUpdateOutcome(await service.ApplyAsync(info, progress, restart, CancellationToken.None).ConfigureAwait(false), [], false);
+        }
+
+        // Everything that can refuse is checked before the first pool is paused, so a refusal costs the pools nothing.
+        if (await service.PreflightAsync(Log, cancel).ConfigureAwait(false) is { } refusal)
+        {
+            File.WriteAllText(service.LogPath, UpdateService.ResultPrefix + (refusal.State == UpdateState.Manual ? "manual " : "refused ") + refusal.Message + Environment.NewLine);
+            return new PoolUpdateOutcome(refusal, [], false);
         }
 
         Log(mode == PoolUpdateMode.Wait ? "Update when the agents finish: pausing the pool." : "Update now: stopping the agents.");
