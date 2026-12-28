@@ -187,10 +187,6 @@ public sealed partial class PoolRunner
         prior is null or RunState.Approving or RunState.WaitingToMerge or RunState.Merging
             or RunState.Parked or RunState.Stopped or RunState.Done;
 
-    // A task with no run row (from before the model) is asked too: the kept checkpoint and the approval are the evidence.
-    private static bool IsAssertionHoldPark(PipelineRun? prior) =>
-        prior is null || prior is { State: RunState.Parked, EndedReason: { } reason } && reason == nameof(ParkCode.AssertionChanges);
-
     // The merge-only pass: a run waiting to merge, a run parked with the merge-waiting code (ADR 0051), or a run that was
     // stopped. A park that has another code, or a run in an earlier step, has no gated change that waits.
     private static bool MayWaitToMerge(PipelineRun? prior) => prior is null || prior.State switch

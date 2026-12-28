@@ -4,15 +4,6 @@ import { ensureStepRegistry, stepIdOf } from './stepnames.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
-/**
- * The Edit button of the task panel (D-087 rule 4): a `.bt.i` pencil icon with a title, next to the title and on the
- * Description section, never among the run actions. Written by hand (the .bt classes of buttons.js) so that this module
- * stays free of other imports.
- */
-export const editButton = ({ title = 'Edit task', onclick = null, attrs = {} } = {}) =>
-  h('button', { type: 'button', class: 'bt i', 'data-action': 'edit-task', title, 'aria-label': title, ...attrs, onclick },
-    svgIcon('M11 2.5l2.5 2.5L5.5 13H3v-2.5L11 2.5zM9.5 4l2.5 2.5', 14, 16));
-
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
 // The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
 export function signInBannerFor(groups, note) {
@@ -30,11 +21,6 @@ import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows, q
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
-
-export const STAGES = [
-  ['backlog', 'Backlog'], ['triaged', 'Triaged'], ['pool', 'In pool'], ['run', 'Running'],
-  ['gate', 'Gate'], ['pr', 'Draft PR'], ['person', 'Needs a person'], ['done', 'Done'],
-];
 
 /** Which lane a task is in, from its triage, pool state, last run and active job. */
 export function stageOf(item, job) {
@@ -277,19 +263,6 @@ export function triageWaitStages(stages, item, c) {
   return stages.map(s => (s.id === 'intake' && s.state === 'problem' && !s.runFailed && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
 }
 
-/**
- * A step that waits for a person (Merge with a draft, Verify) is amber with the words "needs a person", like the strip's dot:
- * the card says a person is due and no agent works on it (no chip runs live). Only the existing `.paused` classes are used.
- */
-export function personStages(stages, c) {
-  if (!c || !c.actionDue) return stages;
-  return stages.map(s => {
-    const chips = s.subSteps || [];
-    if (s.state !== 'current' || chips.some(x => x.state === 'current' && x.since)) return s;
-    return { ...s, person: true, subSteps: chips.map(x => (x.state === 'current' ? { ...x, state: 'paused', person: true } : x)) };
-  });
-}
-
 const CHIP_LABEL = { off: 'not run', waiting: 'waits for a person', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped', stopped: 'stopped' };
 
 /** The five status words of a step (the strip uses the same ones); a usage-limit pause keeps its own text. */
@@ -331,17 +304,6 @@ export function mcpBadges(list) {
   return h('span', { class: 'mcp-badges', 'data-part': 'mcp' }, list.map(m => h('span', { class: 'mcp-badge', 'data-server': m.server, title: m.text, role: 'img', 'aria-label': m.text },
     m.iconUrl ? h('img', { src: m.iconUrl, alt: '', 'aria-hidden': 'true', loading: 'lazy' }) : h('span', { class: 'mcp-letter', 'aria-hidden': 'true' }, m.letter),
     h('span', { class: 'mcp-count', 'aria-hidden': 'true' }, String(m.calls)))));
-}
-
-/**
- * What the panel says is next (#605, #853): the state of the next-step bar (nextbar.js) with its sentence and the short
- * reason the stepper shows under its first open step. Returns { state, text, reason }; the bar decides every state from
- * the same facts as the steps.
- */
-export function nextState(item, jobs = [], ctx = {}) {
-  if (!item) return null;
-  const model = barModel({ ...barFacts(item, ctx.card || { status: ctx.status }, jobs, ctx) });
-  return { state: model.state, text: model.say, reason: stepReason(model) };
 }
 
 // The step whose sub-steps are grouped by attempt, by id (task 635): the ids are the Core registry's.

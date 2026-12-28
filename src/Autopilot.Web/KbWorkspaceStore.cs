@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Autopilot.Core.Config;
 using Autopilot.Core.Knowledge;
 
@@ -89,13 +88,5 @@ public static class KbWorkspaceStore
         {
             return scope.Project.RepositoryFolder;
         }
-    }
-
-    /// <summary>Adds the "update" part to a write result.</summary>
-    public static JsonNode WithOutcome(ProjectScope scope, JsonNode result)
-    {
-        var node = result as JsonObject ?? [];
-        node["update"] = System.Text.Json.JsonSerializer.SerializeToNode(Outcome(scope), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        return node;
     }
 }

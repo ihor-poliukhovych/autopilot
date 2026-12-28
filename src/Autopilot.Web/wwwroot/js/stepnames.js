@@ -25,9 +25,6 @@ export function ensureStepRegistry(get) {
   return loading;
 }
 
-/** The ids of the steps in order. */
-export const stepIds = () => registry.steps.map(s => s.id);
-
 /** The display name of a step id (the id itself while no registry is known). */
 export const stepName = id => { const s = registry.steps.find(x => x.id === id); return s ? s.name : String(id || ''); };
 

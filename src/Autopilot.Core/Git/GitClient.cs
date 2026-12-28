@@ -778,12 +778,9 @@ public sealed class GitClient
 
     /// <summary>
     /// Merges <paramref name="branch"/> into the branch checked out in <paramref name="worktreePath"/> with a merge commit.
-    /// Returns the new head, or null (after aborting) when the merge conflicts.
+    /// Returns the new head, or null (after aborting)
+    /// when the merge conflicts; then it also names the files that conflict (read before the merge is aborted).
     /// </summary>
-    public async Task<string?> MergeNoFastForwardAsync(string worktreePath, string branch, string message, CancellationToken ct = default) =>
-        (await MergeNoFastForwardWithConflictsAsync(worktreePath, branch, message, ct).ConfigureAwait(false)).Head;
-
-    /// <summary>Like <see cref="MergeNoFastForwardAsync"/>, and when the merge conflicts also names the files that conflict (read before the merge is aborted).</summary>
     public async Task<(string? Head, IReadOnlyList<string> Conflicts)> MergeNoFastForwardWithConflictsAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
     {
         var (head, conflicts) = await StartMergeAsync(worktreePath, branch, message, ct).ConfigureAwait(false);

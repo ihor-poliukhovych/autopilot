@@ -504,8 +504,6 @@ export const STEPS = [
   },
 ];
 
-export const STEP_COUNT = STEPS.length + 1; // the summary is the last step
-
 export function trustField(draft) {
   const box = h('fieldset', {}, h('legend', {}, 'Trust'));
   for (const [value, label, hint] of TRUST_LEVELS) {
@@ -612,10 +610,6 @@ export async function runChecks(step, draft, target, { projectKey, force = false
   } finally {
     clearInterval(timer);
   }
-}
-
-export async function loadDefaults(folder, baseBranch) {
-  return post('/wizard/defaults', { folder, baseBranch });
 }
 
 /** Reads the folder (nothing is written) and returns { draft, analysis }: every value with the evidence behind it. */

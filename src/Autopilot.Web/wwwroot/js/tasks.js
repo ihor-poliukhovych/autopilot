@@ -672,40 +672,6 @@ export async function groupAutomatically(key, reload) {
   } catch (e) { toast(e.message, true); }
 }
 
-/**
- * Starts the triage of one task and follows its job until it ends, then tells the person how it went:
- * the error text when it failed. Used by the task list, the task page and Needs a person.
- */
-export async function startTriage(button, key, id, after) {
-  const label = button.textContent;
-  await busy(button, async () => {
-    try {
-      let job = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/triage`);
-      toast('Triage is running. This takes a minute or two.');
-      button.textContent = 'Triaging…';
-      while (job.isActive) {
-        await new Promise(r => setTimeout(r, 2000));
-        job = (await get(`${base(key)}/jobs/${encodeURIComponent(job.id)}`)).job;
-      }
-      if (job.status === 'succeeded') toast('Triage done.');
-      else toast(`Triage failed: ${job.message || 'see the job log'}`, true);
-    } catch (e) { toast(e.message, true); }
-    finally { button.textContent = label; }
-    if (after) await after();
-  });
-}
-
-/** Starts the implement job of one task (the CLI's `implement <id>`); the page follows the job on the steps. The server refuses a second start. */
-export async function startImplement(button, key, id, after, { noPublish = false } = {}) {
-  await busy(button, async () => {
-    try {
-      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`, noPublish ? { noPublish: true } : undefined);
-      toast('Implementation started. Follow it on the steps.');
-    } catch (e) { toast(e.message, true); }
-    if (after) await after();
-  });
-}
-
 /** Puts one task at the end of the pool queue. */
 export async function addToPool(button, key, id, after) {
   await busy(button, async () => {

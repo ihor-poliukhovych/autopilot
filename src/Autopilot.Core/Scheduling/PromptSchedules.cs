@@ -496,15 +496,6 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     public static bool IsExpired(PromptSchedule schedule, DateTimeOffset now) =>
         schedule.IsOnce && !schedule.Enabled && schedule.RanAt is { } ran && now - ran >= OnceExpiry;
 
-    /// <summary>Removes the once-only automations that have expired, with their runs. Returns their ids.</summary>
-    public IReadOnlyList<string> PurgeExpired()
-    {
-        var now = _clock.GetUtcNow();
-        var gone = ListAll().Where(s => IsExpired(s, now)).Select(s => s.Id).ToList();
-        gone.ForEach(id => Remove(id));
-        return gone;
-    }
-
     /// <summary>A once-only automation has run: it turns itself off and stays in the list, greyed, for 14 days.</summary>
     public void MarkOnceDone(string id)
     {
