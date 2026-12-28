@@ -73,7 +73,7 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
             return [];
         }
 
-        var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-keeper");
+        var folder = Path.Combine(runFolder, $"{TimeProvider.System.GetUtcNow().UtcDateTime:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-keeper");
         Directory.CreateDirectory(folder);
         var role = new RoleConfig { Model = model, MaxToolCalls = 20, AllowedTools = ["Read", "Grep", "Glob"] };
         var run = await runner.RunAsync(

@@ -39,7 +39,7 @@ public static class InvestigationStore
     {
         var folder = ProjectPaths.RunFolder(projectRoot, item.Id, dataFolder);
         Directory.CreateDirectory(folder);
-        var record = new Record(item.Id, DateTimeOffset.UtcNow, TriageStore.TextHash(item), report);
+        var record = new Record(item.Id, TimeProvider.System.GetUtcNow(), TriageStore.TextHash(item), report);
         await File.WriteAllTextAsync(Path.Combine(folder, JsonName), JsonSerializer.Serialize(record, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(folder, MarkdownName), $"# Investigation: {item.Id} {item.Title}\n\n{report.ToMarkdown()}", ct).ConfigureAwait(false);
     }

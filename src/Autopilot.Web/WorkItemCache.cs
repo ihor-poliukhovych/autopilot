@@ -10,7 +10,7 @@ namespace Autopilot.Web;
 /// </summary>
 public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = null)
 {
-    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<DateTimeOffset> _clock = clock ?? (() => TimeProvider.System.GetUtcNow());
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _notices = new(StringComparer.Ordinal);
     private readonly HashSet<string> _read = new(StringComparer.Ordinal);
@@ -192,7 +192,7 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
     {
         public Task<IReadOnlyList<WorkItem>> Task { get; set; } = null!;
 
-        public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset At { get; set; } = TimeProvider.System.GetUtcNow();
 
         public bool Refreshing { get; set; }
     }

@@ -61,6 +61,41 @@ public sealed class StepLogsTests : IDisposable
     }
 
     [Fact]
+    public void A_step_that_called_a_project_server_shows_its_badge_and_its_parent_the_sum_and_a_step_that_was_only_given_it_shows_none()
+    {
+        var hook = string.Join('\n',
+            """{"tool":"mcp__logs__get_error_groups","decision":"allow","reason":""}""",
+            """{"tool":"mcp__logs__get_error_details","decision":"allow","reason":""}""",
+            """{"tool":"mcp__logs__get_error_details","decision":"deny","reason":"cap"}""",
+            """{"tool":"mcp__diagnostics__x","decision":"allow","reason":""}""",
+            """{"tool":"Read","decision":"allow","reason":""}""",
+            """{"tool":"mcp__logs__cut""");
+        Put("1-implementer", "hook-log.jsonl", hook);
+        Put("2-reviewer", "hook-log.jsonl", """{"tool":"Read","decision":"allow","reason":""}""");
+        Put("3-implementer", "hook-log.jsonl", """{"tool":"mcp__logs__get_error_groups","decision":"allow","reason":""}""");
+        new Autopilot.Core.Mcp.ProjectMcpAccess(
+            new Dictionary<string, McpServerSpec> { ["logs"] = new("logs-server", []) }, ["mcp__logs__get_error_groups"], []).Write(Path.Combine(RunFolder, "2-reviewer"), "review");
+        var mcp = new[] { new Autopilot.Core.Config.McpServerAccess { Server = "logs", Title = "Error logs", Icon = "icons/logs.svg" } };
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0), Run(2, AgentRunRoles.Reviewer, 2), Run(3, AgentRunRoles.Builder, 4) };
+
+        var stages = PipelineMcp.Apply(PipelineRunView.StagesOf(runs, null), runs, RunFolder, "7", mcp, "shop");
+
+        var build = Assert.Single(stages, s => s.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Build);
+        var first = Assert.Single(build.SubSteps[0].Mcp!);
+        Assert.Equal((2, 1), (first.Calls, first.Denied));
+        Assert.Equal(["get_error_details", "get_error_groups"], first.Tools);
+        Assert.Equal("Error logs: 2 calls, 1 denied, tools: get_error_details, get_error_groups", first.Text);
+        Assert.Equal("/api/projects/shop/mcp-icons/logs", first.IconUrl);
+        Assert.Null(build.SubSteps[1].Mcp);
+        Assert.Equal(3, Assert.Single(build.Mcp!).Calls);
+        Assert.Contains("3 calls", build.Mcp![0].Text, StringComparison.Ordinal);
+
+        var letter = PipelineMcp.Badge(new Autopilot.Core.Mcp.McpServerUse("logs", 1, 0, ["a"]), new Autopilot.Core.Config.McpServerAccess { Server = "logs" }, "shop");
+        Assert.Equal(("logs", "L", null, "logs: 1 call, 0 denied, tools: a"), (letter.Title, letter.Letter, letter.IconUrl, letter.Text));
+        Assert.Empty(Autopilot.Core.Mcp.McpUsage.Read(Path.Combine(RunFolder, "9-none"), mcp));
+    }
+
+    [Fact]
     public void A_task_with_no_run_folder_has_no_links()
     {
         var runs = new[] { Run(1, AgentRunRoles.Builder, 0) };

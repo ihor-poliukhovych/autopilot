@@ -552,7 +552,7 @@ public static class BackendCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var stats = new RunStore(workspace, project.Key).Stats();
             var period = Math.Max(1, parse.GetValue(days));
-            var review = Autopilot.Core.Review.ReviewOutcomeStats.Of(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key).Since(DateTimeOffset.UtcNow.AddDays(-period)));
+            var review = Autopilot.Core.Review.ReviewOutcomeStats.Of(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key).Since(TimeProvider.System.GetUtcNow().AddDays(-period)));
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new

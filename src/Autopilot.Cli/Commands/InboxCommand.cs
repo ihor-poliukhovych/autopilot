@@ -32,7 +32,7 @@ public static class InboxCommand
             var at = await QuestionDismissals.CurrentQuestionTimeAsync(triage, target.LocalTasks, itemId, ct).ConfigureAwait(false)
                 ?? throw new UsageException($"Work item {itemId} has no question to dismiss.");
             var who = LocalTaskService.DefaultAuthor();
-            new QuestionDismissals(workspace, project.Key).Dismiss(itemId, at, who, DateTimeOffset.UtcNow, target.LocalTasks);
+            new QuestionDismissals(workspace, project.Key).Dismiss(itemId, at, who, TimeProvider.System.GetUtcNow(), target.LocalTasks);
             await context.Out.WriteLineAsync($"Dismissed the question of {itemId} by {who}.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

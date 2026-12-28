@@ -100,7 +100,7 @@ public static class ProjectServices
                 }
                 else
                 {
-                    store.Raise(red, taskId, DateTimeOffset.UtcNow);
+                    store.Raise(red, taskId, TimeProvider.System.GetUtcNow());
                 }
             },
             OnFlaky = tasks is null ? null : (names, taskId) => RecordFlaky(tasks, names, taskId),
@@ -138,7 +138,7 @@ public static class ProjectServices
         try
         {
             var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
-            return store.Record(names, taskId, DateTimeOffset.UtcNow,
+            return store.Record(names, taskId, TimeProvider.System.GetUtcNow(),
                 id => int.TryParse(id, out var number) && tasks.Get(number) is { Closed: false },
                 test => fromSource ? null : tasks.Add(
                     $"fix(tests): make the flaky test {test} stable",

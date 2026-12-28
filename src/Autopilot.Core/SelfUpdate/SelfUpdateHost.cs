@@ -36,7 +36,7 @@ public sealed class SelfUpdateHostOptions
 
     public Func<int, bool> IsProcessAlive { get; init; } = ProjectRunLock.IsAlive;
 
-    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Now { get; init; } = () => TimeProvider.System.GetUtcNow();
 }
 
 /// <summary>The real <see cref="ISelfUpdateHost"/>: git, <c>gh</c>, <c>dotnet publish</c>, the pool coordinator, WMI process start.</summary>
@@ -254,7 +254,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
         info.ArgumentList.Add("-NoProfile");
         info.ArgumentList.Add("-Command");
         info.ArgumentList.Add(command);
-        using var process = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("powershell could not be started.");
+        using var process = Autopilot.Core.Process.ProcessStarter.Start(info) ?? throw new InvalidOperationException("powershell could not be started.");
         var output = process.StandardOutput.ReadToEnd().Trim();
         process.WaitForExit();
         return int.TryParse(output, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0
