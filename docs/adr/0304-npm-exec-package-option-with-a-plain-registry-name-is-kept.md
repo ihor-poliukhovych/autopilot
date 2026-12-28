@@ -29,6 +29,13 @@ This ADR extends ADR 0284; ADR 0284 is not edited and everything in it that is n
 - A missing value (last argument, or followed by `--`) leaves the server out.
 - `-c`, `--call` and every joined short form such as `-yc` are still left out, and so is a `${...}` argument.
 - Only ASCII letters and digits count, and a value with a line break is not a plain name.
+- With `--package` the first plain word, before or after `--`, is not a package but a command that npm hands to a shell. It
+  must be there and be a plain program name: ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit and not
+  ending with a dot. A path (also a full one), a URL, `@`, `=`, `:` or whitespace leaves the server out.
+- The command is also left out when it is an interpreter, a shell or another launcher that is judged when started directly,
+  `npx`, `npm` or `bun`; a word that a shell runs itself and that runs what follows it (such as `exec`, `eval` or `call`); or
+  `true`, `false` or `null`, which npm can read as the value of the option before it.
+- The arguments after the command, and `npm exec` without `--package`, are judged as before.
 - The hint shown for a left-out `npm exec` server names the accepted forms.
 
 ## Consequences
@@ -36,9 +43,12 @@ This ADR extends ADR 0284; ADR 0284 is not edited and everything in it that is n
 Good: a project that names its package with `--package` keeps its server.
 
 Bad: the check covers how the command is written, not which file then runs. npm looks for the program in the bin folder of
-the named package first, then in `node_modules/.bin` of the working folder (the agent's worktree) and its parents; a
-package that is already installed there is used instead of being fetched. This is not worse than `npm exec pkg`, which was
-accepted before. A project that writes `-p` still loses its server.
+the named package first, then in `node_modules/.bin` of the working folder (the agent's worktree) and its parents, and PATH
+comes last; on Windows the shell looks in the working folder itself before all of these. A package that is already installed
+in the worktree is used instead of being fetched. This is not worse than `npm exec pkg`, which was accepted before. A program
+found on PATH may itself read files of the working folder, as when it is written as the command of the server (ADR 0284).
+The lists of programs and shell words are not complete. A project that writes `-p`, or a path as the command, still loses its
+server.
 
 ## Alternatives considered
 

@@ -20,7 +20,7 @@ internal static partial class LocalMcpFile
     };
 
     /// <summary>Interpreters whose first plain argument is the script they run.</summary>
-    private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "node", "nodejs", "python", "python3", "py", "ruby", "php", "perl" };
+    internal static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "node", "nodejs", "python", "python3", "py", "ruby", "php", "perl" };
 
     /// <summary>After one of these, what follows is not a script file.</summary>
     private static readonly HashSet<string> NoScript = new(StringComparer.Ordinal) { "-m", "-c", "-e", "-p", "--eval", "--print" };
@@ -133,7 +133,7 @@ internal static partial class LocalMcpFile
         if (LocalShell.IsUncheckedLauncher(program, args))
         {
             var how = LocalShell.IsNpmExec(program, args)
-                ? "; for npm exec, name the package, give only options such as -y before --, and the package's options after it, as in: npm exec pkg -- --port 1 (--package=pkg and --package pkg are accepted before --, only for a plain registry name such as pkg, @scope/pkg or pkg@1.2.3, not a path, URL, git or file value; -p is not accepted)"
+                ? "; for npm exec, name the package, give only options such as -y before --, and the package's options after it, as in: npm exec pkg -- --port 1 (--package=pkg and --package pkg are accepted before --, only for a plain registry name such as pkg, @scope/pkg or pkg@1.2.3, not a path, URL, git or file value; -p is not accepted; with --package the command after it must be there and be a plain program name such as pkg-server, not a path or URL, not an interpreter, a shell or another launcher such as node, sh or npx, and not a shell word such as exec)"
                 : string.Empty;
             throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs" + how);
         }

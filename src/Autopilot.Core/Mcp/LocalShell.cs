@@ -42,6 +42,7 @@ internal static partial class LocalShell
     /// The forms of <c>npm</c> that run no script of the current folder's <c>package.json</c>: its version, and <c>exec</c> of a named
     /// package (as <c>npx</c> does). Before <c>--</c> only the options of <see cref="NpmFlags"/> and plain words are taken, because npm
     /// reads an option wherever it stands, in short and joined forms too; the package's own options go after <c>--</c>.
+    /// With <c>--package</c> the first plain word, before or after <c>--</c>, is a command for npm's shell (<see cref="IsPlainCommand"/>).
     /// </summary>
     private static bool IsSafeNpm(IReadOnlyList<string> args)
     {
@@ -56,13 +57,15 @@ internal static partial class LocalShell
             return false;
         }
 
-        var named = false;
+        string? command = null;
+        var packaged = false;
         for (var i = 1; i < rest.Count; i++)
         {
             var arg = rest[i];
             if (arg == "--")
             {
-                return named || i + 1 < rest.Count;
+                command ??= i + 1 < rest.Count ? rest[i + 1] : null;
+                break;
             }
 
             if (arg.StartsWith("--package=", StringComparison.Ordinal))
@@ -72,6 +75,7 @@ internal static partial class LocalShell
                     return false;
                 }
 
+                packaged = true;
                 continue;
             }
 
@@ -82,6 +86,7 @@ internal static partial class LocalShell
                     return false;
                 }
 
+                packaged = true;
                 i++;
                 continue;
             }
@@ -91,10 +96,39 @@ internal static partial class LocalShell
                 return false;
             }
 
-            named |= !arg.StartsWith('-');
+            if (!arg.StartsWith('-'))
+            {
+                command ??= arg;
+            }
         }
 
-        return named;
+        return command is not null && (!packaged || IsPlainCommand(command));
+    }
+
+    /// <summary>A name with no path, URL or assignment in it. It does not end with a dot, which Windows drops from a file name.</summary>
+    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainName();
+
+    /// <summary>
+    /// Words that are not a program's name: those a shell runs itself and that run what follows them, and <c>true</c>, <c>false</c>
+    /// and <c>null</c>, which npm can read as the value of the option before them, so that the next word is the command.
+    /// </summary>
+    private static readonly HashSet<string> NotCommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "builtin", "call", "command", "coproc", "eval", "exec", "for", "if", "source", "start", "time", "trap", "true", "false", "null",
+    };
+
+    /// <summary>True when the command of <c>npm exec --package</c> is a plain program name that is not judged when started directly (ADR 0304).</summary>
+    private static bool IsPlainCommand(string command)
+    {
+        if (!PlainName().IsMatch(command) || NotCommands.Contains(command))
+        {
+            return false;
+        }
+
+        var name = NameOf(command);
+        return !(Launchers.Contains(name) || VersionedInterpreter().IsMatch(name) || LocalMcpFile.Interpreters.Contains(name)
+            || PosixShells.Contains(name) || name.ToLowerInvariant() is "cmd" or "pwsh" or "powershell" or "npm" or "npx" or "bun");
     }
 
     /// <summary>A registry package: <c>name</c> or <c>@scope/name</c> with an optional <c>@version</c>; no path, URL, git, file or tarball value (ADR 0304).</summary>
