@@ -41,6 +41,7 @@ export function taskModels(url, settingsHref) {
       items.length ? items.flatMap((x, i) => (i ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), x] : [x])) : h('span', { class: 'muted' }, 'The built-in defaults.'),
       view && view.effort ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tm-role' }, h('span', { class: 'muted' }, 'Effort'), ' ', view.effort)] : null,
       settingsHref ? h('a', { class: 'tm-change', href: settingsHref, 'data-action': 'change-models' }, 'Change in project settings') : null));
+    // The Models line is extra information: when the read fails the section stays empty and the panel works without it.
   }).catch(() => {});
   return holder;
 }

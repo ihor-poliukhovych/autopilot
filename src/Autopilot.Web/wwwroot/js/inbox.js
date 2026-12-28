@@ -972,7 +972,7 @@ export async function render({ view, key, rest = [] }) {
   /** The kinds that tell, not ask (schedule, sync, report, self-update): their own chip and step, and Dismiss. */
   function tellingRow(item, li, ring, idLink, title, age) {
     const p = encodeURIComponent(key);
-    // A body that says what the title says is left out (task 1214).
+    // A body that says what the title says is left out, so the card does not say it twice.
     const why = repeats(item.title, firstLine(item.parkReason)) ? null : h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || '');
     if (item.kind === 'schedule') {
       put(li,
@@ -980,7 +980,7 @@ export async function render({ view, key, rest = [] }) {
           h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${p}/automations` }, 'Open Automations'), dismissButton(item, 'Dismiss', 'bt p'))),
         why);
     } else if (item.kind === 'sync') {
-      // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
+      // One entry for the project while the sync command fails; it goes away by itself after a delivery succeeds.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sync'), title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why' }, item.parkReason || ''),
@@ -1072,7 +1072,7 @@ export async function render({ view, key, rest = [] }) {
     return note;
   }
 
-  /** The options of a tracker question, read-only and numbered in the order triage gave (task 1062). Nothing for fewer than two. */
+  /** The options of a tracker question, read-only and numbered in the order triage gave. Nothing for fewer than two. */
   function trackerOptions(q) {
     const options = q.options || [];
     if (options.length < 2) return null;
@@ -1098,7 +1098,7 @@ export async function render({ view, key, rest = [] }) {
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
       q.trackerAnswer ? trackerAnswerPart(item, q, busy) : null,
-      // The same card as the task panel (#857): the blue step first, the quiet ones after it, ⋯ at the end.
+      // The same card as the task panel: the blue step first, the quiet ones after it, ⋯ at the end.
       h('div', { class: 'qfoot' },
         reviewOneButton(item),
         h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: reviewing(id) ? 'The master is reviewing this question. Wait until it ends.' : busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
@@ -1167,7 +1167,7 @@ export async function render({ view, key, rest = [] }) {
   /** One answer: a single line (time, task, question, short answer, Undo); click, Enter or Space shows it in full. */
   function answeredRow(d) {
     const id = String(d.id);
-    // The line is the master's answer, whole; the question, the reason and Undo open with a click (task 1214).
+    // The line is the master's answer, whole; the question, the reason and Undo open with a click, so a long answer takes one line.
     const undoButton = h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';

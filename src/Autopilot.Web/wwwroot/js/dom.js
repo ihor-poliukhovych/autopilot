@@ -231,6 +231,7 @@ export function liveIndicator({ every = 10, onRefresh, giveUpAfter = 60 } = {}) 
   el.refresh = run;
   el.start = () => {
     if (timer) return;
+    // A failed background read is ignored: the next tick reads again, and the caller's own refresh shows errors.
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
