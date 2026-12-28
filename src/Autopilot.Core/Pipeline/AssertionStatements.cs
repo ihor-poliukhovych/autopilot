@@ -1,0 +1,489 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Autopilot.Core.Pipeline;
+
+/// <summary>
+/// The assertions of a test file as <see cref="RedTestGuard"/> compares them (issue 989): a line that matches the assertion
+/// pattern, or calls a method of the same file that asserts, together with the rest of its statement. This is a reading of
+/// brackets, strings and comments, not a parser; where it is unsure it takes more text, so a change is held, not missed.
+/// </summary>
+internal static partial class AssertionStatements
+{
+    /// <param name="Raw">The line as written.</param>
+    /// <param name="Text">The line without comments.</param>
+    /// <param name="Code">The line without comments and with every string literal emptied: what brackets and names are read from.</param>
+    /// <param name="Inside">The line starts inside a string or a comment that began on an earlier line.</param>
+    /// <param name="Open">A string or a comment is still open at the end of the line.</param>
+    private sealed record SourceLine(string Raw, string Text, string Code, bool Inside, bool Open);
+
+    private static readonly HashSet<string> NotNames = new(StringComparer.Ordinal)
+    {
+        "if", "for", "foreach", "while", "switch", "using", "lock", "catch", "fixed", "return", "await", "new", "typeof",
+        "nameof", "function", "it", "test", "describe", "else", "throw", "yield", "var", "expect",
+    };
+
+    [GeneratedRegex(@"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|new|unsafe|final|synchronized)\s+)*(?<type>\([^()]*\)|[\w.]+(?:<.*>)?)(?:\[[\],]*\])?\??\s+(?<name>[A-Za-z_]\w*)\s*(?:<[^()]*>)?\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex TypedDeclaration();
+
+    [GeneratedRegex(@"^\s*(?:export\s+)?(?:(?:public|private|protected|static|async)\s+)*(?<name>[A-Za-z_$][\w$]*)\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex MethodDeclaration();
+
+    [GeneratedRegex(@"\bfunction\s+(?<name>[A-Za-z_$][\w$]*)\s*(?:<[^()]*>)?\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex FunctionDeclaration();
+
+    [GeneratedRegex(@"\b(?<name>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\s*)?(?=\(|[A-Za-z_]\w*\s*=>)", RegexOptions.CultureInvariant)]
+    private static partial Regex AssignedDeclaration();
+
+    [GeneratedRegex(@"^\s*(?:async\s+)?def\s+(?<name>\w+)\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex PythonDeclaration();
+
+    // What may stand between a parameter list and a body: a constraint or a return type.
+    [GeneratedRegex(@"\G\s*(?:(?:where\b|:)[^{;=]*)?(?<open>\{|=>)", RegexOptions.CultureInvariant)]
+    private static partial Regex BodyStart();
+
+    /// <summary>The names of the methods of the file whose body asserts, directly or through another of them.</summary>
+    public static HashSet<string> Helpers(string content, string path, Regex assertion)
+    {
+        var lines = Read(content, path);
+        var methods = Methods(lines, path);
+        var helpers = methods.Where(m => m.Body.Any(assertion.IsMatch)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        while (helpers.Count > 0)
+        {
+            var calls = CallOf(helpers);
+            var more = methods.Where(m => !helpers.Contains(m.Name) && m.Body.Any(calls.IsMatch)).Select(m => m.Name).ToList();
+            if (more.Count == 0)
+            {
+                break;
+            }
+
+            helpers.UnionWith(more);
+        }
+
+        return helpers;
+    }
+
+    /// <summary>One entry per assertion, in the order of the lines. A statement on one line is that line.</summary>
+    public static List<string> Of(string content, string path, Regex assertion, IReadOnlySet<string> helpers)
+    {
+        var lines = Read(content, path);
+        var python = IsPython(path);
+        var calls = helpers.Count > 0 ? CallOf(helpers) : null;
+        var declarations = calls is null ? [] : Methods(lines, path).Select(m => (m.Line, m.Name)).ToHashSet();
+        var spans = new SortedDictionary<int, (int From, int To)>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var called = calls is not null && !lines[i].Inside
+                && calls.Matches(lines[i].Code).Any(m => !declarations.Contains((i, m.Groups["name"].Value)));
+            if (!called && !assertion.IsMatch(lines[i].Raw))
+            {
+                continue;
+            }
+
+            var code = lines[i].Code.Trim();
+            spans[i] = lines[i].Inside || code.Length == 0 ? (i, i) : (Start(lines, i), End(lines, i, python));
+        }
+
+        var result = new List<string>(spans.Count);
+        foreach (var (at, (from, to)) in spans)
+        {
+            var text = new StringBuilder();
+            for (var i = from; i <= to; i++)
+            {
+                // A nested assertion has its own entry: it is not repeated in the statement around it.
+                if (i > at && spans.TryGetValue(i, out var nested))
+                {
+                    i = Math.Min(nested.To, to);
+                    continue;
+                }
+
+                var part = from == to ? lines[i].Raw : lines[i].Text;
+                if (part.Trim().Length > 0)
+                {
+                    text.Append(' ').Append(part.Trim());
+                }
+            }
+
+            result.Add(Spaces().Replace(text.ToString().Trim(), " "));
+        }
+
+        return result;
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    private static bool IsPython(string path) => path.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsScript(string path) => Path.GetExtension(path).ToUpperInvariant() is ".JS" or ".TS" or ".JSX" or ".TSX" or ".MJS" or ".CJS";
+
+    private static Regex CallOf(IEnumerable<string> names) =>
+        new($@"(?<![\w$.])(?<!\bnew\s+)(?:this\.)?(?<name>{string.Join('|', names.Select(Regex.Escape))})\s*(?:<[^()]*>)?\s*\(", RegexOptions.CultureInvariant);
+
+    // A statement that starts with a dot, or closes brackets of an earlier line, began further up.
+    private static int Start(List<SourceLine> lines, int at)
+    {
+        var start = at;
+        var open = 0;
+        var lowest = 0;
+        while (start > 0)
+        {
+            var code = lines[start].Code.Trim();
+            var (change, low) = Brackets(lines[start].Code);
+            lowest = Math.Min(low, change + lowest);
+            open += change;
+            var leadingDot = code.StartsWith('.') || code.StartsWith("?.", StringComparison.Ordinal);
+            if (!leadingDot && (start == at || lowest >= 0))
+            {
+                break;
+            }
+
+            var previous = start - 1;
+            while (previous > 0 && lines[previous].Code.Trim().Length == 0)
+            {
+                previous--;
+            }
+
+            var before = lines[previous].Code.TrimEnd();
+            if (before.EndsWith(';') || (lowest >= 0 && (before.EndsWith('{') || before.EndsWith('}'))))
+            {
+                break;
+            }
+
+            start = previous;
+        }
+
+        return start;
+    }
+
+    // The change of depth over a line, and the lowest point it reaches.
+    private static (int Change, int Lowest) Brackets(string code)
+    {
+        var depth = 0;
+        var lowest = 0;
+        foreach (var c in code)
+        {
+            depth += c is '(' or '[' or '{' ? 1 : c is ')' or ']' or '}' ? -1 : 0;
+            lowest = Math.Min(lowest, depth);
+        }
+
+        return (depth, lowest);
+    }
+
+    private static int End(List<SourceLine> lines, int at, bool python)
+    {
+        var depth = 0;
+        for (var i = at; i < lines.Count; i++)
+        {
+            var code = lines[i].Code.TrimEnd();
+            for (var k = 0; k < code.Length; k++)
+            {
+                var c = code[k];
+                // The brace of a block ("if (...) {", "function f() {") is not part of the statement.
+                if (c == '{' && depth == 0 && k == code.Length - 1 && code[..k].TrimEnd().EndsWith(')'))
+                {
+                    return i;
+                }
+
+                if (c is '(' or '[' or '{')
+                {
+                    depth++;
+                }
+                else if (c is ')' or ']' or '}')
+                {
+                    depth = Math.Max(0, depth - 1);
+                }
+            }
+
+            if (depth > 0 || lines[i].Open)
+            {
+                continue;
+            }
+
+            if (code.EndsWith(';'))
+            {
+                return i;
+            }
+
+            var next = i + 1;
+            while (next < lines.Count && lines[next].Code.Trim().Length == 0)
+            {
+                next++;
+            }
+
+            if (next >= lines.Count || !(Continues(code, python) || Continuation(lines[next].Code.TrimStart())))
+            {
+                return i;
+            }
+
+            i = next - 1;
+        }
+
+        return lines.Count - 1;
+    }
+
+    private static bool Continues(string code, bool python) =>
+        code.Length > 0
+        && !code.EndsWith("++", StringComparison.Ordinal)
+        && !code.EndsWith("--", StringComparison.Ordinal)
+        && (",(.+-*/&|=?\\".Contains(code[^1], StringComparison.Ordinal)
+            || code.EndsWith("=>", StringComparison.Ordinal)
+            || (!python && code.EndsWith(':')));
+
+    private static bool Continuation(string next) =>
+        new[] { ".", "?", ":", "&&", "||", "+ ", "- ", "| ", "& ", "==", "!=", "=>" }.Any(t => next.StartsWith(t, StringComparison.Ordinal));
+
+    private static List<(int Line, string Name, List<string> Body)> Methods(List<SourceLine> lines, string path)
+    {
+        var result = new List<(int, string, List<string>)>();
+        var python = IsPython(path);
+        Regex[] shapes = python ? [PythonDeclaration()]
+            : IsScript(path) ? [FunctionDeclaration(), AssignedDeclaration(), MethodDeclaration()]
+            : [TypedDeclaration(), AssignedDeclaration()];
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Inside)
+            {
+                continue;
+            }
+
+            foreach (var match in shapes.Select(s => s.Match(lines[i].Code)).Where(m => m.Success))
+            {
+                var name = match.Groups["name"].Value;
+                if (NotNames.Contains(name) || (match.Groups["type"].Success && NotNames.Contains(match.Groups["type"].Value) && match.Groups["type"].Value != "new"))
+                {
+                    continue;
+                }
+
+                var body = python ? IndentedBody(lines, i) : Body(lines, i, match.Index + match.Length);
+                if (body is not null)
+                {
+                    result.Add((i, name, body));
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<string> IndentedBody(List<SourceLine> lines, int at)
+    {
+        var indent = lines[at].Code.Length - lines[at].Code.TrimStart().Length;
+        return [.. lines.Skip(End(lines, at, python: true) + 1)
+            .TakeWhile(l => l.Inside || l.Code.Trim().Length == 0 || l.Code.Length - l.Code.TrimStart().Length > indent)
+            .Select(l => l.Code)];
+    }
+
+    // The code after the parameter list that starts at or after the column: the braces, or the expression of an arrow. Null without a body.
+    private static List<string>? Body(List<SourceLine> lines, int at, int column)
+    {
+        var text = string.Join('\n', lines.Skip(at).Select(l => l.Code));
+        var i = column;
+        if (i < text.Length && text[i] == '(')
+        {
+            var depth = 0;
+            for (; i < text.Length; i++)
+            {
+                depth += text[i] == '(' ? 1 : text[i] == ')' ? -1 : 0;
+                if (depth == 0)
+                {
+                    i++;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            // "name = x => ...": the arrow follows the one parameter.
+            while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
+            {
+                i++;
+            }
+        }
+
+        var open = BodyStart().Match(text, Math.Min(i, text.Length));
+        if (!open.Success)
+        {
+            return null;
+        }
+
+        var from = open.Groups["open"].Index + open.Groups["open"].Length;
+        var arrow = open.Groups["open"].Value == "=>";
+        if (arrow && text[from..].TrimStart().StartsWith('{'))
+        {
+            from = text.IndexOf('{', from) + 1;
+            arrow = false;
+        }
+
+        var to = from;
+        for (var depth = 0; to < text.Length; to++)
+        {
+            var c = text[to];
+            if (c is '{' or '(' or '[')
+            {
+                depth++;
+            }
+            else if (c is '}' or ')' or ']')
+            {
+                if (depth == 0)
+                {
+                    break;
+                }
+
+                depth--;
+            }
+            else if (arrow && c == ';' && depth == 0)
+            {
+                break;
+            }
+        }
+
+        return [.. text[from..to].Split('\n')];
+    }
+
+    private static List<SourceLine> Read(string content, string path)
+    {
+        var python = IsPython(path);
+        var script = IsScript(path);
+        var result = new List<SourceLine>();
+        // The closing mark of the string or comment that is open, or null.
+        string? until = null;
+        var comment = false;
+        var verbatim = false;
+        foreach (var raw in content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var inside = until is not null;
+            var text = new StringBuilder();
+            var code = new StringBuilder();
+            var i = 0;
+            while (i < raw.Length)
+            {
+                if (until is not null)
+                {
+                    var end = i;
+                    // Verbatim and raw strings have no escapes.
+                    var escapes = !verbatim && !comment && (python || until.Length < 3);
+                    while (end < raw.Length && string.CompareOrdinal(raw, end, until, 0, until.Length) != 0)
+                    {
+                        end += escapes && raw[end] == '\\' ? 2 : 1;
+                    }
+
+                    // In a verbatim string a doubled quote is a quote, not the end.
+                    while (verbatim && end + 1 < raw.Length && raw[end] == '"' && raw[end + 1] == '"')
+                    {
+                        end += 2;
+                        while (end < raw.Length && raw[end] != '"')
+                        {
+                            end++;
+                        }
+                    }
+
+                    var closed = end < raw.Length;
+                    var stop = closed ? end + until.Length : raw.Length;
+                    if (!comment)
+                    {
+                        text.Append(raw, i, stop - i);
+                    }
+
+                    if (closed)
+                    {
+                        if (!comment)
+                        {
+                            code.Append(until);
+                        }
+
+                        until = null;
+                        comment = verbatim = false;
+                    }
+
+                    i = stop;
+                    continue;
+                }
+
+                var c = raw[i];
+                var two = i + 1 < raw.Length ? raw.Substring(i, 2) : string.Empty;
+                if ((python && c == '#') || (!python && two == "//"))
+                {
+                    break;
+                }
+
+                if (!python && two == "/*")
+                {
+                    until = "*/";
+                    comment = true;
+                    i += 2;
+                    continue;
+                }
+
+                if (script && c == '/' && RegexEnd(raw, i, code) is var regexEnd && regexEnd > i)
+                {
+                    text.Append(raw, i, regexEnd - i);
+                    code.Append("//");
+                    i = regexEnd;
+                    continue;
+                }
+
+                if (c is '"' or '\'' or '`')
+                {
+                    var quotes = 1;
+                    while (i + quotes < raw.Length && raw[i + quotes] == c)
+                    {
+                        quotes++;
+                    }
+
+                    var mark = c == '"' && quotes >= 3 ? new string(c, quotes) : python && quotes >= 3 ? new string(c, 3) : c.ToString();
+                    verbatim = !python && !script && mark == "\"" && (text.ToString().EndsWith('@') || text.ToString().EndsWith("@$", StringComparison.Ordinal));
+                    until = mark;
+                    text.Append(mark);
+                    code.Append(mark);
+                    i += mark.Length;
+                    continue;
+                }
+
+                text.Append(c);
+                code.Append(c);
+                i++;
+            }
+
+            // A plain string ends with its line.
+            if (until is "\"" or "'" && !verbatim && !raw.EndsWith('\\'))
+            {
+                until = null;
+            }
+
+            result.Add(new SourceLine(raw, text.ToString(), code.ToString(), inside, until is not null));
+        }
+
+        return result;
+    }
+
+    // The end of a regular expression literal that starts at the slash, or -1: a slash after a value is a division.
+    private static int RegexEnd(string raw, int at, StringBuilder before)
+    {
+        var last = before.ToString().TrimEnd();
+        if (last.Length > 0 && !"(,=:[!&|?{};+".Contains(last[^1], StringComparison.Ordinal))
+        {
+            return -1;
+        }
+
+        var set = false;
+        for (var i = at + 1; i < raw.Length; i++)
+        {
+            if (raw[i] == '\\')
+            {
+                i++;
+            }
+            else if (raw[i] is '[' or ']')
+            {
+                set = raw[i] == '[';
+            }
+            else if (raw[i] == '/' && !set)
+            {
+                return i + 1;
+            }
+        }
+
+        return -1;
+    }
+}
