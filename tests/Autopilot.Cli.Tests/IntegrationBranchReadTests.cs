@@ -249,6 +249,42 @@ public sealed class IntegrationBranchReadTests
     }
 
     [Fact]
+    public async Task The_done_check_of_the_master_reads_the_commit_the_proof_checks()
+    {
+        using var repo = await CreateRepoAsync();
+        using var runs = new TempFolder();
+        var seen = new List<(string Dir, bool HasFile)>();
+        // The local base is only behind origin/<base>: the remote copy adds a file the local branch lacks.
+        await repo.GitAsync("remote", "add", "origin", "https://example.invalid/shop.git");
+        await repo.GitAsync("checkout", "--quiet", "-b", "remote-side", Branch);
+        repo.Write("src/RemoteOnly.cs", "class RemoteOnly { }\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "remote only");
+        var remoteCommit = await repo.Git.GetCommitAsync("remote-side");
+        await repo.GitAsync("update-ref", "refs/remotes/origin/" + Branch, remoteCommit);
+        await repo.GitAsync("checkout", "--quiet", "main");
+        await repo.GitAsync("branch", "-D", "remote-side");
+        var read = await new ParkEvidenceCollector(repo.Git, new AutopilotConfig { BaseBranch = Branch }, () => Branch, repo.WorktreeRoot)
+            .ReadBaseAsync("001", CancellationToken.None);
+        var question = new DoneQuestion("001", "Tree list UI", "text", "Done.", ["x"], read!.Commit, read.Ref);
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add((request.WorkingDirectory, File.Exists(Path.Combine(request.WorkingDirectory, "src", "RemoteOnly.cs"))));
+            return FakeAgentRunner.Answer(new { criteria = Array.Empty<object>() });
+        });
+
+        // No integration branch: before, the done check read the project folder (main), which has no remote-only file.
+        await Master(repo, runner, null, runs.Path).VerifyDoneAsync(question, CancellationToken.None);
+
+        var (dir, hasFile) = Assert.Single(seen);
+        Assert.True(hasFile);
+        Assert.NotEqual(Path.GetFullPath(repo.Root), Path.GetFullPath(dir));
+        Assert.Equal(remoteCommit, read.Commit);
+        Assert.NotEqual((await repo.Git.ResolveBranchAsync(Branch))!.Commit, remoteCommit);
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
     public async Task Master_without_an_integration_branch_reads_the_project_folder()
     {
         using var repo = await CreateRepoAsync();

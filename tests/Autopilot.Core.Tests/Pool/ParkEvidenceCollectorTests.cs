@@ -246,6 +246,77 @@ public sealed class ParkEvidenceCollectorTests : IDisposable
         Assert.Empty(commands);
     }
 
+    // origin/main moves ahead by one commit that adds a file and its test; the local main stays where it was
+    // (or gets a commit of its own first, when ownCommit is set).
+    private async Task<string> RemoteAheadAsync(bool ownCommit)
+    {
+        await CreateAsync();
+        if (ownCommit)
+        {
+            await CommitAsync("local only", ("src/Local.cs", "class Local { }\n"));
+        }
+
+        await GitAsync("checkout", "-q", "-b", "remote-work", _base);
+        await CommitAsync("remote", ("src/Remote.cs", "class Remote { }\n"),
+            ("tests/RemoteTests.cs", "class RemoteTests\n{\n    public void Remote_works() { }\n}\n"));
+        await GitAsync("update-ref", "refs/remotes/origin/main", await GitAsync("rev-parse", "HEAD"));
+        await GitAsync("checkout", "-q", "main");
+        await GitAsync("branch", "-D", "remote-work");
+        return await GitAsync("rev-parse", "refs/remotes/origin/main");
+    }
+
+    [Fact]
+    public async Task A_local_base_that_is_only_behind_the_remote_proves_a_file_and_test_that_are_only_on_the_remote()
+    {
+        var origin = await RemoteAheadAsync(ownCommit: false);
+        var claim = new DoneCheck([new DoneClaim(1, true, "src/Remote.cs", 1, "App.Tests.RemoteTests.Remote_works", string.Empty)]);
+
+        var proof = await Collector(TestRun([], 1, 0)).ProveDoneAsync("335", Criteria, claim, CancellationToken.None);
+
+        Assert.True(proof.AllProven, string.Join('\n', proof.Lines));
+        Assert.StartsWith("Met: ", proof.Lines[0]);
+        Assert.Equal($"origin/main at {origin[..8]}", proof.Read);
+        Assert.Contains(proof.Read!, proof.Lines[^1]);
+    }
+
+    [Fact]
+    public async Task A_local_base_with_commits_of_its_own_is_read_as_triage_chooses()
+    {
+        await RemoteAheadAsync(ownCommit: true);
+        var git = new GitClient(_repo);
+        var chosen = (await git.ResolveBaseAsync("main", "origin"))!.Branch.Commit;
+
+        var read = await Collector().ReadBaseAsync("335", CancellationToken.None);
+
+        Assert.Equal(chosen, read!.Commit);
+        Assert.Equal((await git.ResolveBranchAsync("main"))!.Commit, chosen);
+        var claim = new DoneCheck([new DoneClaim(1, true, "src/Remote.cs", 1, "App.Tests.RemoteTests.Remote_works", string.Empty)]);
+        var proof = await Collector(TestRun([], 1, 0)).ProveDoneAsync("335", Criteria, claim, CancellationToken.None);
+        Assert.False(proof.AllProven);
+        Assert.Contains("is not in the branch", proof.Lines[0]);
+    }
+
+    [Fact]
+    public async Task The_commit_triage_stored_is_read_when_the_resolved_base_is_older()
+    {
+        var origin = await RemoteAheadAsync(ownCommit: false);
+        await GitAsync("update-ref", "refs/remotes/origin/main", _base);
+
+        var collector = new ParkEvidenceCollector(new GitClient(_repo), _config, () => "main", Path.Combine(_temp, "worktrees"))
+        {
+            TriageBaseCommit = (_, _) => Task.FromResult<string?>(origin),
+        };
+        // The resolved base (_base) is an ancestor of what triage read, so the older commit is not read.
+        Assert.Equal(origin, (await collector.ReadBaseAsync("335", CancellationToken.None))!.Commit);
+
+        // A stored commit that is not newer than the resolved base is ignored.
+        collector = new ParkEvidenceCollector(new GitClient(_repo), _config, () => "main", Path.Combine(_temp, "worktrees"))
+        {
+            TriageBaseCommit = (_, _) => Task.FromResult<string?>(_base),
+        };
+        Assert.Equal(_base, (await collector.ReadBaseAsync("335", CancellationToken.None))!.Commit);
+    }
+
     [Fact]
     public async Task Without_criteria_nothing_is_proven()
     {
