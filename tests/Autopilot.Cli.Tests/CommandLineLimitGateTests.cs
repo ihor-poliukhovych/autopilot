@@ -27,6 +27,9 @@ public sealed class CommandLineLimitGateTests
         /// <summary>The number (from 1) of the filtered base run that crashes without a result.</summary>
         public int CrashingBaseRun { get; init; }
 
+        /// <summary>Whether that run times out instead of crashing.</summary>
+        public bool TimesOut { get; init; }
+
         public Task<ProcessResult> RunShellAsync(ShellLaunch launch, CancellationToken ct)
         {
             var command = launch.CommandLine;
@@ -46,7 +49,7 @@ public sealed class CommandLineLimitGateTests
                 BaseTestRuns.Add(command);
                 if (BaseTestRuns.Count == CrashingBaseRun)
                 {
-                    return Result(1, "crash");
+                    return TimesOut ? Task.FromResult(new ProcessResult(-1, "late", string.Empty, "late", true, TimeSpan.Zero)) : Result(1, "crash");
                 }
 
                 tests = [.. Classes(command).Select(c => ($"Demo.Tests.{c}.Works", c == FailingClass ? "Failed" : "Passed"))];
@@ -110,15 +113,17 @@ public sealed class CommandLineLimitGateTests
         Assert.Null(input.Tests.NewTestsOnBase);
     }
 
-    [Fact]
-    public async Task A_small_base_run_that_crashes_in_the_extra_slot_is_run_again_in_the_normal_queue_and_only_the_rerun_counts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_small_base_run_that_crashes_or_times_out_in_the_extra_slot_is_run_again_in_the_normal_queue_and_only_the_rerun_counts(bool timesOut)
     {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
         repo.Write("tests/Demo.Tests/SmallTests.cs", "namespace Demo.Tests;\npublic class SmallTests { [Fact] public void Works() { } }\n");
         var head = (await repo.Git.CommitAllAsync(repo.Root, "add test"))!;
         var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = "dotnet test" } };
-        var launcher = new FakeLauncher { CrashingBaseRun = 1, FailingClass = "SmallTests" };
+        var launcher = new FakeLauncher { CrashingBaseRun = 1, TimesOut = timesOut, FailingClass = "SmallTests" };
         var lines = new List<string>();
         using var scope = GateProgress.Begin(new GateProgress(lines.Add, _ => { }));
 
