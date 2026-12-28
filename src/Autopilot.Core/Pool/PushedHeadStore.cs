@@ -36,11 +36,20 @@ public sealed class PushedHeadStore(Workspace.Workspace workspace, string projec
     }
 
     /// <summary>A person took the task out of the pool (<c>pool remove</c>).</summary>
-    public void MarkRemovedByPerson(string workItemId)
+    public void MarkRemovedByPerson(string workItemId, DateTimeOffset? at = null)
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_person_removals (project_key, work_item_id, at) VALUES ($k, $i, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(TimeProvider.System.GetUtcNow())));
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at ?? TimeProvider.System.GetUtcNow())));
+    }
+
+    /// <summary>When a person took the task out of the pool, or null when no such removal is recorded.</summary>
+    public DateTimeOffset? PersonRemovedAt(string workItemId)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0),
+            "SELECT at FROM pool_person_removals WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+        return rows.Count > 0 ? Db.ParseStamp(rows[0]) : null;
     }
 
     /// <summary>A person added the task again (<c>pool add</c>).</summary>
