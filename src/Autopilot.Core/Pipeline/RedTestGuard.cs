@@ -404,17 +404,23 @@ public static partial class RedTestGuard
         string Qualified(AssertionStatements.Owner owner) =>
             labels.Contains(owner.Label ?? string.Empty) && owner.Container.Length > 0 ? $"{owner.Container} > {owner.Label}" : owner.Label ?? string.Empty;
         var names = methods.Where(m => m.Label is not null).GroupBy(Qualified, StringComparer.Ordinal).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        // A name two tests would share is left out: an approval given for one of them must not read as given for that test.
-        string? Name(AssertionStatements.Owner owner) => owner.Label is not null && names.Contains(Qualified(owner)) ? Qualified(owner) : null;
+        var shared = methods.GroupBy(m => m.Id, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        // A name two tests would share is left out, and so is the name of a test whose lines cannot be told from another's.
+        string? Name(AssertionStatements.Owner owner) =>
+            owner.Label is not null && !shared.Contains(owner.Id) && names.Contains(Qualified(owner)) ? Qualified(owner) : null;
+        // Without a name, an approval is bound to this very change of the file, so that it cannot pass for another test.
+        var state = RedTestSnapshot.Hash(before + "\0" + now);
         var tests = Blocks(before).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
         var present = after.Select(m => Known(m)!.Id).ToHashSet(StringComparer.Ordinal);
         var gone = methods.Where(m => tests.Contains(m.Signature) && !present.Contains(m.Id)).ToList();
         foreach (var (owner, assertion) in lost)
         {
             var next = gained.TryGetValue(owner?.Id ?? string.Empty, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
+            var name = owner is null ? null : Name(owner);
             changes.Add(new AssertionChange(file, assertion.Text, next)
             {
-                Test = owner is null ? null : Name(owner),
+                Test = name,
+                Unidentified = name is null ? state : null,
                 TestGone = owner is not null && gone.Contains(owner),
             });
         }
@@ -422,7 +428,8 @@ public static partial class RedTestGuard
         // A test that is gone and held no line of its own to list is still named.
         foreach (var method in gone.Where(m => !lost.Any(a => a.Owner == m)))
         {
-            changes.Add(new AssertionChange(file, Name(method) ?? method.Signature, string.Empty) { Test = Name(method), TestGone = true });
+            var name = Name(method);
+            changes.Add(new AssertionChange(file, name ?? method.Signature, string.Empty) { Test = name, Unidentified = name is null ? state : null, TestGone = true });
         }
     }
 

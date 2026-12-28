@@ -11,9 +11,16 @@ namespace Autopilot.Core.Gate;
 /// </summary>
 public sealed record AssertionChange(string File, string Old, string New)
 {
-    /// <summary>The test method the line was in (ADR 0285): an approval covers the change in that one. Null outside every method.</summary>
+    /// <summary>The test method the line was in (ADR 0285): an approval covers the change in that one. Null when it is not identified.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Test { get; init; }
+
+    /// <summary>
+    /// Set when no test name tells where the line was: what the file was and became. An approval then covers this change of the
+    /// file and nothing else (ADR 0285). Null with a test name, and in a record stored before test names.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Unidentified { get; init; }
 
     /// <summary>The test method is not in the changed file any more.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -174,9 +181,9 @@ public static partial class AssertionApprovals
             .Where(c => PersonOnly(c) || !allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
             .Where(c => !approved.Remove(c))
             .ToList();
-        // An approval recorded without a test (before ADR 0285) still covers its change in a file that lost no assertion.
+        // A record stored before test names (neither field) still covers its change in a file that lost no assertion.
         open.RemoveAll(c => !PersonOnly(c)
-            && approved.FirstOrDefault(a => a.Test is null && a.File == c.File && a.Old == c.Old && a.New == c.New) is { } earlier
+            && approved.FirstOrDefault(a => a.Test is null && a.Unidentified is null && a.File == c.File && a.Old == c.Old && a.New == c.New) is { } earlier
             && approved.Remove(earlier));
         return open;
     }

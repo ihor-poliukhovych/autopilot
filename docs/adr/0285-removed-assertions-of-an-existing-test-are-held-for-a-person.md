@@ -25,13 +25,16 @@ This supersedes the part of ADR 0203 that makes a removed assertion a plain reje
   because an agent can write a task text. It still works for a file that lost none.
 - An approval covers exactly the listed changes. Every changed or removed line is compared within its own test method and
   recorded with the name of that method, and one approval covers one change: a second equal line removed later, or the same
-  line removed from another test, is held again. An approval recorded before this record names no test; it still covers its
-  change in a file that lost no assertion.
+  line removed from another test, is held again. A record stored before test names (no name and no
+  mark that the test was not identified) still covers its change in a file that lost no assertion.
 - A test method is known by its name, its parameters and its class or suite, so an approval for one overload does not pass
   another. A method whose parameters changed is still the same test when it is the only one of its name without an exact
   counterpart on each side. A JavaScript test is known by its title, also the title that follows a table written over several
   lines. A test whose name cannot be told from another one (no title found, or the same title twice) is listed without a test
-  name. When a test of the old file no longer exists and the change is
+  name. So are two tests with the same title, and a line outside every test that is recognised (a title on the line after
+  `test(`, a table written as a tagged template). Such a record says that its test was not identified and holds a hash of
+  the file as it was and as it became: its approval covers that change of the file only, never a named test, and any other
+  state of the file is held again. When a test of the old file no longer exists and the change is
   held (another test was added, so no method count fell), the hold says so: it names each such test with "this test method
   no longer exists", also a test that had no assertion line to list, in the park reason, the command output, the task comment
   and the Inbox. A renamed test reads the same way. A test removed with none added stays a plain rejection, and a rename that
@@ -39,7 +42,7 @@ This supersedes the part of ADR 0203 that makes a removed assertion a plain reje
 - A hold ends when a new run of the task starts, and when the pool parks the task for another reason. A pool parks a held
   task with the assertion reason whether it is unattended or not, so the approval works in both modes. An attended
   pool therefore counts such a task as parked, not rejected, and the held task alone no longer makes `pool run` exit with
-  a failure.
+  a failure. It raises `NeedsHuman`, not `Failed`, for webhooks and tracker sync, as in an unattended pool.
 - A removed test method, an added skip or ignore marker and a deleted test file stay a plain rejection. The finding says that
   it cannot be approved and what to do instead: keep the test, or a person makes that change in a commit on the base branch
   and the task runs again. With such a finding, or any other one, nothing is held.

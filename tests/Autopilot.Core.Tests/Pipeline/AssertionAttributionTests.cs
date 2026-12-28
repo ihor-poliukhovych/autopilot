@@ -133,6 +133,83 @@ public sealed class AssertionAttributionTests : IDisposable
         Assert.Null(change.Test);
     }
 
+    private static string Script(string head, bool asserts, string value = "1") =>
+        head + "\n" + (asserts ? "  expect(x).toBe(" + value + ")\n" : string.Empty) + "})\n";
+
+    public static TheoryData<string> UnidentifiedTests => new()
+    {
+        "it('same', () => {",
+        "it(name, () => {",
+        "test(\n  'on the next line', () => {",
+        "test.each`\n  n\n  ${1}\n`('$n', ({ n }) => {",
+    };
+
+    [Theory]
+    [MemberData(nameof(UnidentifiedTests))]
+    public void The_approval_of_a_test_that_is_not_identified_does_not_cover_another(string head)
+    {
+        var named = Script("it('named', () => {", true);
+        var before = Script(head, true) + Script(head, true) + named;
+        var unidentified = Script(head, false) + Script(head, true) + named;
+
+        var approved = CheckScript(before, unidentified);
+        Assert.Null(Assert.Single(approved.Changes).Test);
+
+        Assert.Empty(OpenAfterApproving(approved, CheckScript(before, unidentified)));
+        Assert.NotEmpty(OpenAfterApproving(approved, CheckScript(before, Script(head, true) + Script(head, true) + Script("it('named', () => {", false))));
+        Assert.NotEmpty(OpenAfterApproving(approved, CheckScript(before, Script(head, true) + Script(head, false) + Script("it('other', () => {", true, "3") + named)));
+    }
+
+    [Fact]
+    public void The_approval_of_one_unidentified_test_does_not_cover_one_with_another_head()
+    {
+        var first = "it(one, () => {";
+        var second = "it(two, () => {";
+        var before = Script(first, true) + Script(second, true);
+
+        var fromFirst = CheckScript(before, Script(first, false) + Script(second, true));
+        var fromSecond = CheckScript(before, Script(first, true) + Script(second, false));
+
+        Assert.NotEmpty(OpenAfterApproving(fromFirst, fromSecond));
+    }
+
+    [Fact]
+    public void A_changed_line_approved_in_an_unidentified_test_does_not_cover_a_named_one()
+    {
+        var before = Script("it(name, () => {", true) + Script("it('named', () => {", true);
+
+        var approved = CheckScript(before, Script("it(name, () => {", true, "2") + Script("it('named', () => {", true));
+        var later = CheckScript(before, Script("it(name, () => {", true) + Script("it('named', () => {", true, "2"));
+
+        Assert.NotEmpty(OpenAfterApproving(approved, later));
+    }
+
+    [Fact]
+    public void An_unidentified_removal_does_not_cover_a_named_one_in_a_file_that_keeps_its_count()
+    {
+        var same = "it('same', () => {";
+        var named = "it('named', () => {";
+        var before = Script(same, true) + Script(same, true) + Script(named, true);
+
+        var approved = CheckScript(before, Script(same, false) + Script(same, true) + Script(named, true));
+        var later = CheckScript(before, Script(same, true) + Script(same, true) + Script(named, false) + Script("it('new', () => {", true, "3"));
+
+        Assert.Empty(later.LostAssertions);
+        Assert.NotEmpty(OpenAfterApproving(approved, later));
+    }
+
+    [Fact]
+    public void A_stored_record_without_a_test_name_still_loads_and_covers_its_change()
+    {
+        var folder = Path.Combine(_root, "old-store");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, AssertionApprovalStore.FileName),
+            "{\"pending\":[],\"approved\":[{\"taskId\":\"001\",\"head\":\"h\",\"changes\":[{\"file\":\"tests/a.test.js\",\"old\":\"expect(x).toBe(1)\",\"new\":\"expect(x).toBe(2)\"}],\"at\":\"2026-12-01T00:00:00+00:00\"}]}");
+        var check = CheckScript(Script("it('named', () => {", true), Script("it('named', () => {", true, "2"));
+
+        Assert.Empty(AssertionApprovals.Unapproved(check.Changes, "001", null, new AssertionApprovalStore(folder), check.LostAssertions));
+    }
+
     [Fact]
     public void A_test_that_no_longer_exists_next_to_a_new_one_is_named()
     {
