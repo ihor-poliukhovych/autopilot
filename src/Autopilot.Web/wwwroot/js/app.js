@@ -132,7 +132,7 @@ async function route() {
   }
   // Each route draws into its own stage; only the newest route may put its stage on the page.
   const stage = h('div');
-  const tabBar = h('div', { class: 'tabs-inner', style: 'display:contents' });
+  const tabBar = h('div', { class: 'tabs-inner' });
   let stop = null;
   // A click must show something at once: put a skeleton in place of the old page while the new one loads.
   view.replaceChildren(loading(), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));

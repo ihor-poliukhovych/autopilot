@@ -593,7 +593,7 @@ function kbFolderCard(draft, key) {
     if (problem) {
       input.setAttribute('aria-invalid', 'true');
       input.setAttribute('aria-describedby', 'kb-folder-problem');
-      clear(status).append(h('p', { class: 'small', id: 'kb-folder-problem', 'data-part': 'kb-folder-problem', style: 'color: var(--red)' }, problem));
+      clear(status).append(h('p', { class: 'small folder-problem', id: 'kb-folder-problem', 'data-part': 'kb-folder-problem' }, problem));
     } else {
       input.removeAttribute('aria-invalid');
       input.setAttribute('aria-describedby', 'kb-folder-hint');
