@@ -131,8 +131,9 @@ public sealed partial class PoolRunner
                 if (triage.State == PoolTriageState.NeedsHuman && !triage.AlreadyDone)
                 {
                     var queuedBefore = pool.List().Any(e => e.WorkItemId == id);
+                    var answerBegan = clock.GetUtcNow();
                     await AnswerAheadAsync(id, triage, token).ConfigureAwait(false);
-                    await KeepAnsweredTaskQueuedAsync(id, queuedBefore, token).ConfigureAwait(false);
+                    await KeepAnsweredTaskQueuedAsync(id, queuedBefore, answerBegan, token).ConfigureAwait(false);
                 }
             }
             catch (Exception)
@@ -148,10 +149,16 @@ public sealed partial class PoolRunner
 
         // A task the master answered ahead and whose stored triage is agent-ready is never lost from the queue while the run is
         // alive: when it left the pool meanwhile without being started, parked or closed, it is queued again and says so.
-        async Task KeepAnsweredTaskQueuedAsync(string id, bool queuedBefore, CancellationToken token)
+        async Task KeepAnsweredTaskQueuedAsync(string id, bool queuedBefore, DateTimeOffset answerBegan, CancellationToken token)
         {
             if (!queuedBefore || startedIds.ContainsKey(id) || stopped is not null || pool.List().Any(e => e.WorkItemId == id)
                 || (state?.Parked().Any(p => p.WorkItemId == id) ?? false))
+            {
+                return;
+            }
+
+            // A person's removal (pool remove, the Pool page) after the answer began holds; pool add clears the record.
+            if (state?.PersonRemovedAt(id) is { } removedAt && removedAt >= answerBegan)
             {
                 return;
             }

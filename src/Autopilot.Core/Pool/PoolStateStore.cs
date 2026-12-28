@@ -272,6 +272,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             r.IsDBNull(12) ? null : r.GetInt64(12), !r.IsDBNull(13) && r.GetInt64(13) != 0);
     }
 
+    /// <summary>When a person removed the task from the pool (CLI or site); null when no removal is recorded.</summary>
+    public DateTimeOffset? PersonRemovedAt(string workItemId) => new PushedHeadStore(workspace, projectKey).PersonRemovedAt(workItemId);
+
     // ---------- pool-level overrides of the project's settings ----------
 
     /// <summary>Autopilot mode of the whole workspace; null when it was never switched (see <see cref="PoolSettingsResolver.Resolve"/>).</summary>
