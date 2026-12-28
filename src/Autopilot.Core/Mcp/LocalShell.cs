@@ -65,6 +65,27 @@ internal static partial class LocalShell
                 return named || i + 1 < rest.Count;
             }
 
+            if (arg.StartsWith("--package=", StringComparison.Ordinal))
+            {
+                if (!IsRegistryName(arg["--package=".Length..]))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (arg is "--package" or "-p")
+            {
+                if (i + 1 >= rest.Count || !IsRegistryName(rest[i + 1]))
+                {
+                    return false;
+                }
+
+                i++;
+                continue;
+            }
+
             if (arg.Contains("${", StringComparison.Ordinal) || arg.Any(char.IsWhiteSpace) || (arg.StartsWith('-') && !NpmFlags.Contains(arg)))
             {
                 return false;
@@ -75,6 +96,13 @@ internal static partial class LocalShell
 
         return named;
     }
+
+    /// <summary>A registry package: <c>name</c> or <c>@scope/name</c> with an optional <c>@version</c>; no path, URL, git, file or tarball value (ADR 0304).</summary>
+    [GeneratedRegex(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(?:@[a-z0-9._^~*+-]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RegistryName();
+
+    private static bool IsRegistryName(string value) =>
+        RegistryName().IsMatch(value) && !new[] { ".tgz", ".tar", ".gz", ".zip" }.Any(e => value.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsVersion(IReadOnlyList<string> args) => args.Count == 1 && args[0] is "--version" or "-v";
 

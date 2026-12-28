@@ -203,7 +203,23 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("npm", "exec")]
     [InlineData("npm", "exec", "-yc", "server")]
     [InlineData("npm", "exec", "---call", "server")]
-    [InlineData("npm", "exec", "--package=kb", "server")]
+    [InlineData("npm", "exec", "--package=./x", "--", "server")]
+    [InlineData("npm", "exec", "--package=../x", "--", "server")]
+    [InlineData("npm", "exec", "--package=/x", "--", "server")]
+    [InlineData("npm", "exec", "-p", "x/y", "--", "server")]
+    [InlineData("npm", "exec", "--package", "file:../x", "--", "server")]
+    [InlineData("npm", "exec", "--package=git+https://h/x.git", "--", "server")]
+    [InlineData("npm", "exec", "--package=github:o/x", "--", "server")]
+    [InlineData("npm", "exec", "--package=https://h/x.tgz", "--", "server")]
+    [InlineData("npm", "exec", "--package=x.tgz", "--", "server")]
+    [InlineData("npm", "exec", "--package=.x", "--", "server")]
+    [InlineData("npm", "exec", "--package=${KB_UNSET_REFERENCE:-./x}", "--", "server")]
+    [InlineData("npm", "exec", "--package=a", "-c", "server")]
+    [InlineData("npm", "exec", "-p", "a", "-yc", "x")]
+    [InlineData("npm", "exec", "-p", "a", "--call", "x")]
+    [InlineData("npm", "exec", "-p", "a", "${KB_UNSET_REFERENCE:--c}", "x")]
+    [InlineData("npm", "exec", "kb-server", "--package")]
+    [InlineData("npm", "exec", "--package", "--", "server")]
     [InlineData("npm", "exec", "${KB_UNSET_REFERENCE:-server}", "kb-server")]
     [InlineData("npm", "exec", "kb-server", "-yc", "server")]
     [InlineData("npm", "exec", "kb-server", "${KB_UNSET_REFERENCE:-server}")]
@@ -237,7 +253,7 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Empty(access.Servers);
         var record = Record(access);
         Assert.Contains("npm exec pkg -- --port 1", record, StringComparison.Ordinal);
-        Assert.Contains("--package is not accepted", record, StringComparison.Ordinal);
+        Assert.Contains("plain registry name", record, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -247,6 +263,13 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("npm", "exec", "--yes", "@scope/server", "--", "--port", "1")]
     [InlineData("npm", "exec", "--", "kb-server", "-c", "x")]
     [InlineData("npm", "x", "kb-server")]
+    [InlineData("npm", "exec", "--package=a", "--", "b")]
+    [InlineData("npm", "exec", "--package", "a", "--", "b")]
+    [InlineData("npm", "exec", "-p", "a", "--", "b")]
+    [InlineData("npm", "exec", "--package=kb", "server")]
+    [InlineData("npm", "exec", "-p", "@scope/name", "--", "b")]
+    [InlineData("npm", "exec", "-p", "name@1.2.3", "--", "b")]
+    [InlineData("npm", "exec", "-p", "@scope/name@^1", "--", "b")]
     [InlineData("bun", "x", "kb-server")]
     [InlineData("bun", "--version")]
     [InlineData("python3", "-m", "kb")]
