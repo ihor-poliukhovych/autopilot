@@ -91,13 +91,14 @@ public sealed partial class PoolConflictRequeueTests
         Assert.Empty(CommentBodies());
     }
 
-    [Fact]
-    public async Task An_update_that_throws_is_commented_tried_a_limited_number_of_times_and_then_rebuilt()
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(TaskCanceledException))] // a cancellation that is not the pool's stop, as an HTTP timeout throws it
+    public async Task An_update_that_throws_is_commented_tried_a_limited_number_of_times_and_then_rebuilt(Type error)
     {
         var (_, _, mainHead, git) = await ConflictingPoolBranchAsync(codeConflict: true);
         var agent = 0;
-        var requeue = RequeueWith(git, () => null, () => { agent++; throw new InvalidOperationException("the runner broke"); });
-
+        var requeue = RequeueWith(git, () => null, () => { agent++; throw (Exception)Activator.CreateInstance(error, "the runner broke")!; });
         Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
         Assert.Contains("attempt 1 of 2", Assert.Single(CommentBodies()), StringComparison.Ordinal);
         Assert.Contains("the runner broke", CommentBodies()[0], StringComparison.Ordinal);
@@ -116,15 +117,30 @@ public sealed partial class PoolConflictRequeueTests
     public async Task An_update_that_never_gets_a_result_is_not_started_a_third_time(bool laterLookCanUpdate)
     {
         var (_, _, mainHead, git) = await ConflictingPoolBranchAsync(codeConflict: true);
+        var file = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", $"{_task.Number}.json");
         var agent = 0;
-        var requeue = RequeueWith(git, () => null, () => { agent++; return true; });
-        // Two starts a killed process left without a result (a cancellation that is not the pool's stop is now counted as a failure, task 1309).
-        new ConflictRequeueStore(_workspace, "shop").SetAttempt(_task.Number, new ConflictUpdateAttempt(mainHead, 2, DateTimeOffset.UtcNow));
+        var leftByAKill = string.Empty;
+        CancellationTokenSource? current = null;
+        var requeue = RequeueWith(git, () => null, () =>
+        {
+            agent++;
+            // What is on disk while the update runs is all that a killed process leaves behind.
+            leftByAKill = File.ReadAllText(file);
+            current!.Cancel();
+            throw new OperationCanceledException(current.Token);
+        });
+        for (var i = 0; i < 2; i++)
+        {
+            using var source = current = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow, source.Token));
+            // The stop took the start back; a kill would not have, so put the file of the running update there again.
+            File.WriteAllText(file, leftByAKill);
+        }
 
         var next = laterLookCanUpdate ? requeue : _requeue;
         Assert.Equal([_task.Id], await next.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
 
-        Assert.Equal(0, agent);
+        Assert.Equal(2, agent);
         Assert.Contains("started 2 times", Assert.Single(CommentBodies()), StringComparison.Ordinal);
     }
 

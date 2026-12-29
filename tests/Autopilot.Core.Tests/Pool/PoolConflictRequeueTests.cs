@@ -668,40 +668,43 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
     [Fact]
     public async Task A_cancelled_pool_token_still_stops_the_look()
     {
-        AddSecondConflictingTask();
-        var updater = PrecheckUpdater(_ => throw new OperationCanceledException());
+        var second = AddSecondConflictingTask();
         using var stop = new CancellationTokenSource();
-        var requeue = RequeueWithUpdater(updater);
-        stop.Cancel();
+        // The stop arrives during the update, and what the update throws does not name the pool's token.
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => { stop.Cancel(); throw new OperationCanceledException(); }));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow, stop.Token));
+
+        // The pool's own stop is no failure: the start is taken back and nothing is said.
+        var store = new ConflictRequeueStore(_workspace, "shop");
+        var started = new[] { _task.Number, second.Number }.Select(store.Attempt).Where(a => a is not null).ToList();
+        Assert.Equal(0, Assert.Single(started)!.Tries);
+        Assert.Empty(_tasks.Show(_task.Number)!.Comments);
+        Assert.Empty(_tasks.Show(second.Number)!.Comments);
+        Assert.Empty(_pool.List());
     }
 
-    private sealed class FailsOnceStore(Ws workspace) : PushedHeadStore(workspace, "shop")
+    /// <summary>Makes the next <paramref name="times"/> inserts of a pushed head fail in the database.</summary>
+    private void FailPushedHeadStore(int times)
     {
-        public int Failures { get; set; } = 1;
-
-        public override void Record(string workItemId, string branch, string head, DateTimeOffset at)
-        {
-            if (Failures-- > 0)
-            {
-                throw new IOException("disk full");
-            }
-
-            base.Record(workItemId, branch, head, at);
-        }
+        using var connection = _workspace.Open();
+        using var command = connection.CreateCommand();
+        // RAISE(FAIL) keeps what the trigger did before it, so the count goes down with each failure.
+        command.CommandText = "CREATE TABLE test_failures (n INTEGER); INSERT INTO test_failures VALUES (" + times.ToString(System.Globalization.CultureInfo.InvariantCulture) + "); "
+            + "CREATE TRIGGER test_fail_pushed_head BEFORE INSERT ON pool_pushed_heads WHEN (SELECT n FROM test_failures) > 0 "
+            + "BEGIN UPDATE test_failures SET n = n - 1; SELECT RAISE(FAIL, 'disk full'); END;";
+        command.ExecuteNonQuery();
     }
 
-    [Fact]
-    public async Task A_failed_store_of_the_pushed_head_is_said_as_such_and_the_head_still_counts_as_the_pools_own()
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task A_failed_store_of_the_pushed_head_is_said_as_such_and_tried_once_more(int failures, bool stored)
     {
         _source.Mergeable = "CONFLICTING";
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
         PoolHead(taskHead);
-        var failing = new FailsOnceStore(_workspace) { Failures = 0 };
-        _source.HeadSha = taskHead;
-        failing.Record(_task.Id, "autopilot/1", taskHead, DateTimeOffset.UtcNow);
-        failing.Failures = 1;
+        FailPushedHeadStore(failures);
         var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false }, Commands = new CommandsConfig { Regenerate = ["regen"] }, WritablePaths = ["src/**", "tests/**", "gen/**"] };
         var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])),
             (_, _, _, _) => Task.FromResult(true),
@@ -709,9 +712,9 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
             {
                 File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
                 return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
-            }, failing);
+            }, _pushed);
         var requeue = new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
-            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, failing);
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
 
         Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
 
@@ -721,8 +724,9 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         Assert.Contains("was pushed", comment, StringComparison.Ordinal);
         Assert.DoesNotContain("could not be updated", comment, StringComparison.Ordinal);
         Assert.DoesNotContain("tried again", comment, StringComparison.Ordinal);
+        Assert.Contains(stored ? "stored on a second try" : "may take the commits for a person's", comment, StringComparison.Ordinal);
         Assert.Empty(_pool.List());
-        Assert.True(_pushed.WasPushed(_task.Id, "autopilot/1", pushedHead));
+        Assert.Equal(stored, _pushed.WasPushed(_task.Id, "autopilot/1", pushedHead));
     }
 
     [Theory]

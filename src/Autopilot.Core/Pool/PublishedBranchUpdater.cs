@@ -209,13 +209,18 @@ public sealed class PublishedBranchUpdater(
             {
                 // ADR 0269: the pushed head is the pool's own, so the next conflict look can tell it from a person's commit.
                 // The branch is pushed by now, so a store that fails is told, not thrown: the update did not fail.
+                // Without the pool's token: a stop that arrives now must not leave the pushed head unrecorded.
                 try
                 {
-                    var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                    var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], CancellationToken.None).ConfigureAwait(false);
                     if (pushedHead.Succeeded)
                     {
                         pushedSha = pushedHead.StandardOutput.Trim();
                         pushed.Record(taskId, branch, pushedSha, TimeProvider.System.GetUtcNow());
+                    }
+                    else
+                    {
+                        storeFailure = $"the pushed commit could not be read: {pushedHead.Output.Trim()}";
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
