@@ -449,7 +449,8 @@ public sealed class PipelinePoolTasks(
             }
         }
 
-        var bug = tasks.Add(title, body, DerivedSecurityLabel.For(source?.Labels, ["bug", "from-pool"]), "pool master");
+        string[] marks = ["bug", "from-pool"];
+        var bug = tasks.Add(title, body, DerivedSecurityLabel.For(source?.Labels, marks), "pool master");
         return "#" + bug.Id;
     }
 
