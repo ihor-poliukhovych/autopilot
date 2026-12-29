@@ -65,7 +65,7 @@ public sealed record ScheduledProgramFinding(string JobName, string Executable, 
 }
 
 /// <summary>
-/// Task 697: finds scheduled jobs that start an Autopilot other than the one a person just installed. A job keeps the path it had when
+/// Finds scheduled jobs that start an Autopilot other than the one a person just installed. A job keeps the path it had when
 /// it was turned on; a separate copy of the program stays on its old build after <c>autopilot update</c>, and from then on the job fails
 /// ("this Autopilot is older than the workspace database") without a trace.
 /// </summary>

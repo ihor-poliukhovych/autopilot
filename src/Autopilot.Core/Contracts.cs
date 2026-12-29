@@ -628,7 +628,7 @@ public sealed record Evidence(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProofRequested { get; init; }
 
-    /// <summary>One message per <c>commands.regenerate</c> command that failed before the gate (#659). The gate rejects while there is one. Null or empty otherwise.</summary>
+    /// <summary>One message per <c>commands.regenerate</c> command that failed before the gate. The gate rejects while there is one. Null or empty otherwise.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? RegenerateFailures { get; init; }
 }

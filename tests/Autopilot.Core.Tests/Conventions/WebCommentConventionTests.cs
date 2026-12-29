@@ -45,28 +45,21 @@ public sealed class WebCommentConventionTests
         Assert.True(findings.Count == 0, "Say in the comment why, without the task number (CONTRIBUTING.md, \"Code rules\"):\n" + string.Join('\n', findings));
     }
 
-    // Core folders whose comments are done; a later slice adds the next folder. Gate, PromptLibrary.cs, Auth files and
+    // Core is done except the folders below, which a later slice does. Gate, PromptLibrary.cs, Auth files and
     // Workspace/Migrations are never scanned: they are not part of this change.
-    private static readonly string[] CoreFoldersDone = 
-    [
-        "src/Autopilot.Core/Pool",
-        "src/Autopilot.Core/Pipeline",
-        "src/Autopilot.Core/Runs",
-        "src/Autopilot.Core/Facts",
-        "src/Autopilot.Core/Config",
-    ];
+    private static readonly string[] CoreFoldersNotYetDone = ["Onboarding"];
 
     [Fact]
     public void Core_comments_of_the_folders_done_cite_no_bare_task_number_and_no_catch_is_empty_without_a_reason()
     {
         var root = RepositoryRoot();
         var findings = new List<string>();
-        foreach (var file in CoreFoldersDone
-            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "src/Autopilot.Core"), "*.cs", SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal))
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            if (relative.Split('/').Any(p => p is "bin" or "obj" or "Gate" or "Migrations") || Path.GetFileName(file) is "PromptLibrary.cs" || file.Contains("Auth"))
+            if (relative.Split('/').Any(p => p is "bin" or "obj" or "Gate" or "Migrations") || CoreFoldersNotYetDone.Any(f => relative.StartsWith("src/Autopilot.Core/" + f + "/", StringComparison.Ordinal))
+                || Path.GetFileName(file) is "PromptLibrary.cs" || file.Contains("Auth"))
             {
                 continue;
             }

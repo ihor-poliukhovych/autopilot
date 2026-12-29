@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Autopilot.Core.Workspace;
 
 /// <summary>
-/// The warning of a project that was added without a passing build and test (task 644). It is kept in the project's
+/// The warning of a project that was added without a passing build and test. It is kept in the project's
 /// registry settings as <c>{"setupWarning":{"task":N}}</c>, N being the local task "Set up build and test". The pool
 /// starts no other task of the project while the warning is on; it goes off when that task is closed (merged) or a
 /// person turns it off.

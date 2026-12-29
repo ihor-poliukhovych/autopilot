@@ -151,7 +151,7 @@ public sealed class ScheduledPromptRunner(
                 return new PromptRunOutcome(false, null, $"{schedule.Id} already ran for {onceKey}") { AlreadyRan = true };
             }
 
-            // An interval prompt schedule starts often: a start that overlaps the previous run is recorded as skipped (task 1182).
+            // An interval prompt schedule starts often: a start that overlaps the previous run is recorded as skipped.
             if (scheduled && schedule.EveryMinutes is not null && !schedule.IsBuiltIn)
             {
                 store.RecordSkipped(schedule.Id, "Skipped: the previous run was still running.");
