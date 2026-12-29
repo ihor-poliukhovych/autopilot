@@ -120,6 +120,30 @@ public sealed class RedTestFilesTests
         Assert.Empty(await UnchangedAsync(repo, runFolder, red));
     }
 
+    [Fact]
+    public void Removing_the_record_of_a_run_folder_that_is_not_there_does_nothing()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N"), "run");
+
+        RedTestFiles.Delete(folder);
+
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Theory]
+    [InlineData(FileChangeKind.Added, false)]
+    [InlineData(FileChangeKind.Renamed, false)]
+    [InlineData(FileChangeKind.Modified, true)]
+    [InlineData(FileChangeKind.Deleted, true)]
+    public void Only_a_file_that_is_new_against_the_judged_base_is_left_out(FileChangeKind kind, bool reported)
+    {
+        var change = new FileChange(Red, kind, 1, 0, kind == FileChangeKind.Renamed ? "src/Code.cs" : null);
+
+        var decision = Judge([Red], change, new AutopilotConfig { WritablePaths = ["src/**", "tests/**"] });
+
+        Assert.Equal(reported, decision.Findings.Any(f => f.RuleId == "scope.task-paths"));
+    }
+
     private static GateDecision Judge(string[] unchanged, FileChange change, AutopilotConfig config) =>
         MergeGate.Evaluate(
             new GateInput([change], new TestFacts(true, true, 1, 1, 0, "log"),

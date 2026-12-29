@@ -106,16 +106,23 @@ public static class MergeGate
             var redTests = new HashSet<string>(input.Evidence.UnchangedRedTests ?? [], StringComparer.Ordinal);
             var redOutside = new List<string>();
             var rest = new List<string>();
-            foreach (var path in changes.SelectMany(c => c.OldPath is null ? new[] { c.Path } : new[] { c.Path, c.OldPath }))
+            foreach (var change in changes)
             {
-                var ownRed = redTests.Contains(path) && IsTest(path) && !GlobMatcher.IsMatch(path, taskPaths);
-                (ownRed ? redOutside : rest).Add(GlobMatcher.Normalize(path));
+                // It must also be new against the judged base. When the base has got a file at that path meanwhile, the same
+                // red test replaces another task's work, and the change is no longer only the pool's own.
+                var ownRed = change.Kind is FileChangeKind.Added or FileChangeKind.Renamed
+                    && redTests.Contains(change.Path) && IsTest(change.Path) && !GlobMatcher.IsMatch(change.Path, taskPaths);
+                (ownRed ? redOutside : rest).Add(GlobMatcher.Normalize(change.Path));
+                if (change.OldPath is not null)
+                {
+                    rest.Add(GlobMatcher.Normalize(change.OldPath));
+                }
             }
 
             if (redOutside.Count > 0)
             {
                 warnings.Add(new(RedTestPathsRule,
-                    $"Allowed outside this task's paths, because the red-test step wrote them and nobody changed them since: {Names(redOutside)}."));
+                    $"Allowed outside this task's paths, because the red-test step created them, nobody changed them since and the base has no file there: {Names(redOutside)}."));
             }
 
             // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).

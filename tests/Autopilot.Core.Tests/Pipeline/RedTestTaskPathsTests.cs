@@ -40,6 +40,9 @@ public sealed class RedTestTaskPathsTests
         public Action<string> WriteRed { get; set; } = w => Write(w, Red, Text);
         public string[] Doubts { get; set; } = [];
         public bool TestsPass { get; set; } = true;
+        public AutopilotConfig Settings { get; set; } = Config;
+        public bool RedStep { get; set; } = true;
+        public Action NewWorktree { get; set; } = () => { };
         public List<GateDecision> Decisions { get; } = [];
         public List<Evidence?> Judged { get; } = [];
 
@@ -81,7 +84,7 @@ public sealed class RedTestTaskPathsTests
             return new AutopilotPipeline(new AutopilotPipelineOptions
             {
                 ProjectRoot = Repo.Root,
-                Config = Config,
+                Config = Settings,
                 WorkItems = new LocalWorkItemSource(Repo.Root),
                 Runner = runner,
                 Publisher = new LocalPublisher(Repo.Root),
@@ -100,8 +103,15 @@ public sealed class RedTestTaskPathsTests
                     var simple = PipelineRegistry.Resolve(config);
                     return simple with
                     {
-                        Stages = [.. simple.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix")]), .. simple.Stages.Skip(3)],
+                        Stages = RedStep
+                            ? [.. simple.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix")]), .. simple.Stages.Skip(3)]
+                            : simple.Stages,
                     };
+                },
+                RunWorktreeBuild = (_, _, _) =>
+                {
+                    NewWorktree();
+                    return Task.FromResult(new SliceCommandResult(true, "ok"));
                 },
                 RunSliceCommand = (_, _, _) => Task.FromResult(new SliceCommandResult(false, "failed")),
             })
@@ -115,6 +125,20 @@ public sealed class RedTestTaskPathsTests
         public string? TaskPathsFinding => Decisions[^1].Findings.SingleOrDefault(f => f.RuleId == Rule)?.Message;
 
         public void Dispose() => Repo.Dispose();
+    }
+
+    private static void Git(string folder, params string[] arguments) =>
+        GitClient.RunAsync(folder, ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", .. arguments]).GetAwaiter().GetResult();
+
+    // Another task's file at the path of the red test, merged into main while this task runs.
+    private const string Helper = "public static class Helper\n{\n    public const int Five = 5;\n}\n";
+
+    private static void MergeHelperIntoMain(Repo repo)
+    {
+        repo.Write(Red, Helper);
+        repo.Write("src/Other.cs", "// more of the other task\n");
+        Git(repo.Root, "add", Red, "src/Other.cs");
+        Git(repo.Root, "commit", "-m", "other task");
     }
 
     private static void Write(string root, string path, string content)
@@ -277,6 +301,93 @@ public sealed class RedTestTaskPathsTests
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Null(run.TaskPathsFinding);
+    }
+
+    [Fact]
+    public async Task A_red_test_that_overwrites_a_file_the_base_got_meanwhile_is_reported()
+    {
+        using var run = await new Run().InitAsync();
+        var implemented = false;
+        run.Implement = w =>
+        {
+            if (!implemented)
+            {
+                implemented = true;
+                Calc(w);
+                MergeHelperIntoMain(run.Repo);
+                return;
+            }
+
+            // The conflict of the two new files is resolved by keeping the red one.
+            Write(w, Red, Text);
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_conflict_update_reports_a_red_test_that_overwrites_a_file_of_the_base()
+    {
+        using var run = await new Run().InitAsync();
+        Assert.Equal(ImplementOutcome.Published, (await run.ImplementAsync()).Outcome);
+        MergeHelperIntoMain(run.Repo);
+        var worktree = Path.Combine(run.Repo.WorktreeRoot, "update");
+        Git(run.Repo.Root, "worktree", "add", worktree, "autopilot/001");
+        Git(worktree, "merge", "main");
+        Write(worktree, Red, Text);
+        Git(worktree, "add", Red);
+        Git(worktree, "commit", "--no-edit");
+        var gate = new PublishedMergeGate(run.Repo.Git, Config, new Facts(run.Repo.Git, () => true), new TriageStore(run.Repo.Root),
+            async (id, ct) => await new LocalWorkItemSource(run.Repo.Root).GetAsync(id, ct), id => ProjectPaths.RunFolder(run.Repo.Root, id));
+
+        var judged = await gate.JudgeAsync("001", worktree, await run.Repo.Git.GetCommitAsync("main"),
+            await run.Repo.Git.GetCommitAsync("autopilot/001"), CancellationToken.None);
+
+        Assert.Contains(Rule, judged.Failure, StringComparison.Ordinal);
+        Assert.Contains(Red, judged.Failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_clean_start_forgets_the_red_tests_of_the_attempt_before()
+    {
+        using var run = await new Run().InitAsync();
+        run.TestsPass = false;
+        Assert.Equal(ImplementOutcome.Rejected, (await run.ImplementAsync()).Outcome);
+        Assert.True(File.Exists(Path.Combine(run.RunFolder, RedTestFiles.FileName)));
+        // The next attempt starts from main and runs no red-test step; the implementer writes the same test again.
+        run.TestsPass = true;
+        run.Settings = Config with { Pool = new PoolConfig { Retry = new PoolRetryConfig { Continue = false } } };
+        run.RedStep = false;
+        run.Implement = w =>
+        {
+            Calc(w);
+            Write(w, Red, Text);
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_red_test_step_removes_the_record_before_its_agent_works()
+    {
+        using var run = await new Run().InitAsync();
+        var record = Path.Combine(run.RunFolder, RedTestFiles.FileName);
+        // Written after the clean start, so only the step itself can remove it.
+        run.NewWorktree = () => File.WriteAllText(record, "{\"commit\":\"old\",\"files\":[]}");
+        bool? there = null;
+        run.WriteRed = w =>
+        {
+            there = File.Exists(record);
+            Write(w, Red, Text);
+        };
+
+        await run.ImplementAsync();
+
+        Assert.False(there);
     }
 
     [Theory]

@@ -7,8 +7,8 @@ namespace Autopilot.Core.Gate;
 /// <summary>
 /// ADR 0317. The test files the red-test step created, each with the mode and the content id (git blob) it had in that
 /// step's commit. The record lives in the run folder, so only the pipeline says which commit that was: a commit message or a
-/// file in the worktree says nothing. A file of the record that is the same at the judged head is the pool's own test, and
-/// <c>scope.task-paths</c> does not count it. Whenever the record is missing or cannot be read, no file is.
+/// file in the worktree says nothing. <c>scope.task-paths</c> does not count a file of the record that is the same at the judged
+/// head and new against the judged base. Whenever the record is missing or cannot be read, it counts every file.
 /// </summary>
 public static class RedTestFiles
 {
@@ -79,7 +79,15 @@ public static class RedTestFiles
     public static async Task<IReadOnlyList<string>?> ForGateAsync(GitClient git, string runFolder, string head, CancellationToken ct) =>
         await UnchangedAsync(git, runFolder, head, ct).ConfigureAwait(false) is { Count: > 0 } files ? files : null;
 
-    public static void Delete(string runFolder) => File.Delete(System.IO.Path.Combine(runFolder, FileName));
+    public static void Delete(string runFolder)
+    {
+        var file = System.IO.Path.Combine(runFolder, FileName);
+        // File.Delete throws for a folder that is not there.
+        if (File.Exists(file))
+        {
+            File.Delete(file);
+        }
+    }
 
     // The ordinary file at exactly this path in a commit; null for no file, a link, a folder or a submodule.
     // Replace refs are off: with one, an agent could make a commit answer with other content than it holds.

@@ -17,8 +17,8 @@ implementer's. Leaving it out softens a gate rule, so the exception has to be as
 
 ## Decision
 
-`scope.task-paths` leaves out a test file only when the red-test step created it and it has the same content and mode at
-the judged head as in that step's commit.
+`scope.task-paths` leaves out a test file only when the red-test step created it, it has the same content and mode at the
+judged head as in that step's commit, and the change at its path adds a file against the judged base.
 
 - At the end of the step the pipeline writes `red-test-files.json` in the run folder: the step's commit and, for each
   ordinary file that the commit has and the head before the step had not, its path, mode and blob id. The content id is
@@ -27,6 +27,9 @@ the judged head as in that step's commit.
 - A file that was there before the step is never recorded, also when the step added a test to it. Neither is a rename,
   a link or a submodule.
 - The gate compares paths exactly as git spells them, and the file must match `gate.testPaths`.
+- The change at that path must be an addition, or a rename with that path as the new one. When the judged base has a file
+  there, the change is a modification or a type change and is reported: keeping the red test then drops what the base has.
+  The old path of a rename is never left out.
 - A missing or unreadable record vouches for nothing. The step removes the record before it runs, and a clean start of
   an attempt removes it. A continued, rebuilt or restarted run keeps it. A second run of the step carries over only the
   files that were still unchanged when it started.
@@ -35,13 +38,15 @@ the judged head as in that step's commit.
 
 ## Consequences
 
-Good: a task is no longer rejected for a test the pool wrote itself, and every change of the implementer to it is
-reported as before.
+Good: `scope.task-paths` no longer rejects a task for an unchanged test file that the red-test step created outside its
+paths, as long as the base has no file at that path. When the judged change holds that path and its content or mode
+differs from the step's, or the base has a file there, the rule reports it.
 
-Bad: a test that the red-test step added to an existing file outside the paths is still reported, so such a task still
-needs wider paths or a person. The record is as trustworthy as the rest of the run folder (`red-tests.json`, the stored
+Bad: a test that the red-test step added to an existing file outside the paths is still reported, so such a task can still
+be rejected for a test the pool wrote, and needs wider paths or a person. So can a task when the base got a file at the
+path of its red test meanwhile. The record is as trustworthy as the rest of the run folder (`red-tests.json`, the stored
 triage): an agent's file tools cannot write there, but code it makes the tests execute runs as the same user. A change
-that was made and then reverted to the exact content counts as unchanged.
+that was made and then reverted to the exact content and mode counts as unchanged.
 
 ## Alternatives considered
 
