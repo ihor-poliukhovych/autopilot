@@ -1,4 +1,5 @@
 using Autopilot.Core.Pool;
+using Autopilot.Core.Updates;
 using Autopilot.TestSupport;
 using Autopilot.Core.Workspace;
 
@@ -96,6 +97,59 @@ public sealed class PoolAutoStartWebTests
             Assert.Empty(started);
             Assert.Empty(ui.Launcher.Launched);
             Assert.True(PoolStateStore.IsHeldStart(state.CurrentPause()));
+        }
+    }
+
+    [Theory]
+    [InlineData("carried")]
+    [InlineData("passed")]
+    [InlineData("foreign pid")]
+    [InlineData("none")]
+    public async Task The_watchdog_restarts_the_recorded_run_with_its_options_unless_its_stop_time_passed(string kind)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var ui = new UiFixture(clock: TestClock.At(now.AddMinutes(10)));
+        await ui.CreateProjectAsync();
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task 1" });
+        await ui.PostAsync(Pool, new { id = "1" });
+        var zone = ui.Options.Clock.LocalTimeZone;
+        string At(int minutes) => TimeZoneInfo.ConvertTime(now.AddMinutes(minutes), zone).ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var until = kind == "passed" ? At(5) : At(90);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Beat(31337, now);
+        if (kind != "none")
+        {
+            PoolRunCommandStore.Save(ui.Workspace, "demo", new PoolRunCommand(kind == "foreign pid" ? 4242 : 31337, "/opt/ap",
+                ["pool", "run", "--project", "demo", "--unattended", "--limit", "3", "--until", until, "--integration-branch", "int/x", "--release", "v2"], "/repo"));
+        }
+
+        var started = new PoolWatchdogWatcher(ui.Options, new ProjectScopes(ui.Options)).Check();
+
+        switch (kind)
+        {
+            case "carried":
+                Assert.Equal(["demo"], started);
+                var run = Assert.Single(ui.Launcher.Launched);
+                Assert.Equal("/opt/ap", run.File);
+                var args = run.Arguments.ToList();
+                Assert.Equal("3", args[args.IndexOf("--limit") + 1]);
+                Assert.Equal(until, args[args.IndexOf("--until") + 1]);
+                Assert.Equal("int/x", args[args.IndexOf("--integration-branch") + 1]);
+                Assert.Equal("v2", args[args.IndexOf("--release") + 1]);
+                Assert.Equal("restarted by watchdog", args[args.IndexOf("--started-by") + 1]);
+                break;
+            case "passed":
+                Assert.Empty(started);
+                Assert.Empty(ui.Launcher.Launched);
+                Assert.Contains($"the stop time {until} of the dead run has passed", File.ReadAllText(state.PoolLogPath));
+                break;
+            default:
+                Assert.Equal(["demo"], started);
+                var plain = Assert.Single(ui.Launcher.Launched).Arguments.ToList();
+                Assert.Contains("--unattended", plain);
+                Assert.DoesNotContain("--limit", plain);
+                Assert.Equal("restarted by watchdog", plain[plain.IndexOf("--started-by") + 1]);
+                break;
         }
     }
 

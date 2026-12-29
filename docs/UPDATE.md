@@ -138,6 +138,11 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    - **On Windows use full paths** for the programs you call. The script is started with
      `NoDefaultCurrentDirectoryInExePath=1`, so a bare name is not looked up in the repository.
 
+   **The watchdog without a start script.** It starts the saved command of the dead run (the same `--until`, `--limit`,
+   `--release`, `--integration-branch` and `--link-tasks`). If the `--until` time of day came between the last heartbeat
+   and now, it starts nothing and writes one line in `pool.log`. A run restarted this way counts its `--limit` again from
+   zero: the tasks the dead run took are not counted. With no saved command it runs a plain `pool run --unattended`.
+
    Without the setting the pool restarts as before, and the output says: "The pool of project `<key>` was started
    without the environment of the earlier run" with how to start it by hand. Autopilot never writes values of
    environment variables to a file, a log or the database.
