@@ -587,7 +587,7 @@ public sealed class BackendServicesTests : IDisposable
         {
             if (args[0] == "-l")
             {
-                return Task.FromResult(Proc(crontab.Length == 0 ? 1 : 0, crontab));
+                return Task.FromResult(crontab.Length == 0 ? NoCrontab() : Proc(0, crontab));
             }
 
             crontab = input!;
@@ -602,6 +602,82 @@ public sealed class BackendServicesTests : IDisposable
         Assert.True(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
         Assert.Equal("0 1 * * * backup.sh\n", crontab);
         Assert.False(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
+    }
+
+    private static ProcessResult NoCrontab() => new(1, string.Empty, "no crontab for demo", "no crontab for demo", false, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Cron_scheduler_writes_nothing_when_reading_fails_and_installs_without_a_crontab()
+    {
+        var writes = 0;
+        var failing = new CronScheduler((args, _, _) =>
+        {
+            if (args[0] == "-l")
+            {
+                return Task.FromResult(new ProcessResult(2, string.Empty, "crontab: permission denied", "crontab: permission denied", false, TimeSpan.Zero));
+            }
+
+            writes++;
+            return Task.FromResult(Proc(0, string.Empty));
+        }, Path.Combine(_temp, "fail.lock"));
+
+        var job = new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run");
+        var install = await Assert.ThrowsAsync<WorkspaceException>(() => failing.InstallAsync(job, CancellationToken.None));
+        var remove = await Assert.ThrowsAsync<WorkspaceException>(() => failing.RemoveAsync("autopilot-demo", CancellationToken.None));
+        Assert.Contains("permission denied", install.Message);
+        Assert.Contains("2", install.Message);
+        Assert.Contains("permission denied", remove.Message);
+        Assert.Equal(0, writes);
+
+        string? written = null;
+        var fresh = new CronScheduler((args, input, _) =>
+        {
+            if (args[0] == "-l")
+            {
+                return Task.FromResult(NoCrontab());
+            }
+
+            written = input;
+            return Task.FromResult(Proc(0, string.Empty));
+        }, Path.Combine(_temp, "fresh.lock"));
+        await fresh.InstallAsync(job, CancellationToken.None);
+        Assert.Equal("30 2 * * * autopilot pool run # autopilot-demo\n", written);
+    }
+
+    [Fact]
+    public async Task Cron_scheduler_keeps_both_lines_of_two_installs_at_once_and_foreign_lines_in_order()
+    {
+        var crontab = "# mine\nMAILTO=me\n0 1 * * * backup.sh\n";
+        var gate = new object();
+        Task<ProcessResult> Fake(IReadOnlyList<string> args, string? input, CancellationToken _)
+        {
+            if (args[0] == "-l")
+            {
+                var snapshot = crontab;
+                Thread.Sleep(30); // pause-allowed: widens the read-to-write window so an unlocked race would drop a line
+                return Task.FromResult(Proc(0, snapshot));
+            }
+
+            lock (gate)
+            {
+                crontab = input!;
+            }
+
+            return Task.FromResult(Proc(0, string.Empty));
+        }
+
+        var lockPath = Path.Combine(_temp, "shared.lock");
+        var a = new CronScheduler(Fake, lockPath);
+        var b = new CronScheduler(Fake, lockPath);
+        await Task.WhenAll(
+            Task.Run(() => a.InstallAsync(new ScheduledJob("job-a", "02:30", "run a"), CancellationToken.None)),
+            Task.Run(() => b.InstallAsync(new ScheduledJob("job-b", "03:30", "run b"), CancellationToken.None)));
+
+        var lines = crontab.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(["# mine", "MAILTO=me", "0 1 * * * backup.sh"], lines.Take(3));
+        Assert.Contains("30 2 * * * run a # job-a", lines);
+        Assert.Contains("30 3 * * * run b # job-b", lines);
+        Assert.Equal(5, lines.Length);
     }
 
     // ---------- settings ----------

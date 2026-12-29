@@ -762,13 +762,25 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
 }
 
 /// <summary>One line in the user's crontab, marked with a comment so it can be found and replaced.</summary>
-public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader
+public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null, string? lockPath = null) : IScheduler, IJobCommandReader
 {
     private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run = run ?? RunCrontabAsync;
 
+    // The real crontab is guarded by a lock file of the workspace; a fake crontab by one in the temp folder.
+    private readonly string _lockPath = lockPath ?? Path.Combine(
+        run is null ? Workspace.Workspace.ResolveRoot(null) : Path.GetTempPath(),
+        "crontab.lock");
+
     public string Description => "the user's crontab";
 
-    public async Task InstallAsync(ScheduledJob job, CancellationToken ct)
+    public Task InstallAsync(ScheduledJob job, CancellationToken ct) =>
+        LockedAsync(async () =>
+        {
+            await InstallLockedAsync(job, ct).ConfigureAwait(false);
+            return true;
+        }, ct);
+
+    private async Task InstallLockedAsync(ScheduledJob job, CancellationToken ct)
     {
         var lines = (await ReadAsync(ct).ConfigureAwait(false)).Where(l => !IsOurs(l, job.Name)).ToList();
         var parts = job.AtTime.Split(':');
@@ -786,7 +798,9 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
         await WriteAsync(lines, ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> RemoveAsync(string name, CancellationToken ct)
+    public Task<bool> RemoveAsync(string name, CancellationToken ct) => LockedAsync(() => RemoveLockedAsync(name, ct), ct);
+
+    private async Task<bool> RemoveLockedAsync(string name, CancellationToken ct)
     {
         var lines = await ReadAsync(ct).ConfigureAwait(false);
         var kept = lines.Where(l => !IsOurs(l, name)).ToList();
@@ -829,10 +843,42 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
     {
         var result = await _run(["-l"], null, ct).ConfigureAwait(false);
 
-        // "no crontab for user" exits with 1 and an empty list; that is not an error.
-        return result.ExitCode == 0
-            ? result.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList()
-            : [];
+        if (result.ExitCode == 0)
+        {
+            return result.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+        }
+
+        // Only "no crontab for <user>" means an empty crontab; any other failure must not lead to a write.
+        if (result.StandardError.Contains("no crontab for", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        throw new WorkspaceException($"crontab could not be read (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+    }
+
+    /// <summary>Holds an exclusive lock file around a read-change-write, so two processes cannot drop each other's line.</summary>
+    private async Task<T> LockedAsync<T>(Func<Task<T>> action, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_lockPath)!);
+        var attempts = 0;
+        FileStream? handle = null;
+        while (handle is null)
+        {
+            try
+            {
+                handle = new FileStream(_lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (++attempts < 1200)
+            {
+                await Task.Delay(50, ct).ConfigureAwait(false);
+            }
+        }
+
+        using (handle)
+        {
+            return await action().ConfigureAwait(false);
+        }
     }
 
     private async Task WriteAsync(List<string> lines, CancellationToken ct)
