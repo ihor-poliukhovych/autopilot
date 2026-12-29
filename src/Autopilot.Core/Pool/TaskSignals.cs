@@ -35,7 +35,13 @@ public static class TaskSignalKinds
     /// <summary>Auto-merge of a published pull request should be off and could not be switched off (ADR 0289).</summary>
     public const string AutoMergeStillOn = "auto-merge-still-on";
 
-    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn];
+    /// <summary>
+    /// Switching auto-merge off failed, and the pull request is no longer open (or left the listing): it may have been merged
+    /// (ADR 0306).
+    /// </summary>
+    public const string AutoMergeNotSwitchedOff = "auto-merge-not-switched-off";
+
+    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn, AutoMergeNotSwitchedOff];
 
     /// <summary>
     /// The verdict of a kind. Only a repeated finding on an unchanged head is a problem, which the pool master acts on:
@@ -54,6 +60,7 @@ public static class TaskSignalKinds
         CiFailure => "the CI of its pull request failed, waiting for a fix in the same branch",
         AutoMergeHeadMoved => "auto-merge was switched off for a commit nobody decided on",
         AutoMergeStillOn => "auto-merge is still on for a commit nobody decided on, switching it off failed",
+        AutoMergeNotSwitchedOff => "switching auto-merge off failed and the pull request is no longer open, check what was merged",
         _ => kind,
     };
 }
