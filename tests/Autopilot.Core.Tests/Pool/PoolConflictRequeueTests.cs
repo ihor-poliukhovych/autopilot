@@ -1404,21 +1404,96 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
     }
 
     [Fact]
-    public async Task A_publish_that_renews_the_time_between_the_listing_and_the_switch_off_does_not_leave_the_decision_on()
+    public async Task A_publish_that_starts_after_the_listing_and_is_stopped_before_it_stores_stays_watched()
     {
-        Autopilot.Core.PullRequests.AutoMergeStore? decisions = null;
-        var (guard, store, _) = Guard(_ =>
+        var (guard, store, disabled) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+        var stopped = new TaskCompletionSource<Autopilot.Core.PullRequests.AutoMergeDecision>();
+        Task<PublishResult>? publish = null;
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+        _source.WhileListing = () => publish ??= PublishAsync(now, () => stopped.Task);
+
+        // The old auto-merge is switched off; the publish then switches it on again and is stopped before it stores.
+        await guard.RunAsync("run1", now);
+        stopped.SetException(new InvalidOperationException("the pool was stopped"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publish!);
+
+        Assert.Equal([Url(7)], disabled);
+        Assert.True(store.Get(_task.Id)!.On);
+
+        // A later push that nobody judged is switched off too.
+        _source.HeadSha = "cccccccccccc3333333333333333333333333333";
+        await guard.RunAsync("run1", now.AddMinutes(5));
+        Assert.Equal([Url(7), Url(7)], disabled);
+
+        // Once the publish is too old to be still running, the watching ends.
+        _source.AutoMergeOn = false;
+        await guard.RunAsync("run1", now.AddMinutes(31));
+        Assert.False(store.Get(_task.Id)!.On);
+    }
+
+    [Fact]
+    public async Task A_publish_that_stores_the_same_decision_again_during_a_switch_off_is_not_stored_off()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var judged = new Autopilot.Core.PullRequests.AutoMergeDecision(true, "on", HeadA);
+        var again = true;
+        var (guard, store, disabled) = Guard(url =>
         {
-            decisions!.Set(_task.Id, decisions.Get(_task.Id)! with { DecidedAt = DateTimeOffset.UtcNow });
+            if (url == Url(8) && again)
+            {
+                again = false;
+                PublishAsync(now.AddMinutes(1), () => Task.FromResult(judged)).GetAwaiter().GetResult();
+            }
+
             return null;
         });
-        decisions = store;
+        await PublishAsync(now, () => Task.FromResult(judged));
+        _source.Listed = [Pull(8, "autopilot/1", HeadA)];
+
+        await guard.RunAsync("run1", now.AddMinutes(1));
+
+        Assert.True(store.Get(_task.Id)!.On);
+        _source.Listed = [Pull(7, "autopilot/1", HeadB)];
+        await guard.RunAsync("run1", now.AddMinutes(2));
+        Assert.Equal([Url(8), Url(7)], disabled);
+    }
+
+    [Fact]
+    public async Task A_switch_off_that_works_while_a_publish_runs_ends_the_failure_and_keeps_watching()
+    {
+        var (guard, store, _) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+        store.Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "still ON", HeadA, SwitchOffFailed: true, FailedPullRequests: "7"));
         _source.AutoMergeOn = true;
         _source.HeadSha = HeadB;
 
-        Assert.Equal([_task.Id], await guard.RunAsync("run1", DateTimeOffset.UtcNow));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PublishAsync(now, async () =>
+        {
+            await guard.RunAsync("run1", now.AddMinutes(1));
+            throw new InvalidOperationException("the pool was stopped");
+        }));
+
+        var kept = store.Get(_task.Id)!;
+        Assert.True(kept.On);
+        Assert.False(kept.SwitchOffFailed);
+        Assert.Null(kept.FailedPullRequests);
+    }
+
+    [Theory]
+    [InlineData("MERGED", "is now merged")]
+    [InlineData("CLOSED", "is now closed")]
+    public async Task A_closed_task_whose_failed_pull_request_left_the_listing_is_ended_while_another_one_is_listed(string state, string said)
+    {
+        var (guard, store, _) = await FailedSwitchOffOfSevenAsync();
+        _tasks.Close(_task.Number);
+        _source.Listed = [Ended(8, state)];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
 
         Assert.False(store.Get(_task.Id)!.On);
+        Assert.Contains(Url(8) + " " + said, Assert.Single(Reports()).Summary, StringComparison.Ordinal);
     }
 
     [Fact]

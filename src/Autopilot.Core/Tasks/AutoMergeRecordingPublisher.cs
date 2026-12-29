@@ -5,9 +5,9 @@ namespace Autopilot.Core.Tasks;
 
 /// <summary>
 /// Stores the auto-merge decision of the final publish result (ADR 0235) and notes it in the task's history. It wraps the
-/// composed publisher (local, then GitHub), because only that result carries the decision. Before the publish it gives a stored
-/// "on" decision a new time, so that the guard does not take the publisher's own switch-off for the end of auto-merge
-/// (ADR 0306). A decision that cannot be stored never fails the publish: the pull request is there.
+/// composed publisher (local, then GitHub), because only that result carries the decision. Before the publish it marks the start
+/// on a stored "on" decision, so that the guard does not take the publisher's own switch-off for the end of auto-merge
+/// (ADR 0306, 0311). A decision that cannot be stored never fails the publish: the pull request is there.
 /// </summary>
 public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskService tasks, TimeProvider? clock = null, TimeSpan? lockWait = null) : IPublisher
 {
@@ -21,7 +21,7 @@ public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskServi
         {
             if (store.Get(id) is { On: true } before)
             {
-                store.Replace(id, before, before with { DecidedAt = _clock.GetUtcNow() });
+                store.Replace(id, before, before with { PublishStartedAt = _clock.GetUtcNow() });
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -58,7 +58,8 @@ public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskServi
 
     /// <summary>
     /// A decision the guard does not know is a task signal, not only a line in the history (ADR 0311). Writing it never fails the
-    /// publish. An older stored "on" decision of the task is bound to its own pull request and commit, so it decides nothing here.
+    /// publish. An older stored "on" decision of the task stays. It is bound to its own pull request and commit, so the guard
+    /// switches off the auto-merge of this publish when its head or pull request is another one: the safe side.
     /// </summary>
     private void Signal(string taskId, AutoMergeDecision decision, string detail)
     {

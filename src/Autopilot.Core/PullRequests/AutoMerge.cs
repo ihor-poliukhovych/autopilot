@@ -11,14 +11,14 @@ namespace Autopilot.Core.PullRequests;
 /// <see cref="JudgedCommit"/> is the commit the decision was made for (ADR 0289); null for a decision stored before it existed.
 /// <see cref="SwitchOffFailed"/>: auto-merge should be off and could not be switched off; the reason says why.
 /// <see cref="Unconfirmed"/>: <c>gh</c> did not answer the call that turns it on, so whether it is on is not known.
-/// <see cref="DecidedAt"/>: when a publish stored the decision, or started on the task again; null for a decision stored before
-/// (ADR 0306).
+/// <see cref="DecidedAt"/>: when a publish stored the decision; null for a decision stored before (ADR 0306).
 /// <see cref="FailedPullRequests"/>: the numbers (comma separated) of the pull requests whose switch-off failed; null when no
 /// switch-off failed or the record is older. <see cref="PullRequest"/>: the number of the pull request the decision was made for;
-/// null for a record stored before it existed, which is then bound to the commit alone.
+/// null for a record stored before it existed, which is then bound to the commit alone. <see cref="PublishStartedAt"/>: when a
+/// publish of the task started that has not stored its decision (ADR 0311); null when none did or the record is older.
 /// </summary>
 public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false,
-    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null, string? FailedPullRequests = null, string? PullRequest = null)
+    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null, string? FailedPullRequests = null, string? PullRequest = null, DateTimeOffset? PublishStartedAt = null)
 {
     /// <summary>The number at the end of a pull request address (<c>.../pull/7</c> gives <c>7</c>); null when there is none.</summary>
     public static string? NumberOf(string? url)

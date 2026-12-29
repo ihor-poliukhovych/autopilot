@@ -12,9 +12,9 @@ namespace Autopilot.Core.Pool;
 /// fork. When one has auto-merge on and its head is not the judged commit, or the decision names no judged commit, it
 /// switches auto-merge off with <c>gh pr merge --disable-auto</c> and tells a person why (a task signal and a comment).
 /// The decision is stored as off only when no such pull request is left with auto-merge on. A failed switch-off is
-/// stored with the decision, said once per head commit, and tried again at the next look. A decision that changed since
-/// this look read it (a publish) is neither acted on nor overwritten. A push that GitHub merges before the look is not
-/// caught (see the ADR).
+/// stored with the decision, said once per head commit, and tried again at the next look. A decision that a publish changed
+/// since this look read it is not turned off, and is acted on only when the publish decided the same again. A push that
+/// GitHub merges before the look is not caught (see the ADR).
 /// </summary>
 public sealed class PoolAutoMergeGuard(
     LocalTaskService tasks, RunStore runs, PoolRunEventStore events, AutoMergeStore store, ITaskPullRequestSource pullRequests,
@@ -168,7 +168,7 @@ public sealed class PoolAutoMergeGuard(
                 }
 
                 // Read again right before acting: a publish since the listing has decided again.
-                if (!SameDecision(store.Get(id), decision))
+                if (!SameJudgement(store.Get(id), decision))
                 {
                     break;
                 }
@@ -201,7 +201,7 @@ public sealed class PoolAutoMergeGuard(
             {
                 // Also when a publish only started meanwhile (a new time, the same decision): the failure must not be lost.
                 var current = store.Get(id);
-                if (SameDecision(current, decision))
+                if (SameJudgement(current, decision))
                 {
                     // The numbers are stored, so the end of the failure names the pull request it was about (ADR 0311).
                     var numbers = failedUrls.Select(AutoMergeDecision.NumberOf).ToList();
@@ -215,10 +215,23 @@ public sealed class PoolAutoMergeGuard(
             }
             else if (switched.Count > 0 && kept == 0 && switched.Count == watched.Count)
             {
-                // A publish may have renewed the time of the decision since the listing: it is the same decision (as in SameDecision),
-                // and "off" is stored over the current record (ADR 0311).
+                // "Off" ends the watching: it is stored only when no publish stored a decision since this look read it.
                 var current = store.Get(id);
-                if (SameDecision(current, decision) && store.Replace(id, current!, new AutoMergeDecision(false, string.Join("; ", switched), decision.JudgedCommit)))
+                if (!SameDecision(current, decision))
+                {
+                    continue;
+                }
+
+                var reason = string.Join("; ", switched);
+                // A publish that started may still switch auto-merge on and be stopped before it stores (ADR 0311).
+                if (current!.PublishStartedAt is { } started && now - started < SettleTime)
+                {
+                    if (current.SwitchOffFailed)
+                    {
+                        store.Replace(id, current, current with { Reason = reason, SwitchOffFailed = false, Unconfirmed = false, FailedPullRequests = null });
+                    }
+                }
+                else if (store.Replace(id, current, new AutoMergeDecision(false, reason, decision.JudgedCommit)))
                 {
                     off.Add(id);
                 }
@@ -239,14 +252,16 @@ public sealed class PoolAutoMergeGuard(
     private void EndUnwatched(string runId, DateTimeOffset now, LocalTask task, AutoMergeDecision decision, List<TaskPullRequest> mine)
     {
         var open = mine.Where(pr => pr.IsOpen).ToList();
-        var settling = open.Count > 0 && decision.DecidedAt is { } at && now - at < SettleTime;
+        var settling = open.Count > 0 && (now - decision.DecidedAt < SettleTime || now - decision.PublishStartedAt < SettleTime);
         string? note = null;
         string? head = null;
         if (decision.SwitchOffFailed)
         {
-            // Only the pull requests the failure was about (their numbers are stored). A decision from before that has none:
-            // every merged one is named, else every closed one.
-            var ended = mine.Where(pr => !pr.IsOpen && (decision.FailedPullRequests is null || NamedByFailure(decision, pr))).ToList();
+            // Only the pull requests the failure was about (their numbers are stored). Without numbers, or when one of them
+            // left the listing and so cannot be told about, every merged one is named, else every closed one.
+            var numbers = decision.FailedPullRequests?.Split(',');
+            var narrowed = numbers is not null && numbers.All(n => mine.Any(pr => AutoMergeDecision.NumberOf(pr.Url) == n));
+            var ended = mine.Where(pr => !pr.IsOpen && (!narrowed || NamedByFailure(decision, pr))).ToList();
             var said = ended.Where(pr => pr.IsMerged).ToList();
             said = said.Count > 0 || open.Count > 0 ? said : ended;
             if (said.Count > 0)
@@ -291,9 +306,16 @@ public sealed class PoolAutoMergeGuard(
             ? AutoMergeDecision.NumberOf(pr.Url) is { } number && numbers.Split(',').Contains(number)
             : decision.Reason.Contains($"{pr.Url} ", StringComparison.Ordinal);
 
-    /// <summary>The same decision, whenever a publish last touched it.</summary>
+    /// <summary>The same stored decision, whether or not a publish has started on the task since.</summary>
     private static bool SameDecision(AutoMergeDecision? one, AutoMergeDecision other) =>
-        one is not null && one with { DecidedAt = null } == other with { DecidedAt = null };
+        one is not null && one with { PublishStartedAt = null } == other with { PublishStartedAt = null };
+
+    /// <summary>
+    /// What was decided is the same, also when a publish stored it again: enough to switch off or to record a failure, not
+    /// enough to stop watching.
+    /// </summary>
+    private static bool SameJudgement(AutoMergeDecision? one, AutoMergeDecision other) =>
+        one is not null && SameDecision(one with { DecidedAt = other.DecidedAt }, other);
 
     /// <summary>The pull requests of the own repository that are the task's: published by one of its runs, or from one of its branches.</summary>
     private List<TaskPullRequest> PullRequestsOf(string id, IReadOnlyList<TaskPullRequest> all)
