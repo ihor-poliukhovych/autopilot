@@ -86,12 +86,26 @@ public static partial class RedTestGuard
                 listable: true);
         }
 
+        // The rows of table tests add findings; no finding of the readings above is changed by them (ADR 0313).
+        var rows = JudgeRows(path, before, now);
+        if (rows.Removed > 0)
+        {
+            Report(new GateFinding(existing ? ExistingRemovedRule : RemovedRule, $"{path}: {rows.Removed} table-test row(s) were removed."), listable: true);
+        }
+
+        if (rows.Changed > 0)
+        {
+            Report(new GateFinding(existing ? ExistingLoosenedRule : LoosenedRule,
+                $"{path}: {rows.Changed} table-test row(s) were changed: `{rows.First}`."), listable: true);
+        }
+
         if (changes is not null)
         {
             changes.AddRange(Union(readings.Where(r => r.Listable).Select(r => r.Changes)));
+            changes.AddRange(rows.Changes);
         }
 
-        return readings[0].Lost || readings[0].Loosened;
+        return readings[0].Lost || readings[0].Loosened || rows.Found;
     }
 
     private static Judgement JudgeAssertions(string path, string before, string now, AssertionStatements.Reading reading,
