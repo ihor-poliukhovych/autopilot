@@ -40,16 +40,21 @@ does not prove that the decision "on" is out of date.
 
 ## Amendment of ADR 0289
 
-The section "What is still not covered" of 0289 stays true, except that a closed task is now looked at while its switch-off is
-recorded as failed. These limits are added:
+The section "What is still not covered" of 0289 stays true, with two exceptions: a closed task is now looked at while its
+switch-off is recorded as failed, and the pool's own update of a published branch switches auto-merge off before it pushes
+(ADR 0301). These limits are added:
 
 - A pull request that GitHub merged between a failed switch-off and the next look is reported only after the fact.
-- Which pull request the failed switch-off was about is not stored, so an earlier pull request of the task that was merged under
-  its own decision is named too.
+- Which pull request the failed switch-off was about is only in the text of the reason. When no open pull request has auto-merge
+  on, every merged one of the task is named, so one that was merged earlier under its own decision is named too, also while
+  another one is open.
+- When one pull request was merged and another one of the task is switched off, or fails to be, in the same look, the Inbox shows
+  only the signal of the second. The report of the merged one is then in the comments of the task.
 - A timed-out switch-on that GitHub accepts more than 30 minutes later, with no look that saw it before, is not watched.
 - A publish that dies after it switched auto-merge on, for a task with no stored "on" decision, is not watched. The same holds
   for a decision that could not be stored.
-- Auto-merge that a person turns on within 30 minutes of a publish is still under the decision of that publish.
+- Auto-merge that a person turns on is still under the decision of the last publish until a look has stored "off": for 30 minutes
+  after the publish, and longer when no look ran since. The guard may switch it off when the head is not the judged commit.
 
 ## Consequences
 
