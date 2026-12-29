@@ -1657,9 +1657,11 @@ public sealed class PoolUnattendedTests : IDisposable
         _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["network"] = new() { WaitMinutes = 10 } } } };
         _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, "The network is down.", null);
 
-        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
 
         Assert.Equal(_clock.GetUtcNow().AddMinutes(10), _state.CurrentPause()!.RetryAt);
+        // An infrastructure pause that is not a host failure also says that nothing starts the pool again (ADR 0309).
+        Assert.EndsWith(PoolRunner.NothingRestartsText, result.StoppedBecause, StringComparison.Ordinal);
     }
 
     [Fact]

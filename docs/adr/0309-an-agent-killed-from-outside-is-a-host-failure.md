@@ -28,8 +28,8 @@ the two Windows exit codes.
 - The failure text of a kill from outside carries what the machine looked like: free memory (`MemAvailable` of
   `/proc/meminfo`), the memory pressure (`/proc/pressure/memory`) and the `oom_kill` counter of the cgroup of the pool
   (`memory.events`). A source the system lacks is left out; reading never fails the run (`KillDiagnostics`).
-- The pool does not wait for a long time inside the run. When an unattended pool paused for a fixed time because of a host
-  failure and ended, its stop reason and its report say that nothing will start it again unless a schedule or a person does.
+- The pool does not wait for a long time inside the run. When an unattended pool paused itself for a fixed time, whatever the
+  reason (host failure, infrastructure, pool master without an answer, usage limit with no scheduled restart), and ended, its stop reason and its report say that nothing will start it again unless a schedule or a person does.
 
 ## Consequences
 

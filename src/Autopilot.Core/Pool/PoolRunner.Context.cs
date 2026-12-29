@@ -486,8 +486,7 @@ public sealed partial class PoolRunner
             // says plainly that nothing starts it again, unless a restart was scheduled above.
             if (unattended && stopped is not null && !stopped.Contains(NothingRestartsText, StringComparison.Ordinal)
                 && !stopped.Contains("scheduled to start again", StringComparison.Ordinal)
-                && state?.CurrentPause() is { RetryAt: not null } fixedPause
-                && HostFailures.IsReason(fixedPause.Reason))
+                && state?.CurrentPause() is { RetryAt: not null })
             {
                 stopped = $"{stopped} {NothingRestartsText}";
             }
