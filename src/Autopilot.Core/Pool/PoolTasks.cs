@@ -350,10 +350,10 @@ public static class PathOverlap
     /// <summary>The first pair of patterns (one of each set) that can match the same file, or null when the sets are disjoint.</summary>
     public static (string First, string Second)? Find(IReadOnlyList<string> first, IReadOnlyList<string> second)
     {
-        foreach (var a in first)
+        foreach (var a in first.Where(p => !IsExclusion(p)))
         {
             var left = Prefix(a);
-            foreach (var b in second)
+            foreach (var b in second.Where(p => !IsExclusion(p)))
             {
                 var right = Prefix(b);
                 if (!StartsWith(left, right) && !StartsWith(right, left))
@@ -458,6 +458,9 @@ public static class PathOverlap
         string.Equals(Clean(pair.First), Clean(pair.Second), StringComparison.OrdinalIgnoreCase)
             ? $"both change {Clean(pair.First)}"
             : $"{Clean(pair.First)} and {Clean(pair.Second)} cover the same files";
+
+    // An entry with "!" names what the task leaves out, never a file it writes.
+    private static bool IsExclusion(string pattern) => pattern.TrimStart().StartsWith('!');
 
     private static string Clean(string pattern) => pattern.Trim().Replace('\\', '/').TrimStart('/');
 

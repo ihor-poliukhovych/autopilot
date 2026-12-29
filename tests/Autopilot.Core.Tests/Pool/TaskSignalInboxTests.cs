@@ -42,6 +42,16 @@ public sealed class TaskSignalInboxTests
     }
 
     [Fact]
+    public void A_dismissal_of_an_auto_merge_signal_hides_older_ones_of_its_kind_only()
+    {
+        IReadOnlyList<InboxSignalDismissal> dismissed = [new("7", TaskSignalKinds.AutoMergeStillOn, "B", T0.AddMinutes(5))];
+
+        Assert.True(TaskSignalInbox.Hidden(Signal(TaskSignalKinds.AutoMergeStillOn, 1, head: "A"), dismissed));
+        Assert.False(TaskSignalInbox.Hidden(Signal(TaskSignalKinds.AutoMergeStillOn, 6, head: "A"), dismissed));
+        Assert.False(TaskSignalInbox.Hidden(Signal(TaskSignalKinds.AutoMergeNotSwitchedOff, 1, head: "A"), dismissed));
+    }
+
+    [Fact]
     public void A_database_from_before_039_gets_inbox_signal_dismissals_from_the_migrations()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-dismiss-" + Guid.NewGuid().ToString("N"));

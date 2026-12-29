@@ -2,42 +2,34 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
-using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Pool;
-
-/// <summary>The main head a published task was last put back for (ADR 0227), in the workspace database.</summary>
-public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey)
-{
-    /// <summary>The main head the task was last put back for, or null.</summary>
-    public string? LastHead(string workItemId)
-    {
-        using var connection = workspace.Open();
-        return Db.Query(connection, r => r.GetString(0),
-            "SELECT main_head FROM pool_conflict_requeues WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
-    }
-
-    public void Record(string workItemId, string mainHead, string pullRequest, DateTimeOffset at)
-    {
-        using var connection = workspace.Open();
-        Db.Execute(connection,
-            "INSERT INTO pool_conflict_requeues (project_key, work_item_id, main_head, pull_request, at) VALUES ($k, $i, $h, $p, $t) "
-            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET main_head = $h, pull_request = $p, at = $t",
-            ("$k", projectKey), ("$i", workItemId), ("$h", mainHead), ("$p", pullRequest), ("$t", Db.Stamp(at)));
-    }
-}
 
 /// <summary>
 /// Puts a published task back in the pool when its open pull request conflicts with the base branch (ADR 0227). It reads
 /// the pull requests with one <c>gh pr list</c> call and writes nothing to GitHub: the old pull request is neither closed
 /// nor commented on. A task is put back once per base head; a pull request that merges cleanly, or whose state GitHub
-/// does not know yet, is left alone.
+/// does not know yet, is left alone. A look claims the task while it decides and works, and counts an update before it starts it
+/// (ADR 0310), so a second look neither rebuilds a task under update nor repeats a failing update without end.
 /// </summary>
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
     ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null,
     Func<string, string>? runFolder = null, PushedHeadStore? pushed = null)
 {
+    /// <summary>How often an update may start without a result on one base head before the task is rebuilt.</summary>
+    public const int MaxUpdateTries = 2;
+
+    /// <summary>How long a look that cannot update leaves an unfinished update to a pool run before it queues the rebuild.</summary>
+    public static readonly TimeSpan LeftForPool = TimeSpan.FromHours(2);
+
+    private enum UpdateEnd
+    {
+        Updated,
+        Rebuild,
+        Later,
+    }
+
     /// <summary>The tasks put back in the pool by this look.</summary>
     /// <param name="mainHead">The commit the base branch is at now; null (not known) puts nothing back.</param>
     public async Task<IReadOnlyList<string>> RunAsync(string runId, string? mainHead, DateTimeOffset now, CancellationToken ct = default)
@@ -75,7 +67,14 @@ public sealed class PoolConflictRequeue(
 
             var branches = NamingTemplates.TaskBranchNames(naming ?? new AutopilotConfig(), task.Id).Append(lastRuns[task.Id].Branch!).ToHashSet(StringComparer.Ordinal);
             var open = listing.PullRequests.Where(pr => pr.IsOpen && (pr.IsFor(task.Number) || (!pr.FromFork && pr.Head is { Length: > 0 } head && branches.Contains(head)))).ToList();
-            if (open.Count == 0)
+            if (!open.Any(pr => pr.IsConflicting || pr.FailedChecks.Count > 0))
+            {
+                continue;
+            }
+
+            // Held until this task is done with. Another look that holds it is updating or rebuilding the task right now.
+            using var claim = store.TryClaim(task.Id);
+            if (claim is null || pool.List().Any(e => e.WorkItemId == task.Id))
             {
                 continue;
             }
@@ -93,9 +92,10 @@ public sealed class PoolConflictRequeue(
             if (conflicting)
             {
                 var url = open[0].Url;
-                store.Record(task.Id, mainHead!, url, now);
                 if (!PoolOnly(task.Id, open))
                 {
+                    store.Record(task.Id, mainHead!, url, now);
+                    store.ClearAttempt(task.Number);
                     // ADR 0269: the head is not one the pool pushed (or nothing is recorded), so a person's commits may be on it.
                     // No rebuild, no update, nothing written to GitHub; the Inbox gets the signal once per main head.
                     var person = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
@@ -105,22 +105,15 @@ public sealed class PoolConflictRequeue(
                     continue;
                 }
 
-                if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
+                if (open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
                 {
-                    // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
-                    var update = await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false);
-                    if (update.ClaimMissing)
+                    var end = await UpdateInPlaceAsync(task, url, prBranch, mainHead!, now, ct).ConfigureAwait(false);
+                    if (end == UpdateEnd.Later)
                     {
-                        // ADR 0261: nothing is pushed and nothing rebuilt without the claim; the next look tries again.
-                        store.Record(task.Id, string.Empty, url, now);
                         continue;
                     }
 
-                    updated = update.Updated;
-                    if (!updated)
-                    {
-                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}", "autopilot");
-                    }
+                    updated = end == UpdateEnd.Updated;
                 }
 
                 if (!updated)
@@ -131,6 +124,11 @@ public sealed class PoolConflictRequeue(
                     events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
                     queued = true;
                 }
+
+                // Only now, after the update ended (pushed, failed or fell back to a rebuild): a pool stopped meanwhile
+                // leaves the head unrecorded, so the next look on the same base head tries the update again.
+                store.Record(task.Id, mainHead!, url, now);
+                store.ClearAttempt(task.Number);
             }
 
             if (red is not null)
@@ -148,6 +146,74 @@ public sealed class PoolConflictRequeue(
         }
 
         return back;
+    }
+
+    /// <summary>
+    /// ADR 0241, 0310: brings the task's own branch up to date, when this look can. The update is stored before it starts, so
+    /// one that never ends (a stopped or killed process, an error) is known to the next look.
+    /// </summary>
+    private async Task<UpdateEnd> UpdateInPlaceAsync(LocalTask task, string url, string branch, string mainHead, DateTimeOffset now, CancellationToken ct)
+    {
+        var last = store.Attempt(task.Number) is { } a && string.Equals(a.MainHead, mainHead, StringComparison.OrdinalIgnoreCase) ? a : null;
+        if (last is { Tries: >= MaxUpdateTries })
+        {
+            tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update was started {last.Tries} times and never got a result. The task is rebuilt.", "autopilot");
+            return UpdateEnd.Rebuild;
+        }
+
+        if (updater is null)
+        {
+            return last is not null && now - last.At < LeftForPool ? UpdateEnd.Later : UpdateEnd.Rebuild;
+        }
+
+        var tries = last?.Tries ?? 0;
+        var stopped = new ConflictUpdateAttempt(mainHead, tries, now);
+        store.SetAttempt(task.Number, stopped with { Tries = ++tries });
+        PublishedUpdateResult update;
+        try
+        {
+            // A failed update falls back to the rebuild (ADR 0241).
+            update = await updater.UpdateAsync(task.Id, branch, ct).ConfigureAwait(false);
+            if (!update.Updated)
+            {
+                // A stopped agent run or gate can end as a failed result: that is a stop, not a failure.
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            store.SetAttempt(task.Number, stopped);
+            ct.ThrowIfCancellationRequested();
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var next = tries < MaxUpdateTries ? "It is tried again." : "The task is rebuilt.";
+            tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update ended with an error (attempt {tries} of {MaxUpdateTries}): {ex.Message} {next}", "autopilot");
+            return tries < MaxUpdateTries ? UpdateEnd.Later : UpdateEnd.Rebuild;
+        }
+
+        if (update.ClaimMissing)
+        {
+            // ADR 0261: nothing is pushed and nothing rebuilt without the claim; the next look tries again.
+            store.SetAttempt(task.Number, stopped);
+            store.Record(task.Id, string.Empty, url, now);
+            return UpdateEnd.Later;
+        }
+
+        var warned = update.Warnings.Count == 0 ? string.Empty : $" Gate warnings: {string.Join("; ", update.Warnings)}";
+        if (!update.Updated)
+        {
+            tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}{warned}", "autopilot");
+            return UpdateEnd.Rebuild;
+        }
+
+        if (warned.Length > 0)
+        {
+            tasks.Comment(task.Number, $"The pull request {url} was updated in place ({update.Detail}).{warned}", "autopilot");
+        }
+
+        return UpdateEnd.Updated;
     }
 
     /// <summary>True when the one open pull request's head is a commit the pool pushed. Anything else (no record, several pull requests, a fork) is a person's.</summary>

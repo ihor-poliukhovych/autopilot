@@ -154,6 +154,9 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
 
+    /// <summary>The task store (local tasks, or the copies of tracker items) that resolves the ids of depends-on labels; null: ids are used as written.</summary>
+    public Autopilot.Core.Tasks.LocalTaskService? DependencyTasks { get; init; }
+
     /// <summary>
     /// The comments a person wrote in Autopilot on a tracker item (the tracker does not have them). Triage gets them marked as
     /// local answers, so an answer given with <c>autopilot task comment</c> is not ignored. Null for a task source of local tasks.
