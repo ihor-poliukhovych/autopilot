@@ -19,7 +19,7 @@ public sealed partial class SlowStepWatch(string historyFile, string runFolder, 
     public const double Factor = 2;
     public const string FileName = "slow-steps.json";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
     private static readonly Lock Gate = new();
 
     /// <summary>

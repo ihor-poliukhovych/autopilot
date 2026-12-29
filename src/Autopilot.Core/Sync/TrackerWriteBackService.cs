@@ -45,7 +45,7 @@ public sealed record WriteBackPayload(
     bool FromEventLog = false,
     bool Unsigned = false)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 

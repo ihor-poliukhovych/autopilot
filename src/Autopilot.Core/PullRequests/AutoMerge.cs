@@ -176,7 +176,7 @@ public sealed class ChangeRatingStore(string folder)
 {
     public const string FileName = "ratings.json";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
     private static readonly Lock Gate = new();
 
     private string PathOfFile => Path.Combine(folder, FileName);
@@ -231,7 +231,7 @@ public sealed class AutoMergeStore(string folder, TimeSpan? lockWait = null)
 {
     public const string FileName = "auto-merge.json";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
     private static readonly Lock Gate = new();
 
     /// <summary>The lock file, held around each read-modify-write: a second process (the intake) writes this file too.</summary>

@@ -26,7 +26,7 @@ public static class ProjectAutoSetupRunner
     private const string Key = "autoSetup";
     private const int MaxReadBytes = 512 * 1024;
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     /// <summary>Analyzes the repository and applies what can be decided. A second run starts again from the values before the first.</summary>
     public static async Task<AutoSetupRecord> RunAsync(ProjectRegistry registry, string key, CancellationToken ct, DateTimeOffset? now = null, bool repoAssetsChosen = false)

@@ -12,7 +12,7 @@ public sealed class FeedbackAudit(string folder)
     public const int MaxSendsPerHour = 5;
     public const int MaxPreviewsPerHour = 20;
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     private string FilePath => Path.Combine(folder, "audit.jsonl");
 
