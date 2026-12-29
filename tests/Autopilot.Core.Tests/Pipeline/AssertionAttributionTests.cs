@@ -205,7 +205,9 @@ public sealed class AssertionAttributionTests : IDisposable
 
         var open = AssertionApprovals.Unapproved([one, one], "001", null, store, approved.LostAssertions);
 
-        Assert.DoesNotContain(Changed, AssertionApprovals.HoldReason(open), StringComparison.Ordinal);
+        var reason = AssertionApprovals.HoldReason(open);
+        Assert.Contains(NotIdentified, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(Changed, reason, StringComparison.Ordinal);
     }
 
     [Fact]

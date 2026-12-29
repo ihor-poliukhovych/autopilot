@@ -25,14 +25,15 @@ This adds to ADR 0285. What is held and what an approval covers do not change.
   that the file changed since the approval. The hold stores this as one mark for the text. The stored approval leaves it
   out, so it never decides what is covered. The text does not say who changed the file.
 - The Inbox joins two tasks under "changed the same check" only when their marks of an unidentified test are equal too,
-  that is, when the file was and became the same in both.
+  that is, when the file was and became the same in both, and when both or neither are asked again because the file
+  changed: one list is shown for the whole group.
 
 ## Consequences
 
 Good: a person sees what they approve and why they are asked again.
 
-Bad: two tasks that remove the same line of the same unidentified test, with other differences in that file, are now shown
-as two cards. The record does not tell which of two tests with the same title lost the line.
+Bad: two tasks that remove the same line of the same unidentified test, with other differences in that file or with an
+earlier approval in only one of them, are now shown as two cards. The record does not tell which of two tests with the same title lost the line.
 
 ## Alternatives considered
 

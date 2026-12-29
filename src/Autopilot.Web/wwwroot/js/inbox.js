@@ -230,7 +230,7 @@ const decideP = item => {
 
 /** The same changed assertions in several tasks: one key, null for a task without held changes. */
 const changeKey = item => (item.kind === 'parked' && item.assertionChanges?.length
-  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new, c.test ?? '', !!c.testGone, c.unidentified ?? '']).sort()) : null);
+  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new, c.test ?? '', !!c.testGone, c.unidentified ?? '', !!c.changedSinceApproval]).sort()) : null);
 
 const testNames = changes => [...new Set(changes.map(c => String(c.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')))].join(', ');
 
