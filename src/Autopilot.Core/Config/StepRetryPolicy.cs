@@ -28,14 +28,14 @@ public enum StepFailureKind
     Timeout,
 
     /// <summary>
-    /// A helper run (the pool master or triage) failed without a structured answer (task 745). The helper call itself is
+    /// A helper run (the pool master or triage) failed without a structured answer. The helper call itself is
     /// tried again this many times with a pause; the task's retries are untouched. <see cref="StepRetryPolicy.WaitMinutes"/>
     /// is how long the pool pauses when every try failed.
     /// </summary>
     HelperFailure,
 
     /// <summary>
-    /// A file of the task is in use by another process, or a git lock is held (task 745). The same task is tried again
+    /// A file of the task is in use by another process, or a git lock is held. The same task is tried again
     /// this many times after a pause, without using a retry; then it is parked and the re-check puts it back.
     /// </summary>
     TransientLock,

@@ -63,7 +63,7 @@ public sealed partial class GateFactsCollector
 
     /// <summary>
     /// Runs one gate command and tells the gate's <see cref="GateProgress"/> (when there is one) that it started and how it
-    /// ended, so the run log and the pool status show what the gate is doing while it runs (task 919).
+    /// ended, so the run log and the pool status show what the gate is doing while it runs.
     /// </summary>
     private async Task<T> Tracked<T>(string label, string step, string command, Func<Task<T>> run, Func<T, string> outcome)
     {
@@ -73,7 +73,7 @@ public sealed partial class GateFactsCollector
             return await run().ConfigureAwait(false);
         }
 
-        // The branch's build and tests are the Builds and Tests pass checks of the gate: they show as running while they run (#582).
+        // The branch's build and tests are the Builds and Tests pass checks of the gate: they show as running while they run.
         if (label == "gate-head" && step is "build" or "test")
         {
             progress.CheckStarted(step == "build" ? GateCheckLog.Builds : GateCheckLog.Tests);

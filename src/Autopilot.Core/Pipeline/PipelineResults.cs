@@ -52,7 +52,7 @@ public sealed record ImplementResult(
     /// </summary>
     public string? QuestionReason { get; init; }
 
-    /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it (task 1068).</summary>
+    /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it.</summary>
     public string? HeadCommit { get; init; }
 
     /// <summary>
@@ -67,7 +67,7 @@ public sealed record ImplementResult(
     /// </summary>
     public string? AssertionChangeReason { get; init; }
 
-    /// <summary>How a person approves a change held for its assertions, whichever command ran the task (#891).</summary>
+    /// <summary>How a person approves a change held for its assertions, whichever command ran the task.</summary>
     public static string ApproveHint(string id) =>
         $"To approve: run 'autopilot pool approve-assertions {id}' or use \"Approve these assertion changes\" in the Inbox";
 

@@ -47,7 +47,14 @@ public sealed class WebCommentConventionTests
 
     // Core folders whose comments are done; a later slice adds the next folder. Gate, PromptLibrary.cs, Auth files and
     // Workspace/Migrations are never scanned: they are not part of this change.
-    private static readonly string[] CoreFoldersDone = ["src/Autopilot.Core/Pool"];
+    private static readonly string[] CoreFoldersDone = 
+    [
+        "src/Autopilot.Core/Pool",
+        "src/Autopilot.Core/Pipeline",
+        "src/Autopilot.Core/Runs",
+        "src/Autopilot.Core/Facts",
+        "src/Autopilot.Core/Config",
+    ];
 
     [Fact]
     public void Core_comments_of_the_folders_done_cite_no_bare_task_number_and_no_catch_is_empty_without_a_reason()

@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Autopilot.Core.Facts;
 
 /// <summary>
-/// Where the merge gate reports what it is doing while it runs (task 919): a line for the task's run log at the start
+/// Where the merge gate reports what it is doing while it runs: a line for the task's run log at the start
 /// and the end of each command, and the step a slot shows in <c>pool status</c>. The gate sets it for the task it
 /// runs (<see cref="Begin"/>) and <see cref="GateFactsCollector"/> reads it, so the facts collector keeps its interface.
 /// </summary>
@@ -99,7 +99,7 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
         reportWait?.Invoke(note.Since, waited);
     }
 
-    /// <summary>A step that took over twice the median of the earlier runs of this project writes one slow-step line (task 1189). Never throws.</summary>
+    /// <summary>A step that took over twice the median of the earlier runs of this project writes one slow-step line. Never throws.</summary>
     private void CheckSlow(string label, string step, string command, TimeSpan took, string outcome, DateTimeOffset now)
     {
         if (slowSteps is null || outcome.StartsWith("skipped", StringComparison.Ordinal) || outcome.StartsWith("stopped", StringComparison.Ordinal))
@@ -144,7 +144,7 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     private void Write(string line)
     {
         try { writeLog(line); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* The log is for a person; a failed write never stops the gate. */ }
     }
 
     private static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", CultureInfo.InvariantCulture);
