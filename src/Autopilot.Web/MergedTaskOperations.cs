@@ -62,14 +62,14 @@ public sealed class MergedTaskOperations
             return (null, config.BaseBranch);
         }
 
-        return (new MergedTaskCloser(tasks, scope.Runs, new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, new GitClient(root), config.BaseBranch,
+        return (new MergedTaskCloser(tasks, scope.Runs, new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, GitClient.ForConfig(root, config), config.BaseBranch,
             () => scope.Jobs.List().Where(j => j.IsActive).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal),
             new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
             () => scope.Settings.Read().Config.Intake.Github,
-            () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
+            () => new IntegrationService(scope.Workspace, scope.Project.Key, GitClient.ForConfig(root, config), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
             await GhTaskPullRequests.ForRepositoryAsync(root, config.Remote, ct).ConfigureAwait(false),
             Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, scope.Project.RepositoryFolder, scope.DataFolder, new GitClient(root)), config.Remote, config,
-            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null,
+            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, GitClient.ForConfig(root, config), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null,
             releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, root)),
             config.BaseBranch);
     }

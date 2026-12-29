@@ -1259,6 +1259,10 @@ public sealed class GitClient
     /// </summary>
     public bool HooksOff { get; init; }
 
+    /// <summary>A client for the repository with hooks off when <c>sandbox.runAs</c> is set, so a call site cannot miss it.</summary>
+    public static GitClient ForConfig(string repositoryRoot, Autopilot.Core.Config.AutopilotConfig config) =>
+        new(repositoryRoot) { HooksOff = !string.IsNullOrWhiteSpace(config.Sandbox?.RunAs) };
+
     // The harness git calls that can fire a repository hook run code of the repository, which the agent has just changed.
     // They start from the allow-list of ChildEnvironment with a fake profile (ADR 0187), get the real global git config by
     // GIT_CONFIG_GLOBAL, and with HooksOff run with an empty hooks folder.

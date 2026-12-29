@@ -1090,7 +1090,7 @@ internal static class PoolUnattendedCommands
         var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
         var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false) ?? target.RepoRoot;
         var name = parse.GetValue(release);
-        return IntegrationService.ForRelease(workspace, project.Key, new GitClient(repoRoot), config, GitClient.DefaultWorktreeRoot(repoRoot), name)
+        return IntegrationService.ForRelease(workspace, project.Key, GitClient.ForConfig(repoRoot, config), config, GitClient.DefaultWorktreeRoot(repoRoot), name)
             ?? throw new UsageException($"--release \"{name}\" is not a defined release and has no integration branch.");
     }
 }
