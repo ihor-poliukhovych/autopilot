@@ -225,6 +225,49 @@ public sealed class EvalRunnerTests
         Assert.DoesNotContain(snapshot.Files, f => f.StartsWith(".autopilot/evals/", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Triage_and_implement_read_the_text_of_case_json_not_the_live_or_base_task(bool taskMissingAtBase)
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        if (taskMissingAtBase)
+        {
+            File.Delete(Path.Combine(repo.Root, ".autopilot", "tasks", "001-add.md"));
+            await repo.GitAsync("add", "--all");
+            await repo.GitAsync("commit", "--quiet", "-m", "no task file");
+        }
+
+        var (baseCommit, _, solution) = await AddHistoryAsync(repo);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with
+        {
+            BaseCommit = baseCommit,
+            SolutionCommit = solution,
+            Task = new EvalTaskText("Zebra ledger (case.json)", "Unique body qx7 from the case file."),
+        };
+        var prompts = new Dictionary<AgentRole, string>();
+        var runner = EvalTestProject.ScriptedRunner(request =>
+        {
+            prompts[request.Role] = request.Prompt;
+            return null;
+        });
+
+        var result = await RunCasesAsync(repo, runner, [add], FixedFileConfig);
+
+        var run = Assert.Single(Assert.Single(result.Cases).Runs);
+        Assert.True(prompts.ContainsKey(AgentRole.Implementer), string.Join("; ", run.Reasons) + " " + run.Outcome + " " + run.TriageLabel);
+        Assert.Contains(AgentRole.Triage, prompts.Keys);
+        Assert.Contains(AgentRole.Implementer, prompts.Keys);
+        foreach (var role in new[] { AgentRole.Triage, AgentRole.Implementer })
+        {
+            Assert.Contains("Zebra ledger (case.json)", prompts[role], StringComparison.Ordinal);
+            Assert.Contains("Unique body qx7 from the case file.", prompts[role], StringComparison.Ordinal);
+            Assert.DoesNotContain("Add numbers", prompts[role], StringComparison.Ordinal);
+            Assert.DoesNotContain("returns a + b", prompts[role], StringComparison.Ordinal);
+        }
+    }
+
     private static async Task<string> Git(string folder, params string[] arguments)
     {
         var result = await ProcessRunner.RunAsync("git", arguments, folder);

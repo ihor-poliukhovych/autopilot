@@ -106,7 +106,7 @@ internal static class EvalTestProject
         {
             ProjectRoot = root,
             Config = ConfigLoader.Load(root),
-            WorkItems = evalCase.Task is null ? new LocalWorkItemSource(root) : new EvalTaskOverrideSource(new LocalWorkItemSource(root), evalCase.WorkItem, evalCase.Task),
+            WorkItems = evalCase.Task is null ? new LocalWorkItemSource(root) : new EvalTaskOverrideSource(new LocalWorkItemSource(root), evalCase.WorkItem, evalCase.Task, new TriageStore(root)),
             Runner = runner,
             Publisher = new LocalPublisher(root),
             Git = new Autopilot.Core.Git.GitClient(root),
