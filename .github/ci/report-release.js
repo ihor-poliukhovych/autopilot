@@ -7,12 +7,11 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { neverGotRunner, lostRunner } = require("./job-result.js");
 
 const env = process.env;
 const RELEASE_JOB = "Pack, push and release";
-const MACOS_JOB = "test (macos-latest)";
-const TEST_JOB = /^test \(((windows|ubuntu|macos)-latest)\)$/;
+const TEST_JOB = /^test \(((windows|ubuntu)-latest)\)$/;
+const TEST_JOBS = 2;
 
 const KINDS = {
   testsFailed: {
@@ -42,19 +41,30 @@ function gh(...args) {
 
 const ghJson = (...args) => JSON.parse(gh(...args));
 
+/** The job never got a machine: no runner and no step. A person who cancels a queued job leaves the same shape. */
+const neverGotRunner = (job) => job.conclusion === "cancelled" && job.runner_id === 0 && (job.steps ?? []).length === 0;
+
+/** The job lost its machine during the tests: it failed, no step failed, and the Test step has no conclusion. */
+function lostRunner(job) {
+  const steps = job.steps ?? [];
+  return job.conclusion === "failure"
+    && !steps.some((step) => step.conclusion === "failure")
+    && steps.some((step) => step.name === "Test" && step.conclusion === null);
+}
+
 /** What this run ended with: the jobs of each kind of result, and which open issues a good result closes. */
 function outcome(jobs) {
   const tests = jobs.filter((job) => TEST_JOB.test(job.name));
   const release = jobs.find((job) => job.name === RELEASE_JOB);
-  // A lost machine is a failure for GitHub and no failed test (ADR 0294).
+  // A lost machine is a failure for GitHub and no failed test.
   const testsFailed = tests.filter((job) => job.conclusion === "failure" && !lostRunner(job));
   // Cancelled (which is also how GitHub ends a job over its time limit), timed out, never run, or its machine lost.
   const stopped = tests.filter((job) => job.conclusion !== "success" && !testsFailed.includes(job));
-  if (tests.length < 3 && testsFailed.length === 0 && stopped.length === 0) {
+  if (tests.length < TEST_JOBS && testsFailed.length === 0 && stopped.length === 0) {
     stopped.push({ name: "test", conclusion: "did not run" });
   }
 
-  const testsPassed = tests.length === 3 && tests.every((job) => job.conclusion === "success");
+  const testsPassed = tests.length === TEST_JOBS && tests.every((job) => job.conclusion === "success");
   const released = testsPassed && release?.conclusion === "success";
   const publishFailed = release?.conclusion === "failure" ? [release] : [];
   // After a red or cancelled test job the release job is skipped, and the test job already says why.
@@ -97,8 +107,7 @@ function ending(job) {
   return neverGotRunner(job) ? `${job.conclusion} before it ran on a runner` : job.conclusion;
 }
 
-/** `otherFailure`: a test or the publish failed in this run, so nothing is started again. */
-function bodyOf(kind, jobs, otherFailure) {
+function bodyOf(kind, jobs) {
   const run = `Run: ${env.RUN_URL}\nCommit: ${env.GITHUB_SHA}\nRef: ${env.GITHUB_REF}`;
   const list = (title, items) => `${title}\n${items.map((item) => `- ${item}`).join("\n")}`;
   if (kind === "testsFailed") {
@@ -112,22 +121,11 @@ function bodyOf(kind, jobs, otherFailure) {
   }
   if (kind === "stopped") {
     const inRelease = jobs.some((job) => job.name === RELEASE_JOB && !["skipped", "did not run"].includes(job.conclusion));
-    // Only the first attempt of a scheduled run of main can publish without macOS.
-    const macMachine = env.GITHUB_REF === "refs/heads/main" && env.GITHUB_EVENT_NAME === "schedule"
-      && env.GITHUB_RUN_ATTEMPT === "1"
-      && jobs.every((job) => job.name === MACOS_JOB && (neverGotRunner(job) || lostRunner(job)));
-    const published = macMachine
-      ? "If GitHub gave the job no machine, or lost it, in the scheduled runs of two days in a row, and Windows and Ubuntu "
-        + "are green, the job `Pack, push and release without macOS` of this run publishes a version marked "
-        + "\"not tested on macOS\" "
-        + "(ADR 0294): check the run and the GitHub releases."
-      : "Nothing was published.";
     return [
       "A job of the release run did not finish: cancelled, over its time limit, without a runner or its runner lost. This is not a test failure.",
       inRelease
         ? "The publish job did not finish, so check NuGet.org and the GitHub releases: the version may be partly published."
-        : published,
-      ...restartNote(jobs, otherFailure),
+        : "Nothing was published.",
       run,
       list("Jobs:", jobs.map((job) => `${job.name}: ${ending(job)}`)),
     ].join("\n\n");
@@ -139,34 +137,6 @@ function bodyOf(kind, jobs, otherFailure) {
     run,
     steps.length ? list("Failed steps:", steps.map((step) => step.name)) : "See the run for the failed step.",
   ].join("\n\n");
-}
-
-/** How many attempts of this run the workflow "Restart macOS" started (ADR 0318); a rerun by a person is not one. */
-function restartsTried() {
-  let tried = 0;
-  for (let attempt = 2; attempt <= Number(env.GITHUB_RUN_ATTEMPT); attempt++) {
-    const run = ghJson("api", `repos/${env.GH_REPO}/actions/runs/${env.RUN_ID}/attempts/${attempt}`);
-    if (run.triggering_actor?.login === "github-actions[bot]") tried++;
-  }
-  return tried;
-}
-
-/** Only a scheduled run of main is restarted. A count that cannot be read must not stop the report. */
-function restartNote(jobs, otherFailure) {
-  if (env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_EVENT_NAME !== "schedule") return [];
-  let tried;
-  try {
-    tried = String(restartsTried());
-  } catch (error) {
-    console.log(`::warning::Could not count the restarts: ${error.message.split("\n")[0]}`);
-    tried = "unknown";
-  }
-  const mayFollow = !otherFailure && Number(env.GITHUB_RUN_ATTEMPT) <= 2
-    && jobs.every((job) => job.name === MACOS_JOB && (neverGotRunner(job) || lostRunner(job)));
-  return [`Automatic restarts of the macOS job tried in this run: ${tried} (at most 2).`
-    + (mayFollow
-      ? " The workflow `Restart macOS` may start it again when this run is over. A later attempt that releases closes this issue."
-      : "")];
 }
 
 /** The open issues with this marker label, the newest first. */
@@ -222,8 +192,8 @@ function bodyFile(body) {
   return file;
 }
 
-function report(kind, jobs, otherFailure) {
-  const body = bodyOf(kind, jobs, otherFailure);
+function report(kind, jobs) {
+  const body = bodyOf(kind, jobs);
   const open = openIssues(kind);
   if (open.length === 0) {
     console.log(`Opened #${createIssue(kind, body)} (${kind}).`);
@@ -272,11 +242,10 @@ function main() {
 
   const { jobs } = ghJson("api", `repos/${env.GH_REPO}/actions/runs/${env.RUN_ID}/jobs?per_page=100`);
   const result = outcome(jobs);
-  const otherFailure = result.report.testsFailed.length > 0 || result.report.publishFailed.length > 0;
   for (const kind of Object.keys(KINDS)) {
     // One kind that fails must not silence the others; the job still ends red.
     try {
-      if (result.report[kind].length > 0) report(kind, result.report[kind], otherFailure);
+      if (result.report[kind].length > 0) report(kind, result.report[kind]);
       else if (result.close[kind]) close(kind);
     } catch (error) {
       console.log(`::error::${kind}: ${error.message}`);

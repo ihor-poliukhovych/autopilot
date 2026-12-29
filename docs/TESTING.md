@@ -92,7 +92,7 @@ of the CLI test time.
 | Before you push | `dotnet test Autopilot.slnx` |
 
 The filter only chooses what a local run includes: no test is skipped. GitHub CI builds every pull request on Windows and
-Linux, runs this fast subset on Linux (ADR 0164), and runs the full suite once a day on main on Windows, Linux and macOS, before anything is published
+Linux, runs this fast subset on Linux (ADR 0164), and runs the full suite once a day on main on Windows and Linux, before anything is published
 (ADR 0266), so the full run before a push is what runs the end-to-end classes before the merge. A new class of this kind gets the trait; a fast class does not.
 
 The gate of a pool task does the same when it runs with `gate.scope: affected`: the command for each picked test project
