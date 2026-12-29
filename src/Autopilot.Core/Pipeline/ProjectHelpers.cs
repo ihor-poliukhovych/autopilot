@@ -6,13 +6,20 @@ namespace Autopilot.Core.Pipeline;
 /// What a test file takes from the rest of its test project (ADR 0303): the assertion helpers that other C# files declare (a
 /// base class, a shared support class) and a global using of Moq. The project is the nearest folder above the file that holds
 /// a *.csproj. Its files are read and indexed once, and a file is parsed, once, only when its text can declare a method that a
-/// changed test file calls.
+/// changed test file calls. No link is followed, so nothing outside the worktree is read, and what cannot be read is left out.
 /// </summary>
 internal sealed partial class ProjectHelpers
 {
     /// <param name="Foreign">The calls of the test file that a helper of another file answers, or null.</param>
     /// <param name="Moq">The test file uses Moq, so a Verify without a lambda is a check.</param>
     public readonly record struct Use(Regex? Foreign, bool Moq);
+
+    /// <summary>A project folder with more C# files than this gives no helpers and no global using: a *.csproj at the root of a
+    /// large repository would make every check read all of it.</summary>
+    private const int MostFiles = 5000;
+
+    // A link is a reparse point: it is skipped, so a loop of links ends and a link out of the worktree is not followed.
+    private static readonly EnumerationOptions Readable = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
 
     private sealed record Project(Dictionary<string, string> Files, bool Moq)
     {
@@ -183,20 +190,58 @@ internal sealed partial class ProjectHelpers
         return index;
     }
 
+    // The nearest folder above the file that holds a *.csproj, within the worktree. Null when a folder on the way is a link:
+    // what it leads to may be outside.
     private static string? Folder(string worktree, string file)
     {
-        var dir = Path.GetDirectoryName(file);
-        while (dir is not null && dir.StartsWith(worktree, StringComparison.OrdinalIgnoreCase))
+        string? found = null;
+        for (var dir = Path.GetDirectoryName(file); dir is not null && dir.StartsWith(worktree, StringComparison.OrdinalIgnoreCase); dir = Path.GetDirectoryName(dir))
         {
-            if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.csproj").Any())
+            if (dir.Length > worktree.Length && new DirectoryInfo(dir).LinkTarget is not null)
             {
-                return dir;
+                return null;
             }
 
-            dir = Path.GetDirectoryName(dir);
+            found ??= Entries(dir, "*.csproj", folders: false).Count > 0 ? dir : null;
         }
 
-        return null;
+        return found;
+    }
+
+    // What the folder holds, without links and without what cannot be read.
+    private static List<string> Entries(string folder, string pattern, bool folders)
+    {
+        try
+        {
+            return [.. folders ? Directory.EnumerateDirectories(folder, pattern, Readable) : Directory.EnumerateFiles(folder, pattern, Readable)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // The C# and project files under the folder, build output and packages aside. Null when there are too many.
+    private static List<string>? Sources(string root)
+    {
+        var files = new List<string>();
+        var folders = new Stack<string>([root]);
+        while (folders.TryPop(out var folder))
+        {
+            files.AddRange(Entries(folder, "*.cs*", folders: false)
+                .Where(f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)));
+            if (files.Count > MostFiles)
+            {
+                return null;
+            }
+
+            foreach (var inner in Entries(folder, "*", folders: true).Where(f => Path.GetFileName(f) is not ("bin" or "obj" or "node_modules" or ".git")))
+            {
+                folders.Push(inner);
+            }
+        }
+
+        return files;
     }
 
     private Project Load(string root)
@@ -208,15 +253,9 @@ internal sealed partial class ProjectHelpers
 
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var moq = false;
-        foreach (var file in Directory.EnumerateFiles(root, "*.cs*", SearchOption.AllDirectories))
+        foreach (var file in Sources(root) ?? [])
         {
             var source = file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
-            var segments = Path.GetRelativePath(root, file).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if ((!source && !file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) || segments.Any(s => s is "bin" or "obj"))
-            {
-                continue;
-            }
-
             try
             {
                 var text = File.ReadAllText(file);
@@ -226,7 +265,7 @@ internal sealed partial class ProjectHelpers
                     files[Path.GetFullPath(file)] = text;
                 }
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A file that cannot be read declares no helper we can see.
             }

@@ -396,6 +396,9 @@ internal static partial class AssertionStatements
         var comment = false;
         var verbatim = false;
         var interpolated = false;
+        // The "$" signs of the open string, and how many braces open a hole in it: one, as the plain reading has it, or in the
+        // extended reading as many as there are "$" signs.
+        var signs = 1;
         var dollars = 1;
         // The braces of an interpolation hole that is still open at the end of a line.
         var hole = 0;
@@ -412,7 +415,7 @@ internal static partial class AssertionStatements
                 {
                     if (hole > 0)
                     {
-                        i = HoleEnd(raw, i, script, python, dollars, ref hole);
+                        i = HoleEnd(raw, i, script, python, dollars, ref hole, extended);
                         continue;
                     }
 
@@ -428,7 +431,16 @@ internal static partial class AssertionStatements
                         }
 
                         var start = end;
-                        end = HoleEnd(raw, start, script, python, dollars, ref hole, regexes: script && extended);
+                        end = HoleEnd(raw, start, script, python, dollars, ref hole, extended);
+                        // A raw string with several "$" signs ends at its closing quotes, whatever a brace before them looks like: a
+                        // "hole" that does not end before them is text. So a literal "{" does not keep the string open (issue 1016).
+                        if (signs > 1 && !script && !python && until.Length >= 3
+                            && raw.IndexOf(until, start, StringComparison.Ordinal) is var quotesAt && quotesAt >= 0 && end > quotesAt)
+                        {
+                            (end, hole) = (start + 1, 0);
+                            continue;
+                        }
+
                         // A hole stays open over lines only in a plain C# string, and only when all of it can be read for certain.
                         if (hole > 0 && !(extended && !script && !python && !verbatim && until == "\"" && HoleIsCertain(written, n, start)))
                         {
@@ -498,7 +510,8 @@ internal static partial class AssertionStatements
                     var prefix = Prefix(raw, i);
                     verbatim = !python && !script && mark == "\"" && prefix.Contains('@', StringComparison.Ordinal);
                     interpolated = script ? c == '`' : prefix.Contains('$', StringComparison.Ordinal) || (python && prefix.Contains('f', StringComparison.OrdinalIgnoreCase));
-                    dollars = Math.Max(1, prefix.Count(p => p == '$'));
+                    signs = Math.Max(1, prefix.Count(p => p == '$'));
+                    dollars = extended ? signs : 1;
                     until = mark;
                     code.Append(mark);
                     i += mark.Length;
@@ -554,7 +567,7 @@ internal static partial class AssertionStatements
 
     // The position after the brace that closes the hole, with the strings inside the hole skipped. The line's end when it does not
     // close: "depth" then holds the braces still open, for a hole that goes on over the next line.
-    private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth, bool regexes = false)
+    private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth, bool extended)
     {
         for (var i = script && depth == 0 ? at + 1 : at; i < raw.Length; i++)
         {
@@ -568,7 +581,7 @@ internal static partial class AssertionStatements
                 return i + 1;
             }
             // A quote in a regular expression literal of a script hole opens no string.
-            else if (regexes && c == '/' && RegexEnd(raw, i, new StringBuilder(raw[..i])) is var past && past > i)
+            else if (extended && script && c == '/' && RegexEnd(raw, i, new StringBuilder(raw[..i])) is var past && past > i)
             {
                 i = past - 1;
             }
@@ -577,13 +590,13 @@ internal static partial class AssertionStatements
                 var prefix = Prefix(raw, i);
                 var verbatim = prefix.Contains('@', StringComparison.Ordinal);
                 var nested = script ? c == '`' : prefix.Contains('$', StringComparison.Ordinal) || (python && prefix.Contains('f', StringComparison.OrdinalIgnoreCase));
-                var inner = Math.Max(1, prefix.Count(p => p == '$'));
+                var inner = extended ? Math.Max(1, prefix.Count(p => p == '$')) : 1;
                 for (i++; i < raw.Length && raw[i] != c; i++)
                 {
                     if (nested && IsHole(raw, i, script, python, inner))
                     {
                         var open = 0;
-                        i = HoleEnd(raw, i, script, python, inner, ref open, regexes) - 1;
+                        i = HoleEnd(raw, i, script, python, inner, ref open, extended) - 1;
                     }
                     else if (raw[i] == '\\' && !verbatim)
                     {

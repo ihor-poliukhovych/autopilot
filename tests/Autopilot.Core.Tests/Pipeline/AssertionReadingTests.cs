@@ -76,6 +76,36 @@ public sealed class AssertionReadingTests : IDisposable
         Assert.Equal("Assert.Equal($\"a { name } b\", y);", Assert.Single(check.Changes).New);
     }
 
+    // In a raw string with two "$" signs "{{" opens a hole: what such a hole holds must not keep the string open.
+    [Theory]
+    [InlineData("var s = $$\"\"\"{{x /* it's */}}\"\"\";")]
+    [InlineData("var s = $$\"\"\"\n            {{x /* it's */}}\"\"\";")]
+    [InlineData("var s = $$\"\"\"{{x /*\n            it's */}} {{y // '\n            }}\"\"\";")]
+    [InlineData("var s = $$\"\"\"a {{Name(\"}\", '{' /* ' */)}}\"\"\";")]
+    public void A_hole_of_a_raw_string_with_two_dollar_signs_hides_no_later_change(string line)
+    {
+        var before = Class(Test("        " + line + "\n        Assert.Equal(1,\n            y);"));
+
+        var check = Check(before, before.Replace("y);", "z);", StringComparison.Ordinal));
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal("Assert.Equal(1, z);", Assert.Single(check.Changes).New);
+    }
+
+    // The literal brace of issue 1016, also when quotes and a brace further on the line would seem to close it.
+    [Theory]
+    [InlineData("Run()")]
+    [InlineData("Run(\"a\", \"b}\")")]
+    [InlineData("new[] { 1 }")]
+    public void A_literal_brace_of_a_raw_string_with_two_dollar_signs_causes_no_finding(string rest)
+    {
+        var before = Class(Test("        Assert.Equal($$\"\"\"{ open\"\"\", " + rest + ");\n        var limit = 5;\n        Assert.Equal(1, 1);"));
+
+        var check = Check(before, before.Replace("limit = 5", "limit = 6", StringComparison.Ordinal));
+
+        Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
+    }
+
     private const string Total = "public class Base\n{\n    protected int Total(Order o)\n    {\n        Assert.NotNull(o);\n        return o.Total;\n    }\n}\n";
 
     [Fact]
