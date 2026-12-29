@@ -166,9 +166,7 @@ public sealed class ProjectScope
     public string ProgramCommandLine() => Autopilot.Core.Scheduling.JobDefaults.CommandLine(Options.Program.File, Options.Program.Arguments, Project.Key, Workspace.Root);
 
     public string CommandLine(IEnumerable<string> extra) =>
-        string.Join(' ', new[] { Options.Program.File }.Concat(Options.Program.Arguments).Concat(extra).Select(Quote));
-
-    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
+        string.Join(' ', new[] { Options.Program.File }.Concat(Options.Program.Arguments).Concat(extra).Select(Autopilot.Core.SharedFormats.QuoteCommandPart));
 
     public readonly record struct ScheduleServiceFactory(ProjectScope Scope)
     {

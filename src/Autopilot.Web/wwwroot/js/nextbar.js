@@ -182,8 +182,6 @@ const sortMenu = list => list.filter(Boolean).sort((a, b) => MENU_ORDER.indexOf(
 
 // Actions whose server route may be missing: a 404 hides the button for the rest of the session.
 const missing = new Set();
-/** For the tests: forget which routes answered 404. */
-export const resetMissing = () => missing.clear();
 
 /**
  * The bar of one state: { state, dot, say, line, links, second, primary, stop, menu, form }. links: [{ action, label, href? }];

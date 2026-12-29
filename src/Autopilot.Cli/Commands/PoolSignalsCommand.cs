@@ -10,7 +10,7 @@ internal static class PoolSignalsCommand
 {
     public const int DefaultHours = 24;
 
-    private static readonly JsonSerializerOptions JsonOut = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOut = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context)
     {

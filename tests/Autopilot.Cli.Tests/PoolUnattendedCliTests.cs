@@ -779,6 +779,24 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_approve_assertions_says_when_the_test_was_not_identified()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("held"); // 1
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/a.test.js", "expect(x).toBe(1)", string.Empty) { Unidentified = "state" }], DateTimeOffset.UtcNow);
+        new PoolStateStore(ws, "demo").Park("1", null, "The gate holds assertion changes.", DateTimeOffset.UtcNow);
+
+        var ok = await Cli("pool", "approve-assertions", "1", "--project", "demo");
+
+        const string Place = "(removed) in a test that was not identified; the approval covers only this state of the file";
+        Assert.Contains("expect(x).toBe(1) " + Place, ok.Out, StringComparison.Ordinal);
+        Assert.Contains("`expect(x).toBe(1)` " + Place, Assert.Single(tasks.Show(1)!.Comments).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_hold_ends_when_the_task_is_parked_for_another_reason()
     {
         using var repo = await AddProjectAsync();

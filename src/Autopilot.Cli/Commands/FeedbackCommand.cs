@@ -10,7 +10,7 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 public static class FeedbackCommand
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     private static readonly string[] AttachmentExtensions = [".log", ".txt", ".md", ".json"];
 

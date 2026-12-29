@@ -14,7 +14,7 @@ public static class AzureDevOpsBranchCommand
     internal const string AgentPrefix = "autopilot/";
     private const string HeadsPrefix = "refs/heads/";
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context)
     {

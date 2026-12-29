@@ -15,7 +15,7 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 internal static class PoolMasterReviewCommand
 {
-    private static readonly JsonSerializerOptions JsonOut = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOut = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context)
     {

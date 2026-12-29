@@ -312,8 +312,6 @@ public sealed partial class AzureDevOpsWorkItemSource(AzureDevOpsClient client, 
         return text.ToString();
     }
 
-    private static string NormalizeTags(string? tags) => string.Join("; ", SplitTags(tags));
-
     private async Task<AdoWorkItem?> GetRawAsync(int number, CancellationToken ct)
     {
         var items = await client.GetWorkItemsAsync([number], ct).ConfigureAwait(false);

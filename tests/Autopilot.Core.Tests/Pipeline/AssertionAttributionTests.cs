@@ -160,6 +160,56 @@ public sealed class AssertionAttributionTests : IDisposable
         Assert.NotEmpty(OpenAfterApproving(approved, CheckScript(before, Script(head, true) + Script(head, false) + Script("it('other', () => {", true, "3") + named)));
     }
 
+    private const string NotIdentified = "in a test that was not identified; the approval covers only this state of the file";
+
+    private const string Changed = "the file changed since the approval";
+
+    private static readonly string SameTitleTwice = Script("it('same', () => {", true) + Script("it('same', () => {", true);
+
+    private static readonly string FirstOfTheSameRemoved = Script("it('same', () => {", false) + Script("it('same', () => {", true);
+
+    [Fact]
+    public void The_hold_says_that_the_test_was_not_identified()
+    {
+        var reason = AssertionApprovals.HoldReason(CheckScript(SameTitleTwice, FirstOfTheSameRemoved).Changes);
+
+        Assert.Contains("`expect(x).toBe(1)` (removed) " + NotIdentified, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(Changed, reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_question_asked_again_because_the_file_changed_says_so_and_its_approval_covers_the_new_state()
+    {
+        var approved = CheckScript(SameTitleTwice, FirstOfTheSameRemoved);
+        var moved = "// main added a line\n";
+
+        var asked = OpenAfterApproving(approved, CheckScript(moved + SameTitleTwice, moved + FirstOfTheSameRemoved));
+
+        Assert.Contains(NotIdentified + " (" + Changed + ")", AssertionApprovals.HoldReason(asked), StringComparison.Ordinal);
+        var store = new AssertionApprovalStore(Path.Combine(_root, "store"));
+        store.Hold("001", "head-two", asked, DateTimeOffset.UtcNow);
+        Assert.Contains(Changed, AssertionApprovals.HoldReason(store.Pending("001")!.Changes), StringComparison.Ordinal);
+        Assert.True(store.Approve("001", DateTimeOffset.UtcNow));
+        var again = CheckScript(moved + SameTitleTwice, moved + FirstOfTheSameRemoved);
+        Assert.Empty(AssertionApprovals.Unapproved(again.Changes, "001", null, store, again.LostAssertions));
+    }
+
+    [Fact]
+    public void A_second_equal_line_of_the_same_state_is_not_called_a_changed_file()
+    {
+        var approved = CheckScript(SameTitleTwice, FirstOfTheSameRemoved);
+        var store = new AssertionApprovalStore(Path.Combine(_root, "store"));
+        store.Hold("001", "head", approved.Changes, DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+        var one = Assert.Single(approved.Changes);
+
+        var open = AssertionApprovals.Unapproved([one, one], "001", null, store, approved.LostAssertions);
+
+        var reason = AssertionApprovals.HoldReason(open);
+        Assert.Contains(NotIdentified, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(Changed, reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_approval_of_one_unidentified_test_does_not_cover_one_with_another_head()
     {

@@ -199,7 +199,7 @@ public sealed class UpdateService
 
     /// <summary>The commands a person runs by hand to update from a clone.</summary>
     public static string ManualCommands(string? clone) => string.Join(Environment.NewLine,
-        $"cd {Quote(clone ?? "<your clone of the repository>")}",
+        $"cd {SharedFormats.QuoteCommandPart(clone ?? "<your clone of the repository>")}",
         "git pull --ff-only origin main",
         "dotnet pack src/Autopilot.Cli -c Release -o artifacts",
         "dotnet tool update --global Autopilot --add-source artifacts");
@@ -210,7 +210,7 @@ public sealed class UpdateService
     /// <summary>The command that installs a packed version from a folder (or, with no folder, the newest release from the feed).</summary>
     public static string CommandFor(string version, string? folder) => folder is null
         ? FeedCommand
-        : $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)} --allow-downgrade";
+        : $"dotnet tool update --global Autopilot --version {version} --add-source {SharedFormats.QuoteCommandPart(folder)} --allow-downgrade";
 
     private static string Label(string version, string? folder) => folder is null ? "The newest release of Autopilot" : $"Autopilot {version}";
 
@@ -772,7 +772,7 @@ public sealed class UpdateService
         {
             if (ui.File.Length > 0)
             {
-                text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+                text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(SharedFormats.QuoteCommandPart))}");
             }
 
             foreach (var run in ui.AlsoStart ?? [])
@@ -885,6 +885,4 @@ public sealed class UpdateService
 
         return Current.BaseNumber;
     }
-
-    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 }

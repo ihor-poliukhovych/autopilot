@@ -15,7 +15,7 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 public static class TaskCommand
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = Autopilot.Core.SharedFormats.IndentedWebJson;
 
     public static Command Create(ProjectOptions options, CliContext context) => new("task", "Write and manage a project's tasks inside Autopilot (no tracker needed). Needs a registered project.")
     {

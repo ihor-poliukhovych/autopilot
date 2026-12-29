@@ -30,12 +30,10 @@ public static class JobDefaults
 {
     /// <summary>The program with the global options a scheduled run needs, each part quoted when it has a space.</summary>
     public static string CommandLine(string file, IEnumerable<string> leading, string projectKey, string workspaceRoot) =>
-        string.Join(' ', new[] { file }.Concat(leading).Concat(["--project", projectKey, "--workspace", workspaceRoot]).Select(Quote));
+        string.Join(' ', new[] { file }.Concat(leading).Concat(["--project", projectKey, "--workspace", workspaceRoot]).Select(SharedFormats.QuoteCommandPart));
 
     /// <summary>The folder every job starts in: the workspace folder, which exists whenever the job can run.</summary>
     public static string WorkingDirectory(Workspace.Workspace workspace) => workspace.Root;
-
-    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 }
 
 public static class ScheduleRepeats
