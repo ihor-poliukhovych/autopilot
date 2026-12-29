@@ -461,13 +461,22 @@ public sealed class GitClient
         return result.Succeeded && string.Equals(result.StandardOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Creates the folder that will hold a new worktree and the shared worktrees folder, private to the owner outside
+    /// Windows (ADR 0322). Every method that adds a worktree calls it.
+    /// </summary>
+    private static void CreateWorktreeParent(string path)
+    {
+        var parent = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        Directory.CreateDirectory(parent);
+        Workspace.PrivateFolder.Ensure(parent);
+        Workspace.PrivateFolder.Ensure(WorktreesFolder());
+    }
+
     /// <summary>Runs <c>git worktree add -b &lt;branch&gt; &lt;path&gt; &lt;base&gt;</c>.</summary>
     public async Task AddWorktreeAsync(string path, string newBranch, string baseRevision, CancellationToken ct = default)
     {
-        var root = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        Directory.CreateDirectory(root);
-        Workspace.PrivateFolder.Ensure(root);
-        Workspace.PrivateFolder.Ensure(WorktreesFolder());
+        CreateWorktreeParent(path);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await AddWorktreeSerialisedAsync(path, ["-b", newBranch, path, baseRevision], newBranch, ct).ConfigureAwait(false);
         await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
@@ -681,7 +690,7 @@ public sealed class GitClient
     /// <summary>Runs <c>git worktree add &lt;path&gt; &lt;branch&gt;</c>: checks out a branch that already exists.</summary>
     public async Task AddWorktreeOnBranchAsync(string path, string branch, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        CreateWorktreeParent(path);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await AddWorktreeSerialisedAsync(path, [path, branch], null, ct).ConfigureAwait(false);
     }
@@ -780,7 +789,7 @@ public sealed class GitClient
     /// <summary>Checks out an existing branch into a new worktree. The branch must not be checked out anywhere else.</summary>
     public async Task AddBranchWorktreeAsync(string path, string branch, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        CreateWorktreeParent(path);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await AddWorktreeSerialisedAsync(path, [path, branch], null, ct).ConfigureAwait(false);
         await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
@@ -899,7 +908,7 @@ public sealed class GitClient
     /// <summary>Checks out a commit into a new worktree without creating a branch.</summary>
     public async Task AddDetachedWorktreeAsync(string path, string revision, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        CreateWorktreeParent(path);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await AddWorktreeSerialisedAsync(path, ["--detach", path, revision], null, ct).ConfigureAwait(false);
     }

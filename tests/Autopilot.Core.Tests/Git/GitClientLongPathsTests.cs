@@ -54,6 +54,44 @@ public sealed class GitClientLongPathsTests : IDisposable
         return new GitClient(repo);
     }
 
+    [Theory]
+    [InlineData("new-branch")]
+    [InlineData("on-branch")]
+    [InlineData("branch")]
+    [InlineData("detached")]
+    public async Task Every_way_to_add_a_worktree_makes_its_parent_folder_private_outside_windows(string kind)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var git = await CreateRepoAsync();
+        await GitAsync(git.RepositoryPath, "branch", "feature");
+        var parent = Path.Combine(_root, "wts-" + kind);
+        Directory.CreateDirectory(parent);
+        File.SetUnixFileMode(parent, (UnixFileMode)0b111_101_101);
+        var path = Path.Combine(parent, "wt");
+
+        switch (kind)
+        {
+            case "new-branch":
+                await git.AddWorktreeAsync(path, "autopilot/1", "main");
+                break;
+            case "on-branch":
+                await git.AddWorktreeOnBranchAsync(path, "feature");
+                break;
+            case "branch":
+                await git.AddBranchWorktreeAsync(path, "feature");
+                break;
+            default:
+                await git.AddDetachedWorktreeAsync(path, "main");
+                break;
+        }
+
+        Assert.Equal(Autopilot.Core.Workspace.PrivateFolder.OwnerOnly, File.GetUnixFileMode(parent));
+    }
+
     [Fact]
     public async Task Windows_worktree_creation_sets_local_longpaths_and_never_touches_global()
     {
