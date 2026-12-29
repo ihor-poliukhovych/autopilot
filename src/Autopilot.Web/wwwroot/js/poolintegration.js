@@ -79,7 +79,7 @@ export function groupByDay(merges, now = new Date()) {
 const mergeRow = m => h('li', { class: 'integration-row' }, `#${m.workItemId} (${m.taskBranch}) `, h('span', { class: 'muted' }, ago(m.mergedAt)));
 
 /** The merged-task list: 5 newest when collapsed, every merge grouped by day when expanded. */
-export function mergesList(merges) {
+export function mergesList(merges, now = new Date()) {
   const holder = h('div', { class: 'integration-merges', 'data-part': 'integration-merges' });
   if (!merges.length) return holder;
   const sorted = newestFirst(merges);
@@ -88,7 +88,7 @@ export function mergesList(merges) {
     put(clear(holder),
       h('p', { class: 'muted small', 'data-part': 'integration-count' }, `${sorted.length} ${sorted.length === 1 ? 'task' : 'tasks'} merged`),
       expanded
-        ? h('div', {}, groupByDay(sorted).map(g => h('div', { class: 'integration-day' },
+        ? h('div', {}, groupByDay(sorted, now).map(g => h('div', { class: 'integration-day' },
             h('h3', { class: 'integration-day-heading' }, g.label),
             h('ul', { class: 'integration-list' }, g.merges.map(mergeRow)))))
         : h('ul', { class: 'integration-list' }, sorted.slice(0, COLLAPSED_COUNT).map(mergeRow)),
