@@ -158,6 +158,8 @@ public sealed class GitHubPublisherTests
             "Password: required",
             "token: [REDACTED:token]",
             "https://[REDACTED:credentials]@build.example.com/path",
+            "Adds a basic GitHubPublisherTests.cs case and a Basic PoolRunner.BuildStep.cs change",
+            "A bearer src/Autopilot.Core/PullRequests/PublishedText.cs note",
             "Open https://github.com/acme/widgets and C:/work/shop/src/A.cs on host build-01.corp",
         ];
 

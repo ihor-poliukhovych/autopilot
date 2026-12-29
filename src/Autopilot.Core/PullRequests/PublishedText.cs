@@ -45,8 +45,10 @@ public static class PublishedText
         // Azure DevOps personal access token: 52 characters of base32 (a-z, 2-7) with at least one digit.
         new("an Azure DevOps token", R(@"\b(?=[a-z2-7]{52}\b)(?=[a-z]*[2-7])[a-z2-7]{52}\b")),
         new("an authorization header", R(@"\bauthorization[ \t]*[:=][ \t]*(?:(?:Bearer|Basic|Digest|Negotiate|NTLM|Token|ApiKey)[ \t]+)?(?!\[REDACTED:)[A-Za-z0-9._~+/=-]{16,}", RegexOptions.IgnoreCase)),
-        new("a bearer credential", R(@"\b(?:Bearer|Basic)[ \t]+(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z]{24})[A-Za-z0-9._~+/=-]{16,}", RegexOptions.IgnoreCase)),
     ];
+
+    // Case-sensitive on purpose: the lower-case words "basic" and "bearer" are prose. A file name or path after the word is not a credential.
+    private static readonly Regex BearerCredential = R(@"\b(?:Bearer|Basic)[ \t]+(?<val>(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z]{24})[A-Za-z0-9._~+/=-]{16,})");
 
     // The key sits right before the colon or equals sign, so "TokenService.cs:42:" and "PasswordHasher.cs:12" are not pairs.
     private static readonly Regex Pair = R(
@@ -54,6 +56,8 @@ public static class PublishedText
         RegexOptions.IgnoreCase);
 
     private static readonly Regex FileName = R(@"^[\w./\\-]+\.[A-Za-z]{1,6}(?::\d+)*$");
+
+    private static readonly Regex PathLike = R(@"^[\w.-]*(?:/[\w.-]+)+/?$");
 
     /// <summary>The reason to refuse <paramref name="text"/>, or null when it may be published as it is. <paramref name="part"/> names the text, for example "pull request body".</summary>
     public static string? Refusal(string part, string? text)
@@ -70,6 +74,15 @@ public static class PublishedText
                 if (form.Regex.IsMatch(text))
                 {
                     return Reason(part, form.What);
+                }
+            }
+
+            foreach (Match match in BearerCredential.Matches(text))
+            {
+                var value = match.Groups["val"].Value;
+                if (!FileName.IsMatch(value) && !PathLike.IsMatch(value))
+                {
+                    return Reason(part, "a bearer credential");
                 }
             }
 
