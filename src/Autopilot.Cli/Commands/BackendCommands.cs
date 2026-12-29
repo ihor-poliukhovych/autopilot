@@ -493,7 +493,7 @@ public static class BackendCommands
             }
 
             await context.Out.WriteLineAsync($"A scheduled run was missed ({missed.When}). Starting it now.").ConfigureAwait(false);
-            var result = await Autopilot.Core.Process.ShellRunner.RunAsync(missed.Command, Environment.CurrentDirectory, null, null, ct, isolateProfile: false).ConfigureAwait(false);
+            var result = await Autopilot.Core.Process.ShellRunner.RunMissedAsync(missed.Command, Environment.CurrentDirectory, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(result.StandardOutput).ConfigureAwait(false);
             return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         });
