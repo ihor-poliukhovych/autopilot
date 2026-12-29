@@ -137,37 +137,7 @@ public sealed class ProjectRename(Workspace workspace, Func<int, bool>? isProces
     }
 
     /// <summary>A sentence about what is active for the project, or null when nothing is.</summary>
-    private string? ActiveWork(string key)
-    {
-        if (new ProjectRunLock(workspace, _isAlive, clock: _clock).Holder(key) is { } holder)
-        {
-            return $"{holder.Owner} is running (process {holder.Pid}).";
-        }
-
-        if (new PoolStateStore(workspace, key).IsRunAlive(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _isAlive, -1))
-        {
-            return "a pool run is alive.";
-        }
-
-        string[] ids;
-        using (var connection = workspace.Open())
-        {
-            ids = Db.Query(connection, r => r.GetString(0), "SELECT work_item_id FROM task_locks WHERE project_key = $k", ("$k", key)).ToArray();
-        }
-
-        var tasks = new TaskRunLock(workspace, _isAlive, clock: _clock);
-        foreach (var id in ids)
-        {
-            if (tasks.Holder(key, id) is { } held)
-            {
-                return id.StartsWith("@triage-", StringComparison.Ordinal)
-                    ? $"a triage of task {id["@triage-".Length..]} is running ({held.Owner}, process {held.Pid})."
-                    : $"task {id} is being worked on ({held.Owner}, process {held.Pid}).";
-            }
-        }
-
-        return null;
-    }
+    private string? ActiveWork(string key) => ProjectActivity.ActiveWork(workspace, key, _isAlive, _clock);
 
     /// <summary>Every table with a project_key column, plus the projects row and the keyed settings, with the rows each would change.</summary>
     private static IReadOnlyList<(string Table, int Rows)> CountRows(SqliteConnection connection, string key)

@@ -12,6 +12,32 @@ internal static class NeedsPersonHold
     /// <summary>The gate finding for a change to a built-in needs-person path.</summary>
     public const string Rule = "paths.needs-person";
 
+    /// <summary>
+    /// ADR 0307: a change of a task about security or authentication is held as a draft for a person and never auto-merged when
+    /// a person answered or commented on the task; <paramref name="personSpoke"/> says whether one did, and is asked for such a
+    /// task only. It fails closed: when it cannot be read, the change is held too. The warning travels with the passed decision
+    /// like the needs-person path hold. Null for any other task.
+    /// </summary>
+    public static GateFinding? AnsweredSecurity(WorkItem item, Func<bool> personSpoke)
+    {
+        if (!Pool.SecurityTask.Is(item.Title, item.Body, item.Labels))
+        {
+            return null;
+        }
+
+        const string about = "The task is about security or authentication and ";
+        try
+        {
+            return item.Body.Contains(Tasks.TriageAnswer.SectionHeading, StringComparison.Ordinal) || personSpoke()
+                ? new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, about + "was made agent-ready by a person's answer or comment.")
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, about + "whether a person answered or commented on it could not be read.");
+        }
+    }
+
     /// <summary>Takes the finding out of the decision. Passed when nothing else was found.</summary>
     public static GateDecision Strip(GateDecision decision, out GateFinding? needsPerson)
     {

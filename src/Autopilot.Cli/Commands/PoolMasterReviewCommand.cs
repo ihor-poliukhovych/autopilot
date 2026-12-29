@@ -103,7 +103,8 @@ internal static class PoolMasterReviewCommand
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
                 c => c with { FetchBeforeRun = false }, PipelineCommands.TriageLockFor(target, context),
-                w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state), readTaskRelease: true).ConfigureAwait(false);
+                w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state), readTaskRelease: true,
+                trackerCopies: ProjectServices.TrackerCopiesOf(target)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
