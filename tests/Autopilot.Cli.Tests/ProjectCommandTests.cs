@@ -117,6 +117,89 @@ public sealed class ProjectCommandTests : IDisposable
         Assert.False(Directory.Exists(folder));
     }
 
+    // A recorded session with a transcript and a folder; the record names runFolder as the run folder of its checkpoint.
+    private (string Id, string Transcript, string SessionFolder, string Record) MakeSession(string config, string runFolder)
+    {
+        var id = Guid.NewGuid().ToString();
+        var slug = Directory.CreateDirectory(Path.Combine(config, "projects", "slug")).FullName;
+        var transcript = Path.Combine(slug, id + ".jsonl");
+        File.WriteAllText(transcript, "{}");
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddHours(-5));
+        var sessionFolder = Directory.CreateDirectory(Path.Combine(slug, id)).FullName;
+        File.WriteAllText(Path.Combine(sessionFolder, "tool.txt"), "x");
+        var records = Directory.CreateDirectory(Path.Combine(WorkspacePath, "claude-sessions")).FullName;
+        var record = Path.Combine(records, id + ".json");
+        File.WriteAllText(record, JsonSerializer.Serialize(new { ConfigFolders = new[] { config }, CheckpointFolder = runFolder, Owners = Array.Empty<object>() }));
+        return (id, transcript, sessionFolder, record);
+    }
+
+    [Fact]
+    public async Task Remove_delete_data_names_a_session_it_cannot_delete_and_the_next_sweep_deletes_it()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        await RunAsync("project", "add", "demo", "--repo", repo.Root);
+        var config = _temp.Combine("claude-config");
+        var s = MakeSession(config, Path.Combine(WorkspacePath, "projects", "demo", "runs", "r1"));
+        // The transcript path is a non-empty folder: deleting it as a file fails, deleting the session folder does not.
+        File.Delete(s.Transcript);
+        Directory.CreateDirectory(s.Transcript);
+        File.WriteAllText(Path.Combine(s.Transcript, "block.txt"), "x");
+
+        var removed = await RunAsync("project", "remove", "demo", "--delete-data", "--yes");
+
+        Assert.Equal(0, removed.Exit);
+        Assert.Contains(s.Id, removed.Out);
+        Assert.False(Directory.Exists(s.SessionFolder));
+        Assert.True(File.Exists(s.Record));
+
+        Directory.Delete(s.Transcript, recursive: true);
+        File.WriteAllText(s.Transcript, "{}");
+        File.SetLastWriteTimeUtc(s.Transcript, DateTime.UtcNow.AddHours(-5));
+        Directory.CreateDirectory(s.SessionFolder);
+        new Autopilot.ClaudeCode.ClaudeSessionRecords(Path.Combine(WorkspacePath, "claude-sessions")).Sweep();
+
+        Assert.False(File.Exists(s.Transcript));
+        Assert.False(Directory.Exists(s.SessionFolder));
+        Assert.False(File.Exists(s.Record));
+    }
+
+    [Fact]
+    public async Task Remove_delete_data_refuses_while_a_run_is_active_and_deletes_nothing()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        await RunAsync("project", "add", "demo", "--repo", repo.Root);
+        var folder = Path.Combine(WorkspacePath, "projects", "demo");
+        var s = MakeSession(_temp.Combine("claude-config"), Path.Combine(folder, "runs", "r1"));
+        using var held = new Autopilot.Core.Pool.ProjectRunLock(new Autopilot.Core.Workspace.Workspace(WorkspacePath), _ => true, () => Environment.ProcessId).Acquire("demo", "pool run");
+
+        var refused = await RunAsync("project", "remove", "demo", "--delete-data", "--yes");
+
+        Assert.Equal(2, refused.Exit);
+        Assert.Contains("busy", refused.Err);
+        Assert.Contains("demo", (await RunAsync("project", "list")).Out);
+        Assert.True(Directory.Exists(folder));
+        Assert.True(File.Exists(s.Transcript));
+        Assert.True(Directory.Exists(s.SessionFolder));
+        Assert.True(File.Exists(s.Record));
+    }
+
+    [Fact]
+    public async Task Remove_delete_data_keeps_the_session_of_a_record_whose_path_goes_up_with_dotdot_into_another_project()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        await RunAsync("project", "add", "demo", "--repo", repo.Root);
+        var config = _temp.Combine("claude-config");
+        var other = MakeSession(config, Path.Combine(WorkspacePath, "projects", "demo", "..", "other", "runs", "r1"));
+        var own = MakeSession(config, Path.Combine(WorkspacePath, "projects", "demo", "runs", "r2"));
+
+        Assert.Equal(0, (await RunAsync("project", "remove", "demo", "--delete-data", "--yes")).Exit);
+
+        Assert.True(File.Exists(other.Transcript));
+        Assert.True(File.Exists(other.Record));
+        Assert.False(File.Exists(own.Transcript));
+        Assert.False(File.Exists(own.Record));
+    }
+
     [Fact]
     public async Task Import_local_copies_settings_and_tasks_and_leaves_the_source_untouched()
     {

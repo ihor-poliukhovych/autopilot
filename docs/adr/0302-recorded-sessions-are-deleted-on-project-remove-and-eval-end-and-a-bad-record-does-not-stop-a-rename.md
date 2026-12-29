@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the Consequences line about deleting sessions still in use is replaced by [0308](0308-project-remove-delete-data-refuses-while-work-is-active.md))
 
 ## Date
 
