@@ -79,6 +79,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Runs the system commands of <c>ui install</c> (systemctl, launchctl). Null means start the process.</summary>
     public Func<string[], Task<int>>? RunSystemCommand { get; init; }
 
+    /// <summary>The main process of the systemd unit of <c>ui install</c>. Null means ask systemctl.</summary>
+    public Func<int?>? UnitMainPid { get; init; }
+
     /// <summary>Tells whether a UI answers on a port of this machine (<c>ui status</c>). Null means try to connect.</summary>
     public Func<int, bool>? IsPortInUse { get; init; }
 

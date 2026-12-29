@@ -24,6 +24,8 @@ public static class UiAutostart
 {
     public const string Name = "autopilot-ui";
 
+    private const string Unit = Name + ".service";
+
     public static AutostartSystem Current() =>
         OperatingSystem.IsWindows() ? AutostartSystem.WindowsStartup
         : OperatingSystem.IsMacOS() ? AutostartSystem.Launchd
@@ -49,7 +51,7 @@ public static class UiAutostart
 
             case AutostartSystem.SystemdUser:
                 {
-                    var path = Path.Combine(home, ".config", "systemd", "user", Name + ".service");
+                    var path = Path.Combine(home, ".config", "systemd", "user", Unit);
                     var content = $"""
                         [Unit]
                         Description=Autopilot web UI
@@ -64,8 +66,8 @@ public static class UiAutostart
 
                         """;
                     return new AutostartPlan(system, path, content,
-                        [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", Name + ".service"]],
-                        [["systemctl", "--user", "disable", "--now", Name + ".service"]]);
+                        [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", Unit]],
+                        [["systemctl", "--user", "disable", "--now", Unit]]);
                 }
 
             default:
@@ -99,12 +101,73 @@ public static class UiAutostart
     private static string SystemdQuote(string part) =>
         part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"' && c != '\\') ? part : "\"" + part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
+    /// <summary>
+    /// True when this process is the main process of the systemd unit. Such a UI is stopped and restarted through systemd:
+    /// a killed one counts as a failure, so systemd starts it again next to the copy the caller starts.
+    /// </summary>
+    public static bool IsUnit(CliContext context, int pid) =>
+        (context.AutostartSystem ?? Current()) == AutostartSystem.SystemdUser && (context.UnitMainPid ?? UnitMainPid)() == pid;
+
+    /// <summary>Runs <c>systemctl --user</c> with this verb (<c>restart</c>, <c>stop</c>) on the unit.</summary>
+    public static async Task<bool> UnitAsync(CliContext context, string verb) =>
+        await (context.RunSystemCommand ?? RunAsync)(["systemctl", "--user", verb, Unit]).ConfigureAwait(false) == 0;
+
+    /// <summary>A cron job has no XDG_RUNTIME_DIR, and without it <c>systemctl --user</c> does not find the user's systemd.</summary>
+    public static void AddUserBus(IDictionary<string, string?> environment, string? runtimeFolder)
+    {
+        if (runtimeFolder is not null && (!environment.TryGetValue("XDG_RUNTIME_DIR", out var set) || string.IsNullOrEmpty(set)))
+        {
+            environment["XDG_RUNTIME_DIR"] = runtimeFolder;
+        }
+    }
+
+    /// <summary>The runtime folder systemd makes for this user, <c>/run/user/uid</c>; null when there is none.</summary>
+    private static string? OwnRuntimeFolder()
+    {
+        try
+        {
+            var uid = OperatingSystem.IsLinux()
+                ? File.ReadLines("/proc/self/status").FirstOrDefault(l => l.StartsWith("Uid:", StringComparison.Ordinal))?.Split('\t', StringSplitOptions.TrimEntries).ElementAtOrDefault(1)
+                : null;
+            return uid is not null && Directory.Exists("/run/user/" + uid) ? "/run/user/" + uid : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static int? UnitMainPid()
+    {
+        try
+        {
+            var info = new ProcessStartInfo("systemctl") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            AddUserBus(info.Environment, OwnRuntimeFolder());
+            foreach (var arg in new[] { "--user", "show", Unit, "--property=MainPID", "--value" })
+            {
+                info.ArgumentList.Add(arg);
+            }
+
+            using var process = Autopilot.Core.Process.ProcessStarter.Start(info)!;
+            _ = process.StandardError.ReadToEndAsync(); // no bus or no unit: the empty answer says it
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            // 0: there is no such unit, or it does not run.
+            return int.TryParse(output.Trim(), System.Globalization.CultureInfo.InvariantCulture, out var pid) && pid > 0 ? pid : null;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Runs one command and returns its exit code; -1 when it cannot start.</summary>
     public static async Task<int> RunAsync(string[] command)
     {
         try
         {
             var info = new ProcessStartInfo(command[0]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            AddUserBus(info.Environment, OwnRuntimeFolder());
             foreach (var arg in command.Skip(1))
             {
                 info.ArgumentList.Add(arg);

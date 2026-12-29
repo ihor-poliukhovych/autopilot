@@ -12,6 +12,10 @@ public sealed class UiRestartTests : IDisposable
     private readonly List<int> _killed = [];
     private readonly List<(string File, string[] Args)> _launched = [];
     private bool _killWorks = true;
+    private readonly List<string> _system = [];
+    private int _systemExit;
+    private int? _unitPid;
+    private AutostartSystem _autostart = AutostartSystem.WindowsStartup;
 
     public void Dispose()
     {
@@ -51,10 +55,11 @@ public sealed class UiRestartTests : IDisposable
         var context = new CliContext(TextReader.Null, output, error)
         {
             DoctorChecksTools = false,
-            AutostartSystem = AutostartSystem.WindowsStartup,
+            AutostartSystem = _autostart,
+            UnitMainPid = () => _unitPid,
             UserFolders = (_temp.Combine("home"), _temp.Combine("appdata")),
             Program = ("C:\\tools\\autopilot.exe", []),
-            RunSystemCommand = _ => Task.FromResult(0),
+            RunSystemCommand = c => { _system.Add(string.Join(' ', c)); return Task.FromResult(_systemExit); },
             IsPortInUse = _ => false,
             ProcessKiller = new Killer(this),
             JobLauncher = new Launcher(this),
@@ -121,6 +126,59 @@ public sealed class UiRestartTests : IDisposable
         var launch = Assert.Single(_launched);
         Assert.Contains("ui", launch.Args);
         Assert.Contains("Started the UI (pid 4242)", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)] // systemd refused: nothing is killed or started beside it
+    public async Task Restart_of_the_systemd_unit_goes_through_systemd_and_starts_no_second_ui(int systemExit)
+    {
+        (_autostart, _unitPid, _systemExit) = (AutostartSystem.SystemdUser, 500, systemExit);
+        UiPidFile.Write(PidPath, 500, "1.0");
+        _alive.Add(500);
+
+        var (exit, _, error) = await RunAsync("ui", "restart");
+
+        Assert.Equal(["systemctl --user restart autopilot-ui.service"], _system);
+        Assert.Empty(_killed);
+        Assert.Empty(_launched);
+        Assert.Equal(systemExit == 0, exit == 0);
+        Assert.Equal(systemExit != 0, error.Contains("systemctl --user restart autopilot-ui", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null)] // no unit, or it does not run
+    [InlineData(777)] // the unit runs another UI, such as one of another workspace
+    public async Task Restart_of_a_ui_that_is_not_the_unit_leaves_the_unit_alone(int? unitPid)
+    {
+        (_autostart, _unitPid) = (AutostartSystem.SystemdUser, unitPid);
+        UiPidFile.Write(PidPath, 500, "1.0");
+        _alive.Add(500);
+
+        var (exit, _, _) = await RunAsync("ui", "restart");
+
+        Assert.Equal(0, exit);
+        Assert.Empty(_system);
+        Assert.Equal([500], _killed);
+        Assert.Single(_launched);
+    }
+
+    [Theory]
+    [InlineData(null, "/run/user/1000", "/run/user/1000")] // cron sets none
+    [InlineData("", "/run/user/1000", "/run/user/1000")]
+    [InlineData("/own", "/run/user/1000", "/own")]
+    [InlineData(null, null, null)]
+    public void Systemctl_finds_the_systemd_of_the_user_without_a_login_environment(string? set, string? folder, string? expected)
+    {
+        var environment = new Dictionary<string, string?>();
+        if (set is not null)
+        {
+            environment["XDG_RUNTIME_DIR"] = set;
+        }
+
+        UiAutostart.AddUserBus(environment, folder);
+
+        Assert.Equal(expected, environment.GetValueOrDefault("XDG_RUNTIME_DIR"));
     }
 
     [Fact]

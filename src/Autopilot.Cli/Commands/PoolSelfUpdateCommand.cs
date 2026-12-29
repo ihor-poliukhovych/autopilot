@@ -64,7 +64,11 @@ internal static class PoolSelfUpdateCommand
                         return false;
                     }
 
-                    killer.Kill(ui.Pid);
+                    if (!UiAutostart.IsUnit(context, ui.Pid) || !UiAutostart.UnitAsync(context, "stop").GetAwaiter().GetResult())
+                    {
+                        killer.Kill(ui.Pid);
+                    }
+
                     var deadline = TimeProvider.System.GetUtcNow().UtcDateTime + TimeSpan.FromSeconds(30);
                     while (alive(ui.Pid) && TimeProvider.System.GetUtcNow().UtcDateTime < deadline)
                     {

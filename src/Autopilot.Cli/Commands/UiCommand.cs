@@ -142,6 +142,17 @@ public static class UiCommand
                 UiPidFile.Delete(pidPath);
                 context.Out.WriteLine("No UI was running. Starting it.");
             }
+            else if (UiAutostart.IsUnit(context, running.Pid))
+            {
+                context.Out.WriteLine($"Restarting the systemd unit {UiAutostart.Name} (pid {running.Pid}).");
+                if (await UiAutostart.UnitAsync(context, "restart").ConfigureAwait(false))
+                {
+                    return ExitCodes.Ok;
+                }
+
+                await context.Error.WriteLineAsync($"systemd did not restart the UI. Run it yourself: systemctl --user restart {UiAutostart.Name}").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
             else
             {
                 context.Out.WriteLine($"Stopping the UI (pid {running.Pid}).");
