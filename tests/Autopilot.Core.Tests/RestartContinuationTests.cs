@@ -10,6 +10,7 @@ using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Process;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Tasks;
 using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
@@ -106,7 +107,7 @@ public sealed class RestartContinuationTests : IDisposable
         return result.StandardOutput.Trim();
     }
 
-    private async Task InitAsync()
+    private async Task InitAsync(string task = "# A\nDo A.\n")
     {
         _git = new GitClient(Root);
 
@@ -114,7 +115,7 @@ public sealed class RestartContinuationTests : IDisposable
         var template = await Autopilot.TestSupport.RepoTemplates.GetAsync(new Dictionary<string, string>
         {
             [".gitignore"] = ".autopilot/out/\n",
-            [".autopilot/tasks/001-a.md"] = "# A\nDo A.\n",
+            [".autopilot/tasks/001-a.md"] = task,
         });
         Autopilot.TestSupport.RepoTemplates.CopyFolder(template, Root);
     }
@@ -130,9 +131,10 @@ public sealed class RestartContinuationTests : IDisposable
         Func<AgentRunRequest, AgentRunResult> implement, Func<AgentRunRequest, AgentRunResult>? review = null,
         AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null,
         bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null,
-        AgentCapabilities capabilities = AgentCapabilities.Resume, IGateFactsCollector? facts = null, Autopilot.Core.Workspace.ClaudeSignInRotation? signIns = null)
+        AgentCapabilities capabilities = AgentCapabilities.Resume, IGateFactsCollector? facts = null, Autopilot.Core.Workspace.ClaudeSignInRotation? signIns = null,
+        Func<AutopilotPipelineOptions, AutopilotPipelineOptions>? adjust = null)
     {
-        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        var options = new AutopilotPipelineOptions
         {
             ProjectRoot = Root,
             Config = config ?? Config(),
@@ -157,7 +159,8 @@ public sealed class RestartContinuationTests : IDisposable
             RunSliceCommand = (command, _, _) => Task.FromResult(check?.Invoke(command) ?? new SliceCommandResult(true, "ok")),
             Log = log ?? TextWriter.Null,
             SignIns = signIns,
-        });
+        };
+        var pipeline = new AutopilotPipeline(adjust?.Invoke(options) ?? options);
         if (_requests.Count == 0)
         {
             await pipeline.TriageAsync("001", CancellationToken.None);
@@ -920,6 +923,75 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Equal(["scope.files"], result.Decision!.Findings.Select(f => f.RuleId));
         Assert.DoesNotContain("needs-person", result.Message, StringComparison.Ordinal);
+    }
+
+    private const string SecurityHold = "security.answered-hold";
+
+    private const string WordsTask = "# Token check\nChange the sign-in check.\n";
+
+    private const string LabelTask = "# A\nLabels: Security\nDo A.\n";
+
+    private static readonly TaskQuestion[] AnsweredQuestion =
+        [new("Which scope?", DateTimeOffset.UnixEpoch, "Only the login page.", DateTimeOffset.UnixEpoch.AddHours(1))];
+
+    private async Task<ImplementResult> RunGateStepAsync(string task, Func<AutopilotPipelineOptions, AutopilotPipelineOptions> adjust)
+    {
+        await InitAsync(task);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, adjust: adjust);
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        return result;
+    }
+
+    private async Task AssertHeldAsync(ImplementResult result)
+    {
+        Assert.Contains(result.Decision!.Warnings, w => w.RuleId == SecurityHold);
+        Assert.Equal(SecurityHold, result.NeedsPersonHold?.RuleId);
+        Assert.Contains("gate hold:", await File.ReadAllTextAsync(Path.Combine(RunFolder, "gate-log.txt")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(WordsTask)]
+    [InlineData(LabelTask)]
+    public async Task The_gate_step_holds_an_answered_security_task_by_its_words_or_its_label(string task) =>
+        await AssertHeldAsync(await RunGateStepAsync(task, o => o with { EarlierQuestions = _ => AnsweredQuestion }));
+
+    [Fact]
+    public async Task The_gate_step_holds_a_security_task_with_any_local_comment() =>
+        await AssertHeldAsync(await RunGateStepAsync(LabelTask, o => o with { LocalAnswers = _ => ["Raise the priority of this one."] }));
+
+    [Fact]
+    public async Task The_gate_step_holds_a_security_task_whose_text_carries_an_answer_from_a_person() =>
+        await AssertHeldAsync(await RunGateStepAsync(LabelTask + "\n## Answer from a person\n\nOnly the login page.\n", o => o));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_gate_step_holds_a_security_task_when_the_answers_cannot_be_read(bool questionsFail) =>
+        await AssertHeldAsync(await RunGateStepAsync(LabelTask, o => questionsFail
+            ? o with { EarlierQuestions = _ => throw new IOException("locked") }
+            : o with { LocalAnswers = _ => throw new IOException("locked") }));
+
+    [Theory]
+    [InlineData("# A\nDo A.\n", true)]
+    [InlineData(LabelTask, false)]
+    public async Task The_gate_step_holds_neither_a_task_that_is_not_about_security_nor_a_security_task_nobody_answered(string task, bool readsFail)
+    {
+        var result = await RunGateStepAsync(task, o => readsFail
+            ? o with { EarlierQuestions = _ => throw new IOException("locked"), LocalAnswers = _ => throw new IOException("locked") }
+            : o with { EarlierQuestions = _ => [], LocalAnswers = _ => [], PersonCommented = _ => false });
+
+        Assert.DoesNotContain(result.Decision!.Warnings, w => w.RuleId == SecurityHold);
+        Assert.Null(result.NeedsPersonHold);
+    }
+
+    [Fact]
+    public async Task The_gate_step_holds_a_security_task_when_the_answers_are_not_wired()
+    {
+        var result = await RunGateStepAsync(LabelTask, o => o);
+
+        await AssertHeldAsync(result);
+        Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
     }
 
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.

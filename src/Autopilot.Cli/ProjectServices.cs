@@ -124,8 +124,18 @@ public static class ProjectServices
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
             PersonNotes = tasks is not null && workItems is LocalTaskWorkItemSource ? id => PersonNotesOf(tasks, id) : null,
+            // Task files keep no comments. Any other source without a store is not wired: null, and a security task is held.
+            PersonCommented = (tasks ?? trackerCopies) is { } commented ? id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id)
+                : workItems is LocalWorkItemSource ? _ => false : null,
         });
     }
+
+    /// <summary>
+    /// The local copies of a tracker project's items: they carry the answers and comments a person gave in Autopilot. Null for a
+    /// project with its own tasks and for a folder without a workspace. Every command that builds a pipeline passes it.
+    /// </summary>
+    public static LocalTaskService? TrackerCopiesOf(ProjectTarget target) =>
+        target.LocalTasks is null && target.Project is { } project && target.Workspace is { } workspace ? new LocalTaskService(workspace, project.Key) : null;
 
     /// <summary>
     /// Counts a gate run with flaky passes per test and files one task for a test that reached the threshold, none while an
@@ -273,6 +283,13 @@ public static class ProjectServices
             .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder && r.EndedAt is not null && r.Succeeded == true)
             .Select(r => (DateTimeOffset?)r.StartedAt).DefaultIfEmpty().Max();
         return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
+    }
+
+    /// <summary>Whether a person wrote any comment on the task, or on the local copy of a tracker item, sent to the tracker or not (ADR 0307).</summary>
+    private static bool PersonCommentedOn(LocalTaskService tasks, bool localTask, string id)
+    {
+        var task = !localTask ? tasks.FindByExternalId(id) : LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number) : null;
+        return task is not null && tasks.Show(task.Number) is { } detail && PersonAnswers.HasPersonComment(detail.Comments);
     }
 
     /// <summary>

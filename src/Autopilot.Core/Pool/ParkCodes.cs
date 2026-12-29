@@ -169,7 +169,8 @@ public enum ParkCode
     CannotFix,
 
     /// <summary>
-    /// The gate passed and the change is published, but it touches a path that always needs a person (ADR 0252, ADR 0258). Its
+    /// The gate passed and the change is published, but it touches a path that always needs a person (ADR 0252, ADR 0258) or
+    /// belongs to a security task a person answered (ADR 0307). Its
     /// pull request waits for a person's review; it is not merged into the integration branch and no retry is used. The
     /// reason carries the link. The re-check never puts it back.
     /// </summary>

@@ -63,7 +63,7 @@ public static class PipelineLiveSteps
         [Builds] = "tests.build",
         [Tests] = "tests.pass, tests.count, tests.cut-off, tests.skips, tests.deleted",
         [Scope] = "scope.files, scope.source-lines, scope.binary, scope.task-paths, paths.allowed, paths.protected, paths.risk, paths.needs-person, paths.symlink, paths.submodule",
-        [Security] = "security.secret, security.risky-dependency, security.controller-without-access-test",
+        [Security] = "security.secret, security.risky-dependency, security.controller-without-access-test, security.answered-hold",
         [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change, generated.regenerate",
     };
 
