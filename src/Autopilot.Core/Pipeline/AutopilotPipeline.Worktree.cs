@@ -414,7 +414,7 @@ public sealed partial class AutopilotPipeline
         var writable = _config.WritablePaths;
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : CommitId.Short(approvedHead, 12) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
     /// <summary>

@@ -4,6 +4,8 @@ using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Evals;
 
 /// <summary>Writes <c>report.md</c> and <c>report.json</c> for an eval and prints a short summary.</summary>
@@ -104,7 +106,7 @@ public static class EvalReport
         text.AppendLine();
         text.AppendLine($"- Date: {result.StartedAt.ToString("yyyy-MM-dd HH:mm", Invariant)} (UTC{result.StartedAt.ToString("zzz", Invariant)})");
         text.AppendLine($"- Tool version: {result.ToolVersion}");
-        text.AppendLine($"- Snapshot: `{Short(result.SnapshotHash)}` (SHA-256 of {Count(result.SnapshotFiles)} files from {result.SnapshotSource}{(result.SnapshotCommit.Length > 0 ? $", commit `{Short(result.SnapshotCommit)}`" : string.Empty)})");
+        text.AppendLine($"- Snapshot: `{CommitId.Short(result.SnapshotHash, 12)}` (SHA-256 of {Count(result.SnapshotFiles)} files from {result.SnapshotSource}{(result.SnapshotCommit.Length > 0 ? $", commit `{CommitId.Short(result.SnapshotCommit, 12)}`" : string.Empty)})");
         text.AppendLine($"- Models: {string.Join(", ", result.Models.Select(m => $"{m.Key} `{m.Value}`"))}");
         text.AppendLine($"- Runs per case: {n}");
         text.AppendLine($"- Wall time: {Duration(result.WallTime)}");
@@ -290,7 +292,7 @@ public static class EvalReport
         var width = result.Cases.Select(c => c.Case.Id.Length).DefaultIfEmpty(4).Max();
         var text = new StringBuilder();
         text.AppendLine();
-        text.AppendLine($"Eval: {result.Cases.Count} case(s), {n} run(s) each, snapshot {Short(result.SnapshotHash)}");
+        text.AppendLine($"Eval: {result.Cases.Count} case(s), {n} run(s) each, snapshot {CommitId.Short(result.SnapshotHash, 12)}");
         foreach (var c in result.Cases)
         {
             text.AppendLine($"  {c.Case.Id.PadRight(width)}  {c.Passes}/{c.PlannedRuns}  {Percent(c.PassRate),4}  pass^{n} {YesNo(c.PassAll)}");
@@ -357,7 +359,6 @@ public static class EvalReport
         return missing > 0 ? $" ({missing} not graded)" : string.Empty;
     }
 
-    private static string Short(string hash) => hash.Length > 12 ? hash[..12] : hash;
 
     // report.json keeps three decimals, so both sides are compared at that precision.
     private static double? Rounded(double? value) => value is { } v ? Math.Round(v, 3) : null;

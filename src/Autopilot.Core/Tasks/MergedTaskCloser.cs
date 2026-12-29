@@ -250,7 +250,7 @@ public sealed class MergedTaskCloser(
         foreach (var task in released)
         {
             var by = task.PullRequestUrl is null ? string.Empty : $" by the merged pull request {task.PullRequestUrl}";
-            var commit = task.Sha.Length == 0 ? string.Empty : $" as {Short(task.Sha)}";
+            var commit = task.Sha.Length == 0 ? string.Empty : $" as {CommitId.Short(task.Sha, 9)}";
             var into = task.Into ?? baseBranch;
             tasks.AppendHistory(task.Number, "released", $"Released in {into}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
 
@@ -445,5 +445,4 @@ public sealed class MergedTaskCloser(
             : await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is not null ? baseBranch : null;
     }
 
-    private static string Short(string sha) => sha.Length > 9 ? sha[..9] : sha;
 }

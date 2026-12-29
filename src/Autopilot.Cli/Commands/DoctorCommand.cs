@@ -418,17 +418,17 @@ public static partial class DoctorCommand
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from {config.Remote}/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({CommitId.Short(baseBranch.Commit, 12)}{(resolution!.UsesOrigin ? $", from {config.Remote}/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
                 if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch}; the checks and runs use {config.Remote}/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch}; the checks and runs use {config.Remote}/{config.BaseBranch} ({CommitId.Short(baseBranch.Commit, 12)}) because the local branch has no commit of its own",
                         "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
                 }
                 else if (resolution.StaleLocal)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({CommitId.Short(baseBranch.Commit, 12)})",
                         $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
@@ -893,10 +893,10 @@ public static partial class DoctorCommand
             var fix = onlyHere.Count > 0
                 ? $"Commit {string.Join(", ", onlyHere)} to {config.BaseBranch}: context is read from the base commit, not the working tree."
                 : "Fix the paths in \"context\" in .autopilot/autopilot.json, or commit the files to the base branch.";
-            return new CheckResult(CheckStatus.Fail, Name, $"not in the base commit {Short(baseBranch.Commit)}: {string.Join(", ", context.Missing)}", fix);
+            return new CheckResult(CheckStatus.Fail, Name, $"not in the base commit {CommitId.Short(baseBranch.Commit, 12)}: {string.Join(", ", context.Missing)}", fix);
         }
 
-        var detail = $"{context.Files.Count} file(s), {context.TotalChars} characters from {Short(baseBranch.Commit)}; the agent cannot write them";
+        var detail = $"{context.Files.Count} file(s), {context.TotalChars} characters from {CommitId.Short(baseBranch.Commit, 12)}; the agent cannot write them";
         return context.Notes.Count == 0
             ? new CheckResult(CheckStatus.Ok, Name, detail)
             : new CheckResult(CheckStatus.Warn, Name, detail + Environment.NewLine + string.Join(Environment.NewLine, context.Notes.Select(n => "        " + n)),
@@ -970,7 +970,7 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? config.Remote + "/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? config.Remote + "/" : string.Empty)}{config.BaseBranch} ({CommitId.Short(baseBranch.Commit, 12)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot)
             {
@@ -1332,7 +1332,6 @@ public static partial class DoctorCommand
     private static string Failure(ProcessResult result) =>
         result.TimedOut ? "timed out" : $"failed with exit code {result.ExitCode}";
 
-    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 
     private static void DeleteIfExists(string path)
     {

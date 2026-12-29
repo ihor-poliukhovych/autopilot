@@ -6,6 +6,8 @@ using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Review;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Pool;
 
 /// <summary>The kinds of task signal (ADR 0054).</summary>
@@ -252,8 +254,8 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         if (head is not null && (repeated.Count > 0 || gateRepeated.Count > 0))
         {
             var facts = new List<string>();
-            facts.AddRange(repeated.Select(r => $"the reviewer's finding about {r.Key} is open in {r.Rounds} rounds on the same head {Short(head)}"));
-            facts.AddRange(gateRepeated.Select(r => $"the gate finding {r} came {seen.GateRules[r]} times on the same head {Short(head)}"));
+            facts.AddRange(repeated.Select(r => $"the reviewer's finding about {r.Key} is open in {r.Rounds} rounds on the same head {CommitId.Short(head, 12)}"));
+            facts.AddRange(gateRepeated.Select(r => $"the gate finding {r} came {seen.GateRules[r]} times on the same head {CommitId.Short(head, 12)}"));
             if (checkpoint?.SelfReview?.Summary is { Length: > 0 } summary)
             {
                 facts.Add("the implementer's last self-review says: " + OneLine(summary, 200));
@@ -267,7 +269,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         {
             var started = string.Equals(slot.Stage, PoolStages.Approve, StringComparison.Ordinal);
             signals.Add(Signal(TaskSignalKinds.GateWithoutApprove,
-                [$"the reviewer's last verdict for head {Short(head)} is request-changes with {checkpoint.Review!.Findings.Count} finding(s)", started ? "the gate has started" : "the gate is next"],
+                [$"the reviewer's last verdict for head {CommitId.Short(head, 12)} is request-changes with {checkpoint.Review!.Findings.Count} finding(s)", started ? "the gate has started" : "the gate is next"],
                 RunCheckpoint.FileName, ReviewRoundHistory.FileName));
         }
 
@@ -277,7 +279,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         if (quiet >= TimeSpan.FromHours(quietHours))
         {
             signals.Add(Signal(TaskSignalKinds.NoCommit,
-                [head is null ? $"no finished change on the task branch for {Format(quiet)} while the task runs" : $"no new commit after {Short(head)} for {Format(quiet)} while the task runs",
+                [head is null ? $"no finished change on the task branch for {Format(quiet)} while the task runs" : $"no new commit after {CommitId.Short(head, 12)} for {Format(quiet)} while the task runs",
                     $"the limit is {quietHours} h", slot.Stage is { Length: > 0 } stage ? $"stage {stage}" : "stage not known"],
                 RunCheckpoint.FileName));
         }
@@ -377,7 +379,6 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
             folder is null ? [] : [.. files.Append("runs.jsonl").Select(f => Path.Combine(folder, f)).Where(File.Exists)];
     }
 
-    private static string Short(string head) => head[..Math.Min(12, head.Length)];
 
     private static string OneLine(string text, int max)
     {

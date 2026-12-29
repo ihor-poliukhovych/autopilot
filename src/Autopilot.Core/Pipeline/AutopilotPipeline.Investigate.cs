@@ -88,7 +88,7 @@ public sealed partial class AutopilotPipeline
         await _git.AddDetachedWorktreeAsync(worktree, baseCommit, ct).ConfigureAwait(false);
         try
         {
-            Write($"{item.Id}: investigate reads {branch} at {Short(baseCommit)}");
+            Write($"{item.Id}: investigate reads {branch} at {Git.CommitId.Short(baseCommit, 12)}");
             ReportStage(item.Id, Pool.PoolStages.Investigate);
             var run = await RunAgentAsync(item.Id, AgentRole.Investigate, worktree, prompt, [], ct, Runs.AgentRunRoles.Investigate,
                 images: item.Images, postCheck: () => InvestigateWriteCheckAsync(worktree, ct)).ConfigureAwait(false);
