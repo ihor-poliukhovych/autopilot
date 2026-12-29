@@ -103,7 +103,13 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   - A command, an argument or the value of `--name=value` that names a file or folder next to the local file becomes a full path.
   - A server is left out when one of them looks like a relative path (it has a `/` or `\`, a file extension such as `.js`, or it
     is `.` or `..`) and nothing of that name is there. The same for the script of `node`, `python`, `ruby`, `php` or `perl`.
-    Values with a slash that are not paths, such as a container image name, are left out too.
+    Values with a slash that are not paths, such as `owner/repo` or a time zone, are left out too. The one exception is the image
+    after `docker run` or `podman run`, with the command written as `docker` or `podman` (with `.exe` or without) or as a full path
+    to it: a reference of a registry image (`mcp/server`, `ghcr.io/owner/repo:1.0`, `localhost:5000/owner/repo`) that names nothing
+    next to the file is kept as written (ADR 0305). An image with a transport of podman before its first colon (`dir`, `docker`,
+    `docker-archive`, `docker-daemon`, `oci`, `oci-archive`, `containers-storage`, `ostree`, `sif`, `tarball`) leaves the server
+    out, so write the official `docker` image with a tag as `docker.io/library/docker:<tag>`. After an option that Autopilot does
+    not know, or a short option with its value attached, the image is not looked for and every argument is judged as any other.
     An argument (or the value of `--name=`) that is one `${NAME}` and holds a relative path is left out too (ADR 0284).
   - An entry with a `cwd` is left out.
   - A bare command (`kb-server`) is written into the run's config as the full path that `PATH` gives; empty and relative entries of
@@ -115,7 +121,7 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
     path of its script.
   - A launcher that looks in the worktree and cannot be checked is left out (ADR 0284): `env`, `wsl`, `busybox`, `fish`, `deno`,
     `tsx`, an interpreter with a version in its name (`python3.12`, `node22`), every `npm` except `--version` and `exec` or `x`
-    of a named package with only options such as `-y` before `--` (the package's own options go after `--`, as in `npm exec pkg -- --port 1`; `--package` is not accepted), and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
+    of a named package with only options such as `-y` before `--` (the package's own options go after `--`, as in `npm exec pkg -- --port 1`; `--package=pkg` and `--package pkg` are accepted before `--` only for a plain registry name such as `@scope/pkg@1.2`, ADR 0304; `-p` is not accepted, as `npm exec` reads it as `--parseable`; with `--package` the first plain word, before or after `--`, is a command, which must be there and be a plain program name: ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit and not ending with a dot, so no path or URL; an interpreter, a shell, another launcher such as `npx`, `npm` or `bun`, a shell word such as `exec` or `eval`, and `true`, `false` and `null` are left out), and every `bun` except `--version` and `x` (Bun reads the folder's `bunfig.toml` first). Write the program itself (`python3`, `node`) with the full path of its script.
   - The list of launchers is not complete. For example `bunx`, `uv run`, `ts-node` and `nohup node server` are kept, though each
     can take files of the worktree.
   - What this does not cover: a program may still look for files in the worktree by itself. Examples are `python -m <module>`

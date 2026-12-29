@@ -1,4 +1,4 @@
-// The Ctrl+K command palette's rules (task 675), pure so Node can test them: the shortcut, matching and ranking of
+// The Ctrl+K command palette's rules, pure so Node can test them: the shortcut, matching and ranking of
 // tasks, the actions for a state, and the groups in their fixed order. The drawing is in commandpalette.js.
 import { projectName, initial, hue } from './projectswitchmodel.js';
 
@@ -25,7 +25,7 @@ const words = (s) => norm(s).split(/\s+/).filter(Boolean);
 const NUMBER = /^#?(\d+)$/;
 const PR_QUERY = /^pr\s*[#!]?\s*(\d+)$/i;
 
-/** The number a query names ("#675", "675", "#67"), or null. */
+/** The number a query names ("#42", "42", "#4"), or null. */
 export function numberQuery(query) {
   const m = NUMBER.exec(norm(query));
   return m ? m[1] : null;

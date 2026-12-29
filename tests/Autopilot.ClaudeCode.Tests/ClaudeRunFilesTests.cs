@@ -34,6 +34,16 @@ public class ClaudeRunFilesTests : IDisposable
         Assert.Equal("hook --policy \"p\"", hook.GetProperty("command").GetString());
         Assert.Equal(30, hook.GetProperty("timeout").GetInt32());
         Assert.Single(doc.RootElement.EnumerateObject());
+
+        // ADR 0299: every generated hook enforces the policy today, so each one blocks the call when it fails. A hook that only
+        // records something would be added without this field; none exists yet.
+        foreach (var events in doc.RootElement.GetProperty("hooks").EnumerateObject())
+        {
+            foreach (var each in events.Value.EnumerateArray().SelectMany(g => g.GetProperty("hooks").EnumerateArray()))
+            {
+                Assert.Equal("block", each.GetProperty("onFailure").GetString());
+            }
+        }
     }
 
     [Fact]

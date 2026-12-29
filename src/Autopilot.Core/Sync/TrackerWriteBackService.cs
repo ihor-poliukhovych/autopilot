@@ -191,12 +191,14 @@ public sealed class TrackerWriteBackService(
     TimeProvider? clock = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     IReadOnlyList<TimeSpan>? backoff = null,
-    Action<int, string, string?>? audit = null) : ITaskSyncPublisher
+    Action<int, string, string?>? audit = null,
+    Func<string, LocalTask?>? findTrackerTask = null,
+    Action<string>? log = null) : ITaskSyncPublisher
 {
     public const string SecretRefusal = "Not sent: the comment holds a secret-looking string (token, key, password or connection string).";
     public const string NoConnector = "The project has no tracker module that can be written to.";
 
-    /// <summary>A write for an event of the event log is tried once per tick and given up after this many tries (ADR 0110, task 898).</summary>
+    /// <summary>A write for an event of the event log is tried once per tick and given up after this many tries (ADR 0110).</summary>
     public const int LogDrivenMaxAttempts = 3;
 
     public const string SkippedPrefix = "Skipped: ";
@@ -234,11 +236,26 @@ public sealed class TrackerWriteBackService(
     public bool Enqueue(TaskSyncEvent syncEvent)
     {
         ArgumentNullException.ThrowIfNull(syncEvent);
-        if (!int.TryParse(syncEvent.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-            || findTask(number) is not { ExternalId: { Length: > 0 } externalId } task)
+        // A tracker project's pool id is the tracker's number, which is the copy's external id, not its local number.
+        var found = findTrackerTask is not null
+            ? findTrackerTask(syncEvent.TaskId)
+            : int.TryParse(syncEvent.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? findTask(parsed) : null;
+        if (found is null)
+        {
+            if (config().For(null).RuleFor(syncEvent.Event) is not null)
+            {
+                log?.Invoke($"write-back: no task found for event \"{syncEvent.Event}\" of task id {syncEvent.TaskId}; nothing is written back");
+            }
+
+            return false;
+        }
+
+        if (found is not { ExternalId: { Length: > 0 } externalId } task)
         {
             return false;
         }
+
+        var number = task.Number;
 
         var settings = config().For(TaskEventNames.Sources.Of(externalId));
         if (settings.RuleFor(syncEvent.Event) is not { } rule)
@@ -530,6 +547,7 @@ public sealed class CompositeSyncPublisher(params ITaskSyncPublisher[] publisher
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // One failing publisher must not keep the others from seeing the event; each keeps its own failure record.
             }
         }
     }
@@ -544,6 +562,7 @@ public sealed class CompositeSyncPublisher(params ITaskSyncPublisher[] publisher
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // The pending events stay queued and the next flush tries them again.
             }
         }
     }

@@ -41,6 +41,16 @@ public static partial class IssueText
         return capped ? quoted + "\n>\n> (The issue text was cut here.)" : quoted;
     }
 
+    /// <summary>The start of the issue text as plain text for a card: cleaned as in <see cref="Body"/>, not quoted, cut with a marker.</summary>
+    public static string Excerpt(string? body)
+    {
+        var clean = Visible(StripHidden(body ?? string.Empty)).Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        return clean.Length <= MaxExcerptLength ? clean : Cap(clean, MaxExcerptLength) + CutMarker;
+    }
+
+    public const int MaxExcerptLength = 600;
+    public const string CutMarker = " … (cut)";
+
     /// <summary>Removes HTML comments, link-reference comments and elements that a reader of the page cannot see.</summary>
     public static string StripHidden(string text)
     {

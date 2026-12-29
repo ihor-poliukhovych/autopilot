@@ -84,7 +84,7 @@ public sealed record ProjectDraft
     /// <summary>Pull request title template. Null or empty means "[autopilot] {title}".</summary>
     public string? PrTitleTemplate { get; init; }
 
-    /// <summary>Task 644: the person chose "Add without a passing build and test". Only POST /projects reads it; it is never saved in the settings: the registry keeps the warning.</summary>
+    /// <summary>The person chose "Add without a passing build and test". Only POST /projects reads it; it is never saved in the settings: the registry keeps the warning.</summary>
     public bool AddWithoutBuild { get; init; }
 
     public string Trust { get; init; } = TrustLevels.Ask;

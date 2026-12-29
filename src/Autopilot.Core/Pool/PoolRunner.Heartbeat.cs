@@ -13,7 +13,7 @@ public sealed partial class PoolRunner
 {
     /// <summary>
     /// Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one. It beats on
-    /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step, such as a test run that
+    /// a timer of its own, not only when the run's loop turns: a long silent step, such as a test run that
     /// prints nothing, never makes a live pool look dead. The timer beats only while there is evidence of life: the loop
     /// beat within <c>staleAfter</c>, or a child process the run started is still alive. A loop that hangs with no child
     /// left stops the beats, so its heartbeat gets old; while its process lives the run is reported, not recovered

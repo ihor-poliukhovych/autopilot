@@ -93,7 +93,7 @@ const percent = share => `${Math.round(share * 100)}%`;
 export const WEEK_CHOICES = [4, 8, 12];
 
 /**
- * The funnel block of the Insights panel (task 1069). `ctx.key` builds the task links; `ctx.load(weeks)` reads the funnel
+ * The funnel block of the Insights panel. `ctx.key` builds the task links; `ctx.load(weeks)` reads the funnel
  * for another number of weeks and the block redraws itself. Null when the result has no funnel.
  */
 export function funnelSection(funnel, ctx = {}) {

@@ -115,8 +115,11 @@ public sealed class OverviewOperations(WebUiOptions options, ProjectScopes scope
             var needs = inbox.Where(i => !ProjectOverviewRules.IsWorkspaceAlert(i.Kind)).ToList();
             var alerts = inbox.Where(i => ProjectOverviewRules.IsWorkspaceAlert(i.Kind)).Select(i => NeedOf(record.Key, i)).ToList();
             var cardState = ProjectOverviewRules.StateOf(closed, total, alive, personPause);
+            var missing = await MissingSchedulesOfAsync(scope, ct).ConfigureAwait(false);
             var card = new ProjectOverview(record.Key, name)
             {
+                MissingSchedules = [.. missing.Select(m => m.Description)],
+                ReinstallCommand = missing.Count > 0 ? Autopilot.Core.Scheduling.MissingSchedules.ReinstallCommand(record.Key) : null,
                 State = cardState,
                 Closed = closed,
                 Total = total,
@@ -134,6 +137,20 @@ public sealed class OverviewOperations(WebUiOptions options, ProjectScopes scope
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return (new ProjectOverview(record.Key, name) { Error = ex.Message }, []);
+        }
+    }
+
+    /// <summary>Stored schedules without a job in the scheduler. A scheduler that cannot be asked is no reason to hide the card.</summary>
+    private async Task<IReadOnlyList<Autopilot.Core.Scheduling.MissingSchedule>> MissingSchedulesOfAsync(ProjectScope scope, CancellationToken ct)
+    {
+        try
+        {
+            var scheduler = options.Scheduler ?? (OperatingSystem.IsWindows() ? new Autopilot.Core.Scheduling.WindowsTaskScheduler() : new Autopilot.Core.Scheduling.CronScheduler());
+            return await Autopilot.Core.Scheduling.MissingSchedules.FindAsync(scope.Workspace, scope.Project.Key, scheduler, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or WorkspaceException)
+        {
+            return [];
         }
     }
 

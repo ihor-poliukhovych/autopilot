@@ -51,7 +51,7 @@ const switcher = projectSwitch(document.getElementById('project-switch'), {
   onAdd: () => go('new'),
   loadCounts: (key) => get(withRelease(`/projects/${encodeURIComponent(key)}/counts`, countsRelease(localStorage, key))),
 });
-// Ctrl+K (Cmd+K): the command palette (task 675). Alt+P stays the plain project switcher above.
+// Ctrl+K (Cmd+K): the command palette. Alt+P stays the plain project switcher above.
 commandPalette({
   api: { get, post },
   context: () => ({ key: currentKey, projects: state.projects }),
@@ -67,7 +67,7 @@ let cleanup = null;
 let lastTab = 'inbox';
 
 // ---- theme ----
-// One icon button (task 662): the current theme's icon; a click switches to the other one and the choice is remembered.
+// One icon button: the current theme's icon; a click switches to the other one and the choice is remembered.
 themeButton(document.getElementById('theme-toggle'));
 
 // ---- routing ----
@@ -92,7 +92,7 @@ export async function refreshState() {
 
 let generation = 0;
 let shownPage = '';
-// Task 624: answers for an old project never reach a page of the new one (see projectscope.js).
+// Answers for an old project never reach a page of the new one (see projectscope.js).
 const scope = installScopeGuard(globalThis, () => generation);
 
 // A dialog the old page opened (the run confirmation, a question) belongs to its project: close it as "cancel".
@@ -132,7 +132,7 @@ async function route() {
   }
   // Each route draws into its own stage; only the newest route may put its stage on the page.
   const stage = h('div');
-  const tabBar = h('div', { class: 'tabs-inner', style: 'display:contents' });
+  const tabBar = h('div', { class: 'tabs-inner' });
   let stop = null;
   // A click must show something at once: put a skeleton in place of the old page while the new one loads.
   view.replaceChildren(loading(), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
@@ -167,12 +167,12 @@ async function route() {
         const settingsTab = renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
         document.title = pageTitle(TABS.find(t => t[0] === current)[1], project.displayName);
-        // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
+        // Each page draws its own columns and its own live indicator (the Pool page in its state bar); the shell reserves none.
         stop = await screen.render({
           view: stage, project, key: r.key, rest: r.rest, state, go, refreshState,
           onChecklist: view => markSetupTab(settingsTab, view), // Settings: a skip or a save moves the dot at once
         }) || null;
-        // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
+        // A project added without a passing build and test shows its setup warning above the Pool page.
         if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
@@ -200,7 +200,7 @@ async function route() {
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
-  // The Pool page says the pause in its own state line, with the one Resume and the one Sign in (#858).
+  // The Pool page says the pause in its own state line, with the one Resume and the one Sign in.
   headerPause.setPage(r.name === 'project' ? r.key : null, { hidden: r.name === 'project' && projectPage(r.tab) === 'pool' });
   currentKey = r.name === 'project' ? r.key : null;
   if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
@@ -229,14 +229,14 @@ function renderTabs(bar, r, current) {
         if (items.length) link.append(h('span', { class: 'count' }, String(items.length)));
       }).catch(() => { /* the badge is optional */ });
     }
-    // Task 321: the project checklist lives in Settings; its tab says when something there is still open.
+    // The project checklist lives in Settings; its tab says when something there is still open.
     if (id === 'settings') {
       settingsTab = link;
       get(`/projects/${encodeURIComponent(r.key)}/checklist`).then(view => markSetupTab(link, view))
         .catch(() => { /* the dot is optional */ });
     }
   }
-  // Task 198: choosing a release only draws the page again; nothing is started or changed.
+  // Choosing a release only draws the page again; nothing is started or changed.
   const picker = releaseSelect(r.key, () => { route(); });
   if (picker) bar.append(picker);
   return settingsTab;

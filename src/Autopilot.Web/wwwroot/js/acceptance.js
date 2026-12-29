@@ -82,7 +82,7 @@ function clampedText(text, long = LONG_ROW) {
 export function acceptanceBlock(items, criteria, opts = {}) {
   const list = items || [];
   const states = opts.states || [];
-  // Edit is the same ✎ as the panel head (#854): it opens the task's edit form.
+  // Edit is the same ✎ as the panel head: it opens the task's edit form.
   const edit = opts.onEdit ? h('button', { type: 'button', class: 'bt i pico act', 'data-action': 'edit-at', title: 'Edit the acceptance tests', 'aria-label': 'Edit the acceptance tests', onclick: opts.onEdit }, '✎') : null;
   const at = list.length
     ? h('ol', { class: 'at-list ol', 'data-part': 'at-list' }, list.map((t, i) => {

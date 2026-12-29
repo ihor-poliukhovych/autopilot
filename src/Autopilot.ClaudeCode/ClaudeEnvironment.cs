@@ -13,6 +13,9 @@ public static class ClaudeEnvironment
     /// <summary>Turns off background shells in Claude Code, also the automatic move at a command's time limit.</summary>
     public const string DisableBackgroundTasksVariable = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
+    /// <summary>Turns off Claude Code's auto-memory (a person's private notes) for a run, by the process environment only.</summary>
+    public const string DisableAutoMemoryVariable = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
+
     /// <summary>The variables that move the config folder of Claude Code, and with it the stored sign-in.</summary>
     public static IReadOnlyList<string> ConfigFolderVariables { get; } = ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"];
 
@@ -40,7 +43,11 @@ public static class ClaudeEnvironment
         // Without this, a command that reaches its time limit moves to the background and keeps the run open.
         environment[DisableBackgroundTasksVariable] = "1";
 
-        // A build the agent starts must not hand projects to a foreign MSBuild node that cannot see the worktree (#878).
+        // A person's auto-memory is neither loaded nor written by a run (ADR 0300). Set last, so no value from the
+        // own environment, passEnvironment or the run's extras can turn it back on. Nothing in the config folder changes.
+        environment[DisableAutoMemoryVariable] = "1";
+
+        // A build the agent starts must not hand projects to a foreign MSBuild node that cannot see the worktree.
         environment["MSBUILDDISABLENODEREUSE"] = "1";
         environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
     }

@@ -3,6 +3,8 @@ using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Local;
 
 /// <summary>
@@ -282,26 +284,25 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     // Which part was reviewed in which round: the rounds approved before, then what the review of this run read.
     private static void AppendReviewRounds(StringBuilder text, Evidence evidence, Pipeline.DeltaEvidence delta)
     {
-        static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
         static string Files(IReadOnlyList<string>? files) => files is { Count: > 0 } ? string.Join(", ", files.Select(f => $"`{f}`")) : "(no file)";
         static string Verdict(ReviewResult? review) => review is null ? "no verdict" : review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes";
 
         text.AppendLine($"## {ReviewRoundsHeading}");
         text.AppendLine();
-        text.AppendLine($"This change passed review and the gate before, at `{Short(delta.GatedHead)}`. After that, {delta.Reason}. The approval of the earlier part stays valid; the verdict above is the one of this round.");
+        text.AppendLine($"This change passed review and the gate before, at `{CommitId.Short(delta.GatedHead, 12)}`. After that, {delta.Reason}. The approval of the earlier part stays valid; the verdict above is the one of this round.");
         text.AppendLine();
         foreach (var round in delta.Earlier)
         {
             text.AppendLine(round.Since is null
-                ? $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read the whole change at `{Short(round.Head)}`."
-                : $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read only the part since `{Short(round.Since)}`, in {Files(round.Files)}.");
+                ? $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read the whole change at `{CommitId.Short(round.Head, 12)}`."
+                : $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read only the part since `{CommitId.Short(round.Since, 12)}`, in {Files(round.Files)}.");
         }
 
         text.AppendLine(delta.FullReview
             ? $"- This round: {Verdict(evidence.Review)}. The reviewer read the whole change again, because {delta.Why ?? "the new part needs it"}."
             : delta.Files.Count == 0
-                ? $"- This round: no reviewer ran, because nothing of this task changed since `{Short(delta.GatedHead)}`."
-                : $"- This round: {Verdict(evidence.Review)}. The reviewer read only the part since `{Short(delta.GatedHead)}`, in {Files(delta.Files)}.");
+                ? $"- This round: no reviewer ran, because nothing of this task changed since `{CommitId.Short(delta.GatedHead, 12)}`."
+                : $"- This round: {Verdict(evidence.Review)}. The reviewer read only the part since `{CommitId.Short(delta.GatedHead, 12)}`, in {Files(delta.Files)}.");
         text.AppendLine();
     }
 

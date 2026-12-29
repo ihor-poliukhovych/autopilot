@@ -3,7 +3,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Core.Knowledge;
 
-/// <summary>The hard limits of one question to the knowledge base (task 728).</summary>
+/// <summary>The hard limits of one question to the knowledge base.</summary>
 public static class KbAskLimits
 {
     public const int MaxQuestionChars = 500;
@@ -14,6 +14,9 @@ public static class KbAskLimits
 
 /// <summary>A cited entry or decision record. Title and kind come from the scanned tree, never from the agent.</summary>
 public sealed record KbAskSource(string Path, string Title, string Kind);
+
+/// <summary>Where a cited path may come from besides the repository: the workspace home folder (unless the project says "home": false) and the project's <c>kb.folder</c>.</summary>
+public sealed record KbAskPlaces(bool HomeEnabled = true, string? HomeFolder = null, string? KnowledgeFolder = null);
 
 /// <summary>The answer to one question. <see cref="State"/> is "answered" or "no-answer"; nothing of it is stored.</summary>
 public sealed record KbAskAnswer(string State, string Answer, IReadOnlyList<KbAskSource> Sources, int Seconds);
@@ -67,7 +70,7 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
         McpServers: new Dictionary<string, McpServerSpec> { [ServerName] = kbServer },
         Model: Model);
 
-    public async Task<KbAskAnswer> AskAsync(string question, string repositoryFolder, string runDirectory, CancellationToken ct)
+    public async Task<KbAskAnswer> AskAsync(string question, string repositoryFolder, string runDirectory, CancellationToken ct, KbAskPlaces? places = null)
     {
         var request = BuildRequest(question, repositoryFolder, runDirectory);
         var started = TimeProvider.System.GetUtcNow().UtcDateTime;
@@ -88,7 +91,7 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
         var used = run.Usage.InputTokens + run.Usage.OutputTokens + run.Usage.CacheCreationInputTokens;
         if (used > KbAskLimits.MaxTokens) throw new KbAskFailedException($"The run used more than {KbAskLimits.MaxTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} tokens and was not accepted.");
 
-        return Parse(run, repositoryFolder, seconds);
+        return Parse(run, repositoryFolder, seconds, places);
     }
 
     private static string PlainMessage(AgentRunResult run) => run.Kind switch
@@ -100,8 +103,9 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
     };
 
     /// <summary>Reads the agent's answer. Only cited paths that exist in the knowledge tree or the decision records are kept.</summary>
-    internal static KbAskAnswer Parse(AgentRunResult run, string repositoryFolder, int seconds)
+    internal static KbAskAnswer Parse(AgentRunResult run, string repositoryFolder, int seconds, KbAskPlaces? places = null)
     {
+        places ??= new KbAskPlaces();
         JsonElement root;
         try
         {
@@ -120,10 +124,14 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
         var declined = root.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String && st.GetString() == "no-answer";
 
         var tree = KnowledgeScanner.Scan(repositoryFolder);
+        // The same sets and the same override rule as KbToolConnector: a project entry beats a folder entry, which beats a home entry.
+        var folder = FolderKnowledge.IsSet(places.KnowledgeFolder) ? FolderKnowledge.Overlay(tree.Entries, FolderKnowledge.Load(places.KnowledgeFolder).Entries).ToList() : [];
+        var home = places.HomeEnabled ? HomeKnowledge.Overlay([.. tree.Entries, .. folder], HomeKnowledge.Load(true, places.HomeFolder).Entries).ToList() : [];
         var sources = new List<KbAskSource>();
         foreach (var path in cited.Distinct(StringComparer.Ordinal))
         {
-            if (tree.Find(path) is { } entry) sources.Add(new KbAskSource(entry.Path, entry.Title, entry.Kind));
+            var entry = tree.Find(path) ?? folder.FirstOrDefault(e => e.Path == path) ?? home.FirstOrDefault(e => e.Path == path);
+            if (entry is not null) sources.Add(new KbAskSource(entry.Path, entry.Title, entry.Kind));
         }
 
         if (declined || answer.Length == 0) return new KbAskAnswer("no-answer", string.Empty, [], seconds);

@@ -58,9 +58,11 @@ internal static class ReleasedCheckHost
             await GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
             ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, git), config.Remote, config,
             Path.Combine(workspace.ProjectFolder(project.Key), "released-closed-checked.txt"),
-            () => new IntegrationService(workspace, project.Key, git, config, GitClient.DefaultWorktreeRoot(repoRoot)).Info() is { Branch: { } b } i ? (b, i.Merges) : null);
+            () => new IntegrationService(workspace, project.Key, git, config, GitClient.DefaultWorktreeRoot(repoRoot)).Info() is { Branch: { } b } i ? (b, i.Merges) : null,
+            MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
         var stamp = Path.Combine(workspace.ProjectFolder(project.Key), "released-check.stamp");
-        return await new ReleasedCheck(closer, token => git.FetchBranchAsync(config.Remote, config.BaseBranch, token), stamp)
+        return await new ReleasedCheck(closer, token => git.FetchBranchAsync(config.Remote, config.BaseBranch, token), stamp,
+                fetchBranch: (branch, token) => git.FetchBranchAsync(config.Remote, branch, token))
             .RunAsync(force, ct).ConfigureAwait(false);
     }
 }

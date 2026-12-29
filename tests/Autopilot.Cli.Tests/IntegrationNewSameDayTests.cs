@@ -61,6 +61,28 @@ public sealed class IntegrationNewSameDayTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merge_in_a_running_pool_after_new_creates_the_branch_and_merges_into_it()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo);
+        var first = await service.EnsureBranchAsync(Now, default);
+        await repo.GitAsync("checkout", "-q", "-b", "autopilot/1", "main");
+        repo.Write("one.txt", "one\n");
+        await repo.Git.CommitAllAsync(repo.Root, "task 1");
+        await repo.GitAsync("checkout", "-q", "main");
+        Assert.True(service.StartNew());
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default);
+
+        Assert.True(merged.Merged);
+        var second = service.CurrentBranch();
+        Assert.NotNull(second);
+        Assert.NotEqual(first, second);
+        Assert.Contains("one", await repo.GitAsync("show", $"{second}:one.txt"), StringComparison.Ordinal);
+        Assert.Contains(second!, Assert.Single(merged.SwitchNotes!), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_second_new_takes_the_next_free_suffix()
     {
         using var repo = await TestRepo.CreateAsync();

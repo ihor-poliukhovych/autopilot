@@ -238,6 +238,7 @@ public static class PreToolUseHook
         }
         catch (UnauthorizedAccessException)
         {
+            // Logging must never change the decision.
         }
     }
 }

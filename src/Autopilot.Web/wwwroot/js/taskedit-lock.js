@@ -39,7 +39,7 @@ export function githubIssue(task) {
  */
 export function trackerProps(detail) {
   const task = detail?.task || {};
-  // A task taken in from a GitHub issue (task 625) is a local task: it stays editable and only links to its issue.
+  // A task taken in from a GitHub issue is a local task: it stays editable and only links to its issue.
   const issue = githubIssue(task);
   if (issue) return { readOnly: false, trackerUrl: null, lastSyncedAt: null, issue };
   const readOnly = !!(task.externalId || task.externalUrl);

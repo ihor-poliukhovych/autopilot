@@ -101,7 +101,7 @@ public sealed partial class PoolRunner
             return new Processed(BucketDone, finishedEarlier, null, false);
         }
 
-        // Task 861: the integration branch already holds the task's work (a master decision, a budget end or a person
+        // The integration branch already holds the task's work (a master decision, a budget end or a person
         // queued it again). An agent would have nothing to do, so none runs: no triage, implementer or gate. The branch
         // content is a fact the run cannot know, so this check reads git whatever the run says.
         if (_options.Tasks is { } merging && await merging.IntegratedAsync(c.Id, c.Ct).ConfigureAwait(false) is { } integrated)
@@ -133,7 +133,7 @@ public sealed partial class PoolRunner
         // ADR 0203, ADR 0243: the run parked for changed assertions and a person approved them. When the branch still holds the
         // approved head and the text is the same, the branch is kept as it is: the run goes to the catch-up merge and the gate
         // without the implementer and the reviewer, and uses no run of the budget. Anything else is implemented again.
-        // Task 1199: the same for a run cut off inside the gate (the pool died): only the gate runs again, on the same head.
+        // The same for a run cut off inside the gate (the pool died): only the gate runs again, on the same head.
         if (gatedEarlier is null && _options.Tasks is { } holding
             && await holding.ApprovedAssertionHoldAsync(c.Id, c.Ct).ConfigureAwait(false))
         {
@@ -163,7 +163,7 @@ public sealed partial class PoolRunner
         _options.State?.ClearAgentFailure(c.Id);
         c.Attempts = _options.State?.Failures(c.Id) ?? 0;
 
-        // Task 748: a task whose budget is used up does not run again; the master chooses its final outcome once.
+        // A task whose budget is used up does not run again; the master chooses its final outcome once.
         if (gatedEarlier is null && !c.ApprovedHold && await BudgetEndAsync(c).ConfigureAwait(false) is { } ended)
         {
             return ended;

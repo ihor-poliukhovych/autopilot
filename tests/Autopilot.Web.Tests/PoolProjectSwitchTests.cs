@@ -46,7 +46,7 @@ public sealed class PoolProjectSwitchTests
         Assert.DoesNotContain("Alpha", r.GetProperty("queue").GetString());
         Assert.Contains("The pool is empty", r.GetProperty("queue").GetString());
         Assert.Contains("Nothing has run yet", r.GetProperty("events").GetString());
-        Assert.Contains("Stop at usage80 %", r.GetProperty("facts").GetString());
+        Assert.Contains("Stop at usage80 % (not active: no usage source)", r.GetProperty("facts").GetString());
         Assert.DoesNotContain("77", r.GetProperty("facts").GetString());
         Assert.False(r.GetProperty("pauseBanner").GetBoolean());
         Assert.False(r.GetProperty("showsAlpha").GetBoolean());

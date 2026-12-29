@@ -53,7 +53,7 @@ public sealed record AutopilotPipelineOptions
 
     /// <summary>
     /// The file that keeps the times of the gate's steps per project (the last 10 runs of each), so a step much slower than usual
-    /// is noticed (task 1189). Null: slow steps are not watched.
+    /// is noticed. Null: slow steps are not watched.
     /// </summary>
     public string? GateStepTimesFile { get; init; }
 
@@ -84,7 +84,7 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Func<string, string, TimeSpan, CancellationToken, Task<Process.ProcessResult>>? RunSetup { get; init; }
 
-    /// <summary>Runs one <c>commands.regenerate</c> command in the worktree (#659). Null runs the real shell. Tests replace it so that no process is started.</summary>
+    /// <summary>Runs one <c>commands.regenerate</c> command in the worktree. Null runs the real shell. Tests replace it so that no process is started.</summary>
     public RegenerateRunner? RunRegenerate { get; init; }
 
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
@@ -154,11 +154,20 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
 
+    /// <summary>The task store (local tasks, or the copies of tracker items) that resolves the ids of depends-on labels; null: ids are used as written.</summary>
+    public Autopilot.Core.Tasks.LocalTaskService? DependencyTasks { get; init; }
+
     /// <summary>
     /// The comments a person wrote in Autopilot on a tracker item (the tracker does not have them). Triage gets them marked as
     /// local answers, so an answer given with <c>autopilot task comment</c> is not ignored. Null for a task source of local tasks.
     /// </summary>
     public Func<string, IReadOnlyList<string>>? LocalAnswers { get; init; }
+
+    /// <summary>
+    /// Whether a person wrote any comment on the task or on the local copy of a tracker item; the hold of a security task reads it
+    /// (ADR 0307). Null means not wired: the hold then takes it as "could not be read" and holds a security task.
+    /// </summary>
+    public Func<string, bool>? PersonCommented { get; init; }
 
     /// <summary>
     /// The comments a person or the pool master wrote on a local task after its last implementer run (<see cref="Tasks.PersonNotes"/>,
@@ -223,7 +232,25 @@ public sealed record AutopilotPipelineOptions
 /// </summary>
 public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 {
-    private readonly AutopilotConfig _config = options.Config;
+    private AutopilotConfig _cachedConfig = options.Config;
+
+    /// <summary>The base branch to use now, read before each use; null or empty keeps the configured one. The pool sets it to the stored integration branch (ADR 0291).</summary>
+    public Func<string?>? BaseBranchNow { get; set; }
+
+    // ADR 0291: a pool run that switched to a new integration branch gives each task started after it the new branch as its base.
+    private AutopilotConfig _config
+    {
+        get
+        {
+            if (BaseBranchNow?.Invoke() is { Length: > 0 } now && !string.Equals(now, _cachedConfig.BaseBranch, StringComparison.Ordinal))
+            {
+                _cachedConfig = _cachedConfig with { BaseBranch = now };
+            }
+
+            return _cachedConfig;
+        }
+    }
+
     private IReadOnlyList<RelatedRepository>? _relatedRepositories;
     private readonly GitClient _git = options.Git;
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
@@ -255,13 +282,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private void ReportGateStep(string id, GateStepNote? note)
     {
         try { StepReporter?.Invoke(id, note); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* The slot display is optional; a failing reporter never fails the run. */ }
     }
 
     private void ReportStage(string id, string stage)
     {
         try { StageReporter?.Invoke(id, stage); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* The stage display is optional; a failing reporter never fails the run. */ }
     }
 
     public async Task<RunSummary> RunAsync(int? limit, CancellationToken ct)
@@ -388,7 +415,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (resolved is not null)
         {
-            Write($"Base: {branch} ({Short(resolved.Commit)})");
+            Write($"Base: {branch} ({CommitId.Short(resolved.Commit, 12)})");
             if (resolution!.UsesOrigin)
             {
                 Write("Note: " + resolution.Note + ".");

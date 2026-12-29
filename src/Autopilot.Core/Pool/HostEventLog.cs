@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>Task 1199: finds how a process ended in the host's event log, when the machine itself stayed up.</summary>
+/// <summary>Finds how a process ended in the host's event log, when the machine itself stayed up.</summary>
 public interface IHostEventLog
 {
     /// <summary>A short text for the crash or resource event that names <paramref name="pid"/> between the two times; null when none.</summary>

@@ -9,7 +9,7 @@ public sealed record QualityValue(string Key, string Label, double? Value, strin
 public sealed record QualityTrendPoint(string Week, int Count);
 
 /// <summary>
-/// One quality metric of the Insights panel: its definition, value(s), warning threshold and warn flag (task 678).
+/// One quality metric of the Insights panel: its definition, value(s), warning threshold and warn flag.
 /// <see cref="Available"/> is false when there is no data. <see cref="Threshold"/> is null for a trend with no limit.
 /// </summary>
 public sealed record QualityMetric(
@@ -46,7 +46,7 @@ public sealed record QualityInput(
     IReadOnlyList<QualityDecision> Decisions,
     DateTimeOffset Now);
 
-/// <summary>A count and the distinct ids of the tasks it counts, newest activity first (task 1069).</summary>
+/// <summary>A count and the distinct ids of the tasks it counts, newest activity first.</summary>
 public sealed record FunnelCount(int Count, IReadOnlyList<string> TaskIds);
 
 /// <summary>A measured value (a count or hours) and the ids of the tasks it comes from.</summary>
@@ -108,13 +108,13 @@ public sealed record FunnelCall(string TaskId, DateTimeOffset StartedAt);
 
 public sealed record FunnelInput(DateTimeOffset Now, IReadOnlyList<FunnelTriage> Triage, IReadOnlyList<FunnelRun> Runs, IReadOnlyList<FunnelCall> Calls);
 
-/// <summary>The seven speed and quality metrics with the definitions and warning thresholds of the research report (task 678).</summary>
+/// <summary>The seven speed and quality metrics with the definitions and warning thresholds of the research report.</summary>
 public static class QualityMetrics
 {
     public const int FunnelTopReasons = 10;
     public const int FunnelReasonLength = 120;
 
-    /// <summary>The funnel of the current week and the <paramref name="weeks"/> - 1 before it, newest first (task 1069). Pure.</summary>
+    /// <summary>The funnel of the current week and the <paramref name="weeks"/> - 1 before it, newest first. Pure.</summary>
     public static QualityFunnel Funnel(FunnelInput input, int weeks)
     {
         ArgumentNullException.ThrowIfNull(input);

@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 namespace Autopilot.Core.Scheduling;
 
 /// <summary>
-/// A prompt that Autopilot runs by itself as a headless agent in the project's repository folder (task 585).
+/// A prompt that Autopilot runs by itself as a headless agent in the project's repository folder.
 /// Not to be confused with <see cref="SchedulePlan"/>, the night run of the pool.
 /// </summary>
 public sealed record PromptSchedule(string Id, string Name, string Prompt, string Repeat, string At)
@@ -274,7 +274,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             throw new WorkspaceException("A schedule needs a prompt.");
         }
 
-        // A prompt schedule may repeat every N minutes too (task 1182); the old rule that only a built-in automation could is removed on purpose.
+        // A prompt schedule may repeat every N minutes too; the old rule that only a built-in automation could is removed on purpose.
         if (schedule.EveryMinutes is { } every)
         {
             if (every is < ScheduleKinds.MinEveryMinutes or > ScheduleKinds.MaxEveryMinutes)

@@ -23,8 +23,8 @@ import {
   poolStateLine, poolAccountLine, signInLines, signInSettingsHref,
 } from './poolstatus.js';
 
-// The Pool page in the panel look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
-// mode banner, six number tiles, the progress with honest waiting counts (#523) and the estimate (#525), the running
+// The Pool page in the panel look (D-054): the state bar with the live indicator and Pause pool, the Autopilot
+// mode banner, six number tiles, the progress with honest waiting counts and the estimate, the running
 // slots each with a small stepper, the queue, the events and the settings in effect. It reads everything again every 10 s.
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -137,7 +137,7 @@ export async function render({ view, key, rest = [] }) {
   let whyOpen = false;
   let stopDrag = null;
   let drawn = null;
-  // #624: the page of a project that never ran shows one sentence in place of the counters, the progress and the slots.
+  // The page of a project that never ran shows one sentence in place of the counters, the progress and the slots.
   const nothing = h('section', { class: 'panel pool-nothing', 'data-part': 'pool-nothing', 'aria-label': 'Nothing has run' });
 
   const redraw = () => { topView(); dashView(); slotsView(); queueView(); eventsView(); factsView(); nothingView(); };
@@ -150,19 +150,19 @@ export async function render({ view, key, rest = [] }) {
     if (empty) put(nothing, h('h2', {}, 'Nothing has run in this project yet'), h('p', { class: 'pool-none' }, '0 done · queue empty · no events'));
   }
 
-  // ----- the state bar (#858): title, state chip, one sentence and the one step; Pause and a quiet ⋯ while a run works -----
-  // The sign-in guide stays open across redraws in every state, until Check again finds the account or Close (#913).
+  // ----- the state bar: title, state chip, one sentence and the one step; Pause and a quiet ⋯ while a run works -----
+  // The sign-in guide stays open across redraws in every state, until Check again finds the account or Close.
   const guide = h('div', { class: 'pool-signin-guide', 'data-part': 'pool-signin-guide', hidden: true });
   let headMenuOpen = false;
 
-  // #913: the account line. The button is made once, so a redraw during its request keeps it disabled. It only starts
+  // The account line. The button is made once, so a redraw during its request keeps it disabled. It only starts
   // the sign-in: no pool request, running agents are left alone. The account name is read on open and on Check again.
   let account = null;
   let lineState = '';
   const accountLine = h('div', { class: 'pool-account', 'data-part': 'pool-account' });
   cachedAccount().then(a => { account = a; if (status) accountView(); }, () => { /* the line names no account */ });
 
-  // Task 1192: the sign-ins in turn (GET /claude/sign-ins). Read on open, when the state bar's state changes, at most once
+  // The sign-ins in turn (GET /claude/sign-ins). Read on open, when the state bar's state changes, at most once
   // per minute while status updates come in (also the ones that change nothing else), and after a check. A failed read
   // keeps the last list. The line is rebuilt only when what it says changed, so a quiet page keeps focus.
   const SIGN_INS_EVERY_MS = 60000;
@@ -204,7 +204,7 @@ export async function render({ view, key, rest = [] }) {
     drawSignInsRow();
   }
 
-  // Task 1257: the row "Claude sign-ins" of Settings in effect. Its dd is kept and drawn again only when its lines changed,
+  // The row "Claude sign-ins" of Settings in effect. Its dd is kept and drawn again only when its lines changed,
   // so the link keeps the focus; factsView makes a fresh dd and draws it.
   let signInsDd = null;
   let signInsRowDrawn = null;
@@ -226,7 +226,7 @@ export async function render({ view, key, rest = [] }) {
   function drawAccount(a) {
     const warn = a.tone === 'warn';
     accountLine.setAttribute('class', warn ? 'pool-account warn' : 'pool-account');
-    // Task 1257: while every sign-in is fine the line takes no space; the row in Settings in effect says the same.
+    // While every sign-in is fine the line takes no space; the row in Settings in effect says the same.
     accountLine.hidden = !warn;
     if (!warn) { if (accountLine.getAttribute('role')) accountLine.removeAttribute('role'); clear(accountLine); return; }
     accountLine.setAttribute('role', 'status');
@@ -320,7 +320,7 @@ export async function render({ view, key, rest = [] }) {
     focused?.focus();
   }
 
-  // A pause has a way back (task 674): Undo calls POST pool/resume. The toast shows only after the pause request succeeded.
+  // A pause has a way back: Undo calls POST pool/resume. The toast shows only after the pause request succeeded.
   const pauseUndo = text => undoToast(text, () => post(`${base(key)}/pool/resume`), { done: RESUMED, after: () => refresh(true) });
 
   async function pauseNow() {
@@ -384,7 +384,7 @@ export async function render({ view, key, rest = [] }) {
     try { await run(); } finally { if (button && button.isConnected !== false) button.disabled = false; }
   }
 
-  // ----- the dashboard card (#648): the warning strip on a problem, one progress, four tiles, then rows only when there is something to do -----
+  // ----- the dashboard card: the warning strip on a problem, one progress, four tiles, then rows only when there is something to do -----
   const inboxHref = () => `#/p/${encodeURIComponent(key)}/inbox`;
 
   // A person can hide the strip of the latest check; the next check shows again. The row "Last self-check" always shows it.
@@ -436,7 +436,7 @@ export async function render({ view, key, rest = [] }) {
     const you = status?.waiting?.filter(x => x.group === 'you') ?? [];
     const youCount = w ? w.you : status?.parked?.length ?? 0;
     const pub = status?.publisher;
-    // The rows under the tiles: only what a person can act on or decide, each with its button at the right (task 1257).
+    // The rows under the tiles: only what a person can act on or decide, each with its button at the right.
     const todo = (part, title, sub, button) => h('div', { class: 'pool-todo', 'data-part': part },
       h('div', { class: 'what' }, h('b', {}, title), h('span', { class: 'sub' }, sub)), button);
     const joined = (nodes, sep) => nodes.flatMap((x, at) => (at ? [sep, x] : [x]));
@@ -464,7 +464,7 @@ export async function render({ view, key, rest = [] }) {
       [joined(rated.slice(0, 8).map(r => h('span', { title: `Win: ${ratingText(r.win)}. Shipping risk: ${ratingText(r.shippingRisk)}` },
         `#${r.id} win ${r.win?.level ?? '?'}, risk ${r.shippingRisk?.level ?? '?'}`)), ' · '), rated.length > 8 ? ' …' : ''], null);
     const actionLink = target => target ? h('a', { class: 'sc-action', href: target.href, 'data-part': 'pool-selfcheck-action' }, target.label) : null;
-    // Task signals (ADR 0054) are read in the Inbox (#830): the second part of the text of the tile "Waiting for you".
+    // Task signals (ADR 0054) are read in the Inbox: the second part of the text of the tile "Waiting for you".
     const signalLink = signalLinkText(status);
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); factsView(); } }, 'Hide');
@@ -538,7 +538,7 @@ export async function render({ view, key, rest = [] }) {
   const rowMenu = (where, id, list, act) => moreMenu(list, act, { label: `More actions for #${id}`, open: rowMenuOpen === `${where}:${id}`,
     onToggle: on => { rowMenuOpen = on ? `${where}:${id}` : rowMenuOpen === `${where}:${id}` ? null : rowMenuOpen; }, part: `pool-${where}-menu` });
 
-  // Stop this task: asks first, then the pool run stops that agent at its next turn and parks the task (#852).
+  // Stop this task: asks first, then the pool run stops that agent at its next turn and parks the task.
   async function stopSlot(id) {
     const ok = await ask({ title: `Stop task #${id}?`, confirm: 'Stop this task', danger: true, body: [
       h('p', {}, 'The agent stops within a few seconds. The task is parked as interrupted; its work is saved and Put back queues it again.')] });
@@ -592,7 +592,7 @@ export async function render({ view, key, rest = [] }) {
   const position = id => items.findIndex(x => x.id === id);
 
   // The order is saved through the existing move endpoint: the row takes the place (position) of the row it lands on.
-  // The list shows the new order at once; on an error the row goes back and a toast says why (#648).
+  // The list shows the new order at once; on an error the row goes back and a toast says why.
   async function moveTo(id, targetId) {
     const target = items[position(targetId)];
     const queueBefore = status?.queue;
@@ -678,7 +678,7 @@ export async function render({ view, key, rest = [] }) {
         h('ul', {}, plan.tasks.filter(t => t.reason).map(t => h('li', { 'data-id': t.id }, `#${t.id} ${t.reason}`)))));
     }
     if (!all.length) {
-      // The one "Pick tasks" is the state line's step (#858); the header keeps its "Add tasks" link.
+      // The one "Pick tasks" is the state line's step; the header keeps its "Add tasks" link.
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', null, 'The pool is empty'));
       return;
     }
@@ -702,7 +702,7 @@ export async function render({ view, key, rest = [] }) {
         row.urgent ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-urgent', title: 'Labelled urgent: it goes to the front of the waiting tasks (a person can still move it)' }, 'urgent') : null,
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
         h('span', { class: 'ttl', title: row.title }, row.title)),
-      // Task 1133: a parked dependent names the task it waits on, as a link to it.
+      // A parked dependent names the task it waits on, as a link to it.
       h('span', { class: 'pool-q-note pool-q-chip pill ' + v.tone, 'data-part': 'pool-q-chip' },
         v.waitsFor && note === `Waits for #${v.waitsFor}`
           ? ['Waits for ', h('a', { class: 'id', 'data-part': 'pool-q-waits-link', href: pipelineTaskHref(key, v.waitsFor) }, '#' + v.waitsFor)]
@@ -741,14 +741,14 @@ export async function render({ view, key, rest = [] }) {
     }
     put(events, h('ol', { class: 'pool-ev-list' }, win.rows.map(e => {
       const v = eventView(e);
-      // A parked task that waits for another task or is held by the pool does not "need you" (#523).
+      // A parked task that waits for another task or is held by the pool does not "need you".
       const wait = e.event === 'TaskParked' && e.taskId ? waitOf(status, e.taskId) : null;
       const text = wait && wait.group !== 'you' ? `#${e.taskId} parked: ${wait.text}` : v.text === e.event && e.detail ? e.detail : v.text;
       return h('li', { class: 'pool-ev ' + (wait && wait.group !== 'you' ? 'idle' : v.tone) }, h('time', { datetime: e.time }, hhmmss(e.time)), h('b', {}, e.event), h('span', { title: text }, text));
     })));
   }
 
-  // ----- the settings in effect; Change opens the settings in a modal dialog (#618) -----
+  // ----- the settings in effect; Change opens the settings in a modal dialog -----
   let dialog = null;
   const reloadBehind = () => refresh(true);
   async function openEditor() {
@@ -798,7 +798,7 @@ export async function render({ view, key, rest = [] }) {
     const change = h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
-    // Task 1257: the calm facts that were loose lines on the card. A row whose condition is false is not drawn.
+    // The calm facts that were loose lines on the card. A row whose condition is false is not drawn.
     const plainRow = (k, v, part) => [h('dt', {}, k), h('dd', { 'data-part': part }, v)];
     const lines = items => items.map(x => h('span', { class: 'fx-line', title: x.title ?? null }, x.text));
     const i = status.integration;
@@ -813,7 +813,7 @@ export async function render({ view, key, rest = [] }) {
     const releaseBranches = (status.releaseIntegrations ?? []).map(r => branchRow(`Release ${r.release} branch`, r.integration, 'release-integration'));
     const integrationRow = role === 'current' && i?.enabled ? branchRow('Integration branch', i, 'pool-integration-branch') : null;
     const earlierRow = role === 'earlier' && i?.enabled && i.branch ? branchRow('Earlier branch', i, 'earlier-branch') : null;
-    // Task 1134: "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
+    // "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
     const publisherRow = !pub ? null : plainRow('Publisher', pub.pushes === false ? 'local, nothing is pushed'
       : `${pub.type}${i?.enabled ? '' : `, pull requests go to ${i?.baseBranch ?? 'the base branch'}`}`, 'pool-publisher');
     // ADR 0235: each published pull request says "on" or "off" with the reason.
@@ -837,7 +837,7 @@ export async function render({ view, key, rest = [] }) {
         row('Without a person', s.unattended ? `on${s.masterEnabled ? ', the pool master answers' : ''}` : 'off'),
         row('Always a person', (s.alwaysAsk ?? []).join(' · ') || 'nothing'),
         row('Agent runs a day', s.maxAgentRuns ? String(s.maxAgentRuns) : 'no limit'),
-        row('Stop at usage', `${s.stopAtUsagePercent} %`),
+        row('Stop at usage', `${s.stopAtUsagePercent} % (not active: no usage source)`),
         h('div', { class: 'fx-rule', role: 'separator' }),
         releaseBranches, integrationRow, earlierRow, publisherRow, autoMergeRow,
         [h('dt', {}, 'Claude sign-ins'), signInsDd],
@@ -849,7 +849,7 @@ export async function render({ view, key, rest = [] }) {
 
   /**
    * What the page is drawn from. Whether a self-check strip stands on the card is part of it, how old the check is is not:
-   * ageTick writes the ages in place, so they never stand still (#493) and nothing else is redrawn (task 1257).
+   * ageTick writes the ages in place, so they never stand still and nothing else is redrawn.
    */
   function signatureOf(nextItems, nextStatus, nextCounts) {
     const now = new Date(Date.now());
@@ -924,7 +924,7 @@ export async function render({ view, key, rest = [] }) {
           row('Integration branch', branchCell),
           row('Settings used', h('span', { class: 'pool-chips-plain' },
             chip(`${s.concurrency} ${s.concurrency === 1 ? 'agent' : 'agents'} at once`), chip(`Without a person: ${s.unattended ? 'on' : 'off'}`),
-            chip(`Stop at ${s.stopAtUsagePercent}% of the limit`), chip(s.maxAgentRuns ? `Up to ${s.maxAgentRuns} agent runs per day` : 'No daily limit'))),
+            chip(`Usage stop ${s.stopAtUsagePercent}%: not active`), chip(s.maxAgentRuns ? `Up to ${s.maxAgentRuns} agent runs per day` : 'No daily limit'))),
           row('Most tasks', limit, h('span', { class: 'hint' }, ' Leave empty to try all.')),
           row('Starts', 'Now.')),
       ],

@@ -6,7 +6,7 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Web;
 
 /// <summary>
-/// The site's look at the triage rules (task 842). When it starts and a project has not yet seen the current triage prompt
+/// The site's look at the triage rules. When it starts and a project has not yet seen the current triage prompt
 /// version, one background job triages that project's stale needs-human items again, within <c>triage.autoRetriageMax</c>
 /// and the daily agent-run budget. Saving settings does not start it. The pool makes the same check when it starts; the
 /// version stored in the workspace makes the second look do nothing.

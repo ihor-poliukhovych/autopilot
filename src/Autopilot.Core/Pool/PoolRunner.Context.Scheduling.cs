@@ -30,7 +30,7 @@ public sealed partial class PoolRunner
 
                     ResumeWhenPauseEnded();
 
-                    // Task 663: while a pause record exists, every waiting task says so instead of "all N slot(s) are busy".
+                    // While a pause record exists, every waiting task says so instead of "all N slot(s) are busy".
                     HoldForPause();
 
                     // A task this run already handled that is back in the queue with a newer time was put back by a person
@@ -77,7 +77,7 @@ public sealed partial class PoolRunner
                         lastWait.Remove(back);
                     }
 
-                    // Task 1159: a queued task whose auto-merge pull request was merged is closed and leaves the queue, even when every slot is busy.
+                    // A queued task whose auto-merge pull request was merged is closed and leaves the queue, even when every slot is busy.
                     await MergedTurnCheckAsync().ConfigureAwait(false);
 
                     // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
@@ -207,7 +207,7 @@ public sealed partial class PoolRunner
                                 break;
                             }
 
-                            // Task 747: a task the master's decision limit holds waits in the queue until the window has room.
+                            // A task the master's decision limit holds waits in the queue until the window has room.
                             if (decisionHeld.Contains(id))
                             {
                                 if (!decisionLimit.HasRoom())
@@ -237,7 +237,7 @@ public sealed partial class PoolRunner
                                         : Park(id, null, why, ParkCode.DependencyParked));
                                     if (!setupRefusal)
                                     {
-                                        // Its own dependents follow it to the same root (task 746).
+                                        // Its own dependents follow it to the same root.
                                         parkedBehind[id] = heldBy!.Value.Root!;
                                     }
 
@@ -305,8 +305,17 @@ public sealed partial class PoolRunner
                                 continue;
                             }
 
-                            // Task 1159: a published task whose pull request is merged is closed, never started again.
+                            // A published task whose pull request is merged is closed, never started again.
                             if (await MergedCheckAsync([id], autoMergeOnly: false).ConfigureAwait(false))
+                            {
+                                pending.RemoveAt(i);
+                                handled.Add(id);
+                                handledGone.Add(id);
+                                continue;
+                            }
+
+                            // A person's fix moved the pull request head, so the red CI that sent the task back is out of date.
+                            if (await CiReworkSkippedAsync(id).ConfigureAwait(false))
                             {
                                 pending.RemoveAt(i);
                                 handled.Add(id);
@@ -324,7 +333,7 @@ public sealed partial class PoolRunner
 
                             // The lowest slot number no running task holds, so the numbers shown are the real slots.
                             var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n || _runner.GateSlots.Contains(r.Id)));
-                            // Task 817: the time it was queued, parked or paused until now is not its own.
+                            // The time it was queued, parked or paused until now is not its own.
                             state?.EndTaskIdle(id, started);
                             EndWaitSpan(id, started);
                             state?.SetSlot(id, "running", $"slot {slot}", started);
@@ -370,7 +379,7 @@ public sealed partial class PoolRunner
                             continue;
                         }
 
-                        // Tasks that wait for a root the re-check may still put back (task 746), and the tasks that wait for them,
+                        // Tasks that wait for a root the re-check may still put back, and the tasks that wait for them,
                         // stay queued; the re-check is asked once in this run whether the root can come back now.
                         var waitingForRoot = RootWaiters();
                         var waitingForLimit = Waiters(decisionHeld);
@@ -385,10 +394,10 @@ public sealed partial class PoolRunner
                             }
                         }
 
-                        // Tasks the decision limit holds (task 747), and their dependents, stay queued.
+                        // Tasks the decision limit holds, and their dependents, stay queued.
                         // Tasks pool.maxWaitingForYou holds, and their dependents, stay queued the same way.
                         var waitingForReview = Waiters(reviewHeld);
-                        // Task 804: so do the tasks that wait for a task of another release; only that release's run can merge it.
+                        // So do the tasks that wait for a task of another release; only that release's run can merge it.
                         var waitingForRelease = Waiters(pending.Where(p => infos.TryGetValue(p, out var known) && known.DependsOn.Any(QueuedForOtherRelease)).ToHashSet(StringComparer.Ordinal));
                         var waitingForMerge = Waiters(mergeWaits);
                         bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForMerge.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
@@ -482,7 +491,7 @@ public sealed partial class PoolRunner
                     }
                     catch (OperationCanceledException) when (!stopNow.IsCancellationRequested && goneStopped.TryRemove(doneId, out var goneReason))
                     {
-                        // Task 1091: the task was closed or taken out of the pool while it ran. Its run ends here, the slot is free,
+                        // The task was closed or taken out of the pool while it ran. Its run ends here, the slot is free,
                         // and nothing is published; the next loop turn forgets it like any task that left the pool.
                         _options.AgentRuns?.StopRunning(doneId, goneReason);
                         outcome = new Processed(BucketSkipped, null, null, false, goneReason);
@@ -494,7 +503,7 @@ public sealed partial class PoolRunner
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        // Task 1199: an exception no handler of the slot took ends the run; the log names it and the slot's task.
+                        // An exception no handler of the slot took ends the run; the log names it and the slot's task.
                         state?.LogCrash(clock.GetUtcNow(), pid, doneId, ex);
                         ex.Data["poolLogged"] = true;
                         throw;
@@ -710,7 +719,7 @@ public sealed partial class PoolRunner
 
             if (load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent)
             {
-                // Task 1157: one pool log line when memory first holds a task back, none while the state stays the same.
+                // One pool log line when memory first holds a task back, none while the state stays the same.
                 if (!memoryLogged)
                 {
                     memoryLogged = true;
@@ -725,7 +734,7 @@ public sealed partial class PoolRunner
             return null;
         }
 
-        // Task 1157: the run folder keeps each wait of a task between rounds with its reason and start and end times.
+        // The run folder keeps each wait of a task between rounds with its reason and start and end times.
         void EndWaitSpan(string id, DateTimeOffset at)
         {
             if (waitSpans.Remove(id, out var span) && _options.RunFolder?.Invoke(id) is { } folder)
@@ -734,7 +743,7 @@ public sealed partial class PoolRunner
             }
         }
 
-        // Task 663: the pause text for every task still pending and every stored waiting slot. Depends-on and decision
+        // The pause text for every task still pending and every stored waiting slot. Depends-on and decision
         // limit reasons are classified before the pause by PoolWaiting, so they keep their own text there.
         void HoldForPause()
         {
@@ -803,7 +812,7 @@ public sealed partial class PoolRunner
             : outcome.Bucket == BucketHeld ? TaskWaitKinds.Held
             : TaskWaitKinds.Queued;
 
-        // Task 746: what a dependency holds a task back with, or null when it does not (it merged, or the pool does not
+        // What a dependency holds a task back with, or null when it does not (it merged, or the pool does not
         // know it). A dependency counts as done only when it is not queued, not running and not parked, in this run or
         // an earlier one. A parked dependency is followed through the dependents parked behind a root to that root: while
         // the re-check may still put the root back, the task waits; when the root is left for a person, the task is parked
@@ -827,7 +836,7 @@ public sealed partial class PoolRunner
                 return new($"waits for task {dependency} (depends-on): it is published and waits to be merged", null, false, Unmerged: true);
             }
 
-            // Task 804: queued but not this run's to start. It is not done, so its dependent waits for it.
+            // Queued but not this run's to start. It is not done, so its dependent waits for it.
             if (QueuedForOtherRelease(dependency))
             {
                 return new($"waits for task {dependency} (depends-on): it is queued for another release", null, false);

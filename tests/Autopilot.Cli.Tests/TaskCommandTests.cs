@@ -83,10 +83,10 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Contains("does not exist", missing.Err);
     }
 
-    private async Task<TestRepo> AddProjectAsync()
+    private async Task<TestRepo> AddProjectAsync(string source = "local")
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
-        Assert.Equal(0, (await RunAsync("project", "add", "demo", "--repo", repo.Root)).Exit);
+        Assert.Equal(0, (await RunAsync("project", "add", "demo", "--repo", repo.Root, "--source", source)).Exit);
         return repo;
     }
 
@@ -636,19 +636,46 @@ public sealed class TaskCommandTests : IDisposable
     {
         using var repo = await AddProjectAsync();
         Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15360", "From the tracker", "", [], false));
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("github:acme/app#5", "From GitHub", "", [], false));
 
         var result = await RunAsync("task", "label", "1", "--add", "ui", "--project", "demo");
+        var github = await RunAsync("task", "label", "2", "--add", "ui", "--project", "demo");
 
         Assert.Equal(0, result.Exit);
         Assert.Contains("'ui' follows the tracker", result.Err);
         Assert.Contains("next import removes it", result.Err);
         Assert.Contains("tag in the tracker", result.Err);
+        Assert.Equal(0, github.Exit);
+        Assert.Equal("", github.Err);
+        Assert.Contains("ui", Tasks().Get(2)!.Labels);
+    }
+
+    [Fact]
+    public async Task Depends_on_label_in_a_local_source_project_takes_a_task_number_also_on_a_github_task()
+    {
+        using var repo = await AddProjectAsync();
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("github:acme/app#1234", "From GitHub", "", [], false));
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("github:acme/app#1226", "Base", "", [], false));
+
+        var known = await RunAsync("task", "label", "1", "--add", "depends-on:2", "--project", "demo");
+        var unknown = await RunAsync("task", "label", "1", "--add", "depends-on:77", "--project", "demo");
+
+        Assert.Equal(0, known.Exit);
+        Assert.Equal("", known.Err);
+        Assert.Equal(0, unknown.Exit);
+        Assert.Contains("no task 77", unknown.Err);
+        Assert.DoesNotContain("tracker id", unknown.Err);
+
+        var byIssue = await RunAsync("task", "label", "1", "--add", "depends-on:1226", "--project", "demo");
+        Assert.Contains("no task 1226", byIssue.Err);
+        Assert.Contains("Write 'depends-on:2' instead", byIssue.Err);
+        Assert.Contains("depends-on:77", Tasks().Get(1)!.Labels);
     }
 
     [Fact]
     public async Task Depends_on_label_on_a_tracker_task_says_the_id_is_the_tracker_id_and_checks_it_exists()
     {
-        using var repo = await AddProjectAsync();
+        using var repo = await AddProjectAsync("azure-devops");
         Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15360", "Waits", "", [], false));
         Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15361", "Base", "", [], false));
 

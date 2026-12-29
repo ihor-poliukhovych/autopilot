@@ -7,7 +7,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Reads the status of a run's draft pull request on the tracker (#495). Only a tracker with pull request code handles it (Azure DevOps);
+/// Reads the status of a run's draft pull request on the tracker. Only a tracker with pull request code handles it (Azure DevOps);
 /// the command line project supplies it. The answer is the tracker's word: <see cref="DraftMerges.Active"/>, <see cref="DraftMerges.Completed"/>
 /// or <see cref="DraftMerges.Abandoned"/>; null when the address is not one of this tracker's pull requests. Throws when the tracker cannot be read.
 /// </summary>
@@ -19,7 +19,7 @@ public interface IDraftPullRequestReader
 }
 
 /// <summary>
-/// Notices that a person merged the draft pull request of a single-task run (one started with Start, no pool) on the tracker (#495).
+/// Notices that a person merged the draft pull request of a single-task run (one started with Start, no pool) on the tracker.
 /// <para>
 /// Cost: one status read per waiting draft at most every <see cref="Fresh"/>, cached per address across requests. Only the last run of
 /// a task that waits for a person (it published a draft, the gate passed, nobody decided yet) and stored a pull request address is read.
@@ -45,7 +45,7 @@ public static class DraftMerges
     /// <summary>How long an answer of the tracker is used before it is read again.</summary>
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(60);
 
-    /// <summary>How long the step panel waits for the first read of an address (#518).</summary>
+    /// <summary>How long the step panel waits for the first read of an address.</summary>
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(1);
 
     /// <summary>How long after a run ended its pull request is taken as open while the tracker has not answered yet.</summary>

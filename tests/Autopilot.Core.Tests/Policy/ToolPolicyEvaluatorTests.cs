@@ -43,6 +43,17 @@ public class ToolPolicyEvaluatorTests
     }
 
     [Fact]
+    public void An_exclusion_never_widens_what_may_be_written()
+    {
+        // The policy is built from the project's writable paths only; a task's "!" entry is not an input of it.
+        var policy = Policy(writable: ["src/Core/**", "!**/*Auth*.cs"]);
+
+        Assert.True(Eval(Call("Write", new { file_path = Path.Combine(Root, "src", "Core", "Foo.cs"), content = "x" }), policy).Allowed);
+        Assert.False(Eval(Call("Write", new { file_path = Path.Combine(Root, "src", "Core", "AuthHelper.cs"), content = "x" }), policy).Allowed);
+        Assert.False(Eval(Call("Write", new { file_path = Path.Combine(Root, "docs", "Foo.md"), content = "x" }), policy).Allowed);
+    }
+
+    [Fact]
     public void The_own_session_tool_results_folder_is_readable_and_nothing_else_of_the_config_folder()
     {
         var config = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "cfg");

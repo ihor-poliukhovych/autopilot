@@ -1,4 +1,4 @@
-// The next-step bar of the task panel (task 853, D-087). One bar under the title, the same on the Task, Pipeline and System
+// The next-step bar of the task panel (D-087). One bar under the title, the same on the Task, Pipeline and System
 // diff tabs: a dot, a bold sentence (where the task is), a muted line (why, or what happens next), then at its right end the
 // links, at most one outlined button, at most one blue button, and ⋯ with every other action that is valid now.
 // The contract is docs/design/button-design/task-pipeline.html: one row per state, 21 of them.
@@ -12,7 +12,7 @@ import { h, toast, undoToast, busy, ask } from './dom.js';
 /** The toast after a pause is lifted (also by Undo of a pause). */
 export const RESUMED = 'Pause lifted. If no pool run is working, start it with Run pool.';
 
-// The Undo toast lives in dom.js (task 674); the group panel of tasks.js imports it from here.
+// The Undo toast lives in dom.js; the group panel of tasks.js imports it from here.
 export { undoToast };
 
 // A namespace import: the tests' small api.js fakes do not all have every call.
@@ -62,7 +62,7 @@ export function queuePlace(items, id) {
 }
 
 /**
- * #504: true when a running triage job has already decided. The job saves its verdict, then writes it to the tracker and
+ * True when a running triage job has already decided. The job saves its verdict, then writes it to the tracker and
  * removes its worktree before it ends, which can take many seconds; in that time the task already shows the verdict
  * (Needs you, the Triage dot). The page counts the job as ended once a verdict newer than the job's start is stored, so
  * the bar, the row and the Running counter agree with the verdict on the same poll. A question triage sends on to an
@@ -180,7 +180,7 @@ const prNumber = url => { const m = /(\d+)\/?$/.exec(url || ''); return m ? m[1]
 const item = (action, label, hint = null) => ({ action, label, hint });
 const sortMenu = list => list.filter(Boolean).sort((a, b) => MENU_ORDER.indexOf(a.action) - MENU_ORDER.indexOf(b.action));
 
-// Actions whose server route is built separately (task 852): a 404 hides the button for the rest of the session.
+// Actions whose server route may be missing: a 404 hides the button for the rest of the session.
 const missing = new Set();
 
 /**
@@ -364,7 +364,7 @@ export function stepReason(model) {
 
 // ---- drawing ----
 
-/** A POST that answers 404 marks its route missing (task 852 builds it): the button is hidden from then on. */
+/** A POST that answers 404 marks its route missing: the button is hidden from then on. */
 async function optionalPost(name, url, body) {
   try { return await post(url, body); } catch (e) {
     if (e && e.status === 404) { missing.add(name); return null; }
@@ -383,6 +383,7 @@ async function followUp(ctx) {
   if (!ok) return;
   const created = await post(`${base(ctx.key)}/tasks`, { title: title.value.trim() || `Follow-up of #${id}`, body: body.value, labels: [] });
   const number = created && (created.number ?? created.id);
+  // Setting the parent is best effort: the task itself was created, and the parent can be set again from its panel.
   if (number !== undefined && number !== null) await post(taskUrl(ctx.key, number, '/parent'), { parentId: Number(id) }).catch(() => {});
   toast(`Task ${number !== undefined && number !== null ? `#${number} ` : ''}added, linked to #${id}.`);
 }
@@ -529,7 +530,7 @@ const menuOpen = (button, menu, open) => {
 };
 
 /**
- * The ⋯ button and its menu (D-087), shared by the next-step bar, the group panel and the Select bar (#860). list: [{ action,
+ * The ⋯ button and its menu (D-087), shared by the next-step bar, the group panel and the Select bar. list: [{ action,
  * label, hint, danger }] in the order to show; a danger item is red, after a separator. act(action, button) runs an item.
  */
 export function moreMenu(list, act, { part = 'next-menu', title = 'More actions' } = {}) {
@@ -613,6 +614,7 @@ export function nextStep(ctx) {
     if (id === String(ctx.item.id)) paint();
   };
   listeners.add(listener);
+  // The pending list only adds a hint to the bar: a failed read leaves the bar as drawn.
   if (ctx.item.lastRun && !isClosed(ctx.item) && ctx.key) readPending(ctx.key, ctx.item).then(list => notifyPending(ctx.item.id, list)).catch(() => {});
   return root;
 }

@@ -6,7 +6,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>What the review needs to know to tell which Inbox questions it may look at (#843).</summary>
+/// <summary>What the review needs to know to tell which Inbox questions it may look at.</summary>
 public sealed record MasterReviewScope(
     IReadOnlySet<string> OpenIds,
     IReadOnlySet<string> ParkedIds,
@@ -191,7 +191,7 @@ public sealed record MasterReviewResult(IReadOnlyList<MasterReviewLine> Lines, i
 
 /// <summary>
 /// The pool master answers the needs-human Inbox questions of tasks outside the pool, one at a time, oldest first, on a
-/// person's click (#843). It uses the same code as the pool for each question (<see cref="MasterAnswering"/>): the same
+/// person's click. It uses the same code as the pool for each question (<see cref="MasterAnswering"/>): the same
 /// always-ask categories, stayHuman, safety net, decision limit and agent-run budget. It never adds a task to the pool,
 /// removes one or parks one.
 /// </summary>
@@ -227,7 +227,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
             candidates = arrivals ? MasterArrival.New(entries, known, state, clock.GetUtcNow()) : MasterReviewEligibility.Eligible(entries, known);
             if (only is not null)
             {
-                // The GitHub intake reviews the tasks it names, not every question of the project (#901).
+                // The GitHub intake reviews the tasks it names, not every question of the project.
                 candidates = [.. candidates.Where(e => only.Contains(e.Id))];
             }
         }

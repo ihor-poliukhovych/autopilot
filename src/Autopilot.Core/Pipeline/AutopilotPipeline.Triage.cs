@@ -185,7 +185,7 @@ public sealed partial class AutopilotPipeline
         {
             foreach (var item in items)
             {
-                Write($"{item.Id}: triage reads {branchWork?.Branch ?? branch} at {Short(branchWork?.Commit ?? baseCommit)}");
+                Write($"{item.Id}: triage reads {branchWork?.Branch ?? branch} at {CommitId.Short(branchWork?.Commit ?? baseCommit, 12)}");
                 results.Add(await TriageOneAsync(item, worktree, branch, baseCommit, context, ct, branchWork).ConfigureAwait(false));
             }
         }
@@ -207,7 +207,9 @@ public sealed partial class AutopilotPipeline
     private async Task<IReadOnlyList<PromptLibrary.TriageDependency>> ReadDependenciesAsync(WorkItem item, string baseCommit, CancellationToken ct)
     {
         var found = new List<PromptLibrary.TriageDependency>();
-        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels).Distinct(StringComparer.Ordinal))
+        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels)
+            .Select(label => options.DependencyTasks is { } store ? Pool.DependencyIds.Resolve(Pool.DependencyIds.SourceOf(options.WorkItems), store, label) ?? label : label)
+            .Distinct(StringComparer.Ordinal))
         {
             var depBranch = await NamingTemplates.ExistingTaskBranchAsync(_config, id, _git.BranchExistsAsync, ct).ConfigureAwait(false);
             var merged = ProjectPaths.IsValidId(id)
@@ -246,6 +248,12 @@ public sealed partial class AutopilotPipeline
         try { return options.LocalAnswers?.Invoke(id) ?? []; }
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
+
+    // For the hold of a security task (ADR 0307): any answer or comment of a person. A failed read is not caught here.
+    private bool PersonSpoke(string id) =>
+        PersonAnswers.HasRealAnswer(options.EarlierQuestions?.Invoke(id) ?? [], [])
+        || options.LocalAnswers?.Invoke(id) is { Count: > 0 }
+        || (options.PersonCommented ?? throw new InvalidOperationException("The comments of this task source are not wired.")).Invoke(id);
 
     // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
     private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
@@ -426,7 +434,9 @@ public sealed partial class AutopilotPipeline
     private string? BlockedPathNeeded(TriageResult triage)
     {
         var blocked = BlockedPaths();
+        // An entry that starts with "!" names what the task leaves out, never a path the change needs.
         return (triage.WritePaths ?? []).Concat(triage.TaskPaths ?? [])
+            .Where(path => !path.TrimStart().StartsWith('!'))
             .FirstOrDefault(path => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, blocked));
     }
 

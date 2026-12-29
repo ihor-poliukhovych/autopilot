@@ -51,6 +51,23 @@ public sealed class DoctorClaudeVersionTests
     }
 
     [Fact]
+    public void A_version_before_2_1_295_says_a_failed_hook_does_not_block_and_a_newer_one_does_not()
+    {
+        var check = DoctorCommand.ClaudeVersionCheck(Claude("2.1.294 (Claude Code)"));
+
+        Assert.NotNull(check);
+        Assert.Equal(CheckStatus.Warn, check.Status);
+        Assert.Contains("does not block the tool call", check.Detail, StringComparison.Ordinal);
+        Assert.Contains(TestedClaudeCode.OnFailureSince, check.Detail, StringComparison.Ordinal);
+
+        // 2.1.300 is older than the oldest tested version but has onFailure: the line is the plain version warning.
+        var newer = DoctorCommand.ClaudeVersionCheck(Claude("2.1.300 (Claude Code)"));
+        Assert.NotNull(newer);
+        Assert.DoesNotContain("does not block", newer.Detail, StringComparison.Ordinal);
+        Assert.True(Version.Parse(TestedClaudeCode.Oldest) > Version.Parse(TestedClaudeCode.OnFailureSince));
+    }
+
+    [Fact]
     public void A_tested_version_gives_no_warning()
     {
         Assert.Null(DoctorCommand.ClaudeVersionCheck(Claude($"{TestedClaudeCode.Oldest} (Claude Code)")));

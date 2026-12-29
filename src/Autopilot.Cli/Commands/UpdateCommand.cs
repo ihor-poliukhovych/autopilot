@@ -15,15 +15,28 @@ public static class UpdateCommand
         var checkOnly = new Option<bool>("--check") { Description = "Only say whether main is ahead of this build. Installs nothing." };
         var clone = new Option<string?>("--clone") { Description = "The clone of the repository to update from. It is remembered in the workspace. Default: the clone this build came from." };
         var fromClone = new Option<bool>("--from-clone") { Description = "Build the update from the head of main in your clone (git pull, dotnet pack) instead of installing the newest release from NuGet.org." };
+        var fromFeed = new Option<bool>("--from-feed") { Description = "Update from NuGet.org and forget the clone remembered in the workspace (update.clone). Cannot be combined with --from-clone or --clone." };
         var wait = new Option<bool>("--wait") { Description = "While a pool runs: pause it, wait until the running agents end, update, then start the pool again." };
         var force = new Option<bool>("--force") { Description = "While a pool runs: stop the agents (their tasks start again from the last step they finished), update, then start the pool again. Waits for a merge in progress." };
-        var command = new Command("update", "Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data.") { checkOnly, clone, fromClone, wait, force };
+        var command = new Command("update", "Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. With --from-feed: from NuGet.org, and the remembered clone is forgotten. Sends no project or user data.") { checkOnly, clone, fromClone, fromFeed, wait, force };
         command.SetAction(async (parse, ct) =>
         {
+            var chosenClone = parse.GetValue(clone) is { Length: > 0 } c0 ? c0 : null;
+            if (parse.GetValue(fromFeed) && (parse.GetValue(fromClone) || chosenClone is not null))
+            {
+                await context.Error.WriteLineAsync("--from-feed cannot be combined with --from-clone or --clone.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
             var workspace = projectOption.OpenWorkspace(parse);
             var options = context.Updates ?? new UpdateOptions();
-            var chosenClone = parse.GetValue(clone) is { Length: > 0 } c0 ? c0 : null;
-            var service = new UpdateService(workspace, options, parse.GetValue(fromClone) || chosenClone is not null ? UpdateSource.Clone : null);
+            var back = parse.GetValue(fromFeed);
+            var service = new UpdateService(workspace, options, back ? UpdateSource.Feed : parse.GetValue(fromClone) || chosenClone is not null ? UpdateSource.Clone : null);
+            if (back)
+            {
+                service.Settings.SetClone(null);
+            }
+
             if (chosenClone is not null)
             {
                 service.Settings.SetClone(Path.GetFullPath(chosenClone));
@@ -135,6 +148,12 @@ public static class UpdateCommand
         await context.Out.WriteLineAsync(result.Message).ConfigureAwait(false);
         foreach (var pool in outcome.Pools.Where(p => !p.Restarted))
         {
+            if (pool.Command is null)
+            {
+                await context.Out.WriteLineAsync($"The pool of project {pool.Key} is not running; the line above says why.").ConfigureAwait(false);
+                continue;
+            }
+
             await context.Out.WriteLineAsync($"The pool of project {pool.Key} is not running. Start it yourself:").ConfigureAwait(false);
             await context.Out.WriteLineAsync("  " + pool.Command).ConfigureAwait(false);
         }

@@ -6,14 +6,14 @@ const ADO = 'azure-devops';
 const GITHUB = 'github';
 
 /**
- * "Where drafts go" (task 965): the publisher, chosen on its own. The task source never sets it. `savedType()` is the
+ * "Where drafts go": the publisher, chosen on its own. The task source never sets it. `savedType()` is the
  * last saved publisher type; the draft's `publisher` is what the person has picked. A type the page does not know is
  * shown read only and kept on save. Choosing GitHub (ADR 0197) runs the doctor checks of that publisher through
  * `checkUrl` (a POST that returns the check lines) and shows them; "Check again" runs them again.
  */
 export function publisherCard(draft, savedType, checkUrl = null, base = null) {
   const box = h('section', { class: 'card stack', 'data-part': 'publisher' });
-  // Task 1134: the warning of a local publisher on a GitHub project, and the offer to publish drafts made before a remote publisher was saved.
+  // The warning of a local publisher on a GitHub project, and the offer to publish drafts made before a remote publisher was saved.
   let status = null;
   let publishing = false;
   async function readStatus() {

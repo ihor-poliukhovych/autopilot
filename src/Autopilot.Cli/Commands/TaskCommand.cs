@@ -686,7 +686,8 @@ public static class TaskCommand
             new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
             () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                 Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
-            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), naming: config);
+            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), naming: config,
+            releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
     }
 
     private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
@@ -713,7 +714,8 @@ public static class TaskCommand
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                     Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
                 await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
-                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote, config);
+                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote, config,
+                releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, repoRoot));
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             if (closer.PullRequestNote is { } note)
             {
@@ -747,7 +749,7 @@ public static class TaskCommand
         var add = new Option<string[]>("--add") { Description = "Labels to add. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
         var remove = new Option<string[]>("--remove") { Description = "Labels to remove.", AllowMultipleArgumentsPerToken = true };
         var json = JsonOption();
-        var command = new Command("label", "Add or remove labels on a task. The pool honours depends-on:N for local and tracker tasks (N is the tracker id for a tracker task); a sync keeps depends-on labels on a copy, other labels follow the tracker.") { id, add, remove, json };
+        var command = new Command("label", "Add or remove labels on a task. The pool honours depends-on:N. N is the Autopilot task number when the project's tasks are local (also for tasks imported from GitHub) and the tracker id when the work item source is a tracker; a sync keeps depends-on labels on a copy, other labels of a tracker copy follow the tracker.") { id, add, remove, json };
         command.SetAction(async (parse, _) =>
         {
             var number = Resolve(options, parse, parse.GetRequiredValue(id));
@@ -759,7 +761,8 @@ public static class TaskCommand
             }
 
             var service = Service(options, parse);
-            foreach (var warning in TrackerLabelWarnings(service, number, toAdd))
+            var trackerSource = options.Resolve(parse).RequireRegistered().Project.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource;
+            foreach (var warning in TrackerLabelWarnings(service, trackerSource, number, toAdd))
             {
                 await context.Error.WriteLineAsync(warning).ConfigureAwait(false);
             }
@@ -773,26 +776,48 @@ public static class TaskCommand
 
     // A copy of a tracker task (it has an external id) keeps only depends-on labels through a sync; the tracker owns the rest.
     // The label is still added (the pool reads depends-on), but a person is told what the next import does to it.
-    private static IEnumerable<string> TrackerLabelWarnings(LocalTaskService service, int number, string[]? added)
+    // The pool reads the tracker id in depends-on only when the project's work item source is a tracker; with local tasks
+    // (also those imported from GitHub) it reads the task number.
+    private static IEnumerable<string> TrackerLabelWarnings(LocalTaskService service, bool trackerSource, int number, string[]? added)
     {
         if (service.Get(number) is not { ExternalId: not null } task)
         {
             yield break;
         }
 
+        // The GitHub intake owns no labels of its copy: a later import does not replace them.
+        var replacedByImport = !task.ExternalId.StartsWith("github:", StringComparison.OrdinalIgnoreCase);
         foreach (var label in (added ?? []).SelectMany(a => a.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
         {
             if (!label.StartsWith(DependencyLinks.LabelPrefix, StringComparison.OrdinalIgnoreCase))
             {
-                yield return $"Warning: task {number} is a copy of tracker item {task.ExternalId}. The label '{label}' follows the tracker and the next import removes it. Add it as a tag in the tracker instead.";
+                if (replacedByImport)
+                {
+                    yield return $"Warning: task {number} is a copy of tracker item {task.ExternalId}. The label '{label}' follows the tracker and the next import removes it. Add it as a tag in the tracker instead.";
+                }
+
                 continue;
             }
 
             var id = label[DependencyLinks.LabelPrefix.Length..].Trim();
-            yield return $"Note: in '{label}' the id {id} is the tracker id (the work item id), not an Autopilot task number.";
-            if (service.FindByExternalId(id) is null)
+            var source = trackerSource ? "tracker" : Autopilot.Core.Workspace.ProjectRegistry.LocalSource;
+            var resolved = DependencyIds.Resolve(source, service, id);
+            var instead = resolved is null ? DependencyIds.Alternative(source, service, id) : null;
+            var hint = instead is null ? "" : $" Write '{DependencyLinks.Label(instead)}' instead.";
+            if (!trackerSource)
             {
-                yield return $"Warning: no imported task has the tracker id {id}, so the pool cannot wait for it.";
+                if (resolved is null)
+                {
+                    yield return $"Warning: there is no task {id}, so the pool cannot wait for it. In '{label}' the id is an Autopilot task number.{hint}";
+                }
+
+                continue;
+            }
+
+            yield return $"Note: in '{label}' the id {id} is the tracker id (the work item id), not an Autopilot task number.";
+            if (resolved is null)
+            {
+                yield return $"Warning: no imported task has the tracker id {id}, so the pool cannot wait for it.{hint}";
             }
         }
     }

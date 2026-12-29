@@ -3,10 +3,10 @@ import { stepName as stepNameOf, stepNames, currentName } from './stepnames.js';
 import { isUngrouped } from './tree.js';
 
 /**
- * The filters of the Tasks page (#572), applied in the page to the list it already loaded (every open task and the
+ * The filters of the Tasks page, applied in the page to the list it already loaded (every open task and the
  * tree), so a chip or a search sends no request. Groups are kept when a task inside them matches.
  * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '', pool: false }; an empty list means "all",
- * and `pool` keeps only the tasks in the pool queue (the "In the pool" tab of the triage filter, #860).
+ * and `pool` keeps only the tasks in the pool queue (the "In the pool" tab of the triage filter).
  */
 export const TRIAGE = [['needs-human', 'Needs you'], ['agent-ready', 'Ready'], ['not-triaged', 'Not triaged'], ['stale', 'Triaged under older rules']];
 export const NO_GROUP = 'none';

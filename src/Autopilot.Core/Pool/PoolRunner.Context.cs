@@ -103,7 +103,7 @@ public sealed partial class PoolRunner
         private TaskSignalActor? signalActor;
         private System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> taskStops = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, string> signalParked = null!;
-        // Task 1091: running tasks the loop stopped because a person closed them or took them out of the pool, with the reason.
+        // Running tasks the loop stopped because a person closed them or took them out of the pool, with the reason.
         private System.Collections.Concurrent.ConcurrentDictionary<string, string> goneStopped = null!;
         private System.Collections.Concurrent.ConcurrentQueue<(TaskSignal Signal, int Tries)> openSignals = null!;
         private Task signalTask = null!;
@@ -175,7 +175,7 @@ public sealed partial class PoolRunner
             eventLock = new object();
             // The tasks whose agent ended in an error in this run: they are not counted as worked.
             agentFailed = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-            // Task 804: the release scope was fixed when the run was built; only tasks of that release (or, for "none", of no
+            // The release scope was fixed when the run was built; only tasks of that release (or, for "none", of no
             // release) are looked at. Others stay in the pool untouched.
             otherRelease = new HashSet<string>(StringComparer.Ordinal);
 
@@ -228,7 +228,7 @@ public sealed partial class PoolRunner
             }
 
             Record(PoolRunEvent.Enqueue);
-            Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
+            Record(PoolRunEvent.Start, null, _options.Release); // the release this run covers
             if (_options.StartedBy is { Length: > 0 } startedBy)
             {
                 Record(PoolRunEvent.AutoStart, null, startedBy); // ADR 0204
@@ -250,7 +250,7 @@ public sealed partial class PoolRunner
             decisions = new List<PoolDecision>();
             bugs = new List<string>();
             agentRuns = 0;
-            // Task 747: a sliding window over the stored decisions, not a count per run.
+            // A sliding window over the stored decisions, not a count per run.
             decisionLimit = new PoolDecisionLimit(() => _options.Config().Master, state, clock);
             // Tasks the decision limit holds in the queue; each starts again when the window has a free place.
             decisionHeld = new HashSet<string>(StringComparer.Ordinal);
@@ -271,7 +271,7 @@ public sealed partial class PoolRunner
             // now, so whatever it owned is released and its tasks, still in the pool, are tried again.
             recovered = state?.ReleaseDead(clock.GetUtcNow(), _options.StaleAfter, _options.IsProcessAlive ?? ProjectRunLock.IsAlive, pid) ?? [];
             state?.ClearSlots();
-            // Task 747: an older build parked tasks at its per-run decision limit. That limit now holds tasks in the queue,
+            // An older build parked tasks at its per-run decision limit. That limit now holds tasks in the queue,
             // so those parks (and the dependents parked behind them) go back to the pool.
             var unheld = state is null ? [] : PoolDecisionLimit.ReturnParked(state, pool);
             foreach (var back in unheld)
@@ -338,7 +338,7 @@ public sealed partial class PoolRunner
             running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
             finished = new HashSet<string>(StringComparer.Ordinal);
             failedIds = new HashSet<string>(StringComparer.Ordinal);
-            // Task 746: tasks of this run left for a person (needs-human, rejected, or parked where no store keeps the park),
+            // Tasks of this run left for a person (needs-human, rejected, or parked where no store keeps the park),
             // and the dependents this run parked behind a root, with that root.
             forPerson = new HashSet<string>(StringComparer.Ordinal);
             parkedBehind = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -482,6 +482,15 @@ public sealed partial class PoolRunner
                 }
             }
 
+            // ADR 0309: the pool does not wait inside the run. An unattended pool that paused itself for a fixed time and ended
+            // says plainly that nothing starts it again, unless a restart was scheduled above.
+            if (unattended && stopped is not null && !stopped.Contains(NothingRestartsText, StringComparison.Ordinal)
+                && !stopped.Contains("scheduled to start again", StringComparison.Ordinal)
+                && state?.CurrentPause() is { RetryAt: not null })
+            {
+                stopped = $"{stopped} {NothingRestartsText}";
+            }
+
             var result = new PoolRunResult(done, rejected, needsHuman, notReached, stopped, Path.Combine(reportFolder, ReportFileName))
             {
                 Parked = parked,
@@ -559,7 +568,7 @@ public sealed partial class PoolRunner
 
                 if (running || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
                 {
-                    // Task 804: a task of another release stays queued for its own run; this run never sees it.
+                    // A task of another release stays queued for its own run; this run never sees it.
                     if (await InReleaseScopeAsync([id], cancel).ConfigureAwait(false) is { Count: > 0 })
                     {
                         kept.Add(id);
@@ -652,6 +661,31 @@ public sealed partial class PoolRunner
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Closing a merged task early is a courtesy: a gh or database error must not stop the run.
+                return false;
+            }
+        }
+
+        async Task<bool> CiReworkSkippedAsync(string id)
+        {
+            if (_options.CiReworkCheck is not { } check)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (!await check(id, ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                state?.ClearSlot(id);
+                lastWait.Remove(id);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The look is a courtesy: when it fails the run starts as before.
                 return false;
             }
         }

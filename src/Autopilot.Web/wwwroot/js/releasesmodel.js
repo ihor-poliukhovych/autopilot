@@ -1,4 +1,4 @@
-// The Releases section of Settings, without the page (task 198): the rows a person edits, the checks that mirror what the
+// The Releases section of Settings, without the page: the rows a person edits, the checks that mirror what the
 // server refuses (ReleaseCatalog.Validate), and the body PUT /releases takes. Pure, so Node can test it.
 
 export const STATES = ['current', 'upcoming', 'shipped'];

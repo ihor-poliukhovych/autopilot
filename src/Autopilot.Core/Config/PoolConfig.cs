@@ -54,6 +54,15 @@ public sealed record PoolConfig
 
     public IntegrationConfig Integration { get; init; } = new();
 
+    /// <summary>
+    /// pool.startCommand (ADR 0293): the plain name of a script directly in the project's folder in the Autopilot workspace (a regular
+    /// file, not a link) that starts this project's pool. Every automatic start (update, auto-start, watchdog) runs it in the
+    /// repository folder instead of the plain <c>pool run</c>, so the environment the script sets is kept. Never a command line, never
+    /// taken from the repository's settings. Unset: the pool restarts without the environment of the earlier run, and the output says so.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StartCommand { get; init; }
+
     public PoolRetryConfig Retry { get; init; } = new();
 
     public PoolTriageConfig Triage { get; init; } = new();
@@ -150,7 +159,7 @@ public sealed record PoolMasterConfig
     public string? Model { get; init; }
 
     /// <summary>
-    /// The master makes at most this many decisions in any <see cref="DecisionWindowHours"/> (a sliding window, task 747).
+    /// The master makes at most this many decisions in any <see cref="DecisionWindowHours"/> (a sliding window).
     /// At the limit a task stays queued and waits; it is not parked.
     /// </summary>
     public int MaxDecisions { get; init; } = 100;
@@ -225,14 +234,14 @@ public sealed record PoolFailureConfig
     /// <summary>The key of a kind in <see cref="Steps"/>.</summary>
     public static string KeyOf(StepFailureKind kind) => char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..];
 
-    /// <summary>The tries of a failed helper run (master or triage) after the first one, by default (task 745).</summary>
+    /// <summary>The tries of a failed helper run (master or triage) after the first one, by default.</summary>
     public const int DefaultHelperRetries = 2;
 
-    /// <summary>The tries of a task after a held file or git lock, by default (task 745).</summary>
+    /// <summary>The tries of a task after a held file or git lock, by default.</summary>
     public const int DefaultTransientLockRetries = 2;
 
     /// <summary>
-    /// How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10 (task 745).
+    /// How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10.
     /// One more parks the task with the HelperFailed code, which the re-check puts back.
     /// </summary>
     public int MaxHelperPauses { get; init; } = 3;
@@ -282,11 +291,11 @@ public sealed record PoolBudgetConfig
     /// <summary>Most agent runs (implement attempts and master calls) in 24 hours. Null means no limit.</summary>
     public int? MaxAgentRuns { get; init; }
 
-    /// <summary>The pool stops starting tasks when the subscription usage reaches this percent, when it is known.</summary>
+    /// <summary>Not active yet: no usage source is connected, so this stops nothing. It is kept for later.</summary>
     public int StopAtUsagePercent { get; init; } = 80;
 
     /// <summary>
-    /// The budget of one task (task 748): most work runs (implement, retry and research) since its budget started.
+    /// The budget of one task: most work runs (implement, retry and research) since its budget started.
     /// When it is used up the master chooses a final outcome once. Null means no run limit.
     /// </summary>
     public int? TaskRuns { get; init; } = 8;

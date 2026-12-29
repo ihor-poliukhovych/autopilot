@@ -1518,6 +1518,34 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_published_change_of_an_answered_security_task_waits_for_a_persons_review_and_the_park_gives_that_reason()
+    {
+        // ADR 0307: the same hold as ADR 0258, but the change touches no path that always needs a person.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string link = "https://example.test/pr/1069";
+        var hold = new GateFinding("security.answered-hold", "The task is about security or authentication and was made agent-ready by a person's answer or comment.");
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            return Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "The gate passed.", "autopilot/" + id, link, new GateDecision(GateOutcome.Passed, []) { Warnings = [hold] }));
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.NeedsPersonReview), parked.Code);
+        Assert.StartsWith(link + " waits for a person's review.", parked.Reason, StringComparison.Ordinal);
+        Assert.Contains("about security or authentication", parked.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("path", parked.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_published_change_to_a_needs_person_path_waits_for_a_persons_review_with_its_pull_request_and_uses_no_retry()
     {
         // ADR 0258: the gate passed with only paths.needs-person; the draft waits for a person, it does not park as "retries are used up".
@@ -1657,9 +1685,11 @@ public sealed class PoolUnattendedTests : IDisposable
         _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["network"] = new() { WaitMinutes = 10 } } } };
         _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, "The network is down.", null);
 
-        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
 
         Assert.Equal(_clock.GetUtcNow().AddMinutes(10), _state.CurrentPause()!.RetryAt);
+        // An infrastructure pause that is not a host failure also says that nothing starts the pool again (ADR 0309).
+        Assert.EndsWith(PoolRunner.NothingRestartsText, result.StoppedBecause, StringComparison.Ordinal);
     }
 
     [Fact]

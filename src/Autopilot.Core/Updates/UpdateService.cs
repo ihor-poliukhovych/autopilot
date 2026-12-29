@@ -214,6 +214,131 @@ public sealed class UpdateService
 
     private static string Label(string version, string? folder) => folder is null ? "The newest release of Autopilot" : $"Autopilot {version}";
 
+    /// <summary>The first lines of an update: where it comes from and which version it installs (and why the clone is used when it was remembered).</summary>
+    public IReadOnlyList<string> DescribeSource(UpdateInfo info)
+    {
+        if (Source == UpdateSource.Feed)
+        {
+            return [$"Updating from NuGet.org: Autopilot {Current.Number} to release {info.Head}."];
+        }
+
+        var (clone, _) = ResolveClone();
+        var lines = new List<string> { $"Updating from the clone {clone ?? "(unknown)"}: Autopilot {Current.Number} to main at {info.HeadShort}." };
+        if (_explicitSource is null && _settings.Clone is { } chosen)
+        {
+            lines.Add($"clone chosen in Settings: {chosen}");
+        }
+
+        return lines;
+    }
+
+    private static UpdateResult? CloneMissing(string? clone) =>
+        clone is null || !Directory.Exists(clone) || !(Directory.Exists(Path.Combine(clone, ".git")) || File.Exists(Path.Combine(clone, ".git")))
+            ? new UpdateResult(UpdateState.Manual, clone is null
+                ? "Autopilot does not know the clone it was built from. Choose it in Settings (Autopilot version), or run:"
+                : $"The folder {clone} is not a git checkout any more. Choose the clone in Settings (Autopilot version), or run:", ManualCommands(clone))
+            : null;
+
+    /// <summary>
+    /// The checks of a clone that can refuse: no changed tracked file (an untracked file is no reason), on main, and no untracked
+    /// file that the incoming commits add (where git can tell after a fetch). Null when the clone is fine.
+    /// </summary>
+    private static async Task<UpdateResult?> CloneChecksAsync(string clone, Func<string, IReadOnlyList<string>, string, Task<RunOutcome>> run)
+    {
+        var status = await run("git", ["status", "--porcelain", "--untracked-files=no"], clone).ConfigureAwait(false);
+        if (status.ExitCode != 0)
+        {
+            return new UpdateResult(UpdateState.Manual, "git could not read the clone. Run:", ManualCommands(clone));
+        }
+
+        if (status.Output.Trim().Length > 0)
+        {
+            return new UpdateResult(UpdateState.Refused, $"The clone {clone} has local changes, so nothing was pulled. Commit or stash them, then update. Or run the commands yourself:", ManualCommands(clone));
+        }
+
+        var branch = await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], clone).ConfigureAwait(false);
+        if (branch.ExitCode != 0 || branch.Output.Trim() != "main")
+        {
+            return new UpdateResult(UpdateState.Manual, $"The clone is on branch \"{branch.Output.Trim()}\", not main, so nothing was pulled. Switch it to main, or run:", ManualCommands(clone));
+        }
+
+        // Where git can tell: an untracked file that an incoming commit adds would make the pull fail.
+        if ((await run("git", ["fetch", "origin", "main"], clone).ConfigureAwait(false)).ExitCode != 0)
+        {
+            return null;
+        }
+
+        var untracked = await run("git", ["ls-files", "--others", "--exclude-standard"], clone).ConfigureAwait(false);
+        if (untracked.ExitCode != 0 || untracked.Output.Trim().Length == 0)
+        {
+            return null;
+        }
+
+        var incoming = await run("git", ["diff", "--name-only", "--diff-filter=A", "HEAD", "origin/main"], clone).ConfigureAwait(false);
+        if (incoming.ExitCode != 0)
+        {
+            return null;
+        }
+
+        static HashSet<string> Lines(string text) => [.. text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        var clash = Lines(untracked.Output).Intersect(Lines(incoming.Output), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        return clash.Count == 0
+            ? null
+            : new UpdateResult(UpdateState.Refused, $"The clone {clone} has untracked files that the update would overwrite: {string.Join(", ", clash)}. Move or remove them, then update. Nothing was pulled.", ManualCommands(clone));
+    }
+
+    /// <summary>
+    /// Every check that can refuse an update, made before anything is paused: the install is a global tool; for the feed, the
+    /// version list can be read and has a newer release; for a clone, the folder, the branch, the tracked files, untracked files
+    /// an incoming change would overwrite, and something newer on main. Null when the update can go ahead. <see cref="ApplyAsync(UpdateInfo, Action{string}?, UpdateRestart?, bool, CancellationToken)"/> checks again.
+    /// </summary>
+    public async Task<UpdateResult?> PreflightAsync(Action<string>? log, CancellationToken ct)
+    {
+        var source = Source;
+        if (source == UpdateSource.Clone && Current.Commit is null)
+        {
+            return new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update.");
+        }
+
+        var (clone, _) = ResolveClone();
+        if (Install() != InstallKind.GlobalTool)
+        {
+            return new UpdateResult(UpdateState.Manual, "This copy of Autopilot was not installed as a global .NET tool, so it cannot update itself. Run:", source == UpdateSource.Feed ? FeedCommand : ManualCommands(clone));
+        }
+
+        if (source == UpdateSource.Feed)
+        {
+            if (await LatestReleaseAsync(ct).ConfigureAwait(false) is not { } release)
+            {
+                return new UpdateResult(UpdateState.Refused, "Could not read the version list from NuGet.org, so nothing was changed. Try again later.");
+            }
+
+            return PackageFeed.IsNewer(release, Current)
+                ? null
+                : new UpdateResult(UpdateState.Refused, $"There is nothing newer to install: this is the latest release ({release}).");
+        }
+
+        if (CloneMissing(clone) is { } missing)
+        {
+            return missing;
+        }
+
+        async Task<RunOutcome> Run(string file, IReadOnlyList<string> args, string cwd)
+        {
+            log?.Invoke("> " + file + " " + string.Join(' ', args));
+            return await _options.Runner.RunAsync(file, args, cwd, ct).ConfigureAwait(false);
+        }
+
+        if (await CloneChecksAsync(clone!, Run).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
+        }
+
+        return (await _feed.CheckAsync(Current, ct).ConfigureAwait(false)).Outcome == UpdateOutcome.UpToDate
+            ? new UpdateResult(UpdateState.Refused, "There is nothing newer to install: this is the latest commit of main.")
+            : null;
+    }
+
     /// <summary>
     /// Does by program what a person does by hand: <c>git pull</c> of main in the clone, <c>dotnet pack</c>, then
     /// <c>dotnet tool update</c>. Refuses while work runs or when the clone has local changes; shows the commands where it cannot run.
@@ -276,28 +401,16 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Manual, "This copy of Autopilot was not installed as a global .NET tool, so it cannot update itself. Run:", ManualCommands(clone)), "manual");
             }
 
-            if (clone is null || !Directory.Exists(clone) || !(Directory.Exists(Path.Combine(clone, ".git")) || File.Exists(Path.Combine(clone, ".git"))))
+            if (CloneMissing(clone) is { } missing)
             {
-                return End(new UpdateResult(UpdateState.Manual, clone is null
-                    ? "Autopilot does not know the clone it was built from. Choose it in Settings (Autopilot version), or run:"
-                    : $"The folder {clone} is not a git checkout any more. Choose the clone in Settings (Autopilot version), or run:", ManualCommands(clone)), "manual");
+                return End(missing, "manual");
             }
 
-            var status = await Run("git", ["status", "--porcelain"], clone).ConfigureAwait(false);
-            if (status.ExitCode != 0)
-            {
-                return End(new UpdateResult(UpdateState.Manual, "git could not read the clone. Run:", ManualCommands(clone)), "manual");
-            }
+            clone ??= string.Empty;
 
-            if (status.Output.Trim().Length > 0)
+            if (await CloneChecksAsync(clone, Run).ConfigureAwait(false) is { } cloneRefusal)
             {
-                return End(new UpdateResult(UpdateState.Refused, $"The clone {clone} has local changes, so nothing was pulled. Commit or stash them, then update. Or run the commands yourself:", ManualCommands(clone)), "refused");
-            }
-
-            var branch = await Run("git", ["rev-parse", "--abbrev-ref", "HEAD"], clone).ConfigureAwait(false);
-            if (branch.ExitCode != 0 || branch.Output.Trim() != "main")
-            {
-                return End(new UpdateResult(UpdateState.Manual, $"The clone is on branch \"{branch.Output.Trim()}\", not main, so nothing was pulled. Switch it to main, or run:", ManualCommands(clone)), "manual");
+                return End(cloneRefusal, cloneRefusal.State == UpdateState.Manual ? "manual" : "refused");
             }
 
             var pull = await Run("git", ["pull", "--ff-only", "origin", "main"], clone).ConfigureAwait(false);
@@ -664,6 +777,12 @@ public sealed class UpdateService
 
             foreach (var run in ui.AlsoStart ?? [])
             {
+                if (run.IsStartScript)
+                {
+                    AppendStartScript(text, run);
+                    continue;
+                }
+
                 text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: {run.Line}");
                 text.AppendLine($"pushd \"{run.WorkingDirectory}\"");
                 text.AppendLine($"start \"\" {run.Line}");
@@ -672,6 +791,22 @@ public sealed class UpdateService
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");
+    }
+
+    private static void AppendStartScript(StringBuilder text, PoolRunCommand run)
+    {
+        static string Escape(string path) => path.Replace("%", "%%", StringComparison.Ordinal);
+        var script = Escape(run.File);
+        text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: \"{script}\"");
+        text.AppendLine($"pushd \"{Escape(run.WorkingDirectory)}\"");
+        // cmd.exe would look for bare program names in the repository, the current folder, first.
+        text.AppendLine("set \"NoDefaultCurrentDirectoryInExePath=1\"");
+        // 'start' on a batch file drops the quotes of a path with these characters; '@' first keeps them.
+        text.AppendLine(run.File.AsSpan().IndexOfAny("&()^") < 0
+            ? $"start \"\" \"{script}\""
+            : $"start \"\" \"%ComSpec%\" /d /c @\"{script}\"");
+        text.AppendLine("set \"NoDefaultCurrentDirectoryInExePath=\"");
+        text.AppendLine("popd");
     }
 
     /// <summary>
@@ -741,9 +876,11 @@ public sealed class UpdateService
         }
         catch (IOException)
         {
+            // An unreadable props file means no version there: the current base number is used below.
         }
         catch (UnauthorizedAccessException)
         {
+            // Same as an unreadable file: fall back to the current base number.
         }
 
         return Current.BaseNumber;

@@ -49,7 +49,7 @@ public sealed partial class PoolRunner
             }
         }
 
-        // Task 852: a person stopped one slot from the task panel. The park is stored first; stopping the run makes the
+        // A person stopped one slot from the task panel. The park is stored first; stopping the run makes the
         // task leave its slot as parked (interrupted), the way a park after a task signal does. The other slots go on.
         async Task StopByPersonAsync()
         {
@@ -98,7 +98,7 @@ public sealed partial class PoolRunner
             }
         }
 
-        // Task 1091: a task that a person closed or took out of the pool while it runs is stopped at the next step boundary
+        // A task that a person closed or took out of the pool while it runs is stopped at the next step boundary
         // (its run token is cancelled), so it does not go on to build, review and publish work nobody wants.
         async Task StopGoneRunningAsync()
         {
@@ -148,7 +148,7 @@ public sealed partial class PoolRunner
             }
         }
 
-        // Task 1160: a running task whose pull request was merged meanwhile is closed and its run is stopped at the next
+        // A running task whose pull request was merged meanwhile is closed and its run is stopped at the next
         // step boundary, the same way as a task closed while running. A failed lookup leaves the task running.
         async Task StopMergedRunningAsync()
         {
