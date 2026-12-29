@@ -1027,6 +1027,19 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void An_exclusion_in_the_task_paths_takes_its_matches_back()
+    {
+        var config = new AutopilotConfig { WritablePaths = ["src/**", "tests/**"] };
+        var evidence = EvidenceWithTaskPaths("src/Core/**", "tests/**", "!**/*Auth*.cs");
+
+        var inside = Run(Clean([new FileChange("src/Core/Foo.cs", FileChangeKind.Modified, 5, 1), Test()], evidence: evidence), config);
+        var outside = Run(Clean([new FileChange("src/Core/AuthHelper.cs", FileChangeKind.Modified, 5, 1), Test()], evidence: evidence), config);
+
+        Assert.DoesNotContain(inside.Findings, f => f.RuleId == "scope.task-paths");
+        Assert.Contains("src/Core/AuthHelper.cs", Single(outside, "scope.task-paths").Message);
+    }
+
+    [Fact]
     public void Task_paths_also_check_the_old_path_of_a_rename()
     {
         var rename = new FileChange("docs/AUDIT.md", FileChangeKind.Renamed, 0, 0, "src/App/Old.cs");

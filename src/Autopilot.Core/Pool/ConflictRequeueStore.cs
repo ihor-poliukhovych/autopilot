@@ -15,7 +15,7 @@ public sealed record ConflictUpdateAttempt(string? MainHead, int Tries, DateTime
 /// the workspace database; the claim of the look that works on a task now, a task lock (so it ends with its process); and the
 /// update that has no result yet, a small file per task in the project folder, which an older build does not read.
 /// </summary>
-public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null)
+public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null, Func<string, string>? readFile = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -35,13 +35,16 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
         }
     }
 
-    /// <summary>The update of the task without a result, or null. A file that cannot be read counts as none.</summary>
+    /// <summary>
+    /// The update of the task without a result, or null. A file that is not JSON counts as none; an I/O or permission error is
+    /// thrown to the caller, which stops only that task.
+    /// </summary>
     public ConflictUpdateAttempt? Attempt(int taskNumber)
     {
         var path = AttemptPath(taskNumber);
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<ConflictUpdateAttempt>(File.ReadAllText(path), Json) : null;
+            return File.Exists(path) ? JsonSerializer.Deserialize<ConflictUpdateAttempt>((readFile ?? File.ReadAllText)(path), Json) : null;
         }
         catch (JsonException)
         {

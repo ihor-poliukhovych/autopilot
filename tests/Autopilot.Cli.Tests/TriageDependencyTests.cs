@@ -59,8 +59,13 @@ public sealed class TriageDependencyTests
         return prompt;
     }
 
-    [Fact]
-    public async Task An_agent_ready_answer_that_writes_under_a_risk_path_becomes_needs_human_naming_the_path()
+    [Theory]
+    [InlineData("src/Data/Migrations/**", true)]
+    [InlineData("src/Data/Migrations/**|!**/*Auth*.cs", true)]
+    [InlineData("src/Core/**", false)]
+    [InlineData("src/Core/**|!**/*Auth*.cs", false)]
+    [InlineData("src/Core/**| !**/*Auth*.cs", false)]
+    public async Task An_agent_ready_answer_that_writes_under_a_risk_path_becomes_needs_human_naming_the_path(string paths, bool needsHuman)
     {
         // ADR 0208: a person's answer ("the agent writes the migration") cannot make the task agent-ready, because the tool policy blocks the path.
         using var repo = await CreateRepoAsync("none", mergeDependency: false);
@@ -68,7 +73,7 @@ public sealed class TriageDependencyTests
         var runner = new FakeAgentRunner((request, _) =>
         {
             prompt = request.Prompt;
-            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "The answer allows an additive migration.", acceptanceCriteria = new[] { "x" }, risk = "low", writePaths = new[] { "src/Data/Migrations/**" } });
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "The answer allows an additive migration.", acceptanceCriteria = new[] { "x" }, risk = "low", writePaths = paths.Split('|'), taskPaths = paths.Split('|') });
         });
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -91,8 +96,14 @@ public sealed class TriageDependencyTests
         var result = Assert.Single(await pipeline.TriageAsync("002", CancellationToken.None));
 
         Assert.Contains(PromptLibrary.PathRule, prompt, StringComparison.Ordinal);
+        if (!needsHuman)
+        {
+            Assert.Equal(TriageLabel.AgentReady, result.Triage!.Label);
+            return;
+        }
+
         Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
-        Assert.Contains("src/Data/Migrations/**", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("Needs a person for src/Data/Migrations/**", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Contains("A person must make that change", result.Triage.Reason, StringComparison.Ordinal);
     }
 

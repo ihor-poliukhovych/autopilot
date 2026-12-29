@@ -507,14 +507,15 @@ public sealed partial class TaskOperations
         // A pr-conflict signal (ADR 0227) is about a task that waits for its rebuild: it goes once the task runs again.
         var runningNow = new PoolStateStore(scope.Workspace, scope.Project.Key).Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
         // The end of a failed switch-off is reported also for a task the pool has already closed (GitHub merged its pull request).
-        var current = signals.Where(s => s.Kind is TaskSignalKinds.AutoMergeHeadMoved or TaskSignalKinds.AutoMergeStillOn or TaskSignalKinds.AutoMergeNotSwitchedOff
+        var current = signals.Where(s => TaskSignalKinds.IsAutoMerge(s.Kind)
             ? entries.ContainsKey(s.TaskId) || (s.Kind == TaskSignalKinds.AutoMergeNotSwitchedOff && IsKnownLocalTask(scope, s.TaskId))
             : running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
                 && !(s.Kind is TaskSignalKinds.PrConflict or TaskSignalKinds.CiFailure && runningNow.Contains(s.TaskId))).ToList();
         var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
         var stillOn = current.Where(s => s.Kind == TaskSignalKinds.AutoMergeStillOn && !TaskSignalInbox.Hidden(s, dismissals))
             .Select(s => s.TaskId).ToHashSet(StringComparer.Ordinal);
-        current = [.. current.Where(s => s.Kind == TaskSignalKinds.AutoMergeStillOn || !stillOn.Contains(s.TaskId))];
+        // A still-on signal hides the other signals of the task, but not the other auto-merge reports: each says something else (ADR 0311).
+        current = [.. current.Where(s => TaskSignalKinds.IsAutoMerge(s.Kind) && s.Kind != TaskSignalKinds.AutoMergeHeadMoved || !stillOn.Contains(s.TaskId))];
         return [.. TaskSignalInbox.Newest(current, dismissals).Select(s =>
             new InboxItem(InboxKinds.Signal, s.TaskId, $"Task #{s.TaskId}: {TaskSignalKinds.Words(s.Kind)}", s.At, null, null)
             {

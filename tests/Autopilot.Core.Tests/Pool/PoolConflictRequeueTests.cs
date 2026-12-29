@@ -614,9 +614,10 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
         PoolHead(taskHead);
         var stopped = true;
-        var requeue = RequeueWith(git, () => stopped ? throw new OperationCanceledException() : null, () => true);
+        using var poolStop = new CancellationTokenSource();
+        var requeue = RequeueWith(git, () => { if (stopped) { poolStop.Cancel(); throw new OperationCanceledException(poolStop.Token); } return null; }, () => true);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow, poolStop.Token));
         Assert.Null(new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
 
@@ -624,6 +625,130 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
         Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
         Assert.Equal(mainHead, new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
+    }
+
+    /// <summary>A second published task with a conflicting pull request, listed after the first one.</summary>
+    private LocalTask AddSecondConflictingTask()
+    {
+        var second = _tasks.Add("Add the other thing");
+        new RunStore(_workspace, "shop").Record(new ImplementResult(second.Id, ImplementOutcome.Published, "ok", $"autopilot/{second.Number}", null, new GateDecision(GateOutcome.Passed, [])), DateTimeOffset.UtcNow);
+        _pushed.Record(second.Id, $"autopilot/{second.Number}", "p002", DateTimeOffset.UtcNow);
+        _pushed.Record(_task.Id, "autopilot/1", "p001", DateTimeOffset.UtcNow);
+        _source.Listed =
+        [
+            new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", "OPEN", Head: "autopilot/1", Mergeable: "CONFLICTING", HeadSha: "p001"),
+            new TaskPullRequest($"#{second.Number} Add the other thing", "https://github.com/acme/shop/pull/8", "OPEN", Head: $"autopilot/{second.Number}", Mergeable: "CONFLICTING", HeadSha: "p002"),
+        ];
+        return second;
+    }
+
+    private PoolConflictRequeue RequeueWithUpdater(PublishedBranchUpdater? updater, ConflictRequeueStore? store = null, Action<string>? log = null) =>
+        new(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            store ?? new ConflictRequeueStore(_workspace, "shop"), _source, "main", null, updater, RunFolder, _pushed, log);
+
+    private PublishedBranchUpdater PrecheckUpdater(Func<string, string?> precheck, PushedHeadStore? pushed = null) =>
+        new(new Autopilot.Core.Git.GitClient(Path.Combine(_temp, "none")), new AutopilotConfig(), Path.Combine(_temp, "wt"),
+            (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])), null, null, pushed, null, null,
+            (id, _) => Task.FromResult(precheck(id)));
+
+    [Fact]
+    public async Task A_cancellation_that_is_not_a_stop_of_the_pool_is_a_failed_update_and_the_look_goes_on()
+    {
+        var second = AddSecondConflictingTask();
+        var updater = PrecheckUpdater(id => id == _task.Id ? throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout") : "stale");
+        var requeue = RequeueWithUpdater(updater);
+
+        Assert.Equal([second.Id], await requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("HttpClient.Timeout", StringComparison.Ordinal) && c.Body.Contains("It is tried again", StringComparison.Ordinal));
+        Assert.Contains(_tasks.Show(second.Number)!.Comments, c => c.Body.Contains("the gate would refuse the update", StringComparison.Ordinal));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == second.Id);
+    }
+
+    [Fact]
+    public async Task A_cancelled_pool_token_still_stops_the_look()
+    {
+        var second = AddSecondConflictingTask();
+        using var stop = new CancellationTokenSource();
+        // The stop arrives during the update, and what the update throws does not name the pool's token.
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => { stop.Cancel(); throw new OperationCanceledException(); }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow, stop.Token));
+
+        // The pool's own stop is no failure: the start is taken back and nothing is said.
+        var store = new ConflictRequeueStore(_workspace, "shop");
+        var started = new[] { _task.Number, second.Number }.Select(store.Attempt).Where(a => a is not null).ToList();
+        Assert.Equal(0, Assert.Single(started)!.Tries);
+        Assert.Empty(_tasks.Show(_task.Number)!.Comments);
+        Assert.Empty(_tasks.Show(second.Number)!.Comments);
+        Assert.Empty(_pool.List());
+    }
+
+    /// <summary>Makes the next <paramref name="times"/> inserts of a pushed head fail in the database.</summary>
+    private void FailPushedHeadStore(int times)
+    {
+        using var connection = _workspace.Open();
+        using var command = connection.CreateCommand();
+        // RAISE(FAIL) keeps what the trigger did before it, so the count goes down with each failure.
+        command.CommandText = "CREATE TABLE test_failures (n INTEGER); INSERT INTO test_failures VALUES (" + times.ToString(System.Globalization.CultureInfo.InvariantCulture) + "); "
+            + "CREATE TRIGGER test_fail_pushed_head BEFORE INSERT ON pool_pushed_heads WHEN (SELECT n FROM test_failures) > 0 "
+            + "BEGIN UPDATE test_failures SET n = n - 1; SELECT RAISE(FAIL, 'disk full'); END;";
+        command.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task A_failed_store_of_the_pushed_head_is_said_as_such_and_tried_once_more(int failures, bool stored)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        FailPushedHeadStore(failures);
+        var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false }, Commands = new CommandsConfig { Regenerate = ["regen"] }, WritablePaths = ["src/**", "tests/**", "gen/**"] };
+        var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])),
+            (_, _, _, _) => Task.FromResult(true),
+            (_, dir, _, _, _) =>
+            {
+                File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            }, _pushed);
+        var requeue = new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        var pushedHead = await RemoteGitAsync(remote, "rev-parse", "autopilot/1");
+        Assert.NotEqual(taskHead, pushedHead);
+        var comment = Assert.Single(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("storing its head failed", StringComparison.Ordinal)).Body;
+        Assert.Contains("was pushed", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be updated", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("tried again", comment, StringComparison.Ordinal);
+        Assert.Contains(stored ? "stored on a second try" : "may take the commits for a person's", comment, StringComparison.Ordinal);
+        Assert.Empty(_pool.List());
+        Assert.Equal(stored, _pushed.WasPushed(_task.Id, "autopilot/1", pushedHead));
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    public async Task An_attempt_file_that_cannot_be_read_stops_only_that_task_and_is_logged(Type error)
+    {
+        var second = AddSecondConflictingTask();
+        var log = new List<string>();
+        var store = new ConflictRequeueStore(_workspace, "shop", null, _ =>
+            throw (Exception)Activator.CreateInstance(error, "access denied")!);
+        // The attempt file exists only for the first task; the second has none and is not read.
+        var path = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", _task.Number + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{}");
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => "stale"), store, log.Add);
+
+        Assert.Equal([second.Id], await requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        Assert.Contains(log, l => l.Contains(_task.Id, StringComparison.Ordinal) && l.Contains("access denied", StringComparison.Ordinal));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains(_pool.List(), e => e.WorkItemId == second.Id);
     }
 
     [Theory]
@@ -1328,7 +1453,9 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
     [Fact]
     public async Task Every_merged_pull_request_that_can_be_meant_is_reported()
     {
-        var (guard, _, _) = await FailedSwitchOffOfSevenAsync();
+        var (guard, store, _) = await FailedSwitchOffOfSevenAsync();
+        // A record from before the numbers were stored (ADR 0311) does not say which pull request the failure was about.
+        store.Set(_task.Id, store.Get(_task.Id)! with { FailedPullRequests = null });
         _source.Listed = [Ended(9, "CLOSED"), Ended(8, "MERGED"), Ended(7, "MERGED")];
 
         await guard.RunAsync("run1", DateTimeOffset.UtcNow);
@@ -1355,6 +1482,157 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         var listings = _source.Listings;
         await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddHours(26));
         Assert.Equal(listings, _source.Listings);
+    }
+
+    [Fact]
+    public async Task A_merged_pull_request_and_another_one_switched_off_in_one_look_are_both_reported_and_dismissed_apart()
+    {
+        var (guard, store, _) = Guard(url => url == Url(7) ? "permission denied" : null);
+        _source.Listed = [Pull(7, "autopilot/1")];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.True(store.Get(_task.Id)!.SwitchOffFailed);
+        _source.Listed = [Ended(7, "MERGED"), Pull(8, "autopilot/1")];
+
+        var look = DateTimeOffset.UtcNow;
+        await guard.RunAsync("run1", look);
+
+        var signals = TaskSignal.Since(_events, DateTimeOffset.MinValue).Where(s => s.At > look.AddMinutes(-1)).ToList();
+        Assert.Equal([TaskSignalKinds.AutoMergeNotSwitchedOff, TaskSignalKinds.AutoMergeHeadMoved], signals.Select(s => s.Kind));
+        Assert.Equal(2, TaskSignalInbox.Newest(signals, []).Count);
+        var dismissed = new[] { new Autopilot.Core.Workspace.InboxSignalDismissal(_task.Id, TaskSignalKinds.AutoMergeHeadMoved, signals[1].Head ?? string.Empty, look) };
+        Assert.Equal(TaskSignalKinds.AutoMergeNotSwitchedOff, Assert.Single(TaskSignalInbox.Newest(signals, dismissed)).Kind);
+    }
+
+    [Fact]
+    public async Task The_end_of_a_failed_switch_off_names_only_the_pull_request_it_was_about()
+    {
+        var (guard, store, _) = Guard(_ => "permission denied");
+        _source.Listed = [Ended(7, "MERGED"), Pull(8, "autopilot/1")];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+        Assert.Equal("8", store.Get(_task.Id)!.FailedPullRequests);
+
+        // A person switched auto-merge off by hand on the newer pull request; the older one was merged under its own decision.
+        _source.Listed = [Ended(7, "MERGED"), Pull(8, "autopilot/1", autoMerge: false)];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Empty(Reports());
+        Assert.False(store.Get(_task.Id)!.On);
+
+        // When the pull request of the failure is the merged one, only it is named.
+        store.Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "failed", HeadA, SwitchOffFailed: true, FailedPullRequests: "8"));
+        _source.Listed = [Ended(7, "MERGED"), Ended(8, "MERGED")];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        var summary = Assert.Single(Reports()).Summary;
+        Assert.Contains(Url(8) + " is now merged", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain(Url(7), summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_publish_that_starts_after_the_listing_and_is_stopped_before_it_stores_stays_watched()
+    {
+        var (guard, store, disabled) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+        var stopped = new TaskCompletionSource<Autopilot.Core.PullRequests.AutoMergeDecision>();
+        Task<PublishResult>? publish = null;
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+        _source.WhileListing = () => publish ??= PublishAsync(now, () => stopped.Task);
+
+        // The old auto-merge is switched off; the publish then switches it on again and is stopped before it stores.
+        await guard.RunAsync("run1", now);
+        stopped.SetException(new InvalidOperationException("the pool was stopped"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publish!);
+
+        Assert.Equal([Url(7)], disabled);
+        Assert.True(store.Get(_task.Id)!.On);
+
+        // A later push that nobody judged is switched off too.
+        _source.HeadSha = "cccccccccccc3333333333333333333333333333";
+        await guard.RunAsync("run1", now.AddMinutes(5));
+        Assert.Equal([Url(7), Url(7)], disabled);
+
+        // Once the publish is too old to be still running, the watching ends.
+        _source.AutoMergeOn = false;
+        await guard.RunAsync("run1", now.AddMinutes(31));
+        Assert.False(store.Get(_task.Id)!.On);
+    }
+
+    [Fact]
+    public async Task A_publish_that_stores_the_same_decision_again_during_a_switch_off_is_not_stored_off()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var judged = new Autopilot.Core.PullRequests.AutoMergeDecision(true, "on", HeadA);
+        var again = true;
+        var (guard, store, disabled) = Guard(url =>
+        {
+            if (url == Url(8) && again)
+            {
+                again = false;
+                PublishAsync(now.AddMinutes(1), () => Task.FromResult(judged)).GetAwaiter().GetResult();
+            }
+
+            return null;
+        });
+        await PublishAsync(now, () => Task.FromResult(judged));
+        _source.Listed = [Pull(8, "autopilot/1", HeadA)];
+
+        await guard.RunAsync("run1", now.AddMinutes(1));
+
+        Assert.True(store.Get(_task.Id)!.On);
+        _source.Listed = [Pull(7, "autopilot/1", HeadB)];
+        await guard.RunAsync("run1", now.AddMinutes(2));
+        Assert.Equal([Url(8), Url(7)], disabled);
+    }
+
+    [Fact]
+    public async Task A_switch_off_that_works_while_a_publish_runs_ends_the_failure_and_keeps_watching()
+    {
+        var (guard, store, _) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+        store.Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "still ON", HeadA, SwitchOffFailed: true, FailedPullRequests: "7"));
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PublishAsync(now, async () =>
+        {
+            await guard.RunAsync("run1", now.AddMinutes(1));
+            throw new InvalidOperationException("the pool was stopped");
+        }));
+
+        var kept = store.Get(_task.Id)!;
+        Assert.True(kept.On);
+        Assert.False(kept.SwitchOffFailed);
+        Assert.Null(kept.FailedPullRequests);
+    }
+
+    [Theory]
+    [InlineData("MERGED", "is now merged")]
+    [InlineData("CLOSED", "is now closed")]
+    public async Task A_closed_task_whose_failed_pull_request_left_the_listing_is_ended_while_another_one_is_listed(string state, string said)
+    {
+        var (guard, store, _) = await FailedSwitchOffOfSevenAsync();
+        _tasks.Close(_task.Number);
+        _source.Listed = [Ended(8, state)];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.False(store.Get(_task.Id)!.On);
+        Assert.Contains(Url(8) + " " + said, Assert.Single(Reports()).Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_decision_is_bound_to_its_pull_request_and_an_older_one_for_the_same_commit_decides_nothing_about_a_new_one()
+    {
+        var (guard, store, disabled) = Guard(_ => null);
+        await PublishAsync(DateTimeOffset.UtcNow, () => Task.FromResult(new Autopilot.Core.PullRequests.AutoMergeDecision(true, "on", HeadA)));
+        Assert.Equal("7", store.Get(_task.Id)!.PullRequest);
+
+        _source.Listed = [Pull(7, "autopilot/1", HeadA), Pull(8, "autopilot/1", HeadA)];
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Equal([Url(8)], disabled);
+        Assert.Contains("pull request #7", Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue)).Summary, StringComparison.Ordinal);
     }
 
     private sealed class Publishes(Func<Task<Autopilot.Core.PullRequests.AutoMergeDecision>> publish) : IPublisher
