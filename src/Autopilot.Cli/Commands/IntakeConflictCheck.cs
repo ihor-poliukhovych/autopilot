@@ -1,3 +1,4 @@
+using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Intake;
@@ -60,6 +61,33 @@ internal static class IntakeConflictCheck
         {
             // A failed look must not fail the intake.
         }
+    }
+
+    /// <summary>
+    /// The conflict update of a pool run (ADR 0241, 0301) with its real parts: the facts of the gate, the task's paths from the stored
+    /// triage, the check of that triage before the agent runs, the switch-off of auto-merge before the push, and the claim check.
+    /// The agent that resolves a code conflict is the one of the caller.
+    /// </summary>
+    internal static (PoolConflictRequeue Requeue, PoolAutoMergeGuard Guard) CreateRequeue(
+        ProjectTarget target, CliContext context, AutopilotConfig config, GitClient git, string worktreeRoot, LocalTaskService tasks,
+        ITaskPullRequestSource source, Func<string, CancellationToken, Task<WorkItem?>> getItem, PublishedConflictAgent agent,
+        PoolStateStore state, string runId, TimeProvider clock, GhProcessRun gh)
+    {
+        var (project, workspace) = target.RequireRegistered();
+        var guard = AutoMergeGuard(target, config, tasks, source, gh);
+        var mergeGate = new PublishedMergeGate(git, config,
+            context.FactsCollectorFactory?.Invoke(config) ?? ProjectServices.CreateFacts(git, config, worktreeRoot, target.RepoRoot, target.DataFolder, workspace),
+            new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder), getItem);
+        var updater = new PublishedBranchUpdater(git, config, worktreeRoot, mergeGate.JudgeAsync, agent,
+            pushed: new PushedHeadStore(workspace, project.Key),
+            confirmClaim: (taskId, claimToken) => new SourceClaimGuard(tasks, context.TaskSourceClient).ConfirmAsync(taskId, null, wait: false, claimToken),
+            autoMergeOff: (taskId, prBranch, agentRan, offToken) => guard.SwitchOffBeforePushAsync(runId, taskId, prBranch, agentRan, clock.GetUtcNow(), offToken),
+            precheck: mergeGate.CheckTriageAsync,
+            log: context.Out.WriteLine);
+        var requeue = new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, new PoolService(workspace, project.Key),
+            new PoolRunEventStore(workspace, project.Key), new ConflictRequeueStore(workspace, project.Key), source, config.BaseBranch, config, updater,
+            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder), new PushedHeadStore(workspace, project.Key));
+        return (requeue, guard);
     }
 
     /// <summary>The guard of ADR 0289 with <c>gh</c>, for this look and the one of a pool run.</summary>

@@ -424,6 +424,16 @@ Before that, the pool tries to update the pull request's own branch: it merges t
 the full merge gate (ADR 0241, 0301). It switches auto-merge off before it pushes, and it stays off until the task is
 published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above.
 
+- **Triage result.** The stored triage result is read first, before the agent or the gate runs. A missing one, or one made
+  for an older text of the task (the text was edited after triage), refuses the update at once, so no paid run is made.
+  The task is commented and rebuilt.
+- **Stop.** The main head is stored after the update ended (pushed, refused or fell back to a rebuild). A pool that is
+  stopped during the update leaves it unstored, so the next look on the same main head tries the update again.
+- **Cut-off run.** A test run that was cut off, or a gate that timed out, is tried once more, as in the ordinary gate
+  (ADR 0052). A second one in the same update refuses it.
+- **Warnings.** The warnings of the gate (a new package reference, flaky tests, a red base) are written to the pool log
+  and to the task comment of the update.
+
 ## A published task whose pull request has a red CI is sent back (ADR 0251)
 
 The same look reads the head commit and the checks of the open pull request. When a check finished red (`FAILURE`,

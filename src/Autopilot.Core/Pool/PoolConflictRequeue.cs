@@ -93,9 +93,9 @@ public sealed class PoolConflictRequeue(
             if (conflicting)
             {
                 var url = open[0].Url;
-                store.Record(task.Id, mainHead!, url, now);
                 if (!PoolOnly(task.Id, open))
                 {
+                    store.Record(task.Id, mainHead!, url, now);
                     // ADR 0269: the head is not one the pool pushed (or nothing is recorded), so a person's commits may be on it.
                     // No rebuild, no update, nothing written to GitHub; the Inbox gets the signal once per main head.
                     var person = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
@@ -117,9 +117,15 @@ public sealed class PoolConflictRequeue(
                     }
 
                     updated = update.Updated;
+                    var warned = update.Warnings.Count == 0 ? string.Empty
+                        : $" Gate warnings: {string.Join("; ", update.Warnings)}";
                     if (!updated)
                     {
-                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}", "autopilot");
+                        tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: {update.Detail}{warned}", "autopilot");
+                    }
+                    else if (warned.Length > 0)
+                    {
+                        tasks.Comment(task.Number, $"The pull request {url} was updated in place ({update.Detail}).{warned}", "autopilot");
                     }
                 }
 
@@ -131,6 +137,10 @@ public sealed class PoolConflictRequeue(
                     events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
                     queued = true;
                 }
+
+                // Only now, after the update ended (pushed, failed or fell back to a rebuild): a pool stopped meanwhile
+                // leaves the head unrecorded, so the next look on the same base head tries the update again.
+                store.Record(task.Id, mainHead!, url, now);
             }
 
             if (red is not null)
