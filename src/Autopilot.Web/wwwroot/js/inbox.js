@@ -18,6 +18,9 @@ import { renderMarkdownNodes } from './markdown.js';
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const letter = index => String.fromCharCode(65 + index);
 
+// One task can have several signals; this is what a dismissal names on the server (task, kind, head).
+const signalKey = item => JSON.stringify([item.id, item.signal?.kind ?? null, item.signal?.head ?? null]);
+
 /** Keeps the count badge on the Inbox tab equal to the list; no badge when nothing waits. */
 function setBadge(key, count) {
   const link = globalThis.document?.querySelector?.(`#tabs a[href="#/p/${encodeURIComponent(key)}/inbox"]`);
@@ -273,7 +276,7 @@ export async function render({ view, key, rest = [] }) {
   let signals = [];           // task signals: something to look at, not counted in "Waits for you"
   let shownSignals = [];
   const dismissing = new Set();
-  const signalRows = new Map();  // signal id -> its row, apart from the rows of the lists above
+  const signalRows = new Map();  // signal key -> its row, apart from the rows of the lists above
   const signalsCount = h('span', { class: 'n' });
   const signalsList = h('ul', { class: 'w-list' });
   const signalsPanel = h('section', { class: 'panel', 'data-part': 'signals', 'aria-label': 'Task signals' },
@@ -530,8 +533,8 @@ export async function render({ view, key, rest = [] }) {
   function paintSignals() {
     const now = Date.now();
     const next = signals.map(item => {
-      const rowKey = `signal:${item.id}`;
-      const sig = JSON.stringify([item, dismissing.has(item.id)]);
+      const rowKey = signalKey(item);
+      const sig = JSON.stringify([item, dismissing.has(rowKey)]);
       let row = signalRows.get(rowKey);
       if (!row || row.sig !== sig) {
         row = makeSignalRow(item);
@@ -539,9 +542,12 @@ export async function render({ view, key, rest = [] }) {
         signalRows.set(rowKey, row);
       }
       row.age.textContent = waited(item.createdAt, now);
+      // Set on each paint, not at the build: a sibling that comes or goes must not rebuild this row and lose the focus.
+      const words = signals.filter(i => i.id === item.id).length > 1 ? `: ${item.title.replace(/^Task #[^:]*: /, '')}` : '';
+      row.button.setAttribute('aria-label', `Dismiss the signal of #${item.id}${words}`);
       return row.el;
     });
-    for (const k of [...signalRows.keys()]) if (!signals.some(i => `signal:${i.id}` === k)) signalRows.delete(k);
+    for (const k of [...signalRows.keys()]) if (!signals.some(i => signalKey(i) === k)) signalRows.delete(k);
     signalsCount.textContent = String(signals.length);
     // As in the list above: moving an unchanged row would take the focus out of it.
     if (shownSignals.length !== next.length || next.some((el, i) => shownSignals[i] !== el)) { signalsList.replaceChildren(...next); shownSignals = next; }
@@ -574,11 +580,11 @@ export async function render({ view, key, rest = [] }) {
   function makeSignalRow(item) {
     const s = item.signal || {};
     const problem = s.verdict === 'problem';
-    const busy = dismissing.has(item.id);
+    const busy = dismissing.has(signalKey(item));
     const facts = s.facts || [];
     const detail = [...facts, ...(s.evidence || []).map(p => 'Evidence: ' + p)].join('\n');
     const age = h('span', { class: 'age ' + (problem ? 'red' : 'amber'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
-    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal', 'aria-label': `Dismiss the signal of #${item.id}`,
+    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal',
       disabled: busy, onclick: () => dismissSignal(item) }, busy ? 'Dismissing…' : 'Dismiss');
     const li = h('li', { class: 'w-row' + (busy ? ' busy' : ''), 'data-kind': 'signal', 'data-id': item.id, 'aria-busy': busy ? 'true' : null },
       h('div', { class: 'w-line' }, h('span', { class: 'ring' + (problem ? '' : ' q'), 'aria-hidden': 'true' }),
@@ -592,24 +598,25 @@ export async function render({ view, key, rest = [] }) {
   /** Hides the signal that is shown: its kind and head go along, so a newer one that arrived meanwhile stays. */
   async function dismissSignal(item) {
     const id = item.id;
-    if (dismissing.has(id)) return;
-    const at = signals.findIndex(i => i.id === id);
-    dismissing.add(id); paint();
+    const own = signalKey(item);
+    if (dismissing.has(own)) return;
+    const at = signals.findIndex(i => signalKey(i) === own);
+    dismissing.add(own); paint();
     try {
       await post(`${base(key)}/inbox/signals/${encodeURIComponent(id)}/dismiss`, { kind: item.signal?.kind, head: item.signal?.head ?? null });
     } catch (e) {
-      dismissing.delete(id); paint();
-      signalRows.get(`signal:${id}`)?.button.focus?.();
+      dismissing.delete(own); paint();
+      signalRows.get(own)?.button.focus?.();
       toast(e.message, true);
       return;
     }
     toast(`The signal of #${id} is dismissed.`);
-    try { await load(); } catch { signals = signals.filter(i => i.id !== id); }
-    dismissing.delete(id); paint();
+    try { await load(); } catch { signals = signals.filter(i => signalKey(i) !== own); }
+    dismissing.delete(own); paint();
     // The focus goes to the next signal's Dismiss, else to the first thing to act on in the page's list.
     const following = signals[Math.min(Math.max(at, 0), signals.length - 1)];
     const focusable = 'a[href], button, input, textarea, [tabindex="0"]';
-    const target = following ? signalRows.get(`signal:${following.id}`)?.button
+    const target = following ? signalRows.get(signalKey(following))?.button
       : waitsBody.querySelector?.(focusable) ?? answeredBody.querySelector?.(focusable);
     target?.focus?.();
   }
@@ -679,7 +686,7 @@ export async function render({ view, key, rest = [] }) {
       placed.add(k);
       next.push(groupEl(k, sameChange.get(k).map(rowEl), sameChange.get(k)));
     }
-    for (const k of [...rows.keys()]) if (!k.startsWith('signal:') && !items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    for (const k of [...rows.keys()]) if (!items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
     for (const k of [...groupRows.keys()]) if (!placed.has(k)) groupRows.delete(k);
     // Only re-order the list when it really changed: moving a row would take the focus out of its note.
     if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }

@@ -54,6 +54,10 @@ public sealed class AutoMergeStoreLockTests : IDisposable
 
         Assert.True(result.Succeeded);
         Assert.Contains(tasks.Show(task.Number)!.History, h => h.Summary == "The auto-merge decision could not be stored.");
+        // ADR 0311: the history line is not the only trace; the Inbox gets a signal.
+        var signal = Assert.Single(Autopilot.Core.Pool.TaskSignal.Since(new Autopilot.Core.Pool.PoolRunEventStore(workspace, "shop"), DateTimeOffset.MinValue));
+        Assert.Equal(Autopilot.Core.Pool.TaskSignalKinds.AutoMergeNotStored, signal.Kind);
+        Assert.Equal(task.Id, signal.TaskId);
     }
 
     private sealed class On : IPublisher

@@ -920,6 +920,11 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Equal(("src/a/**", "src/a/z.cs"), pair!.Value);
         Assert.Equal("src/a/** and src/a/z.cs cover the same files", PathOverlap.Describe(pair!.Value));
         Assert.Equal("both change src/a/**", PathOverlap.Describe(("src/a/**", "src/a/**")));
+
+        // An entry with "!" names what a task leaves out: it is never an overlapping pattern.
+        Assert.False(PathOverlap.Overlaps(["src/a/**", "!**/*Auth*.cs"], ["src/b/**", "!**/*Auth*.cs"]));
+        Assert.False(PathOverlap.Overlaps(["!src/a/**"], ["src/a/x.cs"]));
+        Assert.Equal(("src/a/**", "src/a/z.cs"), PathOverlap.Find(["!**/*Auth*.cs", "src/a/**"], ["!**/*Auth*.cs", "src/a/z.cs"])!.Value);
     }
 
     [Fact]
