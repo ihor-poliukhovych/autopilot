@@ -25,13 +25,13 @@ internal static partial class AssertionStatements
     private static partial Regex Title();
 
     /// <summary>Every method of the file that stands in no other method, in order.</summary>
-    public static List<Owner> Methods(string content, string path, bool extended = false) =>
-        [.. Scopes(Read(content, path, extended), path).Select(m => m.Owner)];
+    public static List<Owner> Methods(string content, string path, bool extended = false, bool holes = false) =>
+        [.. Scopes(Read(content, path, extended, holes), path).Select(m => m.Owner)];
 
     /// <summary>Each assertion of <see cref="Of"/> with the method it stands in; null outside every method.</summary>
     public static List<(Owner? Owner, Assertion Assertion, List<int> Lines)> Owned(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed = null)
     {
-        var methods = Scopes(Read(content, path, reading.Extended), path);
+        var methods = Scopes(Read(content, path, reading.Extended, reading.Holes), path);
         return [.. Of(content, path, reading, helpers, followed)
             .Select(a => ((Owner?)methods.FirstOrDefault(m => m.From <= a.At && a.At <= m.To).Owner, a.Assertion, a.Lines))];
     }

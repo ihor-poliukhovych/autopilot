@@ -41,19 +41,6 @@ internal sealed partial class ProjectHelpers
     private static partial Regex TypeShape();
 
     private readonly Dictionary<string, Project> _projects = new(StringComparer.OrdinalIgnoreCase);
-    private readonly TimeSpan _limit;
-    private readonly Func<string, string> _read;
-
-    /// <summary>The longest the scan of one project may take. When it is reached, the readings go on without helpers.</summary>
-    public static readonly TimeSpan DefaultLimit = TimeSpan.FromSeconds(30);
-
-    /// <param name="limit">The time limit of the scan of one project; <see cref="DefaultLimit"/> when null.</param>
-    /// <param name="read">How a file is read; a test injects a slow one.</param>
-    public ProjectHelpers(TimeSpan? limit = null, Func<string, string>? read = null)
-    {
-        _limit = limit ?? DefaultLimit;
-        _read = read ?? File.ReadAllText;
-    }
 
     [GeneratedRegex(@"(?<![\w$.])(?<!\bnew\s+)(?:this\.)?(?<name>[A-Za-z_]\w*)\s*(?:<[^()]*>)?\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex PlainCall();
@@ -235,11 +222,11 @@ internal sealed partial class ProjectHelpers
     }
 
     // The C# and project files under the folder, build output and packages aside. Null when there are too many.
-    private static List<string>? Sources(string root, CancellationToken stop)
+    private static List<string>? Sources(string root)
     {
         var files = new List<string>();
         var folders = new Stack<string>([root]);
-        while (folders.TryPop(out var folder) && !stop.IsCancellationRequested)
+        while (folders.TryPop(out var folder))
         {
             files.AddRange(Entries(folder, "*.cs*", folders: false)
                 .Where(f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)));
@@ -257,40 +244,8 @@ internal sealed partial class ProjectHelpers
         return files;
     }
 
-    private Project Load(string root)
-    {
-        if (_projects.TryGetValue(root, out var known))
-        {
-            return known;
-        }
-
-        var scan = new Scan();
-        using var stop = new CancellationTokenSource();
-        var task = Task.Run(() => ReadAll(root, scan, stop.Token));
-        bool finished;
-        try
-        {
-            finished = task.Wait(_limit);
-        }
-        catch (AggregateException)
-        {
-            finished = false;
-        }
-
-        // Past the limit the readings go on without helpers; the scan is told to stop and its files are not used.
-        stop.Cancel();
-        return _projects[root] = finished ? new Project(scan.Files, scan.Moq) : new Project([], scan.Moq);
-    }
-
-    private sealed class Scan
-    {
-        public Dictionary<string, string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-        public volatile bool Moq;
-    }
-
-    // A regular file is not empty when it holds text, and a pipe or a device file reports no size: it is skipped, never opened,
-    // because opening a pipe waits for a writer for ever. An empty file declares nothing.
+    // A pipe or a device file reports no size and is never opened, because opening a pipe waits for a writer. An empty file
+    // is left out too: it declares nothing.
     private static bool IsRegular(string file)
     {
         try
@@ -303,15 +258,17 @@ internal sealed partial class ProjectHelpers
         }
     }
 
-    private void ReadAll(string root, Scan scan, CancellationToken stop)
+    private Project Load(string root)
     {
-        foreach (var file in Sources(root, stop) ?? [])
+        if (_projects.TryGetValue(root, out var known))
         {
-            if (stop.IsCancellationRequested)
-            {
-                return;
-            }
+            return known;
+        }
 
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var moq = false;
+        foreach (var file in Sources(root) ?? [])
+        {
             var source = file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
             if (!IsRegular(file))
             {
@@ -320,11 +277,11 @@ internal sealed partial class ProjectHelpers
 
             try
             {
-                var text = _read(file);
-                scan.Moq |= source ? text.Contains("global using", StringComparison.Ordinal) && GlobalMoqUsing().IsMatch(text) : ProjectMoqUsing().IsMatch(text);
+                var text = File.ReadAllText(file);
+                moq |= source ? text.Contains("global using", StringComparison.Ordinal) && GlobalMoqUsing().IsMatch(text) : ProjectMoqUsing().IsMatch(text);
                 if (source)
                 {
-                    scan.Files[Path.GetFullPath(file)] = text;
+                    files[Path.GetFullPath(file)] = text;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -332,5 +289,7 @@ internal sealed partial class ProjectHelpers
                 // A file that cannot be read declares no helper we can see.
             }
         }
+
+        return _projects[root] = new Project(files, moq);
     }
 }
