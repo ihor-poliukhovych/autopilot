@@ -72,7 +72,7 @@ export function cardView(p, first = { given: false }, workspace = '') {
     : pill(p.state, stateTone(p.state));
   const top = h('div', { class: 'ov-top' }, name, state);
   if (p.needCount) top.append(h('span', { class: 'ov-right' }, h('a', { class: 'ov-hit', href: `#/p/${keyOf(p)}/inbox`, 'data-part': 'need-count' }, pill(needYouText(p.needCount), 'warn'))));
-  // Issue 1012: a stored schedule with no job in the scheduler, whether or not a pool runs.
+  // A stored schedule with no job in the scheduler, whether or not a pool runs.
   const missing = () => (p.missingSchedules?.length
     ? h('div', { class: 'ov-error', 'data-part': 'missing-schedules' },
       `Not installed in the system's scheduler: ${p.missingSchedules.join('; ')}. Run: `, h('code', {}, p.reinstallCommand))

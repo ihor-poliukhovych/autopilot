@@ -1108,7 +1108,7 @@ export async function render({ view, key, rest = [] }) {
     ];
   }
 
-  /** Tracker project (issue 703): the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
+  /** Tracker project: the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
   function trackerAnswerPart(item, q, busy) {
     const id = item.id;
     return h('div', { class: 'q-tracker', 'data-part': 'tracker-answer' },

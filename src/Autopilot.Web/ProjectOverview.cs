@@ -47,7 +47,7 @@ public sealed record ProjectOverview(string Key, string Name)
     /// <summary>"start" or "resume" when there is something to start; null otherwise.</summary>
     public string? Action { get; init; }
 
-    /// <summary>Issue 1012: what the workspace stores as a schedule that is on but has no job in the system's scheduler (a line each).</summary>
+    /// <summary>What the workspace stores as a schedule that is on but has no job in the system's scheduler (a line each).</summary>
     public IReadOnlyList<string> MissingSchedules { get; init; } = [];
 
     /// <summary>The command that installs the missing schedules again; null when none is missing.</summary>
