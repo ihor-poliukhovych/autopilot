@@ -351,7 +351,7 @@ public sealed partial class AutopilotPipeline
             }
             else
             {
-                await Process.ProcessRunner.RunAsync("git", ["rm", "--cached", "--ignore-unmatch", "-q", "--", file], worktree, ct: ct).ConfigureAwait(false);
+                await Process.ProcessRunner.RunAsync("git", [.. GitHooks.OffArguments(), "rm", "--cached", "--ignore-unmatch", "-q", "--", file], worktree, ct: ct).ConfigureAwait(false);
                 if (File.Exists(full))
                 {
                     File.Delete(full);

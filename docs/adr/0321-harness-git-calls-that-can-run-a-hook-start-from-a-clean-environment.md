@@ -26,7 +26,9 @@ environment of `worktree add` and `merge` would break LFS, the SSH agent, creden
   (add, reset, merge, merge --abort, checkout, branch, update-ref, worktree add and the rest) and `GitClient.RunAsync`,
   which the other parts use (the knowledge base branch, the published branch updater, the integration service, the ADR
   number repair). The calls that start `git` themselves also pass the hooks-off argument (`checkout HEAD -- file` of the
-  pipeline) or `--no-verify` (the push of the final pull request).
+  pipeline, `rm --cached` of the revert) and the push of the final pull request. The push keeps `--no-verify`, but that skips
+  only `pre-push`; git still runs `reference-transaction` when it updates the remote-tracking ref, so the hooks-off
+  argument is needed too.
 - Only `git commit` runs the repository's hooks, so a commit-msg hook that rejects a subject still rejects it. It starts
   from the allow-list of `ChildEnvironment` with a fake profile (`ChildProfile`). With `sandbox.runAs` set its hooks are
   off too. `GitHooks.OffFor(config)` is the one place that decides this; the callers pass its result to

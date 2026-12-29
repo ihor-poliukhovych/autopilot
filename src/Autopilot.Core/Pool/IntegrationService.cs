@@ -1157,7 +1157,7 @@ public sealed class IntegrationService(
 
         Guard(info.Branch);
         run ??= (file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), null, token);
-        var push = await run("git", ["push", "--no-verify", "--set-upstream", config.Remote, info.Branch], ct).ConfigureAwait(false);
+        var push = await run("git", [.. GitHooks.OffArguments(), "push", "--no-verify", "--set-upstream", config.Remote, info.Branch], ct).ConfigureAwait(false);
         if (!push.Succeeded)
         {
             throw new GitException($"git push failed: {push.StandardError.Trim()}");
