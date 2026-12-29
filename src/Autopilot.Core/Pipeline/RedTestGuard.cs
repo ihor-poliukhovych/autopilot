@@ -119,8 +119,8 @@ public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnly
 /// <summary>
 /// Compares the red test files of a worktree with their red version. A deleted file, a removed test method or
 /// assertion, a skip or ignore attribute that was not there, or an assertion that changed (a different expected
-/// value, a weaker check) is a violation. An assertion is the whole statement, or a call of a method of the same file
-/// that asserts (<see cref="AssertionStatements"/>). Any other change is a setup or compile fix: it is allowed only when the
+/// value, a weaker check) is a violation. An assertion is the whole statement, or a call of a method that asserts: one of the
+/// same file, or one of the same test project that <see cref="ProjectHelpers"/> follows (ADR 0303). Any other change is a setup or compile fix: it is allowed only when the
 /// implementer named the file in its doubts.
 /// </summary>
 public static partial class RedTestGuard
@@ -136,7 +136,9 @@ public static partial class RedTestGuard
     public const string ExistingLoosenedRule = "existingtest.loosened";
     public const string ExistingUnreportedRule = "existingtest.unreported";
 
-    [GeneratedRegex(@"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s", RegexOptions.CultureInvariant)]
+    private const string AssertionShapes = @"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s";
+
+    [GeneratedRegex(AssertionShapes, RegexOptions.CultureInvariant)]
     private static partial Regex AssertionPattern();
 
     [GeneratedRegex(@"^\s*\[\s*(Fact|Theory|Test|TestMethod|TestCase|DataTestMethod)\b|^\s*@(Test|ParameterizedTest)\b|^\s*(it|test)\s*\(|^\s*(async\s+)?def\s+test_", RegexOptions.CultureInvariant)]
@@ -157,6 +159,7 @@ public static partial class RedTestGuard
         ArgumentNullException.ThrowIfNull(doubts);
         var findings = new List<GateFinding>();
         var setup = new List<string>();
+        var projects = new ProjectHelpers();
         foreach (var path in snapshot.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -185,10 +188,10 @@ public static partial class RedTestGuard
                 continue;
             }
 
-            var problems = Compare(path, before, now);
-            if (problems.Count > 0)
+            var problems = Compare(path, before, now, projects.For(worktree, path, before, now), out var seen);
+            findings.AddRange(problems);
+            if (seen)
             {
-                findings.AddRange(problems);
                 continue;
             }
 
@@ -218,6 +221,7 @@ public static partial class RedTestGuard
         var changes = new List<AssertionChange>();
         var approvable = new List<GateFinding>();
         var lost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var projects = new ProjectHelpers();
         foreach (var path in baseFiles.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -253,15 +257,15 @@ public static partial class RedTestGuard
             }
 
             var listed = changes.Count;
-            var problems = Compare(path, before, now, existing: true, changes, approvable);
+            var problems = Compare(path, before, now, projects.For(worktree, path, before, now), out var seen, existing: true, changes, approvable);
             if (changes.Skip(listed).Any() && approvable.Any(f => f.RuleId == ExistingRemovedRule && problems.Contains(f)))
             {
                 lost.Add(path.Replace('\\', '/'));
             }
 
-            if (problems.Count > 0)
+            findings.AddRange(problems);
+            if (seen)
             {
-                findings.AddRange(problems);
                 continue;
             }
 
@@ -296,7 +300,7 @@ public static partial class RedTestGuard
         return open.Count > 0 && otherwisePassed ? open : null;
     }
 
-    private static List<GateFinding> Compare(string path, string before, string now, bool existing = false, List<AssertionChange>? changes = null, List<GateFinding>? approvable = null)
+    private static List<GateFinding> Compare(string path, string before, string now, ProjectHelpers.Use project, out bool seen, bool existing = false, List<AssertionChange>? changes = null, List<GateFinding>? approvable = null)
     {
         var removedRule = existing ? ExistingRemovedRule : RemovedRule;
         var skippedRule = existing ? ExistingSkippedRule : SkippedRule;
@@ -322,60 +326,25 @@ public static partial class RedTestGuard
                 + (existing ? " " + CannotBeApproved("take the marker out", "add it") : string.Empty)));
         }
 
-        // The helpers of both versions, so that a call counts the same on both sides.
-        var helpers = AssertionStatements.Helpers(before, path, AssertionPattern());
-        helpers.UnionWith(AssertionStatements.Helpers(now, path, AssertionPattern()));
-        var oldAsserts = AssertionStatements.Of(before, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
-        var newAsserts = AssertionStatements.Of(now, path, AssertionPattern(), helpers).Select(a => a.Assertion).ToList();
-        // Removed counts by the assertion lines and, with the helper calls, by the statements: neither may hide the other.
-        var removed = Math.Max(
-            oldLines.Count(l => AssertionPattern().IsMatch(l)) - newLines.Count(l => AssertionPattern().IsMatch(l)),
-            oldAsserts.Count - newAsserts.Count);
-        var remaining = newAsserts.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
-        var missing = new List<AssertionStatements.Assertion>();
-        foreach (var line in oldAsserts)
-        {
-            if (remaining.TryGetValue(line, out var left) && left > 0)
-            {
-                remaining[line] = left - 1;
-            }
-            else
-            {
-                missing.Add(line);
-            }
-        }
-
-        GateFinding? finding = removed > 0
-            ? new GateFinding(removedRule, $"{path}: {removed} assertion(s) were removed.")
-            : missing.Count > 0
-                ? new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0].Text}`.")
-                : null;
-        if (finding is not null)
-        {
-            found.Add(finding);
-            // A person can approve what can be listed: every removed assertion must be among the lines that are gone.
-            if (changes is not null && missing.Count > 0 && missing.Count >= removed)
-            {
-                approvable?.Add(finding);
-                ListChanges(path, before, now, helpers, changes);
-            }
-        }
-
+        // A file the plain reading finds nothing in is still a setup change, which the implementer has to name.
+        var other = found.Count > 0;
+        seen = CompareAssertions(path, before, now, project, existing, found, changes, approvable) || other;
         return found;
     }
 
     // The lines each test method lost, each paired in order with a line that method gained. Compared per method, so that a line
     // is listed under the test that lost it, whatever another test holds (ADR 0285).
-    private static void ListChanges(string path, string before, string now, IReadOnlySet<string> helpers, List<AssertionChange> changes)
+    private static void ListChanges(string path, string before, string now, AssertionStatements.Reading reading, IReadOnlySet<string> helpers, Regex? followed,
+        List<(AssertionChange Change, List<int> Lines)> changes)
     {
         var file = path.Replace('\\', '/');
-        var old = AssertionStatements.Owned(before, path, AssertionPattern(), helpers);
-        var methods = AssertionStatements.Methods(before, path);
-        var after = AssertionStatements.Methods(now, path);
+        var old = AssertionStatements.Owned(before, path, reading, helpers, followed);
+        var methods = AssertionStatements.Methods(before, path, reading.Extended);
+        var after = AssertionStatements.Methods(now, path, reading.Extended);
         var renamed = SameTests(methods, after);
         AssertionStatements.Owner? Known(AssertionStatements.Owner? owner) =>
             owner is not null && renamed.TryGetValue(owner.Id, out var id) ? owner with { Id = id } : owner;
-        var current = AssertionStatements.Owned(now, path, AssertionPattern(), helpers).Select(a => (Owner: Known(a.Owner), a.Assertion)).ToList();
+        var current = AssertionStatements.Owned(now, path, reading, helpers, followed).Select(a => (Owner: Known(a.Owner), a.Assertion)).ToList();
         var kept = current.GroupBy(a => (a.Owner?.Id, a.Assertion)).ToDictionary(g => g.Key, g => g.Count());
         var lost = old.Where(a =>
         {
@@ -413,23 +382,23 @@ public static partial class RedTestGuard
         var tests = Blocks(before).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
         var present = after.Select(m => Known(m)!.Id).ToHashSet(StringComparer.Ordinal);
         var gone = methods.Where(m => tests.Contains(m.Signature) && !present.Contains(m.Id)).ToList();
-        foreach (var (owner, assertion) in lost)
+        foreach (var (owner, assertion, lines) in lost)
         {
             var next = gained.TryGetValue(owner?.Id ?? string.Empty, out var queue) && queue.Count > 0 ? queue.Dequeue() : string.Empty;
             var name = owner is null ? null : Name(owner);
-            changes.Add(new AssertionChange(file, assertion.Text, next)
+            changes.Add((new AssertionChange(file, assertion.Text, next)
             {
                 Test = name,
                 Unidentified = name is null ? state : null,
                 TestGone = owner is not null && gone.Contains(owner),
-            });
+            }, lines));
         }
 
         // A test that is gone and held no line of its own to list is still named.
         foreach (var method in gone.Where(m => !lost.Any(a => a.Owner == m)))
         {
             var name = Name(method);
-            changes.Add(new AssertionChange(file, name ?? method.Signature, string.Empty) { Test = name, Unidentified = name is null ? state : null, TestGone = true });
+            changes.Add((new AssertionChange(file, name ?? method.Signature, string.Empty) { Test = name, Unidentified = name is null ? state : null, TestGone = true }, []));
         }
     }
 

@@ -207,7 +207,9 @@ public sealed partial class AutopilotPipeline
     private async Task<IReadOnlyList<PromptLibrary.TriageDependency>> ReadDependenciesAsync(WorkItem item, string baseCommit, CancellationToken ct)
     {
         var found = new List<PromptLibrary.TriageDependency>();
-        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels).Distinct(StringComparer.Ordinal))
+        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels)
+            .Select(label => options.DependencyTasks is { } store ? Pool.DependencyIds.Resolve(Pool.DependencyIds.SourceOf(options.WorkItems), store, label) ?? label : label)
+            .Distinct(StringComparer.Ordinal))
         {
             var depBranch = await NamingTemplates.ExistingTaskBranchAsync(_config, id, _git.BranchExistsAsync, ct).ConfigureAwait(false);
             var merged = ProjectPaths.IsValidId(id)

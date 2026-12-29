@@ -800,20 +800,24 @@ public static class TaskCommand
             }
 
             var id = label[DependencyLinks.LabelPrefix.Length..].Trim();
+            var source = trackerSource ? "tracker" : Autopilot.Core.Workspace.ProjectRegistry.LocalSource;
+            var resolved = DependencyIds.Resolve(source, service, id);
+            var instead = resolved is null ? DependencyIds.Alternative(source, service, id) : null;
+            var hint = instead is null ? "" : $" Write '{DependencyLinks.Label(instead)}' instead.";
             if (!trackerSource)
             {
-                if (!LocalTaskService.TryParseNumber(id, out var target) || service.Get(target) is null)
+                if (resolved is null)
                 {
-                    yield return $"Warning: there is no task {id}, so the pool cannot wait for it. In '{label}' the id is an Autopilot task number.";
+                    yield return $"Warning: there is no task {id}, so the pool cannot wait for it. In '{label}' the id is an Autopilot task number.{hint}";
                 }
 
                 continue;
             }
 
             yield return $"Note: in '{label}' the id {id} is the tracker id (the work item id), not an Autopilot task number.";
-            if (service.FindByExternalId(id) is null)
+            if (resolved is null)
             {
-                yield return $"Warning: no imported task has the tracker id {id}, so the pool cannot wait for it.";
+                yield return $"Warning: no imported task has the tracker id {id}, so the pool cannot wait for it.{hint}";
             }
         }
     }

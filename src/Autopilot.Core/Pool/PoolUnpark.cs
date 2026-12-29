@@ -71,10 +71,18 @@ public static class PoolUnpark
         var queued = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         queued.UnionWith(state.Slots().Where(s => s.State == "running").Select(s => s.WorkItemId));
         var merged = new PoolRunEventStore(workspace, projectKey).MergedTaskIds().ToHashSet(StringComparer.Ordinal);
+        var taskSource = new Workspace.ProjectRegistry(workspace).Get(projectKey)?.TaskSource ?? Workspace.ProjectRegistry.LocalSource;
         foreach (var dependency in PoolTaskHints.DependenciesFrom(task.Labels).Distinct(StringComparer.Ordinal))
         {
-            var found = Find(tasks, dependency);
-            if (found is null || found.Closed || queued.Contains(dependency) || queued.Contains(found.Id) || merged.Contains(dependency) || merged.Contains(found.Id))
+            // The same id the pool waits under (#1073); a label the pool cannot resolve is no wait.
+            var resolved = DependencyIds.Resolve(taskSource, tasks, dependency);
+            if (resolved is null)
+            {
+                continue;
+            }
+
+            var found = Find(tasks, resolved);
+            if (found is null || found.Closed || queued.Contains(resolved) || queued.Contains(found.Id) || merged.Contains(resolved) || merged.Contains(found.Id))
             {
                 continue;
             }
@@ -85,7 +93,8 @@ public static class PoolUnpark
         return blocked;
     }
 
-    // A tracker item's copy is found by its external id (ADR 0166), else a local task by its number.
+    // The task the id names: a tracker copy by its external id (ADR 0166), else a local task by its number.
+    // Only the task being unparked and ids already resolved by DependencyIds are looked up here.
     private static LocalTask? Find(LocalTaskService tasks, string id) =>
         tasks.FindByExternalId(id) ?? (int.TryParse(id, out var number) ? tasks.Get(number) : null);
 }
