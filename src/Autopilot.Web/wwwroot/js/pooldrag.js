@@ -1,4 +1,4 @@
-// Drag and drop for the Pool queue (#648). The whole row is the grab area; the pointer moves the row, a blue line
+// Drag and drop for the Pool queue. The whole row is the grab area; the pointer moves the row, a blue line
 // shows where it lands, and the drop calls `onDrop(id, toIndex)`. The maths is pure so the tests can run it without a DOM.
 
 /** The slot (0 to rows.length, "before row n") a pointer at `y` points to, from the vertical middles of the rows. */

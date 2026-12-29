@@ -3,7 +3,7 @@ import { post } from './api.js';
 import { btn } from './buttons.js';
 
 /**
- * The final PR link in the branch row of Settings in effect: a link to it while it is open, null otherwise (#858). Opening the draft is not here:
+ * The final PR link in the branch row of Settings in effect: a link to it while it is open, null otherwise. Opening the draft is not here:
  * it is the blue step of the "ready for you" state line, or an item of the header's ⋯ menu (openFinalPr).
  */
 export function finalPrControl(key, i) {
@@ -12,8 +12,8 @@ export function finalPrControl(key, i) {
 }
 
 /**
- * The button that opens the final PR of a release branch (task 804): offered when the branch has merges and no PR yet, else null.
- * It stands in the action row under the tiles (task 1257); the link of an open PR is finalPrControl.
+ * The button that opens the final PR of a release branch: offered when the branch has merges and no PR yet, else null.
+ * It stands in the action row under the tiles; the link of an open PR is finalPrControl.
  */
 export function releaseFinalPrButton(key, i, reload, release) {
   if (!i || !i.enabled || !i.branch || !(i.merges || []).length || i.finalPrUrl) return null;

@@ -15,7 +15,7 @@ export const LEGACY_IDS = ['needs'];
 export function parseRoute(hash) {
   const parts = String(hash ?? '').replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'p' && parts[1] && parts[2] === 'decisions') {
-    // The Decisions tab is gone (task 832): its addresses open the Decisions group of the Knowledge page, with the record open.
+    // The Decisions tab is gone: its addresses open the Decisions group of the Knowledge page, with the record open.
     const file = parts[3];
     const rest = file ? ['docs/adr/' + file] : ['decisions'];
     return { name: 'project', key: parts[1], tab: 'knowledge', rest, redirect: `#/p/${encodeURIComponent(parts[1])}/knowledge/${encodeURIComponent(rest[0])}` };

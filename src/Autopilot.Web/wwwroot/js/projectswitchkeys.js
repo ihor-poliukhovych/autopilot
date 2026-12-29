@@ -2,7 +2,7 @@
 
 export const STORE_KEY = 'autopilot-project';
 
-/** The shortcut that opens the popover: Alt+P only. Ctrl+K belongs to the command palette (task 675). */
+/** The shortcut that opens the popover: Alt+P only. Ctrl+K belongs to the command palette. */
 export function isOpenShortcut(e) {
   const k = String(e.key ?? '').toLowerCase();
   if (e.altKey && !e.ctrlKey && !e.metaKey && k === 'p') return true;
