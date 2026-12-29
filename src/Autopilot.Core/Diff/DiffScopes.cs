@@ -25,7 +25,7 @@ public static class DiffScopes
     public const string Implement = "implement";
     public const string SelfReview = "selfreview";
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     /// <summary>The scopes in display order, with their labels. The whole branch is always offered and comes first.</summary>
     public static readonly IReadOnlyList<DiffScope> All =

@@ -21,7 +21,7 @@ public sealed record KbView(ProjectScope Scope, bool PullRequestMode, KbPending?
 /// </summary>
 public static class KbUpdateFlow
 {
-    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Web = Autopilot.Core.SharedFormats.WebJson;
 
     /// <summary>How long a computed view is read again without git work.</summary>
     public static readonly TimeSpan ViewLifetime = TimeSpan.FromSeconds(30);

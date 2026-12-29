@@ -77,7 +77,7 @@ public sealed record ClaimResult(bool Won, string? LeaseUntil, string? ClaimedBy
 /// </summary>
 public sealed class HttpTaskSourceClient(HttpClient http, HttpIntakeConfig config, Func<string, string?>? env = null)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     /// <summary>The largest answer read from the source. A larger one is refused, so a source cannot fill the memory or the task store.</summary>
     public const int MaxResponseBytes = 5 * 1024 * 1024;

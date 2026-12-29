@@ -22,7 +22,7 @@ public sealed record ReviewLine(string File, int Line, string Text);
 /// </summary>
 public sealed record PullRequestReview(int Number, string Key, string Summary, IReadOnlyList<ReviewLine> Lines)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
 
     private sealed record FileShape(string? Summary, IReadOnlyList<ReviewLine>? Comments);
 

@@ -5,6 +5,9 @@ namespace Autopilot.Core;
 /// <summary>Formats that several files had their own copy of.</summary>
 public static class SharedFormats
 {
+    /// <summary>The web JSON options (camelCase) on one line. One shared instance: never change it.</summary>
+    public static JsonSerializerOptions WebJson { get; } = new(JsonSerializerDefaults.Web);
+
     /// <summary>The web JSON options (camelCase) with indented output. One shared instance: never change it.</summary>
     public static JsonSerializerOptions IndentedWebJson { get; } = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 

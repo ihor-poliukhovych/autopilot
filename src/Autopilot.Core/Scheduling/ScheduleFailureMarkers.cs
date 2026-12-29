@@ -36,7 +36,7 @@ public static class ScheduleFailureMarkers
 
     public static bool IsNightJob(string id) => id.StartsWith('_');
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     public static string FolderFor(string workspaceRoot, string projectKey) => Path.Combine(workspaceRoot, "schedules", projectKey);
 

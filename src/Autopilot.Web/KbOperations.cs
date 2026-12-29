@@ -9,7 +9,7 @@ namespace Autopilot.Web;
 /// <summary>The knowledge base proposals of one project: list the pending ones, accept, reject or refresh one, edit and accept one.</summary>
 public sealed class KbOperations
 {
-    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Web = Autopilot.Core.SharedFormats.WebJson;
 
     /// <summary>
     /// The pending proposals. Each one is checked against the files an accept would write to (the kb/updates branch while

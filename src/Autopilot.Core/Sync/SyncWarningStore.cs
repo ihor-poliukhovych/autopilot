@@ -13,7 +13,7 @@ public sealed class SyncWarningStore(string folder)
 {
     public const string FileName = "warning.state";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
     private readonly object _gate = new();
 
     private string PathOfFile => Path.Combine(folder, FileName);

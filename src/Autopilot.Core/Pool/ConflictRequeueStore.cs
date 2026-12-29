@@ -17,7 +17,7 @@ public sealed record ConflictUpdateAttempt(string? MainHead, int Tries, DateTime
 /// </summary>
 public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null, Func<string, string>? readFile = null)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     /// <summary>The lock key of a task's claim. '@' cannot appear in an id, so it never meets a run lock.</summary>
     public static string ClaimKey(string workItemId) => "@conflict-" + workItemId;

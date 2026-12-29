@@ -82,7 +82,7 @@ public static class TaskSignalKinds
 /// </summary>
 public sealed record TaskSignal(string TaskId, string Kind, string Verdict, string? Head, IReadOnlyList<string> Facts, IReadOnlyList<string> Evidence, DateTimeOffset At)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
 
     private sealed record Stored(string Kind, string Verdict, string? Head, IReadOnlyList<string>? Facts, IReadOnlyList<string>? Evidence);
 
@@ -135,7 +135,7 @@ public sealed record TaskSignal(string TaskId, string Kind, string Verdict, stri
 /// </summary>
 public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore events, Func<PoolConfig> config, Func<string, string?> runFolder)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = SharedFormats.WebJson;
     private static readonly Regex FileAndLine = new(@"^(?<file>[^\s:]+\.[A-Za-z0-9]+):\d+:", RegexOptions.Compiled, TimeSpan.FromSeconds(2));
     private static readonly Regex Rule = new(@"^\[(?<rule>[^\]]+)\]", RegexOptions.Compiled, TimeSpan.FromSeconds(2));
 

@@ -42,7 +42,7 @@ public sealed record SyncPayload(
     TaskGateProgress? Gate = null,
     TaskCostProgress? Cost = null)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = SharedFormats.WebJson;
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 }
