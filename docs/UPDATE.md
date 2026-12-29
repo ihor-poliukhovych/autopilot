@@ -212,7 +212,8 @@ Pull and pack run inside Autopilot; the install is then finished by a small scri
 (`updates/update.cmd`). Autopilot starts it and exits; the script waits for Autopilot to close (and
 stops a running UI), runs `dotnet tool update`, puts the old version back if that fails, writes the
 result to `update.log` and starts the UI again. The page reconnects and shows the result. On macOS
-and Linux the install runs inside Autopilot and the UI then restarts itself (`autopilot ui restart`).
+and Linux the install runs inside Autopilot and the UI then restarts itself (`autopilot ui restart`). A UI that
+runs as the systemd unit of `autopilot ui install` is restarted by systemd, so only one is left.
 
 ## From the command line
 

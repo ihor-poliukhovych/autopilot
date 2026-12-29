@@ -587,7 +587,8 @@ Only one update runs at a time. State, log and the alert are files in `<workspac
 `self-update.log`, `alert.txt`). After you looked at the Inbox item, run `autopilot pool self-update --clear`.
 
 **The site.** `autopilot ui restart` stops the UI only: a pool or a job started from the UI keeps
-working. **Update** is different: its helper script kills the UI with every process it started,
+working. As a systemd unit (`autopilot ui install` on Linux) it is restarted by systemd, which also ends what was started
+from the UI. **Update** is different: its helper script kills the UI with every process it started,
 including a pool started with **Run pool**. Pause the pool and wait before an update; if you do not, the
 tasks continue as after any kill.
 
