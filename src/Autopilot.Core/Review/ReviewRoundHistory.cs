@@ -30,7 +30,7 @@ public static class ReviewRoundHistory
     /// <summary>The status words an earlier finding can get.</summary>
     public const string Fixed = "fixed", StillOpen = "still-open", Withdrawn = "withdrawn";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Options = SharedFormats.IndentedWebJson;
 
     /// <summary>The id of finding <paramref name="number"/> (1-based) of <paramref name="round"/>.</summary>
     public static string IdOf(int round, int number) => $"R{round}-F{number}";

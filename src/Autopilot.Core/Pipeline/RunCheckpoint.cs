@@ -88,7 +88,7 @@ public sealed record RunCheckpoint(string TextHash)
     public static bool HoldApproved(Gate.AssertionApprovalStore? store, string taskId) =>
         store is not null && store.Pending(taskId) is null && store.ApprovedChanges(taskId).Count > 0;
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = SharedFormats.IndentedWebJson;
 
     /// <summary>The stored checkpoint, or null when there is none or it cannot be read (the run then starts the step over).</summary>
     public static async Task<RunCheckpoint?> LoadAsync(string runFolder, CancellationToken ct = default)

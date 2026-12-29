@@ -19,7 +19,7 @@ public sealed record OutboxItem(
 /// </summary>
 public sealed class SyncOutbox(string folder)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Options = SharedFormats.IndentedWebJson;
     private readonly object _gate = new();
 
     public string Folder { get; } = folder;

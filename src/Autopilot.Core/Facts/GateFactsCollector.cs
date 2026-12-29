@@ -818,7 +818,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
     }
 
-    private static readonly JsonSerializerOptions CacheJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions CacheJson = SharedFormats.IndentedWebJson;
 
 
     /// <summary>The clock the waiting time is measured with.</summary>

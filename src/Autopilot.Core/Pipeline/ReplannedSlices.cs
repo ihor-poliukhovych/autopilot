@@ -13,7 +13,7 @@ public sealed record ReplannedSlices(string TextHash, IReadOnlyList<TriageSlice>
     /// <summary>How often one run may split slices; a plan that needs more is too big for the task.</summary>
     public const int MaxReplans = 2;
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = SharedFormats.IndentedWebJson;
 
     public async Task SaveAsync(string runFolder, CancellationToken ct)
     {
