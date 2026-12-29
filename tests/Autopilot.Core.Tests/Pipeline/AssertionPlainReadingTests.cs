@@ -59,6 +59,8 @@ public sealed class AssertionPlainReadingTests : IDisposable
         { After("var s = $\"a {\n            x\n        } b\";", 1), After("var s = $\"a {\n            x\n        } b\";", 2), Loosened, ["Assert.Equal( 1, total);"] },
         { File_(Test("Assert.Equal($\"a {\n            Name(1)\n        } b\", x);")), File_(Test("Assert.Equal($\"a {\n            Name(2)\n        } b\", x);")), Loosened, ["Assert.Equal($\"a { Name(1) } b\", x);"] },
         { File_(Test("Assert.Multiple(\n            () => mock.Verify(x => x.Send(2)),\n            () => x);")), File_(Test("Assert.Multiple(\n            () => mock.Verify(x => x.Send(3)),\n            () => x);")), Loosened, ["Assert.Multiple( () => mock.Verify(x => x.Send(2)), () => x);"] },
+        // Two entries of one reading, the second holding the first: both stay listed.
+        { File_(Test("result\n            .Should().Be(1)\n            .And.Should().Be(2);")), File_(Test("result\n            .Should().Be(3)\n            .And.Should().Be(4);")), Loosened, ["result .Should().Be(1)", "result .Should().Be(1) .And.Should().Be(2);"] },
     };
 
     [Theory]

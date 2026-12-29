@@ -127,7 +127,8 @@ public static partial class RedTestGuard
     }
 
     // The changes of all readings, without the same line twice: an entry whose lines an earlier reading already lists is left
-    // out, and one that holds an earlier entry with more of its statement takes that entry's place.
+    // out, and one that holds an earlier reading's entry with more of its statement takes that entry's place. The entries of
+    // one reading never replace each other.
     private static IEnumerable<AssertionChange> Union(IEnumerable<List<(AssertionChange Change, List<int> Lines)>> readings)
     {
         var listed = new List<(AssertionChange Change, List<int> Lines)>();
@@ -135,6 +136,7 @@ public static partial class RedTestGuard
         {
             var shown = listed.SelectMany(l => l.Lines).ToHashSet();
             var earlier = listed.Select(l => (l.Change.Old, l.Change.Test)).ToHashSet();
+            var replaceable = Enumerable.Range(0, listed.Count).ToHashSet();
             foreach (var (change, lines) in reading)
             {
                 if (lines.Count == 0 ? earlier.Contains((change.Old, change.Test)) : lines.TrueForAll(shown.Contains))
@@ -142,16 +144,17 @@ public static partial class RedTestGuard
                     continue;
                 }
 
-                var at = listed.FindIndex(l => l.Lines.Count > 0 && l.Lines.TrueForAll(lines.Contains)
+                bool Holds((AssertionChange Change, List<int> Lines) l) => l.Lines.Count > 0 && l.Lines.TrueForAll(lines.Contains)
                     && change.Old.Contains(l.Change.Old, StringComparison.Ordinal) && change.New.Contains(l.Change.New, StringComparison.Ordinal)
-                    && change.New.Length == 0 == (l.Change.New.Length == 0));
-                if (at < 0)
+                    && change.New.Length == 0 == (l.Change.New.Length == 0);
+                var at = listed.FindIndex(Holds);
+                if (at >= 0 && replaceable.Remove(at))
                 {
-                    listed.Add((change, lines));
+                    listed[at] = (change, lines);
                 }
                 else
                 {
-                    listed[at] = (change, lines);
+                    listed.Add((change, lines));
                 }
             }
         }
