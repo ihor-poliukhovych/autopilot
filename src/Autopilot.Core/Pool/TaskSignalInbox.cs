@@ -2,7 +2,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>Which task signals the Inbox shows (task 830). Plain code over what is stored; it changes nothing.</summary>
+/// <summary>Which task signals the Inbox shows. Plain code over what is stored; it changes nothing.</summary>
 public static class TaskSignalInbox
 {
     /// <summary>

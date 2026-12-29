@@ -153,7 +153,7 @@ public interface IPoolTasks
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
     /// <summary>
-    /// Task 861: the result of a task whose work the active integration branch already holds, whatever put it back in the
+    /// The result of a task whose work the active integration branch already holds, whatever put it back in the
     /// queue. The pool then runs no agent and the re-check never puts such a task back. Needs no run checkpoint.
     /// <see cref="Pipeline.ImplementResult.Message"/> says where it is merged. Null when the task is not on the branch.
     /// </summary>
@@ -208,16 +208,16 @@ public interface IPoolTasks
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 
     /// <summary>
-    /// Task 748: creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
+    /// Creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
     /// source cannot (a tracker's tasks): the task is then left to a person.
     /// </summary>
     Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>?>(null);
 
-    /// <summary>Task 748: replaces the title and text of a task. False when the source cannot write the task.</summary>
+    /// <summary>Replaces the title and text of a task. False when the source cannot write the task.</summary>
     Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) => Task.FromResult(false);
 
-    /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
+    /// <summary>Closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
     Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>Closes a task whose work is already in the base branch: the evidence goes into a comment first. False when it cannot be closed here.</summary>
@@ -236,7 +236,7 @@ public static partial class PoolTaskHints
 {
     /// <summary>
     /// Glob patterns from a line such as <c>Paths: src/Billing/**, tests/Billing.Tests/**</c>. Empty when there is none.
-    /// Task 821: a part may carry a note in parentheses, such as <c>src/X (a.cs, b.cs)</c>. Commas inside the note do not
+    /// A part may carry a note in parentheses, such as <c>src/X (a.cs, b.cs)</c>. Commas inside the note do not
     /// split the line, and <see cref="GlobsFrom"/> reads each part as real globs, so no pattern holds a space or a parenthesis.
     /// </summary>
     public static IReadOnlyList<string> PathsFrom(string body)

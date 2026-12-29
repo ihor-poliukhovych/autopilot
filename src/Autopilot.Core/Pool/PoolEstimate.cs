@@ -51,7 +51,7 @@ public sealed record PoolEstimateInput(
 public sealed record PoolBudgetEstimate(int Used, int? Max, double PerHour, int? MinutesToLimit);
 
 /// <summary>
-/// Percent done and the finish estimate of a pool (#525). Percent = merged of planned. The estimate divides the tasks
+/// Percent done and the finish estimate of a pool. Percent = merged of planned. The estimate divides the tasks
 /// left by the merge rate of the last 3 hours of this run (at least 3 merges), with a range from the 1 hour and 6 hour
 /// rates. With fewer merges in this run (a restart) the rate comes from the gaps between the latest merges of earlier
 /// runs, idle gaps left out. Tasks waiting for a person or held by the pool are left out and counted apart. Pure: no I/O.

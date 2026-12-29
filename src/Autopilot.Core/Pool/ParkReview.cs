@@ -199,7 +199,7 @@ public static class ParkTexts
         $"{MasterStoppedPrefix}{answers} {(answers == 1 ? "time" : "times")} and triage asked again after the answer: {triage} So it {MasterStoppedMarker}: only a person can take the next step.";
 
     /// <summary>
-    /// The park of a dependent whose root was left for a person (task 746). It names the root first, which
+    /// The park of a dependent whose root was left for a person. It names the root first, which
     /// <see cref="ParkCodes.DependencyOf"/> reads back as the link, and the task in between when the root is not the
     /// task's own dependency.
     /// </summary>

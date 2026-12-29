@@ -51,7 +51,7 @@ public sealed class CiNotGreenException(string taskBranch, PullRequests.CiStatus
 
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl, bool Draft = true);
 
-/// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch (task 872).</summary>
+/// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch.</summary>
 public sealed record IntegrationStaleness(string Branch, string BaseBranch, int Behind, bool LeftOver, string CommandSuffix = "")
 {
     /// <summary>The warning a pool run, a triage and doctor show: the distance, the reason when known, and the two ways out.</summary>
@@ -62,7 +62,7 @@ public sealed record IntegrationStaleness(string Branch, string BaseBranch, int 
 }
 
 /// <summary>
-/// How the local integration branch and its remote copy compare (task 916, ADR 0124). <see cref="RemoteBranchExists"/> is false
+/// How the local integration branch and its remote copy compare (ADR 0124). <see cref="RemoteBranchExists"/> is false
 /// when the branch was never pushed; <see cref="LocalOnlyTasks"/> are the tasks whose merge commit the remote copy lacks.
 /// </summary>
 public sealed record IntegrationRemoteState(string Remote, string Branch, bool RemoteBranchExists, int Ahead, int Behind, IReadOnlyList<string> LocalOnlyTasks)
@@ -105,7 +105,7 @@ public sealed class IntegrationService(
 {
     public const string WorktreeName = "@integration";
 
-    /// <summary>The start of the message of a merge whose build or tests failed; the task id follows (task 681 reads it for the regression kind).</summary>
+    /// <summary>The start of the message of a merge whose build or tests failed; the task id follows (the regression check reads it to tell the kind of regression).</summary>
     public const string VerifyFailedPrefix = "Build or tests failed after merging task";
 
     private readonly SemaphoreSlim _mergeGate = new(1, 1);
@@ -123,7 +123,7 @@ public sealed class IntegrationService(
     public Func<HttpIntakeConfig, Intake.HttpTaskSourceClient>? SourceClients { get; init; }
 
     /// <summary>
-    /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
+    /// ADR 0102: true when this service keeps the integration branch of one release, cut from that release's
     /// branch. Its row lives in <c>pool_integration_release</c>; the project-level row of <c>pool_integration</c> is never touched.
     /// </summary>
     public bool IsReleaseScoped => !string.IsNullOrWhiteSpace(release) && !string.IsNullOrWhiteSpace(releaseBranch);
@@ -145,7 +145,7 @@ public sealed class IntegrationService(
             $"SELECT release, branch, base_branch FROM {ReleaseTable} WHERE project_key = $k ORDER BY release", ("$k", projectKey));
     }
 
-    /// <summary>Task ids merged into the project's integration branch or a release's one: their change travels in the final pull request (task 1134).</summary>
+    /// <summary>Task ids merged into the project's integration branch or a release's one: their change travels in the final pull request.</summary>
     public static IReadOnlySet<string> IntegratedTaskIds(Workspace.Workspace workspace, string projectKey, GitClient git, AutopilotConfig config, string worktreeRoot)
     {
         var ids = new HashSet<string>(new IntegrationService(workspace, projectKey, git, config, worktreeRoot).Info().Merges.Select(m => m.WorkItemId), StringComparer.Ordinal);
@@ -285,7 +285,7 @@ public sealed class IntegrationService(
         if (branch is null)
         {
             // No stored branch (first run, or after "pool integration new"): a name that is already taken is an earlier
-            // branch this run must not continue, so it gets the first free "-2", "-3", ... (#706).
+            // branch this run must not continue, so it gets the first free "-2", "-3", ... so an unfinished earlier branch is never reused.
             branch = await FreeNameAsync(IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim(), ct).ConfigureAwait(false);
         }
 
@@ -314,7 +314,7 @@ public sealed class IntegrationService(
             if (created)
             {
                 // A new branch may take the name of an earlier one (same day, same release): what was merged into that one is
-                // not in this one (#488). The rows are kept under a name no branch can have (':' is not allowed in a ref).
+                // not in this one. The rows are kept under a name no branch can have (':' is not allowed in a ref).
                 Db.Execute(connection, "UPDATE pool_integration_merges SET branch = $closed || branch WHERE project_key = $k AND branch = $b",
                     ("$closed", $"closed:{Db.Stamp(now)}:"), ("$k", projectKey), ("$b", branch));
             }
@@ -381,7 +381,7 @@ public sealed class IntegrationService(
     }
 
     /// <summary>
-    /// How far the stored integration branch is behind its base branch (task 872). Null when integration is off, there is no
+    /// How far the stored integration branch is behind its base branch. Null when integration is off, there is no
     /// branch, the branch or the base is gone, or the branch holds everything the base has. Read only; nothing is merged.
     /// </summary>
     public async Task<IntegrationStaleness?> StalenessAsync(CancellationToken ct)
@@ -1016,9 +1016,11 @@ public sealed class IntegrationService(
         }
         catch (IOException)
         {
+            // The check log is a help for the reader; a log that cannot be written must not fail the merge check.
         }
         catch (UnauthorizedAccessException)
         {
+            // Same as above: the log is optional.
         }
     }
 
@@ -1095,7 +1097,7 @@ public sealed class IntegrationService(
             .AppendLine("Build and tests ran on the integration branch after every merge. Review the whole diff before merging.");
         if (changedPaths is not null)
         {
-            // Advice only (task 201): the tier comes from the changed paths; it blocks and approves nothing.
+            // Advice only: the tier comes from the changed paths; it blocks and approves nothing.
             var tier = ApprovalTierClassifier.Classify(changedPaths, config);
             body.AppendLine().AppendLine("## Approval tier (advice only)").AppendLine()
                 .AppendLine(GateReportApproval.From(tier, openFindings: false).Line);

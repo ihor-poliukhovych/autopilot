@@ -78,7 +78,7 @@ public sealed record TaskSignal(string TaskId, string Kind, string Verdict, stri
     /// <summary>The facts as one line.</summary>
     public string Summary => string.Join("; ", Facts);
 
-    /// <summary>"Task 762: same-finding (problem). facts." for a list or a log.</summary>
+    /// <summary>"Task &lt;id&gt;: same-finding (problem). facts." for a list or a log.</summary>
     public string Line => $"Task {TaskId}: {Kind} ({Verdict}). {Summary}.";
 
     /// <summary>The head as a reader sees it: twelve characters, or "no head yet".</summary>

@@ -45,6 +45,31 @@ public sealed class WebCommentConventionTests
         Assert.True(findings.Count == 0, "Say in the comment why, without the task number (CONTRIBUTING.md, \"Code rules\"):\n" + string.Join('\n', findings));
     }
 
+    // Core folders whose comments are done; a later slice adds the next folder. Gate, PromptLibrary.cs, Auth files and
+    // Workspace/Migrations are never scanned: they are not part of this change.
+    private static readonly string[] CoreFoldersDone = ["src/Autopilot.Core/Pool"];
+
+    [Fact]
+    public void Core_comments_of_the_folders_done_cite_no_bare_task_number_and_no_catch_is_empty_without_a_reason()
+    {
+        var root = RepositoryRoot();
+        var findings = new List<string>();
+        foreach (var file in CoreFoldersDone
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
+            .Order(StringComparer.Ordinal))
+        {
+            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (relative.Split('/').Any(p => p is "bin" or "obj" or "Gate" or "Migrations") || Path.GetFileName(file) is "PromptLibrary.cs" || file.Contains("Auth"))
+            {
+                continue;
+            }
+
+            findings.AddRange(WebSourceScanner.Scan(File.ReadAllText(file), ".cs").Select(f => $"{relative}:{f.Line}: {f.Problem}"));
+        }
+
+        Assert.True(findings.Count == 0, "Say in the comment why, without the task number (CONTRIBUTING.md, \"Code rules\"):\n" + string.Join('\n', findings));
+    }
+
     [Fact]
     public void Every_listed_exception_is_still_in_its_file()
     {
