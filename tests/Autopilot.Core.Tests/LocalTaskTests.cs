@@ -245,6 +245,20 @@ public sealed class LocalTaskTests : IDisposable
 
         var kinds = tasks.Show(1)!.History.Select(h => h.Kind).ToList();
         Assert.Equal(["created", "gate", "draft"], kinds);
+
+        // ADR 0323: a refused text shows on the task with its reason.
+        const string reason = "The pull request body holds a GitHub token, so nothing was published.";
+        await new TaskHistoryPublisher(new RefusingPublisher(reason), tasks).PublishAsync(request, default);
+        var last = tasks.Show(1)!.History.Last();
+        Assert.Equal("draft", last.Kind);
+        Assert.Contains("refused", last.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(reason, last.Detail);
+    }
+
+    private sealed class RefusingPublisher(string reason) : IPublisher
+    {
+        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) =>
+            Task.FromResult(new PublishResult(false, string.Empty, reason, Refused: true));
     }
 
     [Fact]

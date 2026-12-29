@@ -40,6 +40,14 @@ that turns auto-merge on names the pushed commit. The pool and the intake run sw
 pull request has moved, and tell you on the task; a switch-off that fails is shown in the Inbox. A push that GitHub merges
 before they look is not caught: the record says what else is not covered and which repository setting closes the gap.
 
+**The text is checked for secrets before the push** ([ADR 0325](adr/0325-pull-request-text-is-checked-for-secrets-where-it-leaves-and-a-refusal-parks-the-task.md)).
+A title, body, review summary or comment with a private key, a URL with `user:pass@`, a token of a known form or a
+`password: <value>` pair is refused with a reason that names the part, never the value. A file finding such as
+`src/Auth/TokenService.cs:42: text`, `cancellationToken: ct` and `[REDACTED:token]` are published unchanged. A refusal parks the
+task for a person at once and uses no retry. For a draft published later (`autopilot publish`), correct the saved
+`PULL_REQUEST.md` of the run: that file is what is sent. The Azure DevOps publisher, the review comments posted from the site
+and `autopilot ado pr create` follow the same rule.
+
 If the push or the pull request fails, the local draft stays, the error is reported (it says when the branch was pushed) and the
 task is not lost. `--no-publish` and `--source local` keep the draft local.
 

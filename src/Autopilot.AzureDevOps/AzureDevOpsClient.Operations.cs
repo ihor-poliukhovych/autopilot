@@ -222,6 +222,8 @@ public sealed partial class AzureDevOpsClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("review comment file", filePath);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("review comment", content);
         var anchor = new { line, offset = 1 };
         var path = "/" + filePath.TrimStart('/');
         object context = onOldSide
@@ -242,6 +244,7 @@ public sealed partial class AzureDevOpsClient
     public async Task<int> CreateThreadAsync(string repositoryId, int pullRequestId, string content, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("review comment", content);
         var body = Json(new
         {
             comments = new[] { new { parentCommentId = 0, content, commentType = 1 } },

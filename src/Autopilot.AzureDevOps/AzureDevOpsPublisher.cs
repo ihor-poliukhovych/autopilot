@@ -2,6 +2,7 @@ using System.Globalization;
 using Autopilot.Core;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
+using Autopilot.Core.PullRequests;
 
 namespace Autopilot.AzureDevOps;
 
@@ -64,6 +65,13 @@ public sealed class AzureDevOpsPublisher : IPublisher
             }
 
             GitPusher.EnsureAgentBranch(request.BranchName, _branchPrefix);
+
+            // ADR 0323: the text is checked before the push; the pull request class and the client check it again where it is sent.
+            var title = request.Title ?? Title(request.WorkItem.Title);
+            var description = _description(request);
+            PublishedText.Ensure("pull request title", title);
+            PublishedText.Ensure("pull request description", description);
+
             var repository = await _client.GetRepositoryAsync(_settings.Repository!, ct).ConfigureAwait(false);
             var credential = await _client.GetCredentialAsync(ct).ConfigureAwait(false);
 
@@ -75,12 +83,16 @@ public sealed class AzureDevOpsPublisher : IPublisher
                 new DraftPullRequestRequest(
                     branch,
                     StripHeads(_baseBranch),
-                    request.Title ?? Title(request.WorkItem.Title),
-                    _description(request),
+                    title,
+                    description,
                     int.TryParse(request.WorkItem.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var workItemId) ? workItemId : null),
                 ct).ConfigureAwait(false);
 
             return new PublishResult(true, pr.WebUrl, null, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch);
+        }
+        catch (PublishedTextRefusedException ex)
+        {
+            return new PublishResult(false, string.Empty, ex.Message, Refused: true);
         }
         catch (Exception ex) when (ex is AzureDevOpsException or AzureDevOpsAuthException or AzureDevOpsPublishException)
         {

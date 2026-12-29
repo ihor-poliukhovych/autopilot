@@ -175,6 +175,12 @@ public enum ParkCode
     /// reason carries the link. The re-check never puts it back.
     /// </summary>
     NeedsPersonReview,
+
+    /// <summary>
+    /// The gate passed, but the pull request text holds a secret and the publisher refused it before the push (ADR 0323). The same
+    /// text would be refused again, so no retry is used and the re-check never puts it back: a person takes the secret out of the text.
+    /// </summary>
+    PublishRefused,
 }
 
 /// <summary>
@@ -242,6 +248,8 @@ public static class ParkCodes
         [ParkCode.Rejected] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         // ADR 0258: published as a draft; a person reviews and merges it.
         [ParkCode.NeedsPersonReview] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // ADR 0323: the text of the pull request holds a secret; a retry would build the same text.
+        [ParkCode.PublishRefused] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.HostFailure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 

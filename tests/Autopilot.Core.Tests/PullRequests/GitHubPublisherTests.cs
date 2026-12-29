@@ -105,6 +105,89 @@ public sealed class GitHubPublisherTests
 
     private const string CleanDiff = "diff --git a/src/Api/Products.cs b/src/Api/Products.cs\n--- a/src/Api/Products.cs\n+++ b/src/Api/Products.cs\n+return NotFound();";
 
+    // ADR 0323: built at run time so no secret scanner reads a fake token in this file.
+    private static string FakeToken => "ghp_" + new string('a', 36);
+
+    private static PublishRequest WithBody(string body, string? title = "#42 fix(api): return 404") =>
+        Request(title: title) with { WorkItem = new WorkItem("42", "Return 404 for unknown products", body, ["autopilot"], null) };
+
+    private static void AssertNothingSent(FakeRun run) =>
+        Assert.DoesNotContain(run.Calls, c => c.File == "git" && c.Args[0] == "push" || c.File == "gh" && c.Args[1] is "create" or "edit" or "comment");
+
+    [Theory]
+    [InlineData("pull request body", false)]
+    [InlineData("pull request title", true)]
+    public async Task A_token_of_a_known_form_never_reaches_the_arguments_or_the_body_file_of_gh_and_nothing_is_pushed(string part, bool inTitle)
+    {
+        var run = new FakeRun();
+        var request = inTitle ? WithBody("The endpoint returns 500.", $"fix {FakeToken}") : WithBody($"Copied from the log: {FakeToken}");
+
+        var result = await Publisher(run).PublishAsync(request, default);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.Refused);
+        Assert.Contains(part, result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeToken, result.Error, StringComparison.Ordinal);
+        AssertNothingSent(run);
+        Assert.Null(run.BodyFile);
+        Assert.DoesNotContain(run.Calls, c => c.Args.Any(a => a.Contains(FakeToken, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_stored_draft_with_a_secret_is_refused_before_the_push()
+    {
+        var run = new FakeRun();
+        var item = new WorkItem("42", "Return 404", "text", [], null);
+
+        var result = await Publisher(run).PublishDraftAsync(item, "autopilot/42", "title", $"# t\n\nkey = {FakeToken}", default);
+
+        Assert.True(result.Refused);
+        Assert.Contains("pull request body", result.Error, StringComparison.Ordinal);
+        AssertNothingSent(run);
+    }
+
+    [Fact]
+    public async Task Ordinary_text_a_file_finding_a_variable_name_and_a_placeholder_are_published_unchanged()
+    {
+        var run = new FakeRun();
+        string[] lines =
+        [
+            "src/Auth/TokenService.cs:42: the finding says the check is missing",
+            "PasswordHasher.cs:12",
+            "cancellationToken: ct",
+            "Password: required",
+            "token: [REDACTED:token]",
+            "https://[REDACTED:credentials]@build.example.com/path",
+            "Open https://github.com/acme/widgets and C:/work/shop/src/A.cs on host build-01.corp",
+        ];
+
+        var result = await Publisher(run).PublishAsync(WithBody(string.Join("\n", lines)), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.Refused);
+        foreach (var line in lines)
+        {
+            Assert.Contains(line, run.Body, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("pull request body", "-----BEGIN RSA PRIVATE KEY-----\nabc")]
+    [InlineData("pull request body", "clone https://user:hunter2x@example.com/repo.git")]
+    [InlineData("pull request body", "password = Hunter2hunter2")]
+    [InlineData("pull request body", "{\"apiKey\": \"abcd1234efgh5678\"}")]
+    [InlineData("pull request body", "Authorization: Bearer abcdefghijklmnop1234")]
+    [InlineData("pull request body", "AKIAABCDEFGHIJKLMNOP")]
+    public void The_check_refuses_a_secret_and_names_the_part_but_never_the_value(string part, string text)
+    {
+        var reason = PublishedText.Refusal(part, text);
+
+        Assert.NotNull(reason);
+        Assert.Contains(part, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", reason, StringComparison.Ordinal);
+        Assert.Throws<PublishedTextRefusedException>(() => PublishedText.Ensure(part, text));
+    }
+
     [Fact]
     public async Task Auto_merge_off_runs_the_same_commands_as_before_and_never_readies_or_merges()
     {
