@@ -482,6 +482,16 @@ public sealed partial class PoolRunner
                 }
             }
 
+            // ADR 0309: the pool does not wait inside the run. An unattended pool that paused itself for a fixed time and ended
+            // says plainly that nothing starts it again, unless a restart was scheduled above.
+            if (unattended && stopped is not null && !stopped.Contains(NothingRestartsText, StringComparison.Ordinal)
+                && !stopped.Contains("scheduled to start again", StringComparison.Ordinal)
+                && state?.CurrentPause() is { RetryAt: not null } fixedPause
+                && HostFailures.IsReason(fixedPause.Reason))
+            {
+                stopped = $"{stopped} {NothingRestartsText}";
+            }
+
             var result = new PoolRunResult(done, rejected, needsHuman, notReached, stopped, Path.Combine(reportFolder, ReportFileName))
             {
                 Parked = parked,

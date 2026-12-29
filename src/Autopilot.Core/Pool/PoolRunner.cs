@@ -31,6 +31,9 @@ public sealed partial class PoolRunner(
     /// <summary>A pool pause that only says the budget is used up. It starts the pause reason the Pool page shows.</summary>
     public const string BudgetPausePrefix = "Budget used up";
 
+    /// <summary>ADR 0309: the end of a report whose unattended pool paused itself for a fixed time and ended; the pool does not wait inside the run.</summary>
+    public const string NothingRestartsText = "Nothing will start the pool again after this pause unless a schedule or a person does.";
+
     private const string StaleRetriageKind = "stale-retriage";
 
     // How often one pass over a task triages it again because the branch moved while the triage ran.

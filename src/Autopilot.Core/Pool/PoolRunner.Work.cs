@@ -92,13 +92,21 @@ public sealed partial class PoolRunner
         }
 
         var config = _options.Config();
-        if (!several && tried < config.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries)
+        var start = HostFailures.ReasonStart(message);
+        // ADR 0309: a kill from outside is tried once more only; a second one at once says the machine is the cause.
+        var freeTries = config.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries;
+        if (AgentKill.IsOutside(message))
+        {
+            freeTries = Math.Min(freeTries, 1);
+        }
+
+        if (!several && tried < freeTries)
         {
             var wait = FreeWait(StepFailureKind.TransientLock, tried);
-            _options.State?.SetSlot(id, "waiting", $"{HostFailures.PauseReason}. Tried again in {Seconds(wait)} s.", _options.Clock.GetUtcNow());
+            _options.State?.SetSlot(id, "waiting", $"{start}. Tried again in {Seconds(wait)} s.", _options.Clock.GetUtcNow());
             await WaitAsync(wait, ct).ConfigureAwait(false);
             // Another slot may have paused the pool for the same reason while this one waited.
-            if (_options.State?.CurrentPause() is not { } paused || !paused.Reason.StartsWith(HostFailures.PauseReason, StringComparison.Ordinal))
+            if (_options.State?.CurrentPause() is not { } paused || !HostFailures.IsReason(paused.Reason))
             {
                 return null;
             }
@@ -111,13 +119,13 @@ public sealed partial class PoolRunner
             if (pauses > config.OnFailure.MaxHelperPauses)
             {
                 _hostPauses.TryRemove(id, out _);
-                var park = $"{HostFailures.PauseReason}, also after {pauses - 1} pause(s) of the pool: {message} It can be tried again; no retry was used.";
+                var park = $"{start}, also after {pauses - 1} pause(s) of the pool: {message} It can be tried again; no retry was used.";
                 _options.State?.Park(id, null, park, now, ParkCode.HostFailure);
                 return new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, park), null, false, park);
             }
         }
 
-        var reason = $"{HostFailures.PauseReason} ({AgentFailure.FirstUsefulLine(message)})";
+        var reason = $"{start} ({AgentFailure.FirstUsefulLine(message)})";
         if (unattended && _options.State?.CurrentPause() is null)
         {
             var retryAt = now.AddMinutes(HostPauseMinutes);
