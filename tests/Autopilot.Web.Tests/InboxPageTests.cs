@@ -590,6 +590,38 @@ public sealed class InboxPageTests
         Assert.Contains("A removed assertion counts as an edit.", v.GetProperty("sentences")[0].GetString(), StringComparison.Ordinal);
     }
 
+    private const string UnidentifiedApi = """
+        export const calls = [];
+        const removal = (unidentified, extra = {}) => [{ file: 'tests/a.test.js', old: 'expect(x).toBe(1)', new: '', unidentified, ...extra }];
+        const parked = (id, changes) => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z', parkReason: 'Held.', leftover: 'Held.', question: null, assertionChanges: changes });
+        // 40 and 41 differ only in the mark of the test, 40 and 42 only in the earlier approval: none of them share one list.
+        let items = [parked('40', removal('AAAA')), parked('41', removal('BBBB')), parked('42', removal('AAAA', { changedSinceApproval: true })),
+          parked('43', removal('CCCC', { testGone: true }))];
+        export const get = async url => (url.includes('/inbox/') ? [] : url.endsWith('/inbox') ? items : {});
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_removal_card_says_that_the_test_was_not_identified_and_cards_that_differ_are_not_one_check()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const lists = find(view, e => e.attrs['data-part'] === 'assertion-changes').map(text);
+            const groups = find(view, e => e.attrs['data-part'] === 'group').length;
+            stop();
+            console.log(JSON.stringify({ lists, groups }));
+            """, UnidentifiedApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("groups").GetInt32());
+        var lists = v.GetProperty("lists").EnumerateArray().Select(x => x.GetString()!).ToList();
+        const string Place = "(removed) in a test that was not identified; the approval covers only this state of the file";
+        Assert.Equal(4, lists.Count);
+        Assert.EndsWith(Place, lists[0], StringComparison.Ordinal);
+        Assert.EndsWith(Place, lists[1], StringComparison.Ordinal);
+        Assert.EndsWith(Place + " (the file changed since the approval)", lists[2], StringComparison.Ordinal);
+        Assert.EndsWith(Place + ": this test method no longer exists", lists[3], StringComparison.Ordinal);
+    }
+
     private const string EveryCardApi = """
         export const calls = [];
         const q = (id, createdAt, extra) => ({ kind: 'question', id, title: 'Task ' + id, createdAt, parkReason: null,
