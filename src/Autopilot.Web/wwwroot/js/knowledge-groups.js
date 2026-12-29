@@ -5,7 +5,7 @@ import { STATUS_FILTERS } from './decisions-model.js';
 
 // The tree data of the Knowledge page: the groups the tree draws and the extras under some group rows.
 
-// ----- the Workspace group (task 923): what the home folder is, where it is and its content hash -----
+// ----- the Workspace group: what the home folder is, where it is and its content hash -----
 export function workspaceInfo(ws) {
   return h('div', { class: 'kb-ws-info', 'data-part': 'kb-ws-info' },
     h('p', { class: 'muted small' }, 'Shared by every project unless it sets "home": false. Agents only read it.'),
@@ -14,7 +14,7 @@ export function workspaceInfo(ws) {
     ws.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-ws-warning' }, ws.warning) : null);
 }
 
-// ----- the Knowledge folder group (task 1197): the folder a person set in Settings; agents only read it -----
+// ----- the Knowledge folder group: the folder a person set in Settings; agents only read it -----
 export function folderInfo(f) {
   return h('div', { class: 'kb-ws-info', 'data-part': 'kb-folder-info' },
     h('p', { class: 'muted small' }, 'Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.'),

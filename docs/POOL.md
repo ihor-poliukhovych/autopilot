@@ -434,7 +434,28 @@ the only GitHub write is the usual publish of the rebuilt task's new pull reques
 
 Before that, the pool tries to update the pull request's own branch: it merges the base into it and judges the result with
 the full merge gate (ADR 0241, 0301). It switches auto-merge off before it pushes, and it stays off until the task is
-published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above.
+published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above. A look
+that cannot update (the intake run) queues the rebuild of a conflict that no update was started for.
+
+- **Triage result.** The stored triage result is read first, before the agent or the gate runs. A missing one, or one made
+  for an older text of the task (the text was edited after triage), refuses the update at once, so no paid run is made.
+  The task is commented and rebuilt. An I/O or database error of this check refuses the update the same way.
+- **One look at a time.** A look claims the task while it decides and works (a task lock, so the claim ends with its
+  process). Another look, a second pool look or the intake run, leaves a claimed task alone.
+- **Unfinished update (ADR 0310).** Before the update, the main head and a count are stored for the task
+  (`conflict-updates/<number>.json` in the project folder of the workspace). The main head of the conflict is stored
+  after the update ended (pushed, refused or fell back to a rebuild). Until then the next look that can update tries
+  again. A look that cannot update leaves the task alone for two hours from the start of the unfinished update, then
+  queues the rebuild, so a task is not stuck when no pool runs. When main moved meanwhile, it queues the rebuild at once.
+- **Stop.** A pool that is stopped or cancelled during the update does not count it, so it is tried again any number of
+  times. A missing claim of the task source (ADR 0261) is not counted either.
+- **Error.** An update that ends with an error, or a process that was killed, counts. The task comment names the error.
+  After two such tries on one main head the task is commented and rebuilt. A new main head starts the count again.
+- **Cut-off run.** A test run that was cut off, or a gate that timed out, is tried once more, as in the ordinary gate
+  (ADR 0052). A second one in the same update refuses it.
+- **Warnings.** The warnings of the gate (a new package reference, flaky tests, a red base) are written to the pool log
+  and to the task comment of the update. The warning that a changed test file is not named in the doubts is left out:
+  an update has no implementer report.
 
 ## A published task whose pull request has a red CI is sent back (ADR 0251)
 
@@ -671,6 +692,8 @@ A `depends-on:N` label is honoured for tracker tasks too (ADR 0166). A person pu
 (`autopilot task label`), with N the tracker id the pool uses; the pool reads it from the copy found by the item's external id and waits,
 parks with `DependencyParked` and comes back as for a local task. A tracker sync keeps the `depends-on:` labels of a copy; its other
 labels follow the tracker and the next import removes them, so any other label is added as a tag in the tracker. `autopilot task label` on a tracker copy says so, says that N in `depends-on:N` is the tracker id (the work item id), not the Autopilot task number, and warns when no imported task has that tracker id. When triage asks whether a tracker item should wait for another, its question names the exact tag, for example "add the tag `depends-on:15360` to the work item". The tracker's own dependency links (Predecessor, "blocked by") are not read.
+
+Which number counts in `depends-on:N` is decided in one place (`DependencyIds.Resolve`), used by `task label`, triage and the pool: for local tasks N is the Autopilot task number, and this holds for tasks imported from GitHub too (write the task number, not the GitHub issue number); for the copy of a tracker item N is the tracker id. `autopilot task label` on an imported task warns when the pool cannot resolve N ("no task N" or "no imported task has the tracker id N"), and when N is another number of an existing task (for example the GitHub issue number) the warning names the label to write instead, such as `depends-on:1294`. The tracker-id note is printed only for a tracker project.
 
 Triage and investigate read the branch the task will be built on, fetched fresh: the branch of its release (the `release:<name>` label, else the iteration), else the base branch (the integration branch while one is in use). `autopilot run` builds every task on the base branch, so it reads that one. The stored result names the branch and commit read (`readBranch`, `readCommit`).
 

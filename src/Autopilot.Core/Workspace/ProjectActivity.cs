@@ -34,9 +34,12 @@ public static class ProjectActivity
         {
             if (tasks.Holder(key, id) is { } held)
             {
+                var conflict = ConflictRequeueStore.ClaimKey(string.Empty);
                 return id.StartsWith("@triage-", StringComparison.Ordinal)
                     ? $"a triage of task {id["@triage-".Length..]} is running ({held.Owner}, process {held.Pid})."
-                    : $"task {id} is being worked on ({held.Owner}, process {held.Pid}).";
+                    : id.StartsWith(conflict, StringComparison.Ordinal)
+                        ? $"a conflicting pull request of task {id[conflict.Length..]} is being handled (process {held.Pid})."
+                        : $"task {id} is being worked on ({held.Owner}, process {held.Pid}).";
             }
         }
 

@@ -34,7 +34,7 @@ public sealed partial class PoolOperations
         var runEvents = runId is null ? [] : events.Read(runId);
         try
         {
-            // #493: the warning is for the branch the latest run uses (its release's), not for another one.
+            // The warning is for the branch the latest run uses (its release's), not for another one.
             var runRelease = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail;
             var releaseBranch = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key).Any(r => r.Release == runRelease);
             remoteState = await (releaseBranch ? Integration(scope, view.Config, runRelease) : integrationService).RemoteStateAsync(ct).ConfigureAwait(false);
@@ -49,7 +49,7 @@ public sealed partial class PoolOperations
         var parked = state.Parked();
         var queue = QueueOf(scope, state, parked, entries);
 
-        // #575: running slots left behind by a pool that died are not running; the page says they were left over.
+        // Running slots left behind by a pool that died are not running; the page says they were left over.
         var alive = TaskOperations.PoolAlive(scope, state);
         var oldBeat = alive ? state.LiveWithOldBeat(scope.Options.Clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) : null;
         var allSlots = state.Slots();
@@ -60,7 +60,7 @@ public sealed partial class PoolOperations
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = scope.Options.Clock.GetUtcNow();
 
-        // #523: whom each task waits for. Merged and running tasks do not wait.
+        // Whom each task waits for. Merged and running tasks do not wait.
         var releases = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
             .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info())).ToList();
         var merged = MergedOf(integration, releases, events, runEvents);
@@ -70,7 +70,7 @@ public sealed partial class PoolOperations
         var integrated = integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var waitCounts = PoolWaiting.Count(waiting);
 
-        // #525: percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
+        // Percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
         var start = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.At;
         var estimate = PoolEstimate.Compute(new PoolEstimateInput(
             now,
@@ -140,12 +140,12 @@ public sealed partial class PoolOperations
             .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
             .ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>Whom each queued task waits for (#523). The Pool page and the home page both use it, so their numbers agree.</summary>
+    /// <summary>Whom each queued task waits for. The Pool page and the home page both use it, so their numbers agree.</summary>
     internal static List<PoolWaitReason> WaitingOf(Autopilot.Core.Config.PoolConfig pool, PoolStateStore state, IReadOnlyList<PoolQueueTaskView> left, IReadOnlyList<ParkedTask> parked,
         IReadOnlyList<PoolSlot> slots, PoolPause? pause, DateTimeOffset now)
     {
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
-        // Task 747: a question the master answers waits for its decision window while the limit is reached.
+        // A question the master answers waits for its decision window while the limit is reached.
         var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
             ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
             : null;
@@ -165,7 +165,7 @@ public sealed partial class PoolOperations
     private static string? RunText(IReadOnlyDictionary<string, Autopilot.Core.Runs.TaskRunView> runs, string id) =>
         runs.TryGetValue(id, out var run) ? run.Shown.ToString() : null;
 
-    // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
+    // A depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
     private static bool KeepsOwnWait(string? detail) =>
         detail is not null && (detail.StartsWith("waits for task ", StringComparison.Ordinal) || detail.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal));
 
@@ -183,7 +183,7 @@ public sealed partial class PoolOperations
         var ids = inPool.Concat(parkedIds.Where(id => !inPool.Contains(id, StringComparer.Ordinal))).ToList();
 
         // The task list leaves closed tasks out, so an id without an entry is looked up: a closed task leaves the queue
-        // (with a pool event), a missing one stays and says so, and no row shows the bare number as its title (task 655).
+        // (with a pool event), a missing one stays and says so, and no row shows the bare number as its title.
         var titles = new Dictionary<string, string>(StringComparer.Ordinal);
         var dropped = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in ids.Where(id => !entries.ContainsKey(id)))
@@ -260,7 +260,7 @@ public sealed partial class PoolOperations
         var runMerges = (runId is null ? [] : events.Read(runId)).Where(e => e.Event == PoolRunEvent.TaskMerged).ToList();
         var merges = which == PoolTaskList.ScopeAll ? events.OfKind(PoolRunEvent.TaskMerged) : runMerges;
 
-        // #575: running slots left behind by a pool that died are not running.
+        // Running slots left behind by a pool that died are not running.
         var alive = TaskOperations.PoolAlive(scope, state);
         var slots = state.Slots().Where(s => alive || s.State != "running").ToList();
         var slotById = slots.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
@@ -327,7 +327,7 @@ public sealed partial class PoolOperations
     /// <summary>
     /// "No check since then" means the timer is not working. A live pool takes its first check one interval after it
     /// starts, so the time since the last check counts from the later of that check and the start of this run: a pool
-    /// that started 10 minutes ago is not stale because the last check is from yesterday (task 613). A pool that is
+    /// that started 10 minutes ago is not stale because the last check is from yesterday. A pool that is
     /// not running has no timer: its check is stale after two intervals, as before.
     /// </summary>
     public static bool IsStale(DateTimeOffset? lastAt, TimeSpan interval, DateTimeOffset now, bool poolAlive, DateTimeOffset? runStartedAt)
@@ -588,7 +588,7 @@ public sealed partial class PoolOperations
     }
 
     /// <summary>
-    /// Task 852: a person stops one task that runs in a pool slot. The pool run stops that slot's agent at its next turn
+    /// A person stops one task that runs in a pool slot. The pool run stops that slot's agent at its next turn
     /// and parks the task as interrupted ("Stopped by a person"); the other slots go on. False when the task does not run
     /// in a slot of a live pool run.
     /// </summary>
@@ -610,7 +610,7 @@ public sealed partial class PoolOperations
 
     /// <summary>
     /// The status and sub-status a person pause shows: "Paused" with "finishing current tasks" while a task still
-    /// runs, and no sub-status once none does. Task 663: any pause record counts (person, infrastructure, usage limit,
+    /// runs, and no sub-status once none does. Any pause record counts (person, infrastructure, usage limit,
     /// budget). Null when there is no pause record.
     /// </summary>
     public static (string Status, string SubStatus)? PersonPauseStatus(PoolPause? pause, IEnumerable<PoolSlot> slots) =>

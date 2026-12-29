@@ -87,7 +87,7 @@ export async function render(ctx) {
   const proposalsCount = h('span', { class: 'kb-nav-count', 'data-part': 'kb-proposals-count' });
   const bar = createBar({ base: api(key), page, phone, announce, proposalsCount, applyTree, paintTree, paintRight, focusProposals: () => proposalsBtn.focus() });
   const analysis = analysisAction({ key, onProposals: () => select(null, { open: true }) });
-  // #859: creating is a real second choice, not the next step: "+ New entry" outlined, "Add skill" quiet.
+  // Creating is a real second choice, not the next step: "+ New entry" outlined, "Add skill" quiet.
   const skillBtn = btn({ label: 'Add skill', kind: 'text', attrs: { 'data-part': 'kb-add-skill' }, onclick: () => startNew({ kind: 'skill', folder: 'skills' }) });
   const newBtn = btn({ label: 'New entry', icon: 'plus', attrs: { 'data-part': 'kb-new' }, onclick: () => startNew() });
   top.append(
@@ -142,7 +142,7 @@ export async function render(ctx) {
     });
   }
 
-  // ----- the Decisions group (task 832): the same records the old Decisions tab listed, with its actions -----
+  // ----- the Decisions group: the same records the old Decisions tab listed, with its actions -----
   const decisionOf = path => { const f = fileOfPath(path); return f ? decisions.state.items.find(r => r.file === f) ?? null : null; };
   // The tree groups, with the status chip of the Decisions group applied to its rows.
   function displayGroups() {

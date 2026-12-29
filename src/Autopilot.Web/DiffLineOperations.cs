@@ -13,7 +13,7 @@ public sealed record LineCommentEdit(string? Text);
 /// <summary>The person's confirm for a rework run: the comments the dialog listed.</summary>
 public sealed record ReworkBody(bool? Confirm, IReadOnlyList<string>? CommentIds);
 
-/// <summary>The line-level diff of a run and the comments people leave on its lines (task 213).</summary>
+/// <summary>The line-level diff of a run and the comments people leave on its lines.</summary>
 public static class DiffLineOperations
 {
     /// <summary>The parsed diff of the run's branch against the project's base branch.</summary>
@@ -109,7 +109,7 @@ public static class DiffLineOperations
 
     private static int? PullRequestOf(Autopilot.Core.Runs.RunRecord run)
     {
-        // The address the run stored (#495), else one its message names.
+        // The address the run stored, else one its message names.
         var text = run.PullRequest is { Length: > 0 } stored ? stored : run.Message;
         var match = text is { Length: > 0 } message ? PullRequestUrl.Match(message) : null;
         return match is { Success: true } && int.TryParse(match.Groups[1].Value, out var id) ? id : null;

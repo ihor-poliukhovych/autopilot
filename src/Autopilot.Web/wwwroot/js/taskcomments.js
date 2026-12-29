@@ -1,5 +1,5 @@
-// The comments of a task as a thread (task 652): an avatar and a name for each author, the kind (answer, decision, note),
-// the time, the text as Markdown (the shared renderer of task 651); a long comment is cut to two lines with "Show more".
+// The comments of a task as a thread: an avatar and a name for each author, the kind (answer, decision, note),
+// the time, the text as Markdown (the shared renderer); a long comment is cut to two lines with "Show more".
 import { h } from './dom.js';
 import { renderMarkdownNodes } from './markdown.js';
 

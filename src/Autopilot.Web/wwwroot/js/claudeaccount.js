@@ -90,7 +90,7 @@ export async function startSignIn() {
 }
 
 /**
- * "Add a sign-in" (ADR 0074, task 850): the server makes a new config folder, adds the sign-in and opens the login in that
+ * "Add a sign-in" (ADR 0074): the server makes a new config folder, adds the sign-in and opens the login in that
  * folder. The other sign-ins stay as they are. Returns the login start of the new sign-in, with its name in `signIn`.
  */
 export async function startAddSignIn() {

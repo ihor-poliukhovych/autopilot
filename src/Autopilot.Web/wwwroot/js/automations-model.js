@@ -1,4 +1,4 @@
-// Pure helpers of the Automations page (task 585). No imports, so Node tests can load it.
+// Pure helpers of the Automations page. No imports, so Node tests can load it.
 
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 export const DAY_LABELS = { mon: 'Mo', tue: 'Tu', wed: 'We', thu: 'Th', fri: 'Fr', sat: 'Sa', sun: 'Su' };
@@ -68,7 +68,7 @@ export function chips(list) {
   return { on: rows.filter(s => s.enabled).length, off: rows.filter(s => !s.enabled).length, needsLook: rows.filter(s => s.needsLook).length };
 }
 
-/** The filter of the head (#859): all, on, off, or the rows that need a look. */
+/** The filter of the head: all, on, off, or the rows that need a look. */
 export const FILTERS = [['all', 'All'], ['on', 'On'], ['off', 'Off'], ['look', 'Need a look']];
 
 /** The rows one filter shows, in the order the server sent them. */

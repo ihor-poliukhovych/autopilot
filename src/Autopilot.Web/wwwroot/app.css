@@ -33,7 +33,7 @@
   --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
   /* sizes */
   --h-control: 32px; --h-row-control: 24px; --h-hit: 32px; --h-chip: 28px; --h-topbar: 40px; --h-tab: 34px; --h-touch: 44px;
-  /* colours that are not theme colours (issue 920): shadows, backdrop, image viewer, quality flags; the same values in the three blocks */
+  /* colours that are not theme colours: shadows, backdrop, image viewer, quality flags; the same values in the three blocks */
   --pop-sm: 0 8px 24px rgb(0 0 0 / .18); --pop-sheet: 0 -12px 32px rgb(0 0 0 / .35); --pop-dialog: 0 20px 50px rgba(0,0,0,.3); --backdrop: rgba(10, 14, 20, .55);
   --pop-toast: 0 6px 20px rgba(0,0,0,.25); --pop-drag: 0 6px 18px rgba(0, 0, 0, .35); --on-red: #fff; --mockup-bg: #fff;
   --scrim: linear-gradient(transparent, rgba(0, 0, 0, .7)); --iv-bg: rgba(0, 0, 0, .82); --iv-text: #ddd; --iv-link: #9cc9f0; --iv-ink: #fff;
@@ -86,10 +86,10 @@
   .settings-page .set-row, .settings-page .set-band { height: auto; min-height: var(--h-touch); }
   .settings-page button, .settings-page input:not([type="checkbox"]):not([type="radio"]), .settings-page select { min-height: var(--h-touch); }
   .settings-page .radio-line { min-height: var(--h-touch); align-items: center; }
-  /* the button system and the compact cards (task 646): :root raises the weight over the base rules defined further down */
+  /* the button system and the compact cards: :root raises the weight over the base rules defined further down */
   :root .bt { height: var(--h-touch); min-height: var(--h-touch); }
   :root .bt.i { width: var(--h-touch); }
-  /* Insights funnel (task 1069) */
+  /* Insights funnel */
   .pool-insights .funnel-head .bt-seg { width: 100%; }
   .pool-insights .funnel-head .bt-seg-item { flex: 1; min-height: 44px; }
   .pool-insights .funnel-table tbody th { position: sticky; left: 0; z-index: 1; }
@@ -98,17 +98,17 @@
   :root .bt-seg { height: auto; min-height: var(--h-touch); }
   :root .bt-seg-item { min-height: var(--h-touch); }
   :root .cc, :root .cg { min-height: var(--h-touch); }
-  /* task 674: the Undo button is a .bt (44px above); the fold row of the run log is a full-width button of its own */
+  /* The Undo button is a .bt (44px above); the fold row of the run log is a full-width button of its own */
   :root .slog .log-fold { min-height: var(--h-touch); }
   :root .cg .tt-twist { width: var(--h-touch); height: var(--h-touch); margin: -12px; }
-  /* Command palette (task 675): fills the screen, 44px rows, no key hints, no branch. */
+  /* Command palette: fills the screen, 44px rows, no key hints, no branch. */
   :root .cp { top: 0; bottom: 0; width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; }
   :root .cp-head { padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12); }
   :root .cp .cp-input { height: var(--h-touch); }
   :root .cp-row { min-height: var(--h-touch); }
   :root .cp-close { display: inline-flex; }
   :root .cp .bt { height: var(--h-touch); min-height: var(--h-touch); }
-  /* #913: the Pool account line wraps (who, full-width button, link); its link and the guide's buttons are 44px */
+  /* The Pool account line wraps (who, full-width button, link); its link and the guide's buttons are 44px */
   .pool-account .bt { flex: 1 0 100%; height: var(--h-control); }
   .pool-account-who { flex: 1 0 100%; }
   /* the warning's dot (8px) stays on the line of its words */
@@ -118,7 +118,7 @@
   :root .cp .bt.i { width: var(--h-touch); }
   :root .cp-foot, :root .cp-kbd, :root .cp-enter, :root .cp-hint, :root .cp-meta .branch { display: none; }
   :root .cp-hint.cp-current { display: inline; }
-  /* Project checklist and its setup dialog (task 840): one column, full-width buttons, 44px choice rows. */
+  /* Project checklist and its setup dialog: one column, full-width buttons, 44px choice rows. */
   :root .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
   :root .onb-actions .bt { flex: 1; }
   :root .onb-doc { grid-column: 1; }
@@ -130,7 +130,7 @@
   :root .su-foot .bt { flex: 1; }
 }
 
-/* ---- Command palette (task 675, docs/design/task-675-mockup.html): Ctrl+K, a native <dialog> over the dialog::backdrop scrim ---- */
+/* ---- Command palette (docs/design/task-675-mockup.html): Ctrl+K, a native <dialog> over the dialog::backdrop scrim ---- */
 .cp { position: fixed; top: 72px; left: 0; right: 0; bottom: auto; margin: 0 auto; padding: 0; width: min(640px, calc(100% - 32px)); max-height: calc(100% - 120px); overflow: hidden;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--pop); font-size: var(--fs-body); }
 .cp[open] { display: flex; flex-direction: column; }
@@ -200,7 +200,7 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .brand:hover { text-decoration: none; }
 .brand-ring { width: 20px; height: 20px; border-radius: 50%; border: 5px solid var(--blue); background: var(--surface); flex: none; }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; flex-wrap: wrap; }
-/* Project switcher (#195): button + popover, a bottom sheet at phone width. */
+/* Project switcher: button + popover, a bottom sheet at phone width. */
 .pswitch { --ps-hue: 210; position: relative; display: inline-flex; }
 .ps-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 46vw; padding: 0 10px; }
 .ps-btn > svg, .ps-source svg { display: block; flex: none; }
@@ -246,7 +246,7 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .tabs .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--red); color: var(--surface); font-size: 11px; font-weight: 800; }
 /* The setup dot on the Settings tab: quieter than the Inbox count. */
 .tabs .tab-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--amber-text); vertical-align: middle; }
-/* Release selector (task 198): at the end of the tab row; shown only for a project that defines releases. */
+/* Release selector: at the end of the tab row; shown only for a project that defines releases. */
 .release-pick { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .release-select { height: var(--h-control); max-width: 46vw; }
 main { max-width: var(--page-max); margin-inline: auto; padding: 18px var(--page-pad) 40px; outline: none; }
@@ -347,7 +347,7 @@ button.link:disabled { background: none; }
 @keyframes dot-flash { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 70%, transparent); transform: scale(1.35); } 100% { box-shadow: 0 0 0 9px transparent; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .dot.now, .dot.flash, .chip.run .dot { animation: none; } }
 
-/* Autopilot mode (PR #47): the header switch, the badge and the Pool banner. Violet, so it never reads as a link or as running. */
+/* Autopilot mode: the header switch, the badge and the Pool banner. Violet, so it never reads as a link or as running. */
 .apm { padding: 0 10px 0 8px; color: var(--muted); }
 .apm .knob { position: relative; width: 26px; height: 16px; border-radius: 8px; background: var(--unlit); flex: none; transition: background-color .15s; }
 .apm .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform .15s; }
@@ -440,7 +440,7 @@ td.actions { white-space: nowrap; text-align: right; }
 /* update banner: quiet strip under the tabs; the Update button and its log */
 /* The update pill in the header (right group) and its popover. No banner row: the tabs do not move. */
 .update-host { position: relative; }
-/* ===== The next-step bar of the task panel (task 853, D-087): one bar under the title on every tab. A dot (amber waits
+/* ===== The next-step bar of the task panel (D-087): one bar under the title on every tab. A dot (amber waits
    for you, blue an agent works, violet waits for the pool or a person, green done, grey not started), the sentence and
    the muted line, then links, at most one outlined and one blue button, and ⋯. A form (the question card, the new answer)
    hangs under it. */
@@ -483,7 +483,7 @@ td.actions { white-space: nowrap; text-align: right; }
 .update-log { max-height: 12rem; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }
 .update-commits ul { margin: var(--s2) 0 0 var(--s4); padding: 0; }
 .update-busy { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
-/* Update while work runs (task 611): what runs, two ways to update, the live wait */
+/* Update while work runs: what runs, two ways to update, the live wait */
 .update-choice { display: grid; gap: var(--sp-8); }
 .update-choice button { box-sizing: border-box; width: 100%; height: auto; min-height: var(--h-control); padding-block: var(--sp-6); justify-content: center; white-space: normal; text-align: center; }
 .update-rec { font-weight: 400; }
@@ -542,7 +542,7 @@ td.actions { white-space: nowrap; text-align: right; }
   .wizard .wizard-summary { grid-template-columns: minmax(0, 1fr); }
   .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
 }
-/* add-project review (594) and hints (593, 595): the result bar stays under the title, the failed check is outlined, long text wraps */
+/* add-project review and hints: the result bar stays under the title, the failed check is outlined, long text wraps */
 .wizard .review-result { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); margin: 0 0 var(--gutter); padding: var(--sp-10) var(--sp-12); border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
 .wizard .review-result.bad { background: color-mix(in srgb, var(--red) 14%, var(--page)); border-color: var(--red); }
 .wizard .review-result.ok { background: color-mix(in srgb, var(--green) 14%, var(--page)); border-color: var(--green); }
@@ -553,7 +553,7 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .modes .view-link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; }
 .wizard .check.focus { outline: 2px solid var(--red); outline-offset: 2px; }
 .wizard .card, .wizard .check, .wizard .evidence, .wizard .evidence-row { min-width: 0; max-width: 100%; }
-/* wizard fixes (task 643): "detected" badge with a tooltip, one-line help with "more", greyed old results, clickable step tabs */
+/* wizard fixes: "detected" badge with a tooltip, one-line help with "more", greyed old results, clickable step tabs */
 .wizard .lbl-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
 .wizard .det { position: relative; display: inline-block; padding: 0 var(--sp-8); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--blue-soft); color: var(--link); cursor: help; }
 .wizard .det.low, .wizard .det.none { background: var(--amber-soft); color: var(--amber-text); }
@@ -566,7 +566,7 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .outdated { opacity: .5; filter: grayscale(1); }
 .wizard .steps .step-tab { display: inline; width: auto; min-height: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
 .wizard .steps li.current .step-tab { font-weight: 600; }
-/* The generic .loading rule (flex, tall padding) must not reach the count badges: a loading badge is the same box as a loaded one (task 950). */
+/* The generic .loading rule (flex, tall padding) must not reach the count badges: a loading badge is the same box as a loaded one. */
 .ps-count.loading { display: inline-block; gap: 0; margin: 0; padding: 0 6px; min-width: 24px; height: 18px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); opacity: .7; }
 .ps-legend { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); padding: var(--sp-6) var(--sp-8) 0; font-size: var(--fs-sm); color: var(--muted); }
 .ps-legend > span { display: inline-flex; align-items: center; gap: var(--sp-4); }
@@ -592,7 +592,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .toasts { position: fixed; bottom: var(--s4); left: 50%; transform: translateX(-50%); display: grid; gap: var(--s2); z-index: 20; width: min(560px, calc(100vw - 2rem)); }
 .toast { background: var(--text); color: var(--page); padding: .6rem .9rem; border-radius: var(--radius-sm); box-shadow: var(--pop-toast); }
 .toast.bad { background: var(--red); color: var(--on-red); }
-/* The Undo toast (task 674): message and one Undo button. The link colour fails contrast on the inverted toast, so Undo uses the toast's own text colour. */
+/* The Undo toast: message and one Undo button. The link colour fails contrast on the inverted toast, so Undo uses the toast's own text colour. */
 .toast.undo { display: flex; align-items: center; gap: 12px; padding-right: .4rem; }
 .toast.undo .toast-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .toast.undo .bt.g { color: var(--page); text-decoration: underline; font-weight: 700; flex: none; }
@@ -965,7 +965,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 @keyframes live-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .live .live-dot, .live .tick, .live .refresh svg { animation: none !important; } .live .tick { display: none; } }
 @media (max-width: 560px) { .live .every { display: none; } }
-/* Task 654: the one live indicator sits in the header between the pool state and the Autopilot switch. At phone width only the dot, the time and the refresh icon stay. */
+/* The one live indicator sits in the header between the pool state and the Autopilot switch. At phone width only the dot, the time and the refresh icon stay. */
 .header-live { display: inline-flex; align-items: center; }
 .header-live[hidden] { display: none; }
 /* The slot keeps the width of the refresh icon also while it is empty (a page is loading), so the header buttons after it do not jump. */
@@ -977,7 +977,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .raw-diff-block .bt-seg { margin-bottom: 8px; }
 .raw-diff { max-height: 60vh; font-size: var(--fs-sm); }
 .diff-frame { display: block; width: 100%; height: 70vh; min-height: 12rem; border: 0; background: transparent; color-scheme: normal; }
-/* ===== Pipeline page, panel look (#571, D-055) ===== */
+/* ===== Pipeline page, panel look (D-055) ===== */
 /* No task open: the table takes the whole column. A task open: the compact list (340px) beside the panel. */
 .pipeline-page > .app-layout.pipe-wide { grid-template-columns: minmax(0, 1fr); }
 .pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }
@@ -1011,7 +1011,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stg.done { color: var(--text); }
 .stg.idle { color: var(--muted); font-weight: 400; }
 .plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-/* The compact list is the shared one-line .tree-row (task 586): its height, indent and ring come from .tree-row and .dot.ring. */
+/* The compact list is the shared one-line .tree-row: its height, indent and ring come from .tree-row and .dot.ring. */
 .plist .it.tree-row { border-bottom: 1px solid var(--line-soft); }
 @media (max-width: 900px) {
   .plist .sort-head { display: none; }
@@ -1020,7 +1020,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   .plist .prow .next { grid-column: 1; }
   .filters .search { margin-left: 0; width: 100%; }
 }
-/* ===== The detail panel, panel look (#571, D-055): shared by the Pipeline and the Tasks page ===== */
+/* ===== The detail panel, panel look (D-055): shared by the Pipeline and the Tasks page ===== */
 .rp { padding: 0 22px 24px; }
 .rp .ptabs { display: flex; align-items: flex-end; gap: 2px; margin: 0 -22px; padding: 4px 14px 0 22px; border-bottom: 1px solid var(--line); }
 .rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: var(--h-tab); height: auto; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
@@ -1041,7 +1041,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp-head .train { font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -.01em; color: var(--blue); text-decoration: none; }
 .rp-head .title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .rp-head .acts { margin-left: auto; display: flex; gap: 10px; align-items: center; flex: none; }
-/* The quiet icon buttons of the task panel (#854): ✎ by the title and in Acceptance tests, ↗ and ✕ in the tab strip. */
+/* The quiet icon buttons of the task panel: ✎ by the title and in Acceptance tests, ↗ and ✕ in the tab strip. */
 .bt.i.pico { border-color: transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 400; }
 .bt.i.pico:hover:not(:disabled), a.bt.i.pico:hover { background: var(--raised); color: var(--text); }
 .rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
@@ -1073,7 +1073,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper .stage.done::before { background: var(--green); }
 .stepper .stage.current::before, .stepper .stage.problem::before, .stepper .stage.paused::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
 .stepper .stage:first-child.current::before, .stepper .stage:first-child.problem::before, .stepper .stage:first-child.paused::before { background: var(--track); }
-/* A passed step followed by one not reached: the line goes green only up to the passed step's own node, not half way to the next one (#488). */
+/* A passed step followed by one not reached: the line goes green only up to the passed step's own node, not half way to the next one. */
 .stepper .stage.done:has(+ .stage:not(.done):not(.current):not(.problem):not(.paused))::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
 .stepper .stage:first-child.done:has(+ .stage:not(.done):not(.current):not(.problem):not(.paused))::before { background: var(--track); }
 .stepper .node { position: relative; z-index: 1; width: 19px; height: 19px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
@@ -1128,7 +1128,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .attempt-head.paused { background: var(--amber-soft); color: var(--amber-text); }
 .substeps .attempt-chevron { position: absolute; left: 3px; top: 2px; width: 11px; font-size: 10px; text-align: center; }
 .substeps .attempt-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* A narrow panel (not only a narrow window) folds the stepper to five columns, like the phone rule below (#413). */
+/* A narrow panel (not only a narrow window) folds the stepper to five columns, like the phone rule below. */
 .pdetail-pipeline { container-type: inline-size; }
 @container (max-width: 620px) { .stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 14px; } }
 /* questions: one line per answered question, the open one expanded in amber */
@@ -1183,14 +1183,14 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .slog .log-line .lm { color: var(--text); overflow-wrap: anywhere; }
 .slog .log-line.problem .lm { color: var(--red); }
 .slog .log-line.running .lm { color: var(--blue); }
-/* The fold row of passing steps (task 674): a real button; failed, denied, paused and question lines are never folded */
+/* The fold row of passing steps: a real button; failed, denied, paused and question lines are never folded */
 .slog .log-fold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 24px; margin: 0; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: 12px/1.7 var(--mono); text-align: left; cursor: pointer; }
 .slog .log-fold:hover { background: var(--raised); }
 .slog .log-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .slog .log-fold .chev { width: 12px; flex: none; color: var(--faint); }
 .slog .log-fold .ok { color: var(--green); }
 .slog .log-fold .span { color: var(--faint); margin-left: auto; }
-.slog .log-fold-body[hidden], .slog .log-fold [hidden] { display: none; }/* Open log link and in-page viewer (task 604) */
+.slog .log-fold-body[hidden], .slog .log-fold [hidden] { display: none; }/* Open log link and in-page viewer */
 .slog .log-line .open-log { color: var(--link); }
 .logview { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .logview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); font: 600 12.5px var(--sans); color: var(--text); }
@@ -1222,7 +1222,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .timing { max-width: var(--page-max); margin-inline: auto; padding: var(--s2) var(--page-pad); color: var(--faint); font: 400 11.5px/1.4 var(--mono); text-align: right; }
 
 
-/* ===== Pool page (#574, D-054): the panel look of the Pool board ===== */
+/* ===== Pool page (D-054): the panel look of the Pool board ===== */
 .pool-page { display: flex; flex-direction: column; gap: 12px; }
 .pool-page > * { margin: 0; }
 .pool-page .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; }
@@ -1256,7 +1256,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
 .pool-state .chip { min-height: 24px; font-size: 12px; }
-/* #858: one sentence next to the chip says whether to press anything; the step sits at the right. */
+/* One sentence next to the chip says whether to press anything; the step sits at the right. */
 .pool-state { flex: 1 1 auto; }
 .pool-say { color: var(--muted); font-size: 13px; min-width: 0; flex: 1 1 260px; }
 .pool-actions > a:not(.bt) { font-weight: 600; white-space: nowrap; }
@@ -1268,7 +1268,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-signin-guide { padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius-panel); font-size: 13px; }
 .pool-signin-guide[hidden] { display: none; }
 .pool-signin-acts { display: flex; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-8); }
-/* #913: the account line under the state row. */
+/* The account line under the state row. */
 .pool-account { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding-top: var(--sp-8); border-top: 1px solid var(--line-soft); }
 .pool-account-who { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .pool-account-who b { color: var(--text); font-weight: 600; }
@@ -1299,7 +1299,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-agent-failed p { margin: 0; flex: 1 1 240px; font-weight: 600; overflow-wrap: anywhere; }
 .pool-page .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 
-/* the dashboard card (#648): warning strip, progress, four tiles, one quiet meta line */
+/* the dashboard card: warning strip, progress, four tiles, one quiet meta line */
 .pool-dash { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
 .pool-dash .warn { display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: var(--amber-soft); color: var(--amber-text); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
 .pool-dash .warn-text { min-width: 0; overflow-wrap: anywhere; }
@@ -1333,9 +1333,9 @@ a.pool-chip { text-decoration: underline; }
 .pool-dash .tile .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
 .pool-dash .tile .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pool-dash .tile.att .v { color: var(--amber-text); }
-/* Task 1257: the text of "Waiting for you" also counts the task signals: it wraps, nothing is cut. */
+/* The text of "Waiting for you" also counts the task signals: it wraps, nothing is cut. */
 .pool-dash [data-part="pool-tile-you"] .s { white-space: normal; overflow-wrap: anywhere; }
-/* Task 1257: the rows under the tiles, only when there is something to do; the button at the right. */
+/* The rows under the tiles, only when there is something to do; the button at the right. */
 .pool-dash .pool-todo { display: flex; align-items: center; gap: 12px; min-height: 45px; padding: 6px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-dash .pool-todo .what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .pool-dash .pool-todo .what b { font-weight: 600; }
@@ -1361,7 +1361,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-subs .lab { margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
-/* A queue row (#648): 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
+/* A queue row: 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
 .pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto) 24px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q[data-drag="off"] { cursor: default; }
@@ -1398,7 +1398,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-facts .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 10px 16px; font-size: 12.5px; }
 .pool-facts dt { color: var(--muted); }
 .pool-facts dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
-/* Task 1257: the divider and the rows below it. A branch is plain text that wraps after "/" and "-". */
+/* The divider and the rows below it. A branch is plain text that wraps after "/" and "-". */
 .pool-facts .fx-rule { grid-column: 1 / -1; border-top: 1px solid var(--line-soft); margin: 4px 0; }
 .pool-facts .fx-line { display: block; }
 .pool-facts .fx-quiet { color: var(--muted); white-space: nowrap; }
@@ -1415,7 +1415,7 @@ a.pool-chip { text-decoration: underline; }
   .pool-dash .pool-todo .bt { flex: 1 0 100%; height: var(--h-touch); min-height: var(--h-touch); }
   .pool-facts .facts { grid-template-columns: fit-content(45%) minmax(0, 1fr); }
 }
-/* The pool settings dialog (#618): head, a body that scrolls, errors, and Close / Save that always stay in view. */
+/* The pool settings dialog: head, a body that scrolls, errors, and Close / Save that always stay in view. */
 .pool-dlg { width: min(720px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; overflow: hidden; }
 .pool-dlg[open] { display: flex; flex-direction: column; }
 .pool-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -1510,7 +1510,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 
 /* Pool page on a tablet and a phone: tiles wrap, the two columns stack, rows wrap their parts. */
 @media (max-width: 1180px) { .pool-cols { grid-template-columns: minmax(0, 1fr); } }
-/* Insights panel of the Pool page (#217): totals and four small tables; they wrap to one column on a phone */
+/* Insights panel of the Pool page: totals and four small tables; they wrap to one column on a phone */
 .pool-insights .insights-total { margin: 0; padding: 10px 16px; font-size: 13px; border-bottom: 1px solid var(--line-soft); }
 .pool-insights .insights-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; padding: 12px 16px; }
 .pool-insights .insights-group { min-width: 0; }
@@ -1518,7 +1518,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .pool-insights .insights-table { font-size: 12.5px; }
 .pool-insights .insights-table th, .pool-insights .insights-table td { padding: 4px 6px; }
 .pool-insights .insights-table .num { text-align: right; font-family: var(--mono); }
-/* Speed and quality metrics (task 678): a card each; a warned one has an amber edge and a flag, a missing one reads "not available" */
+/* Speed and quality metrics: a card each; a warned one has an amber edge and a flag, a missing one reads "not available" */
 .pool-insights .insights-quality { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line-soft); }
 .pool-insights .quality-metric { border: 1px solid var(--line-soft); border-left-width: 4px; border-radius: 6px; padding: 8px 10px; min-width: 0; }
 .pool-insights .quality-metric h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
@@ -1527,7 +1527,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .pool-insights .quality-values { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .pool-insights .quality-na { color: var(--muted); font-style: italic; }
 .pool-insights .quality-def, .pool-insights .quality-threshold, .pool-insights .quality-trend { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-/* Funnel by week (task 1069): a table of numbers, each a button that opens the list of its tasks, and the top reasons */
+/* Funnel by week: a table of numbers, each a button that opens the list of its tasks, and the top reasons */
 .pool-insights .insights-funnel { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .pool-insights .funnel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; }
 .pool-insights .funnel-head h3, .pool-insights .funnel-reasons h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
@@ -1674,7 +1674,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 
 /* Tasks page head (task 436): the stats strip, which is also the triage filter, with the actions on the right; the search row under it. */
 .tasks-head { display: flex; flex-direction: column; gap: var(--sp-8); }
-/* The head spans the list and the panel (task 572). */
+/* The head spans the list and the panel. */
 .tasks-top { margin: 0 0 12px; }
 .tasks-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--gutter); flex-wrap: wrap; font-size: var(--fs-body); }
 .tb-stats { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); min-width: 0; }
@@ -1685,7 +1685,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tb-menu { position: relative; }
 .tb-menu > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
 .tb-menu-list { position: absolute; right: 0; z-index: 5; min-width: 12rem; }
-/* Task 860: the quiet toolbar buttons (Select, View ▾, Clear) are grey text; the View menu holds ticked toggles and grouping. */
+/* The quiet toolbar buttons (Select, View ▾, Clear) are grey text; the View menu holds ticked toggles and grouping. */
 .bt.g.tb-quiet { color: var(--muted); }
 .bt.g.tb-quiet:hover:not(:disabled), .bt.g.tb-quiet[aria-pressed="true"] { color: var(--text); text-decoration: none; }
 .tb-menu > summary.bt.g.tb-quiet::-webkit-details-marker { display: none; }
@@ -1707,7 +1707,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 /* The task table: one grid per row so the columns line up; 32px rows, the meta line only when there is one. */
 .tasks-layout:not(.has-detail):not(.split) { grid-template-columns: minmax(0, 1fr); max-width: 100%; margin: 0 auto; width: 100%; }
 .tasks-layout:not(.has-detail):not(.split) > .app-right { display: none; }
-/* A task open (task 572): the list takes 1 part and the panel 2, both inside the centred page width. */
+/* A task open: the list takes 1 part and the panel 2, both inside the centred page width. */
 .tasks-layout.has-detail { grid-template-columns: 340px minmax(0, 1fr); gap: 14px; }
 .tt { --tree-indent: 18px; --depth: 0; padding: 0; overflow: hidden; }
 .tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 160px minmax(0, 200px) 80px; align-items: center; gap: 16px; min-height: var(--h-control); padding: 4px 16px 4px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
@@ -1760,7 +1760,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-label.p2 { color: var(--amber-text); border-color: var(--amber); font-weight: 400; }
 .tt-last { color: var(--muted); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
 
-/* With a task open the table is the narrow tree (task 586): one line per row on the .tree-row indent lines, #id, title, status ring. */
+/* With a task open the table is the narrow tree: one line per row on the .tree-row indent lines, #id, title, status ring. */
 .tasks-layout.has-detail .tt-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "lead task last"; column-gap: 10px; padding: 9px 12px; }
 .tasks-layout.has-detail .tt-lead { grid-area: lead; }
 .tasks-layout.has-detail .tt-c0 { grid-area: task; }
@@ -1807,7 +1807,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .tt-twist { width: var(--h-touch); height: var(--h-touch); }
 }
 
-/* The Task tab of the shared panel (task 572, js/tasks.js renderDetail). Tokens only. */
+/* The Task tab of the shared panel (js/tasks.js renderDetail). Tokens only. */
 .task-tab { display: block; min-width: 0; }
 /* Edit is a pencil (.bt.i) where the text is: next to the panel title and on the Description section (D-087 rule 4). */
 .task-sec-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
@@ -1866,7 +1866,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .te-composer { display: flex; flex-direction: column; gap: var(--sp-6); margin-top: var(--sp-8); }
 .te-comment-input { width: 100%; box-sizing: border-box; resize: vertical; }
 
-/* Spec tab of the task panel (task 627) */
+/* Spec tab of the task panel */
 .te-spec { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; overflow-wrap: anywhere; }
 .te-spec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); flex-wrap: wrap; }
 .te-spec-title { margin: 0; font-size: var(--fs-body); }
@@ -1908,7 +1908,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .repo-assets input.ra-switch:checked::after { left: 16px; background: var(--surface); }
 .repo-assets input.ra-switch:disabled { opacity: .5; cursor: not-allowed; }
 
-/* Classes for what scripts set as static inline styles (issue 920); the same values as before. */
+/* Classes for what scripts set as static inline styles; the same values as before. */
 .tabs-inner { display: contents; }
 .inbox-review { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rv-status { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
@@ -2056,7 +2056,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
 .kb-links li { font-size: var(--fs-sm); }
 .kb-links p { margin: 0; }
-/* The Ask pane (task 728). Only tokens. */
+/* The Ask pane. Only tokens. */
 .kb-ask-form { display: grid; gap: var(--sp-6); }
 .kb-ask-label { font-size: var(--fs-label); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .kb-ask-input { min-height: 4.2rem; line-height: 1.45; }
@@ -2146,13 +2146,13 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 @media (max-width: 640px) {
   .kb-hit { min-height: var(--h-touch); }
 }
-/* ----- Inbox (task 573, D-052): "Waits for you" and "Answered by the master", the open question on --q-bg ----- */
+/* ----- Inbox (D-052): "Waits for you" and "Answered by the master", the open question on --q-bg ----- */
 .inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
 .inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-/* task 857: the counters are a filter; a filter that shows one group gives it the whole width. */
+/* The counters are a filter; a filter that shows one group gives it the whole width. */
 .inbox-cols > [hidden] { display: none; }
 .inbox-cols:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
-/* task 857: a quiet button (Undo, Dismiss, Only save the answer, + Add a note): grey text, no frame, there when needed. */
+/* A quiet button (Undo, Dismiss, Only save the answer, + Add a note): grey text, no frame, there when needed. */
 .inbox .bt.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .inbox .bt.quiet:hover:not(:disabled) { background: var(--raised); color: var(--text); }
 .inbox .w-acts > a:not(.bt) { align-self: center; font-weight: 600; font-size: 12.5px; }
@@ -2224,7 +2224,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .qn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; font-weight: 600; background: var(--surface); }
 .inbox .opt[aria-pressed="true"] .qn { background: var(--blue); border-color: var(--blue); color: var(--surface); }
 .inbox .rec { padding: 0 7px; border-radius: 10px; border: 1px solid var(--green); color: var(--green); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
-/* task 1062: the options of a tracker question, read-only (no hover, no pointer) */
+/* The options of a tracker question, read-only (no hover, no pointer) */
 .q-ro { list-style: none; display: grid; gap: 6px; margin: 10px 0 0; padding: 0; }
 .inbox .q-ro { margin-left: 19px; }
 .q-ro li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 400 13px/1.45 var(--sans); overflow-wrap: anywhere; }
@@ -2243,7 +2243,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .w-acts .w-note { flex: 1 1 100%; width: auto; margin: 0; }
 .inbox .qfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: 10px 0 2px 19px; font-size: 12px; color: var(--muted); }
 .inbox .qfoot .sp { margin-left: auto; }
-/* task 617: one line per answer; click, Enter or Space opens the full question and answer */
+/* One line per answer; click, Enter or Space opens the full question and answer */
 .inbox .dec { display: block; padding: 0 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; cursor: pointer; min-width: 0; }
 .inbox .dec:first-child { border-top: 0; }
 .inbox .dec:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -2266,7 +2266,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .empty { padding: 24px 16px; }
 .inbox-pool { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 13px; color: var(--text); }
 .inbox-pool .why { color: var(--muted); }
-/* Task 1196: the release filter hides items that wait; one amber line says how many and offers all releases. */
+/* The release filter hides items that wait; one amber line says how many and offers all releases. */
 .inbox-hidden { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 6px; font-size: 12.5px; color: var(--text); }
 .inbox-hidden .rest { color: var(--muted); }
 .inbox-hidden .bt { margin-left: auto; }
@@ -2293,7 +2293,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .inbox .dec-full { padding-left: 0; }
 }
 
-/* ===== Needs you page (task 610): one line per task, the reason collapsed behind a chevron */
+/* ===== Needs you page: one line per task, the reason collapsed behind a chevron */
 .home-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 12px; }
 .home-bar[hidden], .home-project-filter[hidden] { display: none; }
 .home-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; color: var(--muted); }
@@ -2335,7 +2335,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .home-search, .home-project-filter { width: 100%; min-width: 0; }
 }
 
-/* Task step strip (tasks 623, 626, 632): named pills in the wide Tasks list, numbered circles in the compact list and on a phone. */
+/* Task step strip: named pills in the wide Tasks list, numbered circles in the compact list and on a phone. */
 .tt-strip .strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
 .tt-strip .st, .st { display: inline-flex; align-items: center; padding: 1px var(--sp-8); border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); white-space: nowrap; }
 .st.g { background: var(--green-soft); color: var(--green); }
@@ -2375,7 +2375,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .tt-row .tt-c4 { grid-row: 1; }
 }
 
-/* One button system (task 646, frame 0): 28px high (44px on touch), radius 6, 12px semibold, 14px icon on the left.
+/* One button system: 28px high (44px on touch), radius 6, 12px semibold, 14px icon on the left.
    .bt is the secondary button; .bt.p primary (one per view); .bt[aria-pressed] a toggle; .bt.g text; .bt.dz danger;
    .bt.i icon only (tooltip and aria-label); a disabled one keeps 45% opacity and says why in its title.
    .bt-seg is the segmented filter: .bt-seg-item buttons with a muted count in .bt-c. */
@@ -2401,7 +2401,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .bt-c { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .bt-seg-item.hot .bt-c { color: var(--red); font-weight: 600; }
 
-/* The shared step dots (task 646, js/stepdots.js): dots joined by a line, no numbers. */
+/* The shared step dots (js/stepdots.js): dots joined by a line, no numbers. */
 .sd { display: flex; align-items: center; min-width: 0; }
 .sd-d { flex: none; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--unlit); background: transparent; }
 .sd-l { flex: 1 1 6px; min-width: 6px; max-width: 28px; height: 2px; background: var(--unlit); }
@@ -2412,7 +2412,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .sd-d.bad { background: var(--red); border-color: var(--red); }
 .sd-d.wait { background: var(--amber); border-color: var(--amber); }
 
-/* Tasks wide list (task 646, frames 1-4): Task, Triage, Autopilot steps, Updated; every row 52px, the title on one line.
+/* Tasks wide list: Task, Triage, Autopilot steps, Updated; every row 52px, the title on one line.
    The checkbox column exists only while Select is on (.tt-select), Labels only when Columns turned them on (.tt-labels-on). */
 .tt .tt-row { grid-template-columns: minmax(0, 1fr) 130px 190px 70px; gap: 12px; height: 52px; min-height: 52px; padding: 0 12px; border-top: 1px solid var(--line-soft); }
 .tt.tt-select .tt-row { grid-template-columns: 22px minmax(0, 1fr) 130px 190px 70px; }
@@ -2432,7 +2432,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-gsum .tt-prog, .tt-gsum .tt-prog s { display: block; width: 100%; height: 6px; }
 .tt-gsum .tt-prog { flex: 1 1 auto; min-width: 0; }
 .tt .tt-stage { margin-top: 0; }
-/* Task 838: the group bar and the step dots of a task take the same width, the whole Autopilot steps cell. */
+/* The group bar and the step dots of a task take the same width, the whole Autopilot steps cell. */
 .tt .sd, .tt .tt-gsum { width: 100%; max-width: 190px; }
 .tt-select .tt-lead { justify-content: center; }
 @media (max-width: 640px) {
@@ -2447,7 +2447,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 
 .plist .prow .sd { max-width: 240px; }
 
-/* The compact list (task 646, frames 5 and 6): a tree of small cards; groups are nodes, children hang off a guide line.
+/* The compact list: a tree of small cards; groups are nodes, children hang off a guide line.
    Tasks and Pipeline use the same card. Tap targets are 44px on a phone. */
 .tt-compact .tt-head { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: none; height: 32px; padding: 0 12px; }
 .tt-compact .tt-head .tt-c0, .tt-compact .tt-head .tt-c4 { grid-area: auto; display: block; }
@@ -2464,7 +2464,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .cc-title { grid-column: 1 / -1; font-weight: 700; font-size: 13px; line-height: 18px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 .cc.tt-closed .cc-title { color: var(--muted); font-weight: 500; }
 .cc-steps { grid-column: 1; min-width: 0; align-self: center; }
-/* Task 838: the group bar of the compact tree and the step dots of a card take the same width. */
+/* The group bar of the compact tree and the step dots of a card take the same width. */
 .cc-steps, .cg-sum { width: 150px; max-width: 100%; }
 .cc-act { grid-column: 2; justify-self: end; font: 600 12px/1 var(--sans); height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--blue); color: var(--link); display: inline-flex; align-items: center; white-space: nowrap; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .cc-act.am { border-color: var(--amber); color: var(--amber-text); }
@@ -2485,7 +2485,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .plist .it.cc { border-bottom: 0; }
 .plist.compact > .cc:first-of-type { border-top: 0; }
 
-/* ===== Task page: acceptance tests, criteria and comments get a clear style (task 652) ===== */
+/* ===== Task page: acceptance tests, criteria and comments get a clear style ===== */
 .task-sec.sec { display: flex; align-items: center; gap: 8px; }
 .task-sec .act { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .task-sec .src { font: 600 11px/18px var(--sans); text-transform: none; letter-spacing: 0; padding: 0 8px; border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); border: 0; margin: 0; }
@@ -2529,7 +2529,7 @@ button.more { font-size: 12px; }
   button.more { min-height: 44px; }
 }
 
-/* ===== Task page: questions, gate report and result as clear rows (task 649) ===== */
+/* ===== Task page: questions, gate report and result as clear rows ===== */
 .q-list { display: grid; gap: 8px; }
 .q { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
 .q .q-sum { list-style: none; cursor: pointer; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 14px; gap: 10px; align-items: center; padding: 10px 12px; }
@@ -2601,12 +2601,12 @@ button.more { font-size: 12px; }
   .tm-change { margin-left: 0; width: 100%; }
 }
 
-/* ===== Header controls (task 662): one style. Every control of the header is .hc: 30px high, 6px radius, one border
-   colour, 12.5px semibold (the button system of task 646). Project, status box, Autopilot mode, theme, Feedback, Update. */
+/* ===== Header controls: one style. Every control of the header is .hc: 30px high, 6px radius, one border
+   colour, 12.5px semibold (the button system above). Project, status box, Autopilot mode, theme, Feedback, Update. */
 .hc { box-sizing: border-box; height: 30px; min-height: 30px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 600 12.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer; }
 .hc:hover:not(:disabled), a.hc:hover { background: var(--raised); border-color: var(--line); text-decoration: none; }
 .hc:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-/* Overpass has a tall ascent, so a line box centred in the 30px box puts the capitals ~1.7px above the middle (measured, task 662 follow-up).
+/* Overpass has a tall ascent, so a line box centred in the 30px box puts the capitals ~1.7px above the middle (measured).
    The label spans of every control drop by --hc-text-dy; dots, knobs and icons stay on the centre line. */
 .hc { --hc-text-dy: 1.5px; }
 .hc .ps-label, .hc .hdr-word, .hc .apm-label { position: relative; top: var(--hc-text-dy); }
@@ -2658,7 +2658,7 @@ button.more { font-size: 12px; }
   .hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 0; border-left: 0; margin-left: 0; }
 }
 
-/* Decisions group of the Knowledge page (task 832): "New decision" at the end of the group row, a status chip row under it. */
+/* Decisions group of the Knowledge page: "New decision" at the end of the group row, a status chip row under it. */
 .tree-group-act { margin-left: var(--sp-8); display: inline-flex; }
 .tree-group .tree-group-act .bt { text-transform: none; letter-spacing: normal; font-weight: 600; }
 .kb-ws-info { padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); display: grid; gap: var(--sp-4); }
@@ -2675,7 +2675,7 @@ button.more { font-size: 12px; }
 .kb-pending { display: grid; gap: var(--sp-6); padding: var(--sp-8) var(--sp-12); }
 .kb-pending p, .kb-pending ul { margin: 0; }
 .kb-pending ul { padding-left: var(--sp-16); overflow-wrap: anywhere; }
-/* ===== Automations page (task 585). Look: the shared base (look-base.md, D-088): Pool-style head, .panel list with the
+/* ===== Automations page. Look: the shared base (look-base.md, D-088): Pool-style head, .panel list with the
    sort-head column row, .bt buttons, the Pipeline's side panel (.rp, .rp-head, .xbtn, h4.sec). Mockup: docs/design/automations-look-mockup.html. */
 .auto-page { display: grid; gap: 12px; }
 .auto-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -2752,7 +2752,7 @@ button.more { font-size: 12px; }
 .auto-log[hidden] { display: none; }
 @media (max-width: 1100px) { .auto-main.with-panel { grid-template-columns: minmax(0, 1fr); } }
 
-/* Project checklist (task 321): 44px targets, one column on a phone, colours from the theme tokens (light and dark). */
+/* Project checklist: 44px targets, one column on a phone, colours from the theme tokens (light and dark). */
 .onb-checklist { margin-bottom: var(--s4); }
 .onb-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s2); }
 .onb-item { display: grid; grid-template-columns: 6rem 1fr auto; gap: var(--s3); align-items: center; padding: var(--s2) 0; border-top: 1px solid var(--line-soft); }
@@ -2762,7 +2762,7 @@ button.more { font-size: 12px; }
 .onb-item.open .onb-mark { color: var(--amber-text); }
 .onb-item.skipped .onb-mark { color: var(--muted); }
 .onb-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
-/* Set up from the repository (task 840, docs/design/task-840-mockup.html): the head button, the detected values, the dialog. */
+/* Set up from the repository (docs/design/task-840-mockup.html): the head button, the detected values, the dialog. */
 .onb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
 .onb-detected { margin-top: var(--s1); margin-right: var(--s2); padding: var(--s1) var(--s2); border-radius: var(--radius-sm); background: var(--blue-soft); font-size: var(--fs-sm); display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
 .onb-detected .ev { color: var(--muted); }
@@ -2803,7 +2803,7 @@ button.more { font-size: 12px; }
 }
 /* The checklist's touch and phone rules are in the touch block at the top of this file. */
 
-/* Line comments (task 213): the 'Changed lines' section of the System diff tab */
+/* Line comments: the 'Changed lines' section of the System diff tab */
 .lc { margin-top: var(--sp-12); }
 .lc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-12); }
 .lc-bar .lc-count { margin-right: auto; }
@@ -2848,7 +2848,7 @@ button.more { font-size: 12px; }
   #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
 }
 
-/* Links and state pills (task 1215). Placed after every page rule, before the settings section, so the one pill rule wins over the older per-element state colours. */
+/* Links and state pills. Placed after every page rule, before the settings section, so the one pill rule wins over the older per-element state colours. */
 .pill, .pill.pill { --pc: var(--muted); display: inline-flex; align-items: center; gap: 0; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: default; color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
 /* Elements whose exact class strings existing tests pin draw the same pill through these selectors. */
 .cc-act.cc-act, .chip.te-parked, .chip.te-verdict, .chip.pool-q-filter, .result-rows .chip, .stg.done, .stg.idle { margin-top: 5px; --pc: var(--muted); --pf: var(--muted); display: inline-flex; align-items: center; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; color: var(--pc); background: color-mix(in srgb, var(--pf) 14%, transparent); }
@@ -2919,7 +2919,7 @@ a.rec:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .settings-page .set-sentence { margin: 0; color: var(--muted); }
 .settings-page .set-bar-box { position: sticky; bottom: var(--sp-12); display: grid; gap: var(--sp-8); }
 .settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
-/* Task 859: a changed field has a blue border until it is saved or discarded. */
+/* A changed field has a blue border until it is saved or discarded. */
 .settings-page .set-changed input, .settings-page .set-changed select, .settings-page .set-changed textarea, .settings-page input.set-changed { border-color: var(--blue); }
 .settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; }
 .settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }

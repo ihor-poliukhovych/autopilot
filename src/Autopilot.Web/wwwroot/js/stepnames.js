@@ -1,4 +1,4 @@
-// The pipeline steps as the scripts know them (task 635, ADR 0095): ids, names, order and the old names that read as a step.
+// The pipeline steps as the scripts know them (ADR 0095): ids, names, order and the old names that read as a step.
 // The one list is in Core (PipelineDisplaySteps); this module keeps no copy of it. It holds what the server sent: the cards'
 // own dots (each has an id and a name), or the answer of GET /api/pipeline/steps. Scripts compare steps by id.
 

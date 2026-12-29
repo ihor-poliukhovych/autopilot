@@ -1,4 +1,4 @@
-// The release selector in the project header, next to the tabs (task 198). One read of the project's releases per route;
+// The release selector in the project header, next to the tabs. One read of the project's releases per route;
 // the pages ask `releaseUrl` for their addresses so every list follows the selection. Changing it only re-reads the page:
 // it never starts, stops or changes a run.
 import { get } from './api.js';
@@ -38,7 +38,7 @@ export function releaseChoice(key) { return state.get(key) ?? { info: null, sele
 export const releaseName = value => (value === NONE ? 'No release' : value);
 
 /**
- * The release of a run about to start (task 804): the header's selection, or under "All releases" a choice that starts
+ * The release of a run about to start: the header's selection, or under "All releases" a choice that starts
  * at the current release. Null for a project without releases. The value is read once, when the run starts.
  */
 export function runReleaseControl(key, onChange = () => {}) {

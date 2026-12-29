@@ -9,10 +9,10 @@ import { poolStateOf } from './pipeline.js';
 import { segmented, btn } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
 
-// The Inbox (#573, panel look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
+// The Inbox (panel look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
 // "Answered by the master" (the answers of the pool master, newest first, older days too, each with Undo). The oldest question is open and
 // highlighted; "Answer" opens another one. Picking an option only selects it; "Save and continue" saves it.
-// #857 (docs/design/button-design/page-inbox.html): the counters are a filter, and every kind of item has one blue next
+// Layout (docs/design/button-design/page-inbox.html): the counters are a filter, and every kind of item has one blue next
 // step, at most one outlined button, quiet extras and a ⋯ menu. Schedule, sync, report and update items can be dismissed.
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -133,7 +133,7 @@ export const FILTERS = ['waits', 'parked', 'questions', 'signals', 'answered'];
 /** True when the item counts as parked (the "Parked" filter). */
 const isParked = i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && !!i.parkReason);
 
-/** The kinds that tell, not ask: a person may dismiss them (#857). */
+/** The kinds that tell, not ask: a person may dismiss them. */
 export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update', 'base-red', 'flaky'];
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
@@ -142,7 +142,7 @@ const tasksText = n => `${n} ${n === 1 ? 'task' : 'tasks'}`;
 
 const normal = text => String(text || '').toLowerCase().replace(/[\s.:;,!]+/g, ' ').trim();
 
-/** True when one text says what the other says (task 1214): the second one is then left out. */
+/** True when one text says what the other says: the second one is then left out. */
 export function repeats(a, b) {
   const x = normal(a), y = normal(b);
   return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
@@ -152,7 +152,7 @@ export function repeats(a, b) {
 const RED_KINDS = ['paused', 'sign-in', 'base-red', 'sync', 'schedule', 'self-update'];
 const STANDS_STILL = /research (run |agent )?failed|base is red|red base|infrastructure|timed out|cut off/i;
 
-/** Red only for something that failed or stands still; a card that waits for a decision is amber (task 1214). */
+/** Red only for something that failed or stands still; a card that waits for a decision is amber. */
 export const stopsHere = item => RED_KINDS.includes(item.kind) || (item.kind === 'parked' && STANDS_STILL.test(item.parkReason || ''));
 
 const chipClass = item => (stopsHere(item) ? 'kind act' : 'kind q');
@@ -161,7 +161,7 @@ const plain = text => String(text || '').replace(/`/g, '');
 
 const sentenceEnd = text => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-// Which Details a person opened, by card and place, so that a repaint of the card keeps it open (task 1252).
+// Which Details a person opened, by card and place, so that a repaint of the card keeps it open.
 const openDetails = new Set();
 let detailsScope = null;
 let detailsCount = 0;
@@ -178,7 +178,7 @@ function detailsOf(...parts) {
 
 const SHORT_REASON_MAX = 140;
 
-/** The first sentence of a park reason, without backticks, cut at a word end when long (task 1252). */
+/** The first sentence of a park reason, without backticks, cut at a word end when long. */
 export function shortReason(item) {
   const text = plain(firstLine(item.leftover) || firstLine(item.parkReason)).replace(/\s+/g, ' ').trim();
   if (!text) return '';
@@ -194,7 +194,7 @@ export function shortReason(item) {
   return /[.!?…]$/.test(s) ? s : `${s}.`;
 }
 
-/** The one plain sentence a card starts with: what the person decides (task 1214). */
+/** The one plain sentence a card starts with: what the person decides. */
 export function decideLine(item) {
   if (item.kind === 'parked') {
     if (item.assertionChanges?.length) {
@@ -235,7 +235,7 @@ const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'as
   h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']),
     ...(c.test ? [' in ', h('span', { class: 'ac-test' }, c.test)] : []), ...(c.testGone ? [': this test method no longer exists'] : []))));
 
-/** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
+/** What the pool is doing, from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {
   const queued = status?.queue?.length ?? 0;
   switch (poolStateOf(status)) {
@@ -270,7 +270,7 @@ export async function render({ view, key, rest = [] }) {
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
-  let signals = [];           // task signals (#830): something to look at, not counted in "Waits for you"
+  let signals = [];           // task signals: something to look at, not counted in "Waits for you"
   let shownSignals = [];
   const dismissing = new Set();
   const signalRows = new Map();  // signal id -> its row, apart from the rows of the lists above
@@ -291,7 +291,7 @@ export async function render({ view, key, rest = [] }) {
     forYouList);
   let leftColumn = null;
   let filter = 'waits';       // the counter pressed: every waiting item, parked ones, questions, or only the master's answers
-  // #843: the pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
+  // The pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
   // so another tab or the command line shows the same progress; `reviewText` is the result of the last review, kept until the next one.
   let review = { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true };
   let reviewText = '';
@@ -336,7 +336,7 @@ export async function render({ view, key, rest = [] }) {
 
   const questions = () => items.filter(i => i.kind === 'question');
 
-  // Items the release filter hides (task 1196): read from the unfiltered list while a release is selected.
+  // Items the release filter hides: read from the unfiltered list while a release is selected.
   let hidden = { total: 0, questions: 0, parked: 0 };
   let hiddenName = '';
   let hiddenSig = '';
@@ -798,7 +798,7 @@ export async function render({ view, key, rest = [] }) {
       }
       const noteOpen = retryOpen.has(item.id);
       // A parked ending that changed nothing (the task was no longer parked) says so instead of a success.
-      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
+      // `undo: true` gives the toast an Undo button that reopens the task (a close); shown only after the request succeeded.
       const end = (path, body, message, undo) => async () => {
         try {
           const r = await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
@@ -923,7 +923,7 @@ export async function render({ view, key, rest = [] }) {
     reopenToast(item.id, `#${item.id} is closed.`);
   });
 
-  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list. */
   function reopenToast(id, message) {
     undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
   }
@@ -950,7 +950,7 @@ export async function render({ view, key, rest = [] }) {
   const dismissButton = (item, label = 'Dismiss', cls = 'bt quiet') =>
     h('button', { type: 'button', class: cls, 'data-action': 'dismiss', onclick: dismiss(item) }, label);
 
-  /** Re-triage a question: the same triage as the task panel's; the new result replaces the question (#826). */
+  /** Re-triage a question: the same triage as the task panel's; the new result replaces the question. */
   const retriage = item => act(item, async () => {
     toast(`Triage of #${item.id} started.`);
     const job = await triageAndWait(key, item.id, () => stopped, () => {});
@@ -972,7 +972,7 @@ export async function render({ view, key, rest = [] }) {
   /** The kinds that tell, not ask (schedule, sync, report, self-update): their own chip and step, and Dismiss. */
   function tellingRow(item, li, ring, idLink, title, age) {
     const p = encodeURIComponent(key);
-    // A body that says what the title says is left out (task 1214).
+    // A body that says what the title says is left out, so the card does not say it twice.
     const why = repeats(item.title, firstLine(item.parkReason)) ? null : h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || '');
     if (item.kind === 'schedule') {
       put(li,
@@ -980,7 +980,7 @@ export async function render({ view, key, rest = [] }) {
           h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${p}/automations` }, 'Open Automations'), dismissButton(item, 'Dismiss', 'bt p'))),
         why);
     } else if (item.kind === 'sync') {
-      // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
+      // One entry for the project while the sync command fails; it goes away by itself after a delivery succeeds.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sync'), title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why' }, item.parkReason || ''),
@@ -1072,7 +1072,7 @@ export async function render({ view, key, rest = [] }) {
     return note;
   }
 
-  /** The options of a tracker question, read-only and numbered in the order triage gave (task 1062). Nothing for fewer than two. */
+  /** The options of a tracker question, read-only and numbered in the order triage gave. Nothing for fewer than two. */
   function trackerOptions(q) {
     const options = q.options || [];
     if (options.length < 2) return null;
@@ -1098,7 +1098,7 @@ export async function render({ view, key, rest = [] }) {
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
       q.trackerAnswer ? trackerAnswerPart(item, q, busy) : null,
-      // The same card as the task panel (#857): the blue step first, the quiet ones after it, ⋯ at the end.
+      // The same card as the task panel: the blue step first, the quiet ones after it, ⋯ at the end.
       h('div', { class: 'qfoot' },
         reviewOneButton(item),
         h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: reviewing(id) ? 'The master is reviewing this question. Wait until it ends.' : busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
@@ -1108,7 +1108,7 @@ export async function render({ view, key, rest = [] }) {
     ];
   }
 
-  /** Tracker project (issue 703): the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
+  /** Tracker project: the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
   function trackerAnswerPart(item, q, busy) {
     const id = item.id;
     return h('div', { class: 'q-tracker', 'data-part': 'tracker-answer' },
@@ -1167,7 +1167,7 @@ export async function render({ view, key, rest = [] }) {
   /** One answer: a single line (time, task, question, short answer, Undo); click, Enter or Space shows it in full. */
   function answeredRow(d) {
     const id = String(d.id);
-    // The line is the master's answer, whole; the question, the reason and Undo open with a click (task 1214).
+    // The line is the master's answer, whole; the question, the reason and Undo open with a click, so a long answer takes one line.
     const undoButton = h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';

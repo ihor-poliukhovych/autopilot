@@ -12,7 +12,7 @@ export function trapTab(dialog, ev) {
 }
 
 /**
- * The pool settings dialog (#618). It is a native modal dialog of its own, outside the page body that the live refresh
+ * The pool settings dialog. It is a native modal dialog of its own, outside the page body that the live refresh
  * redraws, so a refresh never touches it or the values typed in it.
  *
  * - `content`: the settings (an element); `isDirty()`: whether there are unsaved values;

@@ -88,7 +88,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     store.set('title', title.value);
   });
 
-  // A task taken in from a GitHub issue links to it (task 625).
+  // A task taken in from a GitHub issue links to it.
   const issueLink = issue ? h('a', { class: 'chip te-issue-link', 'data-part': 'te-github', href: issue.url, target: '_blank', rel: 'noopener noreferrer' }, issue.text + ' ↗') : null;
   const el = h('div', { class: 'te-head-row' },
     numberEl, title, lock, pill, note, issueLink,

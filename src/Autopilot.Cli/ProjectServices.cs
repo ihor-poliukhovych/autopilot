@@ -119,6 +119,7 @@ public static class ProjectServices
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
+            DependencyTasks = tasks ?? trackerCopies,
             EarlierQuestions = (tasks ?? trackerCopies) is not { } answerTasks ? null
                 : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(answerTasks, id)
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),

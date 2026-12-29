@@ -43,7 +43,7 @@ export async function render(ctx) {
   if (editing) layout.className += ' split';
   const paintLayout = () => layout.classList.toggle('has-detail', !!sel.id);
   paintLayout();
-  // The stats and the filter row span the page above the list and the panel (#572 design).
+  // The stats and the filter row span the page above the list and the panel.
   const top = h('div', { class: 'tasks-top', 'data-part': 'tasks-top' });
   ctx.view.append(top, layout);
 
@@ -100,7 +100,7 @@ export async function renderTaskTab(ctx, id, changed, { tree = null, open = null
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
-/** The word and class of a group's child row: its state on the right of the row (task 787). */
+/** The word and class of a group's child row: its state on the right of the row. */
 const groupChildState = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
   : ch.ready ? ['ready', 'is-ready']
   : ch.status === 'needs you' ? ['waits on you', 'is-waits']
@@ -109,7 +109,7 @@ const groupChildState = ch => (ch.closed || ch.status === 'done') ? ['merged', '
 
 /**
  * A group's Task tab: description, progress, direct children and the group's row (the panel shows number and title). The row
- * has one blue next step for the group and ⋯ with the rest (#860, groupModel). `items` are the list items of the page; the
+ * has one blue next step for the group and ⋯ with the rest (groupModel). `items` are the list items of the page; the
  * Pipeline page has none, so the panel reads the list once.
  */
 async function renderGroupPanel(ctx, group, tree, select, changed, items = null) {
@@ -170,7 +170,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
     form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', class: 'bt', onclick: () => clear(form) }, 'Cancel')));
   };
 
-  // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
+  // Read only: the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
   let runRelease = null;
   const openRunSummary = async () => {
     clear(form);
@@ -178,7 +178,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
     try { s = await get(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/summary`); }
     catch (e) { toast(e.message, true); return; }
     const st = s.settings;
-    // "Propose links" (#823): one read-only planner run; each proposal is a checkbox, and only the checked ones are added on Confirm.
+    // "Propose links": one read-only planner run; each proposal is a checkbox, and only the checked ones are added on Confirm.
     proposals = [];
     const proposalBox = h('div', { class: 'stack', 'data-part': 'link-proposals' });
     const proposeLinks = async button => {
@@ -209,7 +209,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       });
     };
     const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
-    // Task 804: a run of a named release has its own integration branch, so the group branch is not the one it uses.
+    // A run of a named release has its own integration branch, so the group branch is not the one it uses.
     const branchCell = h('span', { 'data-field': 'Integration branch' });
     const drawBranch = () => {
       const from = runRelease ? releaseBranch(key, runRelease.value()) : null;
@@ -321,14 +321,14 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       group.readOnly ? null : h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
 }
 
-// The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
+// The segmented triage filter: plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
 const STATES = [['', 'All', 'all'], ['needs-human', 'Needs you', 'needsHuman'], ['agent-ready', 'Ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged']];
 const CHIPS = [['state', 'State'], ['triage', 'Triage'], ['step', 'Step'], ['label', 'Label'], ['parent', 'Parent']];
 const PLUS = 'M6 1v10M1 6h10';
 const LOUPE = 'M5.5 9.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM8.5 8.5l3 3';
 
 /**
- * The task list (#572, the new look; buttons #860). The head is built once: the triage filter (each count is also a filter,
+ * The task list. The head is built once: the triage filter (each count is also a filter,
  * "In the pool" too), then quiet Select and View ▾ and an outlined "+ New task" (blue only while the list is empty); under it
  * one row of the shared filter chips, Clear, the search and "N of M". View ▾ holds Flat list, the Labels column and grouping. A load reads every open task and the tree; the chips, the search and the sort work on that copy,
  * so they send no request. Without a filter the table is the group tree; a filter keeps the groups of matching tasks.
@@ -348,7 +348,7 @@ async function renderList(ctx, sel, select) {
   const viewKey = `autopilot.tasks.view.${key}`;
   let flat = false;
   try { flat = localStorage.getItem(viewKey) === 'flat'; } catch { /* no storage: the tree */ }
-  // Select turns the checkboxes and the bulk bar on (task 646); Columns turns Labels on, remembered per project.
+  // Select turns the checkboxes and the bulk bar on; Columns turns Labels on, remembered per project.
   const columnsKey = `autopilot.tasks.columns.${key}`;
   let selectMode = false;
   let showLabels = false;
@@ -386,7 +386,7 @@ async function renderList(ctx, sel, select) {
     for (const [k] of CHIPS) chips[k].choose(filter[k]);
     paint();
   }
-  // One tab of the triage filter at a time: a triage value, or "In the pool" (the tasks in the pool queue, #860).
+  // One tab of the triage filter at a time: a triage value, or "In the pool" (the tasks in the pool queue).
   const pickTriage = value => {
     filter.pool = value === 'pool';
     filter.triage = value && value !== 'pool' ? [value] : [];
@@ -424,7 +424,7 @@ async function renderList(ctx, sel, select) {
     return btn({ label: 'Select', kind: 'text', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-quiet tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
       onclick: () => { selectMode = !selectMode; if (!selectMode) selected.clear(); paint(); } });
   }
-  // View ▾ (quiet, #860): how the list looks (Flat list, the Labels column; both remembered), then the grouping of local tasks.
+  // View ▾ (quiet): how the list looks (Flat list, the Labels column; both remembered), then the grouping of local tasks.
   function viewMenu() {
     const menu = h('details', { class: 'tb-menu', 'data-part': 'view-menu' });
     const close = () => { menu.open = false; };
@@ -451,7 +451,7 @@ async function renderList(ctx, sel, select) {
     return menu;
   }
 
-  // Triage again (task 526): the ticked tasks go through the triage queue one at a time; the bar shows "n of m".
+  // Triage again: the ticked tasks go through the triage queue one at a time; the bar shows "n of m".
   let queue = null;
   async function triageAgain(ids) {
     if (queue || !ids.length) return;
@@ -483,7 +483,7 @@ async function renderList(ctx, sel, select) {
           h('span', { class: 'tree-progress-fill', style: `width:${Math.round(100 * queue.done / queue.total)}%` }))));
       return;
     }
-    // One blue action that fits every ticked row, the rest in ⋯, a quiet Clear (#860, selectModel).
+    // One blue action that fits every ticked row, the rest in ⋯, a quiet Clear (selectModel).
     const byId = new Map(((data && data.items) || []).map(i => [String(i.id), i]));
     const model = selectModel([...selected].map(id => byId.get(String(id)) || null), { groups: groups.length > 0 && !!data.localTasks });
     const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
@@ -492,6 +492,7 @@ async function renderList(ctx, sel, select) {
     picker.addEventListener('change', () => { if (picker.value) moveTo([...selected], Number(picker.value)); });
     const each = async (ids, call, done) => {
       try { for (const id of ids) await call(id); toast(done(ids.length)); } catch (e) { toast(e.message, true); }
+      // A failed reload keeps the list on screen; the action's own toast already told the result.
       await load().catch(() => {});
     };
     const act = (action, button) => {
@@ -519,6 +520,7 @@ async function renderList(ctx, sel, select) {
       selected.clear();
       toast(ids.length === 1 ? 'Task moved.' : `${ids.length} tasks moved.`);
       await load();
+    // The error is already shown by the toast; a second failed reload would add nothing, so it is ignored.
     } catch (e) { toast(e.message, true); await load().catch(() => {}); }
   };
   const check = node => {
@@ -626,6 +628,7 @@ async function renderList(ctx, sel, select) {
   // The 5 s poll runs only while a run or a triage job is active, and ends when none is; the live indicator says which.
   const syncPoll = d => {
     const active = !stopped && !!d && (d.status.busy || Object.values(d.triageJobs).some(j => j.isActive));
+    // A poll that fails is simply retried at the next tick, so the error is ignored.
     if (active && !timer) timer = setInterval(() => load().catch(() => {}), 5000);
     else if (!active && timer) { clearInterval(timer); timer = null; }
     live.classList.toggle('idle', !active);
@@ -638,9 +641,10 @@ async function renderList(ctx, sel, select) {
   const phoneQuery = globalThis.matchMedia ? globalThis.matchMedia('(max-width: 640px)') : null;
   const onPhone = () => { if (!stopped) paint(); };
   if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener('change', onPhone);
+  // A failed reload leaves the list as it is; the caller has nothing more to do with the error.
   sel.reloadList = () => load().catch(() => {});
   await load();
-  // The command palette's "New task" (task 675): open the form, with its title filled when the person typed one.
+  // The command palette's "New task": open the form, with its title filled when the person typed one.
   const wanted = takeNewTask(key);
   if (wanted && data?.localTasks) showAddForm(ctx, holder, load, wanted.title);
   mountLive(live);
@@ -792,7 +796,7 @@ async function renderTaskPanel(ctx, sel, changed) {
     const listed = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id);
     if (listed) { item = listed; card = (sel.data.cards && sel.data.cards[id]) || card; }
     const running = runningOf(sel.data, jobs).get(id) || null;
-    // The question card sits under the next-step bar on every tab (#853), so it is read for any tab.
+    // The question card sits under the next-step bar on every tab, so it is read for any tab.
     if (!question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
@@ -800,7 +804,9 @@ async function renderTaskPanel(ctx, sel, changed) {
     clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
+  // The panel is already drawn from the list item; a failed refresh keeps that first view.
   refresh().then(paint).catch(() => {});
+  // The card only adds optional ratings and auto-merge facts; without them the panel is complete.
   get(`${base(key)}/tasks/${encodeURIComponent(id)}/card`).then(one => { if (one && (one.autoMerge || one.ratings || one.secondOpinionNotRun)) { autoMerge = one.autoMerge || null; ratings = one.ratings || null; secondOpinionNotRun = one.secondOpinionNotRun || null; paint(); } }).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   const readSteps = async () => { try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; } };
@@ -810,7 +816,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   };
   await readSteps();
   paintSteps();
-  // #518: the steps answer never waits for the tracker, so ask again while the pull request status is still being read.
+  // The steps answer never waits for the tracker, so ask again while the pull request status is still being read.
   const checking = () => ((steps && steps.stages) || []).some(s => (s.subSteps || []).some(c => c.note === 'checking…'));
   void (async () => {
     for (let n = 0; n < 40 && String(sel.id) === id && checking(); n++) {
@@ -821,7 +827,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   })();
 }
 
-/** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence (#853). */
+/** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence. */
 function triageNotes(detail) {
   const tr = detail.triage;
   if (!tr || !tr.reason) return null;
@@ -847,7 +853,7 @@ function treeTitles(tree, out = new Map()) {
 
 /**
  * The inline edit form of the Task tab: title, description and labels, Save changes and Cancel. It opens from Edit
- * (data-action="edit-task"). The task-edit tasks (#371, #378-#382) replace this function; the Task tab only calls it.
+ * (data-action="edit-task"). The Task tab only calls it, so the form can change without the tab.
  */
 export function editTaskForm({ key, task, onSaved, onCancel }) {
   const title = h('input', { type: 'text', value: task.title, maxlength: 300 });
@@ -860,7 +866,7 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
     field('Title', title), field('Description', body), images, at.label, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
     h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'bt', onclick: onCancel }, 'Cancel')));
-  // Save changes shows, blue, only once a field differs from the task (#854).
+  // Save changes shows, blue, only once a field differs from the task.
   const now = () => JSON.stringify([title.value, body.value, at.input.value, labels.value]);
   const was = now();
   const dirty = () => { save.hidden = now() === was; };
@@ -880,7 +886,7 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
 }
 
 /**
- * The Task tab of the shared panel (#572): Edit (the run actions are on the panel's next-step bar, #853), the
+ * The Task tab of the shared panel: Edit (the run actions are on the panel's next-step bar), the
  * facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
  * comments and the history. Used by the Tasks page and, through the same panel, the Pipeline page.
  * opts: inPanel (the panel shows number and title), titles (Map id -> title), open(id) to open a linked task here.
@@ -894,11 +900,12 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
 
   // Edit from the next-step bar ("Change the task text instead", "Edit" in the head) opens the form here.
   holder.openEdit = () => { takeEditRequest(id); editing = true; load(); };
-  // #504: the page asks the tab to read the task again when it changed (a triage ended). Not while the form is open or a
+  // The page asks the tab to read the task again when it changed (a triage ended). Not while the form is open or a
   // comment is being written: then it answers false and the page asks again on its next refresh.
   holder.refresh = () => {
     const writing = holder.querySelector && holder.querySelector('.task-comment-form textarea');
     if (editing || (writing && writing.value && writing.value.trim())) return false;
+    // A quiet reload that fails keeps the form and the text already shown; nothing to tell the person.
     load({ quiet: true }).catch(() => {});
     return true;
   };
@@ -926,7 +933,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const deps = dependsOn(t.labels);
     const shownLabels = plainLabels(t.labels);
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
-    // Add comment is outlined and only enabled once there is text (#854).
+    // Add comment is outlined and only enabled once there is text.
     const addComment = h('button', { type: 'button', class: 'bt', 'data-action': 'add-comment', disabled: true, onclick: async ev => {
       if (!comment.value.trim()) return;
       await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });

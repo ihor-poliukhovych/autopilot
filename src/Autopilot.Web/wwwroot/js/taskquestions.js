@@ -1,4 +1,4 @@
-// The task page's questions, gate report and result as clear rows (task 649). Every row is a <details>: the whole summary is
+// The task page's questions, gate report and result as clear rows. Every row is a <details>: the whole summary is
 // the button (click, Enter or Space), so a question opens to its full text. Only visuals live here: the data and the answer
 // endpoints are the ones the task page already used (the open question card comes from needs.js).
 import { post } from './api.js';
@@ -68,7 +68,7 @@ export function questionsSection(questions, card, head, ctx = null) {
   // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
   // An unanswered question with no card is not waiting for anyone (the task moved on): a closed grey row, not "open".
   const showCard = list.length ? !!(open && card) : !!card;
-  // `ctx.openInBar`: the open question is the next-step bar's card (#853), so it is not listed here as well.
+  // `ctx.openInBar`: the open question is the next-step bar's card, so it is not listed here as well.
   const stale = open && !card && !(ctx && ctx.openInBar) ? open : null;
   if (!list.length && !card) return null;
   const answered = list.filter(q => q.answer);
@@ -132,7 +132,7 @@ export function gateChecks(detail, baseText) {
   const pathBad = findings.some(f => /path|writable|forbidden/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Paths', pathBad, pathBad ? 'Some files are outside the writable paths' : 'All inside the writable paths'));
   if (detail.base) checks.push(lineOf('Base', false, h('code', {}, baseText(detail.base))));
-  // Task 198: a pull request that does not target the branch of the task's release is flagged. Nothing is changed.
+  // A pull request that does not target the branch of the task's release is flagged. Nothing is changed.
   if (detail.targetWarning) checks.push(lineOf('Target', true, detail.targetWarning));
   const items = findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || ''));
   return [h('div', { class: 'fx' }, checks),
@@ -163,7 +163,7 @@ export function gateRow({ run, load, draw }) {
 const CHIP = [[/reject|fail|error|parked|blocked/i, 'bad'], [/merged|done|passed|ready|closed|accepted/i, 'ok'], [/wait|needs|paused|stopped|person/i, 'warn']];
 export const chipClass = text => (CHIP.find(([re]) => re.test(text || '')) || [null, ''])[1];
 
-/** Result and notes as rows: the result chip and the note as text. The next action is on the next-step bar (#853). */
+/** Result and notes as rows: the result chip and the note as text. The next action is on the next-step bar. */
 export function resultRows({ result, note }) {
   const none = v => !v || v === '–' || v === '-';
   const rows = [

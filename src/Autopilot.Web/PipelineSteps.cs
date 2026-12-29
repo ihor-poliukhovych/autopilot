@@ -62,7 +62,7 @@ public sealed record PipelineStatus(string Text, string Tone, string? Pill = nul
 
 /// <summary>
 /// One dot: the step name, its state and its id (from <see cref="PipelineDisplaySteps"/>; the scripts compare by id).
-/// <paramref name="Hidden"/> marks a step the project's pipeline does not run (#488): the card sends every dot, but a list draws only the others.
+/// <paramref name="Hidden"/> marks a step the project's pipeline does not run: the card sends every dot, but a list draws only the others.
 /// </summary>
 public sealed record PipelineDot(string Step, string State, string Id, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Hidden = false);
 
@@ -101,10 +101,10 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// <param name="Attempt">For a Build or Approve chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
 /// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
 /// <param name="Round">For a Build chip: the review round it belongs to (1, 2...). The names carry no number; the page groups by this field.</param>
-/// <param name="Model">The model the chip's own agent run recorded (#495), such as "claude-opus-5-5"; null for a step with no agent or a run that recorded none.</param>
-/// <param name="Label">The text the page shows instead of <paramref name="Name"/> when it says more than the name (#495): "Round 1: changes asked, 2 findings",
+/// <param name="Model">The model the chip's own agent run recorded, such as "claude-opus-5-5"; null for a step with no agent or a run that recorded none.</param>
+/// <param name="Label">The text the page shows instead of <paramref name="Name"/> when it says more than the name: "Round 1: changes asked, 2 findings",
 /// "Fix round 1". The name stays the key the steps are matched by.</param>
-/// <param name="Href">A link the chip opens (#495): the draft pull request of the Merge step.</param>
+/// <param name="Href">A link the chip opens: the draft pull request of the Merge step.</param>
 public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null, int? Round = null,
     string? Model = null, string? Label = null, string? Href = null, string? By = null, int? Group = null, string? Verdict = null, string? Rules = null,
     long? RunId = null, IReadOnlyList<McpBadge>? Mcp = null);
@@ -124,7 +124,7 @@ public sealed record PipelineStage(string Step, string? State, IReadOnlyList<Pip
     /// <summary>The model the step's run recorded, for the badge's hover text; null when it recorded none.</summary>
     public string? Model { get; init; }
 
-    /// <summary>True when the latest triage run failed to run: the step is red, not the amber wait for an answer (#504).</summary>
+    /// <summary>True when the latest triage run failed to run: the step is red, not the amber wait for an answer.</summary>
     public bool RunFailed { get; init; }
 
     /// <summary>The project MCP servers the step or one of its sub-steps called, summed (ADR 0283); null when none.</summary>
@@ -186,7 +186,7 @@ public static class PipelineSteps
         : chip;
 
     /// <summary>
-    /// The dots of a task that runs now, following the live stages of its panel (#488): a step the run has moved past is done and
+    /// The dots of a task that runs now, following the live stages of its panel: a step the run has moved past is done and
     /// the one it works on is current. The card's own dot knows only that the task runs, so it keeps Build current to the end.
     /// </summary>
     public static IReadOnlyList<PipelineDot> FollowRun(IReadOnlyList<PipelineDot> dots, IReadOnlyList<PipelineStage> live) =>
@@ -201,7 +201,7 @@ public static class PipelineSteps
         new Dictionary<string, string>(PipelineDisplaySteps.Aliases));
 
     /// <summary>
-    /// The meta line of a task that runs now (#535): the "last activity" of the run before it is not the task's activity any more, so it reads
+    /// The meta line of a task that runs now: the "last activity" of the run before it is not the task's activity any more, so it reads
     /// "running since" the slot's start, or is left out when no slot says.
     /// </summary>
     public static PipelineDetail? WhileRunning(PipelineDetail? detail, Autopilot.Core.Pool.PoolSlot? slot) => detail is null ? null
@@ -216,7 +216,7 @@ public static class PipelineSteps
     public const string VerifiedProd = "verified:prod";
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
-    /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
+    /// <param name="budget">How much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
     public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool released = false, bool isGroup = false, TaskRunView? taskRun = null)
     {
         shape ??= PipelineShape.Legacy;
@@ -452,7 +452,7 @@ public static class PipelineSteps
         var intake = !started ? DotState.Current
             : needsHuman && !hasRun && !merged ? DotState.Problem
             : ready || hasRun || merged ? DotState.Done : DotState.Current;
-        // Spec has no run of its own yet (tasks 627, 630): it passes once Build has started.
+        // Spec has no run of its own yet: it passes once Build has started.
         var spec = hasRun || i.JobActive || merged ? DotState.Done : DotState.Pending;
 
         string build;
@@ -490,7 +490,7 @@ public static class PipelineSteps
 
     /// <summary>
     /// The line under the steps and the name of the current step, from the stored run and pool events, not from the step
-    /// name (task 623, 626). Red is a failure, amber a task that waits for a person, green merged or done. A parked task
+    /// name. Red is a failure, amber a task that waits for a person, green merged or done. A parked task
     /// says why; a run with no draft says what went wrong instead of "Review draft".
     /// </summary>
     public static PipelineStatus? StatusOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)

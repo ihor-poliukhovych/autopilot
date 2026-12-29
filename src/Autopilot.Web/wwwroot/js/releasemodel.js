@@ -1,4 +1,4 @@
-// The release selector's rules, without the page (task 198). A project can define releases; the person picks one and the
+// The release selector's rules, without the page. A project can define releases; the person picks one and the
 // Tasks, Pipeline, Inbox and Pool lists follow it. The choice is remembered per project in the browser.
 // Selections: a release name, 'all' (every task) or 'none' (tasks without a release).
 

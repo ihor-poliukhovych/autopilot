@@ -1,4 +1,4 @@
-// Task 662: the theme is one icon button. It shows the current theme (moon for dark, sun for light) and a click switches
+// The theme is one icon button. It shows the current theme (moon for dark, sun for light) and a click switches
 // to the other one. Until the first click the page follows the system theme; after it the choice is remembered.
 const KEY = 'autopilot-theme';
 const MOON = 'M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z';

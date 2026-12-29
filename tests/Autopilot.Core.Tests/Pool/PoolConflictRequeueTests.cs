@@ -11,7 +11,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tests;
 
 /// <summary>ADR 0227: a published task whose pull request conflicts with main goes back in the pool once per main head; a clean one is left alone.</summary>
-public sealed class PoolConflictRequeueTests : IDisposable
+public sealed partial class PoolConflictRequeueTests : IDisposable
 {
     private const string HeadA = "aaaaaaaaaaaa1111111111111111111111111111";
     private const string HeadB = "bbbbbbbbbbbb2222222222222222222222222222";
@@ -464,9 +464,23 @@ public sealed class PoolConflictRequeueTests : IDisposable
             new(await git.GetChangesAsync(baseCommit, headCommit, ct), new TestFacts(true, true, 1, 1, 0, "fake"), evidence);
     }
 
+    /// <summary>Facts whose first <paramref name="cutOffs"/> test runs were cut off, and that name flaky tests when asked.</summary>
+    private sealed class ScriptedFacts(Autopilot.Core.Git.GitClient git, int cutOffs, string[]? flaky = null) : Autopilot.Core.Facts.IGateFactsCollector
+    {
+        public int Calls { get; private set; }
+
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            Calls++;
+            return new(await git.GetChangesAsync(baseCommit, headCommit, ct),
+                new TestFacts(true, true, 1, 1, 0, "fake") { TestsCutOff = Calls <= cutOffs, FlakyTests = flaky ?? [] }, evidence);
+        }
+    }
+
     private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent, Func<bool>? claim = null,
         bool fullGate = false, Action<string>? agentExtra = null, PublishedAutoMergeOff? autoMergeOff = null,
-        TriageResult? triage = null, bool storeTriage = true, int? maxFiles = null, Func<Task>? whileAgentRuns = null)
+        TriageResult? triage = null, bool storeTriage = true, int? maxFiles = null, Func<Task>? whileAgentRuns = null,
+        Autopilot.Core.Facts.IGateFactsCollector? facts = null, bool precheck = false, Func<Task<WorkItem?>>? currentItem = null, List<string>? log = null)
     {
         var config = new AutopilotConfig
         {
@@ -481,9 +495,11 @@ public sealed class PoolConflictRequeueTests : IDisposable
             triages.SaveAsync(item, triage ?? ReadyTriage(), default).GetAwaiter().GetResult();
         }
 
+        var mergeGate = new PublishedMergeGate(git, config, facts ?? new ChangesOnlyFacts(git), triages,
+            async (_, _) => currentItem is null ? item : await currentItem());
         PublishedBranchGate branchGate = fullGate
-            ? new PublishedMergeGate(git, config, new ChangesOnlyFacts(git), triages, (_, _) => Task.FromResult<WorkItem?>(item)).JudgeAsync
-            : (_, _, _, _, _) => Task.FromResult(gate());
+            ? mergeGate.JudgeAsync
+            : (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(gate(), []));
         var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), branchGate,
             async (_, worktree, files, _) =>
             {
@@ -501,7 +517,8 @@ public sealed class PoolConflictRequeueTests : IDisposable
                 File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
                 return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
             }, _pushed,
-            claim is null ? null : (_, _) => Task.FromResult(claim()), autoMergeOff);
+            claim is null ? null : (_, _) => Task.FromResult(claim()), autoMergeOff,
+            precheck ? mergeGate.CheckTriageAsync : null, log is null ? null : log.Add);
         return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
             new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
     }
@@ -588,6 +605,82 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
         Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("the gate failed after the merge: the gate could not finish", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_pool_stopped_during_the_gate_of_an_update_leaves_the_head_unrecorded_so_the_next_look_tries_again()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var stopped = true;
+        var requeue = RequeueWith(git, () => stopped ? throw new OperationCanceledException() : null, () => true);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+        Assert.Null(new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+
+        stopped = false;
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Equal(mainHead, new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task A_cut_off_test_run_in_the_gate_of_an_update_is_tried_once_more_and_only_a_second_one_fails_it(int cutOffs, bool pushed)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var facts = new ScriptedFacts(git, cutOffs);
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, facts: facts);
+
+        Assert.Equal(pushed ? [] : [_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(2, facts.Calls);
+        Assert.Equal(pushed, await RemoteGitAsync(remote, "rev-parse", "autopilot/1") != taskHead);
+        Assert.Equal(!pushed, _tasks.Show(_task.Number)!.Comments.Any(c => c.Body.Contains("the gate could not finish", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task The_warnings_of_the_gate_are_logged_and_in_the_task_comment_of_an_update_that_was_pushed()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var log = new List<string>();
+        var requeue = RequeueWith(git, () => null, () => true, fullGate: true, facts: new ScriptedFacts(git, 0, ["Shop.Tests.Flaky_one"]), log: log);
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        var comment = Assert.Single(_tasks.Show(_task.Number)!.Comments).Body;
+        Assert.Contains("updated in place", comment, StringComparison.Ordinal);
+        Assert.Contains("Gate warnings", comment, StringComparison.Ordinal);
+        Assert.Contains("Shop.Tests.Flaky_one", comment, StringComparison.Ordinal);
+        Assert.Contains(log, l => l.Contains("gate warning", StringComparison.Ordinal) && l.Contains("Shop.Tests.Flaky_one", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_missing_or_stale_triage_result_refuses_the_update_before_the_paid_agent_run(bool stale)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: true);
+        PoolHead(taskHead);
+        var agent = 0;
+        var requeue = RequeueWith(git, () => null, () => { agent++; return true; }, fullGate: true, precheck: true, storeTriage: stale,
+            currentItem: stale ? () => Task.FromResult<WorkItem?>(new WorkItem(_task.Id, _task.Title, "The text was edited after triage.", [])) : null);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(0, agent);
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("[evidence.triage]", StringComparison.Ordinal)
+            && c.Body.Contains(stale ? "changed since it was triaged" : "cannot be read", StringComparison.OrdinalIgnoreCase));
     }
 
     // ADR 0301
@@ -867,6 +960,57 @@ public sealed class PoolConflictRequeueTests : IDisposable
         _source.Listed = [];
         Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
         Assert.Equal(stored, CiRework.Read(RunFolder(_task.Id)));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
+    // Task 1304: a person restarts the failed check on the same commit.
+    [Theory]
+    [InlineData("")]
+    [InlineData("SUCCESS")]
+    public async Task A_restarted_check_that_runs_or_is_green_on_the_same_head_skips_the_rework(string conclusion)
+    {
+        var check = await SentBackForRedAsync();
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", conclusion, "https://github.com/acme/shop/actions/runs/99/job/5");
+
+        Assert.True(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Null(CiRework.Read(RunFolder(_task.Id)));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary.Contains("green or running again", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_restarted_check_that_failed_again_sends_the_task_back_once_more_but_the_same_run_does_not()
+    {
+        var check = await SentBackForRedAsync();
+
+        // The same failed run again: nothing new.
+        _pool.Remove(_task.Id);
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        // A restart on the same head failed: another check run, so the task goes back with a new note.
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", "FAILURE", "https://github.com/acme/shop/actions/runs/99/job/6");
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+
+        // The look before the run keeps the rework: a sent-back check is failed by a new run.
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+        Assert.Contains("job/6", CiRework.LastChecks(RunFolder(_task.Id))!.Single().Url, StringComparison.Ordinal);
+        Assert.Equal(2, _tasks.Show(_task.Number)!.Comments.Count(c => c.Body.Contains("Totals_add_up", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task An_unreadable_pull_request_with_a_restarted_check_changes_nothing()
+    {
+        var check = await SentBackForRedAsync();
+        var stored = CiRework.Read(RunFolder(_task.Id))!;
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", string.Empty, "https://github.com/acme/shop/actions/runs/99/job/5");
+        _source.Failure = "gh is not available";
+
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Equal(stored, CiRework.Read(RunFolder(_task.Id)));
+        Assert.Equal("c0ffee1", CiRework.LastHead(RunFolder(_task.Id)));
         Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
     }
 

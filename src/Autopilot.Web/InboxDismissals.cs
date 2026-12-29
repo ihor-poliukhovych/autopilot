@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Inbox items a person dismissed (#857): a failed schedule, a failing sync, a report, a self-update alert. Each is
+/// Inbox items a person dismissed: a failed schedule, a failing sync, a report, a self-update alert. Each is
 /// stored per item (<c>kind:id</c>) with the time of the item it hid, so a newer occurrence of the same item shows again.
 /// One small JSON file in the project folder of the workspace.
 /// </summary>

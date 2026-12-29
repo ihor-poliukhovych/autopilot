@@ -47,6 +47,26 @@ public sealed class DependencyLinksTests : IDisposable
         return (a.Id, b.Id, c.Id);
     }
 
+    [Fact]
+    public void The_shared_reader_resolves_a_depends_on_id_for_local_github_and_tracker_tasks()
+    {
+        // 1: local, 2: imported from GitHub issue 1052, 3: copy of tracker item 15361.
+        var local = _tasks.Add("Local", "");
+        var github = _tasks.Import(new TaskImport("github:acme/app#1052", "From GitHub", "", [], false)).Task;
+        var tracker = _tasks.Import(new TaskImport("15361", "From tracker", "", [], false)).Task;
+        var githubNumber = github.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Equal(local.Id, DependencyIds.Resolve(ProjectRegistry.LocalSource, _tasks, local.Id));
+        Assert.Equal(githubNumber, DependencyIds.Resolve(ProjectRegistry.LocalSource, _tasks, githubNumber));
+        Assert.Null(DependencyIds.Resolve(ProjectRegistry.LocalSource, _tasks, "1052"));
+        Assert.Equal(githubNumber, DependencyIds.Alternative(ProjectRegistry.LocalSource, _tasks, "1052"));
+        Assert.Null(DependencyIds.Alternative(ProjectRegistry.LocalSource, _tasks, "77"));
+
+        Assert.Equal("15361", DependencyIds.Resolve("tracker", _tasks, "15361"));
+        Assert.Null(DependencyIds.Resolve("tracker", _tasks, tracker.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal("15361", DependencyIds.Alternative("tracker", _tasks, tracker.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
     private sealed class Planner(params ProposedLink[] links) : IPoolMaster
     {
         public List<LinkPlanTask> Seen { get; } = [];

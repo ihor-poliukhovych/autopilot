@@ -5,7 +5,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Web;
 
 /// <summary>
-/// The live sub-steps (chips) of the stepper, task 452 and D-032: built from the stored steps of the task (D-030) and
+/// The live sub-steps (chips) of the stepper (D-032): built from the stored steps of the task (D-030) and
 /// the stage the running pool writes on the task's slot (<see cref="PoolStages"/>). The stages are the display steps
 /// of <see cref="PipelineDisplaySteps"/> (Intake to Done), keyed by their ids; only their chips depend on who ran the task.
 /// A role or a slot stage reads as its step through <see cref="PipelineDisplaySteps.IdOf"/>.
@@ -23,7 +23,7 @@ public static class PipelineLiveSteps
     public const string ReviewName = "Review";
     public const string SecondOpinion = "2nd opinion";
 
-    /// <summary>The label of the implementer run right after a review round (#495): the fix that round asked for.</summary>
+    /// <summary>The label of the implementer run right after a review round: the fix that round asked for.</summary>
     public const string FixRound = "Fix round";
 
     // The checks of the Gate, one per rule family of docs/GATE.md (ADR 0158).
@@ -168,7 +168,7 @@ public static class PipelineLiveSteps
         var testFirst = runs.Any(r => r.Role == AgentRunRoles.RedTest && !r.Skipped) || (shape.Full && !runs.Any(r => r.Role == AgentRunRoles.RedTest && r.Skipped));
         var implName = testFirst ? Fix : Code;
         var chips = ChipStages.ToDictionary(s => s, _ => new List<PipelineSubStep>(), StringComparer.Ordinal);
-        // The fix step of a test-first Build stores its run under its step id: it is the implementer, and its chip reads "Fix" (#488).
+        // The fix step of a test-first Build stores its run under its step id: it is the implementer, and its chip reads "Fix".
         var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id)
             .Select(r => r.Role == Autopilot.Core.Pipeline.AutopilotPipeline.FixStepId ? r with { Role = AgentRunRoles.Builder } : r).ToList();
         // A merge whose check ran stores it as a step of its own; an older merge step covered the check too.
@@ -177,7 +177,7 @@ public static class PipelineLiveSteps
         var slice = SliceOf(live);
         string? previous = null;
 
-        // The attempts of Build (task 762): a new pool run (another pipeline run id) or a new attempt within one starts the
+        // The attempts of Build: a new pool run (another pipeline run id) or a new attempt within one starts the
         // next group. A run the pool resumed after a reboot keeps attempt 1 but has a new run id, so the attempt alone is not enough.
         var attempt = 0;
         (string? Run, int Attempt)? key = null;
@@ -259,14 +259,14 @@ public static class PipelineLiveSteps
                 }
             }
 
-            // Task 565: the running implementer round of a slice plan names its slice.
+            // The running implementer round of a slice plan names its slice.
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Builder ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
         // The slot lags behind a merge that has just ended: it says "merging" while the stored merge and check are done and the pool
-        // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started
-        // (#493). A run that ended before the slot entered "merging" is an earlier merge.
-        // A pool run that began after the last stored step ended is a retry (#535): its steps have stored nothing yet, so its first
+        // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started.
+        // A run that ended before the slot entered "merging" is an earlier merge.
+        // A pool run that began after the last stored step ended is a retry: its steps have stored nothing yet, so its first
         // attempt is a new one, and the chips of the run before stay as the earlier attempt instead of being taken for this run's.
         if (live is not null && slot is { } began && ordered.Count > 0 && ordered.All(r => !r.Running && r.EndedAt is { } e && e < began.Since))
         {
@@ -305,7 +305,7 @@ public static class PipelineLiveSteps
                 list.AddRange(before.Select(n => Planned(n, DotState.Done) with { Attempt = AttemptFor(liveStage) }));
             }
 
-            // The slot says the step runs again (the green test after a fix): its chip of the same round is that step, not a second one (#488).
+            // The slot says the step runs again (the green test after a fix): its chip of the same round is that step, not a second one.
             // A round is what follows a review: an implementer that runs right after one is that round's fix, not the first fix again.
             var liveAttempt = AttemptFor(liveStage);
             var lastReview = list.FindLastIndex(c => Mine(liveStage, c) && Base(c.Name) == ReviewName);
@@ -370,14 +370,14 @@ public static class PipelineLiveSteps
         var showSpec = shape.Spec && (specRan || specApplies == true && !runs.Any(r => r.Role == AgentRunRoles.Spec));
 
         // A step of Build or Approve that failed and was not run again successfully (the latest chip of that name is a
-        // problem) makes that step the problem step and keeps Merge pending: the work never reached the merge (task 626, owner 2 Dec).
+        // problem) makes that step the problem step and keeps Merge pending: the work never reached the merge.
         // Each step reads its own chips. Only the last attempt counts: an earlier attempt's failure was followed by a new one.
         // A timed-out gate is paused, not a problem.
         bool Failed(string stage) => !chips[stage].Any(c => c.State == DotState.Current)
             && Latest(stage).GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
         var anyProblem = new[] { Build, Approve }.Any(Failed);
 
-        // The furthest step that has started. A step before it that did not fail is passed, whatever the card's dot still says (#488):
+        // The furthest step that has started. A step before it that did not fail is passed, whatever the card's dot still says:
         // the card keeps Build current for as long as the run is active.
         var order = DefaultStages.ToList();
         var furthest = order.FindLastIndex(k => Latest(k).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused or DotState.Stopped));
@@ -392,7 +392,7 @@ public static class PipelineLiveSteps
             : Latest(stage).LastOrDefault(c => c.State != DotState.Pending)?.State == DotState.Stopped ? DotState.Stopped
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
-            // The draft is published and its record is not written yet: Merge has begun, so it stays current and never steps back to pending (#535).
+            // The draft is published and its record is not written yet: Merge has begun, so it stays current and never steps back to pending.
             : stage == Merge && chips[stage].Any(c => Base(c.Name) == DraftPr && c.State == DotState.Done) && chips[stage].Any(c => c.State is DotState.Pending or DotState.Waiting) ? DotState.Current
             : Passed(stage) ? DotState.Done
             : null;
@@ -451,7 +451,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
-    /// A gate that runs shows its checks instead of one "Gate" row (#488): a check the gate has reported is passed or failed, a
+    /// A gate that runs shows its checks instead of one "Gate" row: a check the gate has reported is passed or failed, a
     /// check that started and has no result is the one running, the rest wait. A gate that failed shows the same rows when a check of theirs failed;
     /// a rejection for another reason keeps the "Gate" row with its note. A failed check names the rule that failed.
     /// </summary>
@@ -471,7 +471,7 @@ public static class PipelineLiveSteps
             return;
         }
 
-        // The checks write a line as each starts and ends (#582): with start lines, only a started check with no result runs and
+        // The checks write a line as each starts and ends: with start lines, only a started check with no result runs and
         // the others wait. A file with none (an older build) has the first check with no result run, as it did.
         bool Runs(string check) => started is null ? check == checks.FirstOrDefault(c => Of(c) is null) : Of(check) is null && started.Contains(check);
         var firstFailed = checks.FirstOrDefault(c => Of(c)?.Passed == false);
@@ -492,7 +492,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
-    /// The draft pull request of a single-task run on the Merge step (#495): the "Draft PR" chip reads "PR 5656" and links to it,
+    /// The draft pull request of a single-task run on the Merge step: the "Draft PR" chip reads "PR 5656" and links to it,
     /// "PR review" waits for a person, and both it and "Merged" are done once the tracker says the pull request was completed.
     /// One that was abandoned (closed without a merge) makes "Merged" a problem. <paramref name="status"/> is the tracker's word
     /// (<see cref="DraftMerges"/>), null when it is unknown. No address: the stages stay as they are.
@@ -543,7 +543,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
-    /// Task 1134: a draft the local publisher made is a local branch, not a pull request. The "Draft PR" chip says where it went:
+    /// A draft the local publisher made is a local branch, not a pull request. The "Draft PR" chip says where it went:
     /// "local branch autopilot/N, not pushed" (note and hint). Stages without that chip stay as they are.
     /// </summary>
     public static IReadOnlyList<PipelineStage> WithLocalDraft(IReadOnlyList<PipelineStage> stages, string branch)
@@ -615,7 +615,7 @@ public static class PipelineLiveSteps
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,
             run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null, note, hint)
         {
-            // The model the run itself recorded (#495), not the configured one; a step with no agent has none.
+            // The model the run itself recorded, not the configured one; a step with no agent has none.
             Model = AgentRunRoles.IsHarnessStep(run.Role) || string.IsNullOrWhiteSpace(run.Model) ? null : run.Model,
             By = run.Skipped ? null : ByOf(run),
             Rules = GateRules.GetValueOrDefault(name),
@@ -660,7 +660,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
-    /// What a review round found (#495, ADR 0158): its verdict, and a chip that says more than "Review" only when it asked for changes.
+    /// What a review round found (ADR 0158): its verdict, and a chip that says more than "Review" only when it asked for changes.
     /// The verdict and the count are the ones the pipeline stored on the reviewer step (<see cref="ReviewerOutcomes"/>); a step stored
     /// before that says only what followed it (another implementer round: changes asked). A round that runs or failed has no verdict.
     /// </summary>
@@ -681,7 +681,7 @@ public static class PipelineLiveSteps
         };
     }
 
-    /// <summary>Task 653: a gate fixed in a fix round (done) or rejected after one (problem) says so on its pill.</summary>
+    /// <summary>A gate fixed in a fix round (done) or rejected after one (problem) says so on its pill.</summary>
     private static (string State, string? Note, string? Hint) GateNote(AgentRunRecord run, string state)
     {
         var count = RoundCount(run.Details);

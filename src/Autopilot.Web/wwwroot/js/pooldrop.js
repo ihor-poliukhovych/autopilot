@@ -2,7 +2,7 @@ import { del, post } from './api.js';
 import { toast, undoToast } from './dom.js';
 
 /**
- * Drops a task from the pool (DELETE pool/{id}) and, after the request succeeded, shows an Undo toast (task 674). Undo puts it
+ * Drops a task from the pool (DELETE pool/{id}) and, after the request succeeded, shows an Undo toast. Undo puts it
  * back (POST pool with its id) and, when the old position was known, moves it there (POST pool/{id}/move); without a position
  * it goes to the end of the queue. A failed delete shows the red toast and no Undo. `onChanged()` reloads the view after the
  * drop and after Undo. Returns true when the task was dropped.

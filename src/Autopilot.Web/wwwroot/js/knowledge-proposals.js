@@ -184,7 +184,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
         h('span', { class: 'te-spinner', 'aria-hidden': 'true' }),
         busy.action === 'accept' ? (p.targetPath === SKILL_ROUTE ? 'Saving the project skill…' : 'Saving to the pull request…') : busy.action === 'refresh' ? 'Refreshing on the current file' : 'Rejecting…')
       : h('div', { class: 'kb-nb-acts' },
-        // #859: an open proposal that can only be rejected has Reject as its one blue step; closed ones keep the plain Reject.
+        // An open proposal that can only be rejected has Reject as its one blue step; closed ones keep the plain Reject.
         btn({ label: 'Reject', kind: isOpen && blocked && !isChange ? 'primary' : 'secondary', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
         refreshable ? btn({ label: 'Refresh', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-refresh' }, onclick: () => refreshOne(p) }) : null,
         hand ? btn({ label: 'Edit and accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-edit-accept' }, onclick: () => editAccept(p) }) : null,

@@ -1,4 +1,4 @@
-// Step 1 of the add-project wizard takes a folder or a git URL (task 645). A URL is cloned first into an empty folder
+// Step 1 of the add-project wizard takes a folder or a git URL. A URL is cloned first into an empty folder
 // under a parent folder the person picks, then the clone is analyzed like any folder. The server checks everything
 // again (only https and ssh, no password in the URL, a target that is empty), so this file only helps the typing.
 import { get, post } from './api.js';

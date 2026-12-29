@@ -167,6 +167,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
         }
         catch (Exception e) when (e is KbProposalException or WorkspaceException or IOException or UnauthorizedAccessException)
         {
+            // The proposal stays open in the checklist for a person to accept.
         }
     }
 

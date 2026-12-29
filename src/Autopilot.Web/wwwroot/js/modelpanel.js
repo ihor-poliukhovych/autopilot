@@ -1,4 +1,4 @@
-// Model and effort of the project, the pool or one task (task 315). The server resolves every value with
+// Model and effort of the project, the pool or one task. The server resolves every value with
 // ModelResolver and names its source; this file only shows what it sends and posts what the person picked.
 import { get, put } from './api.js';
 import { h, clear, put as fill, toast, busy } from './dom.js';
@@ -29,7 +29,7 @@ const ROLE_NAMES = { triage: 'Triage', spec: 'Spec', implementer: 'Implementer',
 const roleName = role => ROLE_NAMES[role] || (role ? role[0].toUpperCase() + role.slice(1) : '');
 
 /**
- * The models on the task page, read only (task 649): one line, role and model, and a link to the project settings. The model
+ * The models on the task page, read only: one line, role and model, and a link to the project settings. The model
  * and effort are set per project; the labels model: and effort: still count when a task has them, but nothing here writes them.
  */
 export function taskModels(url, settingsHref) {
@@ -41,6 +41,7 @@ export function taskModels(url, settingsHref) {
       items.length ? items.flatMap((x, i) => (i ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), x] : [x])) : h('span', { class: 'muted' }, 'The built-in defaults.'),
       view && view.effort ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tm-role' }, h('span', { class: 'muted' }, 'Effort'), ' ', view.effort)] : null,
       settingsHref ? h('a', { class: 'tm-change', href: settingsHref, 'data-action': 'change-models' }, 'Change in project settings') : null));
+    // The Models line is extra information: when the read fails the section stays empty and the panel works without it.
   }).catch(() => {});
   return holder;
 }
@@ -72,7 +73,7 @@ export function modelPanel({ url, level, onSaved, settingsHref } = {}) {
     if (level === 'project') {
       for (const r of view.roles) fields.push(select(`${r.role} model`, r.role, r.configuredModel ?? '', view.knownModels, 'Not set'));
     }
-    // Save shows only after a change (#854): the form starts as the saved values.
+    // Save shows only after a change: the form starts as the saved values.
     const save = h('button', { type: 'submit', class: 'bt p', 'data-action': 'save-models', hidden: true }, 'Save');
     form.append(...fields, save);
     const start = () => JSON.stringify([...form.querySelectorAll('select')].map(s => s.value));
