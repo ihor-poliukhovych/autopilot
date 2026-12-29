@@ -1,5 +1,7 @@
 using Autopilot.Core.Config;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Sync;
 
 /// <summary>
@@ -73,7 +75,7 @@ public static class FinalCommentText
         if (!string.IsNullOrWhiteSpace(evt.Commit))
         {
             var branch = string.IsNullOrWhiteSpace(evt.BaseBranch) ? string.Empty : $" ({evt.BaseBranch.Trim()})";
-            parts.Add($"{words.Commit} {Short(evt.Commit)}{branch}");
+            parts.Add($"{words.Commit} {CommitId.Short(evt.Commit, 9)}{branch}");
         }
 
         var files = (evt.Files ?? []).Select(f => Clean(f, MaxLineChars)).OfType<string>().ToList();
@@ -113,5 +115,4 @@ public static class FinalCommentText
         return line.Length > max ? line[..max].TrimEnd() + "..." : line;
     }
 
-    private static string Short(string sha) => sha.Length > 9 ? sha[..9] : sha;
 }
