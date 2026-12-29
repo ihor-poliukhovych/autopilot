@@ -68,6 +68,46 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
         }
     }
 
+    /// <summary>The full path of the task's attempt file, for a message to a person.</summary>
+    public string AttemptFile(int taskNumber) => AttemptPath(taskNumber);
+
+    /// <summary>
+    /// Counts one more look in a row at which the attempt file could not be read, and returns the count. The count is a small
+    /// file next to the attempt file, never a column or a table (ADR 0310). A count that cannot be stored is 1.
+    /// </summary>
+    public int NoteUnreadable(int taskNumber)
+    {
+        var path = AttemptPath(taskNumber) + ".unreadable";
+        try
+        {
+            var count = File.Exists(path) && int.TryParse(File.ReadAllText(path), NumberStyles.Integer, CultureInfo.InvariantCulture, out var before) ? before : 0;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, (++count).ToString(CultureInfo.InvariantCulture));
+            return count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 1;
+        }
+    }
+
+    /// <summary>Forgets the count of unreadable looks of the task; never throws.</summary>
+    public void ClearUnreadable(int taskNumber)
+    {
+        try
+        {
+            var path = AttemptPath(taskNumber) + ".unreadable";
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The count stays; the next readable look tries again.
+        }
+    }
+
     private string AttemptPath(int taskNumber) =>
         Path.Combine(workspace.ProjectFolder(projectKey), "conflict-updates", taskNumber.ToString(CultureInfo.InvariantCulture) + ".json");
 

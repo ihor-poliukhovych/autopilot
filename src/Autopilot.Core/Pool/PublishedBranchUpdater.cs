@@ -57,7 +57,8 @@ public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
     PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null,
     Func<string, CancellationToken, Task<bool>>? confirmClaim = null, PublishedAutoMergeOff? autoMergeOff = null,
-    Func<string, CancellationToken, Task<string?>>? precheck = null, Action<string>? log = null)
+    Func<string, CancellationToken, Task<string?>>? precheck = null, Action<string>? log = null,
+    Func<string, CancellationToken, Task>? removeWorktree = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
@@ -241,9 +242,10 @@ public sealed class PublishedBranchUpdater(
         {
             try
             {
-                await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+                // A removal that fails after the push is no failure of the update (the push stands).
+                await (removeWorktree?.Invoke(path, CancellationToken.None) ?? git.RemoveWorktreeAsync(path, CancellationToken.None)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is GitException or IOException)
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
             {
                 // A leftover temporary worktree is pruned later.
             }
