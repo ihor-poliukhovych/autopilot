@@ -3,6 +3,7 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
 using Autopilot.Core.Paths;
 using Autopilot.Core.Pipeline;
+using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Pool;
 
@@ -55,9 +56,16 @@ public sealed class PublishedBranchUpdater(
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
         // Before anything paid runs: a reason the gate would refuse the update anyway (no or stale triage result).
-        if (precheck is not null && await precheck(taskId, ct).ConfigureAwait(false) is { } refused)
+        try
         {
-            return new PublishedUpdateResult(false, $"the gate would refuse the update: {refused}");
+            if (precheck is not null && await precheck(taskId, ct).ConfigureAwait(false) is { } refused)
+            {
+                return new PublishedUpdateResult(false, $"the gate would refuse the update: {refused}");
+            }
+        }
+        catch (Exception ex) when (ex is GitException or IOException or SqliteException)
+        {
+            return new PublishedUpdateResult(false, $"the triage result could not be read before the update: {ex.Message}");
         }
 
         var remote = config.Remote;

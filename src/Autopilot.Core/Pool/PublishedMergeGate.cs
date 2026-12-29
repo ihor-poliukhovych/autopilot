@@ -69,8 +69,8 @@ public sealed class PublishedMergeGate(
         var findings = decision.Findings.Where(f => !NoReviewRules.Contains(f.RuleId, StringComparer.Ordinal)).ToList();
         var existing = await ExistingTestsAsync(baseCommit, ct).ConfigureAwait(false);
         var existingCheck = RedTestGuard.CheckExisting(existing, worktree, [], null);
+        // "Not named in the doubts" is left out: no implementer report exists here, so it would be said of every changed test.
         findings.AddRange(existingCheck.Findings.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule));
-        warnings.AddRange(existingCheck.Findings.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule));
 
         var diff = await git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
         var detected = SecurityDetectorGate.Apply(new GateDecision(GateOutcome.Passed, []), diff, config.Gate.TestPaths);

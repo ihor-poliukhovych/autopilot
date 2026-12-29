@@ -304,9 +304,7 @@ internal static class PoolUnattendedCommands
                         // ADR 0241: a conflicting published branch is first updated in its own branch (no new attempt branch).
                         // ADR 0301: the full merge gate (facts of the gate and its rules) judges the task's own change against the new base.
                         var (requeue, autoMergeGuard) = IntakeConflictCheck.CreateRequeue(target, context, config, git, worktreeRoot, conflictTasks, conflictSource,
-                            items.GetAsync,
-                            async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
-                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
+                            items.GetAsync, pipeline.ResolvePublishedConflictsAsync,
                             state, runId, clock, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync);
                         // ADR 0289: auto-merge stays bound to the commit it was decided for. The look comes before the requeue,
                         // which can take long or fail, and again after it, as it may have pushed to a published branch.

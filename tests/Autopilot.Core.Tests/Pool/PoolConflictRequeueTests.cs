@@ -11,7 +11,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tests;
 
 /// <summary>ADR 0227: a published task whose pull request conflicts with main goes back in the pool once per main head; a clean one is left alone.</summary>
-public sealed class PoolConflictRequeueTests : IDisposable
+public sealed partial class PoolConflictRequeueTests : IDisposable
 {
     private const string HeadA = "aaaaaaaaaaaa1111111111111111111111111111";
     private const string HeadB = "bbbbbbbbbbbb2222222222222222222222222222";
