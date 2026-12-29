@@ -160,6 +160,13 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, TriageStore.LabelsChangedDetail) { Why = TriageStore.LabelsChangedWhy };
         }
 
+        // ADR 0312: a stored agent-ready verdict does not let a labelled task in when nobody answered, whenever the label came.
+        if (record.Result.Label == TriageLabel.AgentReady && SecurityTask.IsLabelled(item.Labels)
+            && await pipeline.HoldUnansweredSecurityAsync(item, ct).ConfigureAwait(false) is { } held)
+        {
+            return new PoolTriage(PoolTriageState.NeedsHuman, held);
+        }
+
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
@@ -167,6 +174,11 @@ public sealed class PipelinePoolTasks(
             Recommended = record.Result.Recommended,
         };
     }
+
+    public async Task<string?> SecurityHoldAsync(string workItemId, CancellationToken ct) =>
+        await items.GetAsync(workItemId, ct).ConfigureAwait(false) is { } item && SecurityTask.IsLabelled(item.Labels)
+            ? await pipeline.HoldUnansweredSecurityAsync(item, ct).ConfigureAwait(false)
+            : null;
 
     public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
         await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);

@@ -423,6 +423,12 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     public async Task<bool> ResolvePublishedConflictsAsync(WorkItem item, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct)
     {
+        if (UnansweredSecurityTask.Check(item, options) is { } hold)
+        {
+            Write($"{item.Id}: {hold.Reason}");
+            return false;
+        }
+
         var triage = new TriageResult(TriageLabel.AgentReady, "Merge the base branch into the published branch of this task", [], RiskLevel.Low);
         var result = await ResolveConflictsAsync(item, triage, worktree, conflicts, Prompts.ProjectContext.Empty, ct).ConfigureAwait(false);
         return result.Succeeded;

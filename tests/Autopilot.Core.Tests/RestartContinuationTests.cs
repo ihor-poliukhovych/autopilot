@@ -934,10 +934,13 @@ public sealed class RestartContinuationTests : IDisposable
     private static readonly TaskQuestion[] AnsweredQuestion =
         [new("Which scope?", DateTimeOffset.UnixEpoch, "Only the login page.", DateTimeOffset.UnixEpoch.AddHours(1))];
 
+    // Set when the implementer ran, so a test can change what the gate step reads after the task was let in.
+    private bool _built;
+
     private async Task<ImplementResult> RunGateStepAsync(string task, Func<AutopilotPipelineOptions, AutopilotPipelineOptions> adjust)
     {
         await InitAsync(task);
-        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, adjust: adjust);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); _built = true; return Implemented(); }, adjust: adjust);
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         return result;
@@ -958,28 +961,56 @@ public sealed class RestartContinuationTests : IDisposable
 
     [Fact]
     public async Task The_gate_step_holds_a_security_task_with_any_local_comment() =>
-        await AssertHeldAsync(await RunGateStepAsync(LabelTask, o => o with { LocalAnswers = _ => ["Raise the priority of this one."] }));
+        await AssertHeldAsync(await RunGateStepAsync(LabelTask, o => o with
+        {
+            EarlierQuestions = _ => _built ? [] : AnsweredQuestion,
+            LocalAnswers = _ => ["Raise the priority of this one."],
+        }));
 
     [Fact]
     public async Task The_gate_step_holds_a_security_task_whose_text_carries_an_answer_from_a_person() =>
-        await AssertHeldAsync(await RunGateStepAsync(LabelTask + "\n## Answer from a person\n\nOnly the login page.\n", o => o));
+        await AssertHeldAsync(await RunGateStepAsync(LabelTask + "\n## Answer from a person\n\nOnly the login page.\n",
+            o => o with { EarlierQuestions = _ => AnsweredQuestion }));
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task The_gate_step_holds_a_security_task_when_the_answers_cannot_be_read(bool questionsFail) =>
-        await AssertHeldAsync(await RunGateStepAsync(LabelTask, o => questionsFail
-            ? o with { EarlierQuestions = _ => throw new IOException("locked") }
-            : o with { LocalAnswers = _ => throw new IOException("locked") }));
+    public async Task The_gate_step_holds_a_security_task_when_the_answers_cannot_be_read(bool questionsFail)
+    {
+        var result = await RunGateStepAsync(LabelTask, o => questionsFail
+            ? o with { EarlierQuestions = _ => _built ? throw new IOException("locked") : AnsweredQuestion }
+            : o with
+            {
+                EarlierQuestions = _ => _built ? [] : AnsweredQuestion,
+                LocalAnswers = _ => _built ? throw new IOException("locked") : [],
+            });
+
+        await AssertHeldAsync(result);
+        Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
 
     [Theory]
-    [InlineData("# A\nDo A.\n", true)]
-    [InlineData(LabelTask, false)]
-    public async Task The_gate_step_holds_neither_a_task_that_is_not_about_security_nor_a_security_task_nobody_answered(string task, bool readsFail)
+    [InlineData(LabelTask)]
+    [InlineData(LabelTask + "\n## Answer from a person\n\nOnly the login page.\n")]
+    public async Task A_labelled_task_nobody_answered_in_its_history_gets_no_implementer(string task)
     {
-        var result = await RunGateStepAsync(task, o => readsFail
-            ? o with { EarlierQuestions = _ => throw new IOException("locked"), LocalAnswers = _ => throw new IOException("locked") }
-            : o with { EarlierQuestions = _ => [], LocalAnswers = _ => [], PersonCommented = _ => false });
+        await InitAsync(task);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); },
+            adjust: o => o with { EarlierQuestions = _ => [], LocalAnswers = _ => [], PersonCommented = _ => false });
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.NotReady, result.Outcome);
+        Assert.Contains("no answer of a person was found", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_requests);
+    }
+
+    [Theory]
+    [InlineData("# A\nDo A.\n")]
+    public async Task The_gate_step_does_not_hold_a_task_that_is_not_about_security(string task)
+    {
+        var result = await RunGateStepAsync(task,
+            o => o with { EarlierQuestions = _ => throw new IOException("locked"), LocalAnswers = _ => throw new IOException("locked") });
 
         Assert.DoesNotContain(result.Decision!.Warnings, w => w.RuleId == SecurityHold);
         Assert.Null(result.NeedsPersonHold);
@@ -988,7 +1019,7 @@ public sealed class RestartContinuationTests : IDisposable
     [Fact]
     public async Task The_gate_step_holds_a_security_task_when_the_answers_are_not_wired()
     {
-        var result = await RunGateStepAsync(LabelTask, o => o);
+        var result = await RunGateStepAsync(LabelTask, o => o with { EarlierQuestions = _ => _built ? [] : AnsweredQuestion });
 
         await AssertHeldAsync(result);
         Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);

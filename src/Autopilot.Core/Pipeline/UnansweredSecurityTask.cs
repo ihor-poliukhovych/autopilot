@@ -1,0 +1,76 @@
+using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Core.Pipeline;
+
+/// <summary>
+/// ADR 0312: a task with the label <c>security</c> goes to no agent that works on it until a person answered. Whether one
+/// did is read here from the task history, never from the text of a model; a history that cannot be read counts as no answer.
+/// </summary>
+internal static class UnansweredSecurityTask
+{
+    private const string Start = "Needs a person: this task has the label security, and ";
+    private const string Wrote = "What triage wrote (not an answer of a person):\n";
+
+    /// <summary>Why the task waits for a person; <paramref name="HistoryRead"/> is false when the history could not be read.</summary>
+    public sealed record Hold(string Reason, bool HistoryRead);
+
+    /// <summary>Null when the task may go to an agent: it has no security label, or its history holds a person's answer.</summary>
+    public static Hold? Check(WorkItem item, AutopilotPipelineOptions options)
+    {
+        if (!SecurityTask.IsLabelled(item.Labels))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (PersonAnswers.HasRealAnswer(options.EarlierQuestions?.Invoke(item.Id) ?? [], options.LocalAnswers?.Invoke(item.Id) ?? []))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new Hold(Start + "its history could not be read, so whether a person answered is not known. Run 'autopilot doctor', then try again.", false);
+        }
+
+        // Task files keep no history, so an answer can only be given after they are loaded into a project.
+        var taskFile = options.WorkItems is LocalWorkItemSource || (options.EarlierQuestions is null && options.LocalAnswers is null);
+        var way = taskFile
+            ? "A task file keeps no history. Register the folder with 'autopilot project add', load the files with 'autopilot task import-files', then run 'autopilot triage <number>' and 'autopilot task answer <number> --note \"...\"'."
+            : $"Answer with 'autopilot task answer {item.Id} --note \"...\"' or in the Inbox. An answer written only in a tracker is not read; "
+                + "when Autopilot has no copy of the tracker item yet, import it first ('autopilot ado import').";
+        return new Hold(Start + "no answer of a person was found in its history. " + way, true);
+    }
+
+    /// <summary>
+    /// The held result: needs-human with the reason first, then what the model wrote, marked as not being an answer. Its
+    /// question and options stay for the person; what would let an agent start (criteria, plan, paths) is dropped.
+    /// </summary>
+    public static TriageResult Apply(TriageResult model, Hold hold)
+    {
+        var reason = hold.Reason + "\n\n" + Wrote + model.Reason;
+        return model.Label == TriageLabel.NeedsHuman
+            ? model with { Reason = reason }
+            : model with
+            {
+                Label = TriageLabel.NeedsHuman,
+                Reason = reason,
+                AcceptanceCriteria = [],
+                Risk = RiskLevel.High,
+                DetailedDescription = null,
+                WritePaths = null,
+                Slices = null,
+                TaskPaths = null,
+                AlreadyDone = false,
+            };
+    }
+
+    /// <summary>The model's part of a stored reason, so a question triage asks again is still recognised.</summary>
+    public static string ModelText(string reason) =>
+        reason.StartsWith(Start, StringComparison.Ordinal) && reason.IndexOf(Wrote, StringComparison.Ordinal) is var at && at >= 0
+            ? reason[(at + Wrote.Length)..]
+            : reason;
+}

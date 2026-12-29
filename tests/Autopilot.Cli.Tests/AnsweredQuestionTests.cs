@@ -144,9 +144,26 @@ public sealed class AnsweredQuestionTests
         var (result, _) = await TriageAsync("# Login\nLabels: security\nChange the login page.\n", [], null, ClaimsAnAnswer);
 
         Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.StartsWith("Needs a person", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Contains("no answer of a person was found", result.Triage.Reason, StringComparison.Ordinal);
-        Assert.DoesNotContain("ADR 0226", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("not an answer of a person", result.Triage.Reason, StringComparison.Ordinal);
         Assert.Empty(result.Triage.AcceptanceCriteria);
+    }
+
+    [Fact]
+    public async Task A_held_security_task_keeps_the_question_and_options_of_triage()
+    {
+        var (result, _) = await TriageAsync("# Login\nLabels: security\nChange the login page.\n", [], null, Ask);
+
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.Contains("no answer of a person was found", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("Close 448 as implemented", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("autopilot task answer", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Equal(["Close as implemented", "Keep it open"], result.Triage.Options);
+        Assert.Equal(1, result.Triage.Recommended);
+        // Triage asks the same again after the answer: it is still recognised as the question that was answered.
+        Assert.NotNull(EarlierAnswers.Match("Close 448 as implemented and let a person take the screenshots?", null,
+            [Answered(result.Triage.Reason, "Only the login page.")]));
     }
 
     [Fact]

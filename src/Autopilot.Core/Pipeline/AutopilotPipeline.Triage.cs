@@ -236,10 +236,6 @@ public sealed partial class AutopilotPipeline
         return found;
     }
 
-    internal const string NoPersonAnswerReason =
-        "Needs a person: this task has the label security, and no answer of a person was found in its history. "
-        + "The triage text was not used, because only the history of the task shows whether a person answered.";
-
     // A failing read of the answers never stops a triage: it then runs as before.
     private IReadOnlyList<TaskQuestion> ReadEarlierQuestions(string id)
     {
@@ -251,6 +247,27 @@ public sealed partial class AutopilotPipeline
     {
         try { return options.LocalAnswers?.Invoke(id) ?? []; }
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
+    /// <summary>
+    /// ADR 0312, for a way to an agent that does not triage first: null when the item may go on, else why it waits. A stored
+    /// verdict that is not needs-human is replaced, so the question is in the history and a person's answer to it counts.
+    /// </summary>
+    internal async Task<string?> HoldUnansweredSecurityAsync(WorkItem item, CancellationToken ct)
+    {
+        if (UnansweredSecurityTask.Check(item, options) is not { } hold)
+        {
+            return null;
+        }
+
+        if (hold.HistoryRead && (await _triageStore.LoadAsync(item.Id, ct).ConfigureAwait(false))?.Label != TriageLabel.NeedsHuman)
+        {
+            var held = new TriageResult(TriageLabel.NeedsHuman, hold.Reason, [], RiskLevel.High);
+            await _triageStore.SaveAsync(item, held, ct).ConfigureAwait(false);
+            await options.WorkItems.RecordTriageAsync(item.Id, held, ct).ConfigureAwait(false);
+        }
+
+        return hold.Reason;
     }
 
     // For the hold of a security task (ADR 0307): any answer or comment of a person. A failed read is not caught here.
@@ -397,14 +414,11 @@ public sealed partial class AutopilotPipeline
                 [], RiskLevel.High);
         }
 
-        // ADR 0310: whether a person answered comes from the task history, never from the model. A security task without
-        // a real answer is not agent-ready, and the model's reason, which may claim an answer, is not stored.
-        if (triage.Label != TriageLabel.NeedsHuman
-            && Autopilot.Core.Pool.SecurityTask.IsLabelled(item.Labels)
-            && !PersonAnswers.HasRealAnswer(ReadEarlierQuestions(item.Id), localAnswers))
+        // ADR 0312: whether a person answered comes from the task history, never from the model.
+        if (UnansweredSecurityTask.Check(item, options) is { } hold)
         {
-            Write($"{item.Id}: triage said {triage.Label}, but the security task has no answer of a person in its history: needs a person");
-            triage = new TriageResult(TriageLabel.NeedsHuman, NoPersonAnswerReason, [], RiskLevel.High);
+            Write($"{item.Id}: triage said {TriageStore.Label(triage.Label)}, but the security task waits for a person");
+            triage = UnansweredSecurityTask.Apply(triage, hold);
         }
 
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.

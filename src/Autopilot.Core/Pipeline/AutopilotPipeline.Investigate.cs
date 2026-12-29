@@ -104,6 +104,12 @@ public sealed partial class AutopilotPipeline
 
             await InvestigationStore.SaveAsync(_projectRoot, item, report, options.DataFolder, ct).ConfigureAwait(false);
             var result = InvestigationTransitions.Apply(report) with { ReadBranch = branch, ReadCommit = baseCommit };
+            // ADR 0312: the outcome of an investigation is a model's too.
+            if (UnansweredSecurityTask.Check(item, options) is { } hold)
+            {
+                result = UnansweredSecurityTask.Apply(result, hold);
+            }
+
             await _triageStore.SaveAsync(item, result, ct).ConfigureAwait(false);
             await options.WorkItems.RecordTriageAsync(item.Id, result, ct).ConfigureAwait(false);
             await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);

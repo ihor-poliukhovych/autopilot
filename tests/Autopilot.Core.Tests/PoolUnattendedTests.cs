@@ -80,6 +80,10 @@ internal sealed class FakeMaster : IPoolMaster
 /// <summary>The tasks and the repository as a script.</summary>
 internal sealed class FakeTasks : IPoolTasks
 {
+    public string? SecurityHold { get; init; }
+
+    public Task<string?> SecurityHoldAsync(string workItemId, CancellationToken ct) => Task.FromResult(SecurityHold);
+
     public Dictionary<string, PoolTaskInfo> Infos { get; } = [];
 
     public Dictionary<string, string> Questions { get; } = [];

@@ -106,6 +106,19 @@ public sealed class PoolStepHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Research_does_not_run_a_task_that_the_security_rule_holds()
+    {
+        var tasks = new FakeTasks { SecurityHold = "No answer of a person was found." };
+        var step = new PoolRunner.ResearchStep(Runner(Options(tasks, new FakeResearch(_ => throw new InvalidOperationException("must not run")))));
+
+        var result = await step.RunAsync(Context(), default);
+
+        Assert.Equal(PoolRunner.BucketParked, result.End!.Bucket);
+        Assert.Contains("No answer of a person", result.End.Result!.Message, StringComparison.Ordinal);
+        Assert.Empty(_reserved);
+    }
+
+    [Fact]
     public async Task Triage_goes_on_to_triaged_without_a_task_source()
     {
         var step = new PoolRunner.TriageStep(Runner(Options()));

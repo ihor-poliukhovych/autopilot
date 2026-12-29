@@ -46,7 +46,8 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
   real task: the triage prompt is built by the same code, and a change of a security task is held for a person in the same way
   ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)). A comment is shown as triage shows a
   comment written in Autopilot on a tracker item, although the task of a case is a file. The text of the task is not changed, so
-  a case has no "Answer from a person" section. Any other name inside `history`, or an empty text, is a case problem.
+  a case has no "Answer from a person" section. Any other name inside `history`, or an empty text, is a case problem. A case with the label `security` and no `answered` entry gets no
+  implementer ([ADR 0312](adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
 - `split`: optional, `tune` (the default when it is left out) or `holdout`. Tune cases are the ones
   you look at while changing prompts or rules; holdout cases are kept back to check that a change
   did not just fit the tune cases. Any other value is a case problem and blocks the run. The report

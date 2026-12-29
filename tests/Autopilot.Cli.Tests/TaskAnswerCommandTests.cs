@@ -250,8 +250,11 @@ public sealed class TaskAnswerCommandTests : IDisposable
         }
         else
         {
-            Assert.True(parked.Count == 0, all);
-            Assert.Contains("Done 1,", run.Out, StringComparison.Ordinal);
+            Assert.Single(parked);
+            var stored = await new TriageStore(repo.Root, DataFolder).LoadAsync("4321", CancellationToken.None);
+            Assert.Equal(TriageLabel.NeedsHuman, stored!.Label);
+            Assert.Contains("no answer of a person was found", stored.Reason, StringComparison.Ordinal);
+            Assert.DoesNotContain(_runner.Requests, r => r.Role == AgentRole.Implementer);
         }
     }
 

@@ -37,24 +37,47 @@ public sealed class SecurityHoldWiringTests : IDisposable
     }
 
     [Theory]
-    [InlineData("ihor", true)]
-    [InlineData("pool master", false)]
-    [InlineData("research", false)]
-    [InlineData("autopilot", false)]
-    public async Task A_comment_of_a_person_on_a_local_security_task_holds_its_change(string author, bool held)
+    [InlineData("ihor")]
+    [InlineData("pool master")]
+    [InlineData("research")]
+    [InlineData("autopilot")]
+    public async Task A_comment_alone_is_not_an_answer_of_a_person_so_the_security_task_is_not_run(string author)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
         var tasks = new LocalTaskService(new Workspace(_temp.Combine("ws")), "demo");
         var task = tasks.Add("Say hello", "Add hello.txt.", ["security"]);
         tasks.Comment(task.Number, "Only the greeting.", author);
-        var id = task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        var result = await ImplementAsync(repo, tasks, id);
+        var result = await RunAsync(repo, tasks, task.Id);
 
-        Assert.Equal(held, result.NeedsPersonHold is not null);
+        Assert.Equal(ImplementOutcome.NotReady, result.Outcome);
+        Assert.Contains("no answer of a person was found", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_answer_of_a_person_on_a_local_security_task_lets_it_run_and_holds_its_change()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        var tasks = new LocalTaskService(new Workspace(_temp.Combine("ws")), "demo");
+        var task = tasks.Add("Say hello", "Add hello.txt.", ["security"]);
+        // The first run records the question in the history; the answer is what 'task answer' records.
+        Assert.Equal(ImplementOutcome.NotReady, (await RunAsync(repo, tasks, task.Id)).Outcome);
+        TriageAnswer.Record(tasks, task.Number, "Only the greeting.", "ihor");
+
+        var result = await ImplementAsync(repo, tasks, task.Id);
+
+        Assert.NotNull(result.NeedsPersonHold);
     }
 
     private static async Task<ImplementResult> ImplementAsync(TestRepo repo, LocalTaskService? tasks, string id)
+    {
+        var result = await RunAsync(repo, tasks, id);
+
+        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
+        return result;
+    }
+
+    private static async Task<ImplementResult> RunAsync(TestRepo repo, LocalTaskService? tasks, string id)
     {
         ConfigLoader.Save(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" }, WritablePaths = ["**"] }, repo.Root);
         var runner = new FakeAgentRunner((request, _) => request.Role switch
@@ -74,10 +97,7 @@ public sealed class SecurityHoldWiringTests : IDisposable
         var pipeline = await ProjectServices.CreatePipelineAsync(repo.Root, context, CancellationToken.None, tasks: tasks);
         await pipeline.TriageAsync(id, CancellationToken.None);
 
-        var result = await pipeline.ImplementAsync(id, CancellationToken.None);
-
-        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
-        return result;
+        return await pipeline.ImplementAsync(id, CancellationToken.None);
 
         static AgentRunResult Write(string folder)
         {

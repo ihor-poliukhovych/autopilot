@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (what happens to a task with the label `security` that no person answered is replaced by [0312](0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md))
 
 ## Date
 
