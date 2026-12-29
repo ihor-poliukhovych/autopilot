@@ -89,7 +89,8 @@ internal static class IntakeConflictCheck
             log: context.Out.WriteLine);
         var requeue = new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, new PoolService(workspace, project.Key),
             new PoolRunEventStore(workspace, project.Key), new ConflictRequeueStore(workspace, project.Key, context.IsProcessAlive), source, config.BaseBranch, config, updater,
-            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder), new PushedHeadStore(workspace, project.Key));
+            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder), new PushedHeadStore(workspace, project.Key),
+            log: context.Out.WriteLine);
         return (requeue, guard);
     }
 
