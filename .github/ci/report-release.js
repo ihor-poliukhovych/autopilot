@@ -97,7 +97,8 @@ function ending(job) {
   return neverGotRunner(job) ? `${job.conclusion} before it ran on a runner` : job.conclusion;
 }
 
-function bodyOf(kind, jobs) {
+/** `otherFailure`: a test or the publish failed in this run, so nothing is started again. */
+function bodyOf(kind, jobs, otherFailure) {
   const run = `Run: ${env.RUN_URL}\nCommit: ${env.GITHUB_SHA}\nRef: ${env.GITHUB_REF}`;
   const list = (title, items) => `${title}\n${items.map((item) => `- ${item}`).join("\n")}`;
   if (kind === "testsFailed") {
@@ -126,7 +127,7 @@ function bodyOf(kind, jobs) {
       inRelease
         ? "The publish job did not finish, so check NuGet.org and the GitHub releases: the version may be partly published."
         : published,
-      ...restartNote(jobs),
+      ...restartNote(jobs, otherFailure),
       run,
       list("Jobs:", jobs.map((job) => `${job.name}: ${ending(job)}`)),
     ].join("\n\n");
@@ -151,7 +152,7 @@ function restartsTried() {
 }
 
 /** Only a scheduled run of main is restarted. A count that cannot be read must not stop the report. */
-function restartNote(jobs) {
+function restartNote(jobs, otherFailure) {
   if (env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_EVENT_NAME !== "schedule") return [];
   let tried;
   try {
@@ -160,7 +161,7 @@ function restartNote(jobs) {
     console.log(`::warning::Could not count the restarts: ${error.message.split("\n")[0]}`);
     tried = "unknown";
   }
-  const mayFollow = Number(env.GITHUB_RUN_ATTEMPT) <= 2
+  const mayFollow = !otherFailure && Number(env.GITHUB_RUN_ATTEMPT) <= 2
     && jobs.every((job) => job.name === MACOS_JOB && (neverGotRunner(job) || lostRunner(job)));
   return [`Automatic restarts of the macOS job tried in this run: ${tried} (at most 2).`
     + (mayFollow
@@ -221,8 +222,8 @@ function bodyFile(body) {
   return file;
 }
 
-function report(kind, jobs) {
-  const body = bodyOf(kind, jobs);
+function report(kind, jobs, otherFailure) {
+  const body = bodyOf(kind, jobs, otherFailure);
   const open = openIssues(kind);
   if (open.length === 0) {
     console.log(`Opened #${createIssue(kind, body)} (${kind}).`);
@@ -271,10 +272,11 @@ function main() {
 
   const { jobs } = ghJson("api", `repos/${env.GH_REPO}/actions/runs/${env.RUN_ID}/jobs?per_page=100`);
   const result = outcome(jobs);
+  const otherFailure = result.report.testsFailed.length > 0 || result.report.publishFailed.length > 0;
   for (const kind of Object.keys(KINDS)) {
     // One kind that fails must not silence the others; the job still ends red.
     try {
-      if (result.report[kind].length > 0) report(kind, result.report[kind]);
+      if (result.report[kind].length > 0) report(kind, result.report[kind], otherFailure);
       else if (result.close[kind]) close(kind);
     } catch (error) {
       console.log(`::error::${kind}: ${error.message}`);

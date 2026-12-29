@@ -43,10 +43,12 @@ function decide() {
   if (newest?.id !== run.id) return { why: "a newer scheduled run exists" };
 
   const { total_count: total, jobs } = ghApi(`repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`);
-  if (jobs.length < total) return { why: "the run has more jobs than one page holds" };
+  if (!Number.isInteger(total) || jobs.length < total) return { why: "not all jobs of the run are in the answer" };
+  const latest = (name) => jobs.find((job) => job.name === name && job.run_attempt === run.run_attempt);
+  // A skipped job is listed too, so a publish job that is not there is an answer that cannot be trusted.
+  if (!PUBLISH.every(latest)) return { why: "a publish job is not listed" };
   if (jobs.some((job) => PUBLISH.includes(job.name) && job.conclusion !== "skipped")) return { why: "a publish job ran" };
 
-  const latest = (name) => jobs.find((job) => job.name === name && job.run_attempt === run.run_attempt);
   for (const name of REQUIRED) {
     if (!latest(name) || jobs.some((job) => job.name === name && job.conclusion !== "success")) return { why: `${name} is not green` };
   }

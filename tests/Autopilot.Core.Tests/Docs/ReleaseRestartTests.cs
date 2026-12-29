@@ -23,7 +23,7 @@ public sealed class ReleaseRestartTests : IDisposable
           process.exit(s.rerunFails ? 1 : 0);
         }
         let m;
-        if (args[1].includes("/jobs?filter=all")) answer(s.jobs && { total_count: s.total ?? s.jobs.length, jobs: s.jobs });
+        if (args[1].includes("/jobs?filter=all")) answer(s.jobs && { total_count: s.noTotal ? undefined : s.total ?? s.jobs.length, jobs: s.jobs });
         else if (args[1].includes("/actions/workflows/release.yml/runs?event=schedule&branch=main&")) answer({ workflow_runs: [{ id: s.newest }] });
         else if (/\/actions\/runs\/1$/.test(args[1])) answer(s.run);
         else if ((m = /\/check-runs\/(\d+)\/annotations/.exec(args[1]))) answer(s.annotations[m[1]]);
@@ -34,6 +34,7 @@ public sealed class ReleaseRestartTests : IDisposable
     private const string Lost = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process can cause this error.";
     private const string Mac = "test (macos-latest)";
     private const string Publish = "Pack, push and release";
+    private const string PublishWithoutMac = "Pack, push and release without macOS";
 
     private readonly string _folder = Directory.CreateTempSubdirectory("release-restart-").FullName;
     private readonly JsonObject _annotations = [];
@@ -53,6 +54,7 @@ public sealed class ReleaseRestartTests : IDisposable
     private int _nextJob = 1000;
     private long _newest = 1;
     private int? _total;
+    private bool _noTotal;
     private bool _rerunFails;
 
     public ReleaseRestartTests() => Attempt(1);
@@ -115,13 +117,12 @@ public sealed class ReleaseRestartTests : IDisposable
     [InlineData("test (windows-latest)", "cancelled")]
     [InlineData(Publish, "failure")]
     [InlineData(Publish, "success")]
-    [InlineData("Pack, push and release without macOS", "success")]
-    [InlineData("Pack, push and release without macOS", "failure")]
-    [InlineData("Pack, push and release without macOS", null)]
+    [InlineData(PublishWithoutMac, "success")]
+    [InlineData(PublishWithoutMac, "failure")]
+    [InlineData(PublishWithoutMac, null)]
     public void Nothing_is_restarted_after_red_tests_or_a_publish(string name, string? conclusion)
     {
-        var job = _jobs.FirstOrDefault(j => (string?)j!["name"] == name)?.AsObject() ?? Add(name, "skipped", 1);
-        job["conclusion"] = conclusion;
+        Job(name, 1)["conclusion"] = conclusion;
 
         Assert.Empty(Restarted() ?? []);
     }
@@ -133,6 +134,38 @@ public sealed class ReleaseRestartTests : IDisposable
         Job("test (windows-latest)", 1)["conclusion"] = "failure";
 
         Assert.Empty(Restarted(2) ?? []);
+    }
+
+    [Fact]
+    public void Red_macos_tests_of_an_earlier_attempt_stay_in_the_way()
+    {
+        Attempt(2);
+        var first = Job(Mac, 1);
+        first["conclusion"] = "failure";
+        first["runner_id"] = 7;
+        first["steps"] = new JsonArray(new JsonObject { ["name"] = "Test", ["conclusion"] = "failure" });
+        _annotations[$"{(int)first["id"]!}"] = Annotations("Process completed with exit code 1.");
+
+        Assert.Empty(Restarted(2) ?? []);
+    }
+
+    /// <summary>A person ran it again after the event: the run is in another attempt than the one that started this.</summary>
+    [Fact]
+    public void A_run_in_another_attempt_by_now_is_not_restarted()
+    {
+        Attempt(2);
+
+        Assert.Empty(Restarted(attempt: 1) ?? []);
+    }
+
+    [Theory]
+    [InlineData(Publish)]
+    [InlineData(PublishWithoutMac)]
+    public void A_job_list_without_a_publish_job_restarts_nothing(string name)
+    {
+        _jobs.Remove(Job(name, 1));
+
+        Assert.Empty(Restarted() ?? []);
     }
 
     [Theory]
@@ -167,7 +200,7 @@ public sealed class ReleaseRestartTests : IDisposable
 
     [Theory]
     [InlineData("newer run")]
-    [InlineData("another attempt by now")]
+    [InlineData("no job count")]
     [InlineData("no jobs answer")]
     [InlineData("more than one page")]
     [InlineData("no macos job")]
@@ -178,7 +211,7 @@ public sealed class ReleaseRestartTests : IDisposable
         switch (state)
         {
             case "newer run": _newest = 2; break;
-            case "another attempt by now": _run["run_attempt"] = 2; break;
+            case "no job count": _noTotal = true; break;
             case "more than one page": _total = 200; break;
             case "no macos job": _jobs.Remove(Job(Mac, 1)); break;
             case "no windows job": _jobs.Remove(Job("test (windows-latest)", 1)); break;
@@ -213,6 +246,7 @@ public sealed class ReleaseRestartTests : IDisposable
         mac["steps"] = new JsonArray();
         _annotations[$"{(int)mac["id"]!}"] = Annotations(NoRunner);
         Add(Publish, "skipped", attempt);
+        Add(PublishWithoutMac, "skipped", attempt);
     }
 
     private JsonObject Add(string name, string conclusion, int attempt)
@@ -253,6 +287,7 @@ public sealed class ReleaseRestartTests : IDisposable
             ["run"] = _run.DeepClone(),
             ["jobs"] = noJobs ? null : _jobs.DeepClone(),
             ["total"] = _total,
+            ["noTotal"] = _noTotal,
             ["annotations"] = _annotations.DeepClone(),
             ["newest"] = _newest,
             ["rerunFails"] = _rerunFails,

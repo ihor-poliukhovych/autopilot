@@ -18,13 +18,13 @@ and jobs that need it run again with it.
 ## Decision
 
 - A workflow `restart-macos.yml` runs when a run of `Release` on main is completed. Its one job has `contents: read`,
-  `checks: read` and `actions: write`; no other job of the repository gets a new permission. It checks out only
-  `.github/ci` of the default branch and runs `restart-macos.js`.
+  `checks: read` and `actions: write`; no other job of the repository gets a new permission. It makes a sparse checkout
+  of the default branch (`.github/ci` and the files at the repository root) and runs `restart-macos.js`.
 - The script starts the macOS job again only when all of this holds: the run is a scheduled run of the default branch of
   this repository, of `release.yml`, it ended as `failure` (a run that a person cancelled ends as `cancelled`), and it is
   the newest scheduled run; the Windows and Ubuntu jobs of every attempt are green; every attempt of the macOS job ended
-  for a missing or lost machine, told as in ADR 0294 by the shape of the job and its failure annotation; and every publish
-  job was skipped. Anything else, anything unknown and any error of the API mean no restart.
+  for a missing or lost machine, told as in ADR 0294 by the shape of the job and its failure annotation; and both publish
+  jobs are listed and were skipped. Anything else, anything unknown and any error of the API mean no restart.
 - At most 2 restarts: the run must be in attempt 1 or 2. The number is GitHub's `run_attempt`, so no state is kept and
   nothing that fails can reset it. A rerun by a person uses up the limit too. The condition stands in the workflow as well
   as in the script.

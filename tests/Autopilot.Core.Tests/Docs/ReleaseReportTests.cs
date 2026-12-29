@@ -246,6 +246,20 @@ public sealed class ReleaseReportTests : IDisposable
         Assert.DoesNotContain("may start it again", Assert.Single(calls), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("failure", "skipped")] // red tests on another system
+    [InlineData("success", "failure")] // a failed publish
+    public void No_restart_is_announced_when_a_test_or_a_publish_failed(string windows, string release)
+    {
+        var jobs = Jobs(windows: windows, macos: "failure", release: release);
+        Machine(jobs[2]!, runner: 7, test: null);
+
+        if (Run(jobs) is not { } calls) return;
+
+        Assert.Contains(calls, c => c.Contains("--label release-cancelled", StringComparison.Ordinal));
+        Assert.All(calls, c => Assert.DoesNotContain("may start it again", c, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_restart_that_released_closes_the_stopped_issue()
     {
