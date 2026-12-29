@@ -65,6 +65,115 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Contains("problems", Record(access), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("docker", "run", "mcp/server")]
+    [InlineData("podman", "run", "mcp/server")]
+    [InlineData("/usr/bin/docker", "run", "-i", "--rm", "-e", "KEY=v", "mcp/server")]
+    [InlineData("podman", "run", "-it", "--name=kb", "--env", "A=b", "ghcr.io/owner/repo:1.0")]
+    [InlineData("docker", "run", "--", "owner/repo")]
+    [InlineData("docker.exe", "run", "ghcr.io/owner/repo:1.0")]
+    [InlineData("podman", "run", "localhost:5000/owner/repo")]
+    [InlineData("docker", "run", "owner/repo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    public void An_image_after_docker_or_podman_run_is_passed_on_unchanged(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        var access = Resolve("kb");
+
+        Assert.Equal(args, access.Servers["kb"].Args);
+    }
+
+    [Theory]
+    [InlineData("docker", "run", "-v", "./data:/data", "mcp/server")]
+    [InlineData("docker", "run", "--volume=./data:/data", "mcp/server")]
+    [InlineData("podman", "run", "--mount", "type=bind,src=./d,dst=/d", "mcp/server")]
+    [InlineData("docker", "run", "--env-file", "./x.env", "mcp/server")]
+    [InlineData("docker", "run", "--env-file=./x.env", "mcp/server")]
+    [InlineData("docker", "run", "-v", "./data:/data")]
+    [InlineData("docker", "run", "--unknown-option", "./x", "mcp/server")]
+    [InlineData("docker", "run", "mcp/server", "data/index")]
+    [InlineData("docker", "run", "./image")]
+    [InlineData("docker", "exec", "mcp/server")]
+    [InlineData("docker", "mcp/server")]
+    [InlineData("kb-server", "run", "mcp/server")]
+    public void A_path_or_a_slash_value_other_than_the_image_is_still_judged(string command, params string[] args)
+    {
+        Local(Server(command, args));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Theory]
+    [InlineData("docker-archive:./img.tar")]
+    [InlineData("docker-archive:sub/img.tar")]
+    [InlineData("oci-archive:./img.tar")]
+    [InlineData("oci:out/layout")]
+    [InlineData("dir:./imagedir")]
+    [InlineData("tarball:./root.tar")]
+    [InlineData("sif:./img.sif")]
+    [InlineData("containers-storage:x/y")]
+    [InlineData("docker-archive:img.tar")]
+    [InlineData("dir:imagedir")]
+    [InlineData("docker:image")]
+    [InlineData("docker://mcp/server")]
+    [InlineData("docker-daemon:image:1.0")]
+    [InlineData("oci:layout")]
+    [InlineData("oci-archive:img.tar")]
+    [InlineData("containers-storage:image")]
+    [InlineData("ostree:image")]
+    [InlineData("sif:img.sif")]
+    [InlineData("tarball:root.tar")]
+    [InlineData("oci:123/x")]
+    [InlineData("${KB_UNSET_REFERENCE:-dir:imagedir}")]
+    [InlineData("mcp//server")]
+    [InlineData("mcp/server/")]
+    [InlineData("mcp/./server")]
+    [InlineData("mcp/../server")]
+    [InlineData("mcp/a..b")]
+    [InlineData("Mcp/Server")]
+    [InlineData("owner/localhost:5000/repo")]
+    [InlineData("localhost:port/repo")]
+    [InlineData("owner/repo:a/b")]
+    [InlineData("owner/repo@sha256:abc")]
+    public void What_is_not_a_registry_image_name_in_the_image_position_leaves_the_server_out(string image)
+    {
+        Local(Server("podman", "run", "--rm", image));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Fact]
+    public void A_tag_of_more_than_128_characters_is_not_a_registry_image_name()
+    {
+        Local(Server("docker", "run", "owner/repo:" + new string('a', 129)));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Theory]
+    [InlineData("docker.cmd")]
+    [InlineData("podman.bat")]
+    [InlineData("/usr/bin/docker.cmd")]
+    [InlineData("tools/docker")]
+    public void Only_docker_or_podman_by_name_or_full_path_passes_an_image_on(string command)
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "tools"));
+        File.WriteAllText(Path.Combine(Project, "tools", "docker"), string.Empty);
+        Local(Server(command, "run", "mcp/server"));
+
+        Assert.Empty(Resolve("kb").Servers);
+    }
+
+    [Fact]
+    public void An_image_name_that_names_a_file_next_to_the_local_file_is_judged_as_a_path()
+    {
+        Directory.CreateDirectory(Path.Combine(Project, "mcp"));
+        File.WriteAllText(Path.Combine(Project, "mcp", "server"), string.Empty);
+        Local(Server("docker", "run", "mcp/server"));
+
+        Assert.Equal(["run", Path.Combine(Project, "mcp", "server")], Resolve("kb").Servers["kb"].Args);
+    }
+
     [Fact]
     public void What_names_a_file_or_folder_next_to_the_local_file_becomes_a_full_path()
     {
@@ -203,7 +312,70 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("npm", "exec")]
     [InlineData("npm", "exec", "-yc", "server")]
     [InlineData("npm", "exec", "---call", "server")]
-    [InlineData("npm", "exec", "--package=kb", "server")]
+    [InlineData("npm", "exec", "--package=./x", "--", "server")]
+    [InlineData("npm", "exec", "--package=../x", "--", "server")]
+    [InlineData("npm", "exec", "--package=/x", "--", "server")]
+    [InlineData("npm", "exec", "--package", "x/y", "--", "server")]
+    [InlineData("npm", "exec", "--package", "file:../x", "--", "server")]
+    [InlineData("npm", "exec", "--package=git+https://h/x.git", "--", "server")]
+    [InlineData("npm", "exec", "--package=github:o/x", "--", "server")]
+    [InlineData("npm", "exec", "--package=https://h/x.tgz", "--", "server")]
+    [InlineData("npm", "exec", "--package=x.tgz", "--", "server")]
+    [InlineData("npm", "exec", "--package=.x", "--", "server")]
+    [InlineData("npm", "exec", "--package", "kb@.", "--", "kb")]
+    [InlineData("npm", "exec", "--package=kb@..", "--", "kb")]
+    [InlineData("npm", "exec", "--package", "kb@.x", "--", "kb")]
+    [InlineData("npm", "exec", "--package=${KB_UNSET_REFERENCE:-./x}", "--", "server")]
+    [InlineData("npm", "exec", "--package=a", "-c", "server")]
+    [InlineData("npm", "exec", "--package", "a", "-yc", "x")]
+    [InlineData("npm", "exec", "--package", "a", "--call", "x")]
+    [InlineData("npm", "exec", "--package", "a", "${KB_UNSET_REFERENCE:--c}", "x")]
+    [InlineData("npm", "exec", "kb-server", "--package")]
+    [InlineData("npm", "exec", "--package", "--", "server")]
+    [InlineData("npm", "exec", "-p", "a", "--", "b")]
+    [InlineData("npm", "exec", "-p=a", "--", "b")]
+    [InlineData("npm", "exec", "-p", "@scope/name", "--", "b")]
+    [InlineData("npm", "exec", "-p", "name@1.2.3", "--", "b")]
+    [InlineData("npm", "exec", "-p", "@scope/name@^1", "--", "b")]
+    // The arguments are put into the JSON text as they are, so \\n is a line break in the value npm gets.
+    [InlineData("npm", "exec", "--package=x.tgz\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package=a@x.tar.gz\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package", "x.tgz\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package", "a@x.tar.gz\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package=a\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package", "a\\n", "--", "server")]
+    [InlineData("npm", "exec", "--package=@\u212Ab/a", "--", "server")]
+    [InlineData("npm", "exec", "--package=\u212Ab", "--", "server")]
+    [InlineData("npm", "exec", "--package", "@a/\u212Ab", "--", "server")]
+    [InlineData("npm", "exec", "--package=a", "--", "@s/x")]
+    [InlineData("npm", "exec", "--package", "a", "--", "@s/x")]
+    [InlineData("npm", "exec", "--package=a", "@s/x")]
+    [InlineData("npm", "exec", "--package=@s/x", "--", "@s/x")]
+    [InlineData("npm", "exec", "--package=a", "--", "a://b")]
+    [InlineData("npm", "exec", "--package=a", "--", "x/y")]
+    [InlineData("npm", "exec", "--package=a", "--", "x\\\\y")]
+    [InlineData("npm", "exec", "--package=a", "--", "/opt/kb/server")]
+    [InlineData("npm", "exec", "--package=a", "--", "x=y")]
+    [InlineData("npm", "exec", "--package=a", "--", "b@1")]
+    [InlineData("npm", "exec", "--package=a", "--", "b\\n")]
+    [InlineData("npm", "exec", "--package=a", "--", "\u212Ab")]
+    [InlineData("npm", "exec", "--package=a", "--", "node.")]
+    [InlineData("npm", "exec", "--package=a", "--", "node", "server")]
+    [InlineData("npm", "exec", "--package=a", "python3", "server.py")]
+    [InlineData("npm", "exec", "--package=a", "--", "node22", "server")]
+    [InlineData("npm", "exec", "--package=a", "--", "NODE.exe", "server")]
+    [InlineData("npm", "exec", "--package=a", "--", "sh", "-c", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "cmd", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "pwsh", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "npx", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "npm", "start")]
+    [InlineData("npm", "exec", "--package=a", "--", "bun", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "env", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "eval", "x")]
+    [InlineData("npm", "exec", "--package=a", "--", "exec", "node", "server")]
+    [InlineData("npm", "exec", "--package=a", "--offline", "true", "node", "server")]
+    [InlineData("npm", "exec", "--package=a", "--")]
+    [InlineData("npm", "exec", "--package=a")]
     [InlineData("npm", "exec", "${KB_UNSET_REFERENCE:-server}", "kb-server")]
     [InlineData("npm", "exec", "kb-server", "-yc", "server")]
     [InlineData("npm", "exec", "kb-server", "${KB_UNSET_REFERENCE:-server}")]
@@ -237,7 +409,7 @@ public sealed class LocalMcpFileTests : IDisposable
         Assert.Empty(access.Servers);
         var record = Record(access);
         Assert.Contains("npm exec pkg -- --port 1", record, StringComparison.Ordinal);
-        Assert.Contains("--package is not accepted", record, StringComparison.Ordinal);
+        Assert.Contains("plain registry name", record, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -247,6 +419,14 @@ public sealed class LocalMcpFileTests : IDisposable
     [InlineData("npm", "exec", "--yes", "@scope/server", "--", "--port", "1")]
     [InlineData("npm", "exec", "--", "kb-server", "-c", "x")]
     [InlineData("npm", "x", "kb-server")]
+    [InlineData("npm", "exec", "--package=a", "--", "b")]
+    [InlineData("npm", "exec", "--package", "a", "--", "b")]
+    [InlineData("npm", "exec", "--package=kb", "server")]
+    [InlineData("npm", "exec", "--package=a", "b")]
+    [InlineData("npm", "exec", "--package=a", "b-server.v2_x", "--", "node", "-c", "x")]
+    [InlineData("npm", "exec", "--package", "@scope/name", "--", "b")]
+    [InlineData("npm", "exec", "--package=name@1.2.3", "--", "b")]
+    [InlineData("npm", "exec", "--package", "@scope/name@^1", "--", "b")]
     [InlineData("bun", "x", "kb-server")]
     [InlineData("bun", "--version")]
     [InlineData("python3", "-m", "kb")]

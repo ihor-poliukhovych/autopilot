@@ -656,6 +656,31 @@ public sealed partial class PoolRunner
             }
         }
 
+        async Task<bool> CiReworkSkippedAsync(string id)
+        {
+            if (_options.CiReworkCheck is not { } check)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (!await check(id, ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                state?.ClearSlot(id);
+                lastWait.Remove(id);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The look is a courtesy: when it fails the run starts as before.
+                return false;
+            }
+        }
+
         async Task MergedTurnCheckAsync()
         {
             if (_options.MergedCheck is null || clock.GetUtcNow() < nextMergedCheckAt)
