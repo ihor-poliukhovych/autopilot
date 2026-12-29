@@ -177,4 +177,14 @@ public sealed partial class PoolConflictRequeueTests
         Assert.DoesNotContain(log, l => l.Contains("existingtest.unreported", StringComparison.Ordinal));
         Assert.DoesNotContain(CommentBodies(), c => c.Contains("existingtest.unreported", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void The_claim_of_a_look_is_active_work_and_is_named_as_such()
+    {
+        using var claim = new ConflictRequeueStore(_workspace, "shop").TryClaim(_task.Id);
+
+        Assert.Null(new ConflictRequeueStore(_workspace, "shop").TryClaim(_task.Id));
+        Assert.StartsWith($"a conflicting pull request of task {_task.Id} is being handled",
+            Autopilot.Core.Workspace.ProjectActivity.ActiveWork(_workspace, "shop"), StringComparison.Ordinal);
+    }
 }
