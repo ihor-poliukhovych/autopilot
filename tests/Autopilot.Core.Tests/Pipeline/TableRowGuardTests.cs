@@ -63,6 +63,18 @@ public sealed class TableRowGuardTests : IDisposable
         """);
 
     [Theory]
+    [InlineData("s.length > 7;", "s.length > 700;")]
+    [InlineData("s.length > 7;", "s.length > 7; // longer")]
+    public void Text_after_two_slashes_beside_a_changed_row_keeps_the_warning(string other, string otherChanged)
+    {
+        var before = Js + "\nconst long = (s) => /^https?:\\/\\//.test(s) && s.length > 7;\n";
+
+        var both = Compare(before, Changed(before, ("[2, 3, 5]", "[2, 3, 6]"), (other, otherChanged)), "tests/a.test.js");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule, RedTestGuard.ExistingUnreportedRule], Rules(both));
+    }
+
+    [Theory]
     [InlineData("tests/T.cs", "(2, 3, 5)", "(2, 3, 6)", "Limit = 5", "Limit = 500")]
     [InlineData("tests/a.test.js", "[2, 3, 5]", "[2, 3, 6]", "limit = 5", "limit = 500")]
     public void A_changed_row_does_not_hide_another_change_of_the_file(string path, string row, string changed, string other, string otherChanged)
@@ -73,9 +85,11 @@ public sealed class TableRowGuardTests : IDisposable
         Assert.Equal([RedTestGuard.ExistingLoosenedRule, RedTestGuard.ExistingUnreportedRule], Rules(both));
         Assert.Single(both.Changes);
 
-        // Rows, comments and layout only: the row finding names the whole change.
-        var rows = Compare(before, "// sums\n" + Changed(before, (row, changed), ("b, ", "b,\n      ")), path);
+        // Rows and layout only: the row finding names the whole change. A comment outside a row is one more change.
+        var rows = Compare(before, Changed(before, (row, changed), ("b, ", "b,\n      ")), path);
         Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(rows));
+        var comment = Compare(before, "// sums\n" + Changed(before, (row, changed)), path);
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule, RedTestGuard.ExistingUnreportedRule], Rules(comment));
 
         // A preprocessor line around the code is a change.
         if (path.EndsWith(".cs", StringComparison.Ordinal))

@@ -28,7 +28,7 @@ internal static partial class AssertionStatements
     /// <summary>The rows of the file in order, each with the test method after (C#) or around (a script) it. A row of no test method is left out.</summary>
     public static List<(Owner Owner, Row Row)> Rows(string content, string path) => Table(content, path).Rows;
 
-    /// <summary>True when the two versions are equal once the rows of their test methods are taken out, comments and layout aside.</summary>
+    /// <summary>True when the two versions are equal once the rows of their test methods are taken out, layout aside. A changed comment counts as a change.</summary>
     public static bool OnlyRowsChanged(string before, string now, string path) =>
         string.Equals(Table(before, path).Rest(), Table(now, path).Rest(), StringComparison.Ordinal);
 
@@ -46,7 +46,8 @@ internal static partial class AssertionStatements
                     continue;
                 }
 
-                if (char.IsWhiteSpace(Mask[i]))
+                // Text that the reading took for a comment stays: it can be code after a "//" in a regular expression.
+                if (char.IsWhiteSpace(Mask[i]) && char.IsWhiteSpace(Text[i]))
                 {
                     space = true;
                     continue;

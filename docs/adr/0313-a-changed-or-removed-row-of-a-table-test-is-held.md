@@ -36,8 +36,8 @@ Only the rows missing from the new version are looked at.
   line of the call. A row belongs to the method that follows the attribute (C#) or to the test call that starts the line
   (script). A row in a string or comment is not a row.
 - A row finding replaces `existingtest.unreported` (`redtest.unreported` for a red test file) only when the file equals its base
-  once the rows of its test methods are taken out, comments and layout aside. With any other change the warning is given or
-  left out as it would be without the row finding.
+  once the rows of its test methods are taken out, layout aside. With any other change, also in a comment outside a row, the
+  warning is given or left out as it would be without the row finding.
 
 ### The kinds of rows differ in one point
 
@@ -60,7 +60,8 @@ and is held for approval like a removed assertion. No other finding of today bec
   assertions as before.
 - A row is compared as text: `1.0` and `1` differ, and a constant renamed in a row is a changed row.
 - Strings and comments are told apart by the reading of the assertions, not by a parser: `//` in the text of a JSX element
-  counts as a comment.
+  counts as a comment, and so does `//` in a regular expression right after `=>` or `return`. Rows after such text can stay
+  unread.
 
 ## Consequences
 
