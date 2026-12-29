@@ -464,7 +464,10 @@ public sealed class GitClient
     /// <summary>Runs <c>git worktree add -b &lt;branch&gt; &lt;path&gt; &lt;base&gt;</c>.</summary>
     public async Task AddWorktreeAsync(string path, string newBranch, string baseRevision, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var root = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        Directory.CreateDirectory(root);
+        Workspace.PrivateFolder.Ensure(root);
+        Workspace.PrivateFolder.Ensure(WorktreesFolder());
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await AddWorktreeSerialisedAsync(path, ["-b", newBranch, path, baseRevision], newBranch, ct).ConfigureAwait(false);
         await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
