@@ -1,3 +1,4 @@
+using Autopilot.Core.Pool;
 using Autopilot.Core.PullRequests;
 
 namespace Autopilot.Core.Tasks;
@@ -38,12 +39,13 @@ public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskServi
         var detail = autoMerge.Reason;
         try
         {
-            store.Set(id, autoMerge with { DecidedAt = _clock.GetUtcNow() });
+            store.Set(id, autoMerge with { DecidedAt = _clock.GetUtcNow(), PullRequest = AutoMergeDecision.NumberOf(result.Location) });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             summary = "The auto-merge decision could not be stored.";
             detail = $"{autoMerge.Reason}. The guard does not know this decision; check auto-merge of {result.Location}. {ex.Message}";
+            Signal(id, autoMerge, detail);
         }
 
         if (LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is not null)
@@ -52,5 +54,24 @@ public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskServi
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A decision the guard does not know is a task signal, not only a line in the history (ADR 0311). Writing it never fails the
+    /// publish. An older stored "on" decision of the task is bound to its own pull request and commit, so it decides nothing here.
+    /// </summary>
+    private void Signal(string taskId, AutoMergeDecision decision, string detail)
+    {
+        try
+        {
+            var events = new PoolRunEventStore(tasks.Workspace, tasks.ProjectKey);
+            var now = _clock.GetUtcNow();
+            events.Append(events.LatestRunId() ?? "publish", PoolRunEvent.TaskSignal, now, taskId,
+                new TaskSignal(taskId, TaskSignalKinds.AutoMergeNotStored, TaskSignalKinds.VerdictOf(TaskSignalKinds.AutoMergeNotStored), decision.JudgedCommit, [detail], [], now).ToDetail());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The history line below still says it.
+        }
     }
 }

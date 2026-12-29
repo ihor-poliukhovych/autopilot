@@ -13,9 +13,20 @@ namespace Autopilot.Core.PullRequests;
 /// <see cref="Unconfirmed"/>: <c>gh</c> did not answer the call that turns it on, so whether it is on is not known.
 /// <see cref="DecidedAt"/>: when a publish stored the decision, or started on the task again; null for a decision stored before
 /// (ADR 0306).
+/// <see cref="FailedPullRequests"/>: the numbers (comma separated) of the pull requests whose switch-off failed; null when no
+/// switch-off failed or the record is older. <see cref="PullRequest"/>: the number of the pull request the decision was made for;
+/// null for a record stored before it existed, which is then bound to the commit alone.
 /// </summary>
 public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false,
-    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null);
+    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null, string? FailedPullRequests = null, string? PullRequest = null)
+{
+    /// <summary>The number at the end of a pull request address (<c>.../pull/7</c> gives <c>7</c>); null when there is none.</summary>
+    public static string? NumberOf(string? url)
+    {
+        var last = url?.Trim().TrimEnd('/').Split('/').LastOrDefault();
+        return last is { Length: > 0 } && last.All(char.IsAsciiDigit) ? last : null;
+    }
+}
 
 /// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
 public sealed record AutoMergeOptions(

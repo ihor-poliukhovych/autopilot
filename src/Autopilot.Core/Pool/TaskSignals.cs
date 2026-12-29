@@ -41,7 +41,15 @@ public static class TaskSignalKinds
     /// </summary>
     public const string AutoMergeNotSwitchedOff = "auto-merge-not-switched-off";
 
-    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn, AutoMergeNotSwitchedOff];
+    /// <summary>
+    /// The decision on auto-merge of a publish could not be stored, so the guard does not know it (ADR 0311).
+    /// </summary>
+    public const string AutoMergeNotStored = "auto-merge-not-stored";
+
+    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn, AutoMergeNotSwitchedOff, AutoMergeNotStored];
+
+    /// <summary>The signals of the auto-merge guard and the publisher: about published tasks, each one on its own.</summary>
+    public static bool IsAutoMerge(string kind) => kind is AutoMergeHeadMoved or AutoMergeStillOn or AutoMergeNotSwitchedOff or AutoMergeNotStored;
 
     /// <summary>
     /// The verdict of a kind. Only a repeated finding on an unchanged head is a problem, which the pool master acts on:
@@ -61,6 +69,7 @@ public static class TaskSignalKinds
         AutoMergeHeadMoved => "auto-merge was switched off for a commit nobody decided on",
         AutoMergeStillOn => "auto-merge is still on for a commit nobody decided on, switching it off failed",
         AutoMergeNotSwitchedOff => "switching auto-merge off failed and the pull request is no longer open, check what was merged",
+        AutoMergeNotStored => "the auto-merge decision of the publish could not be stored, check auto-merge of its pull request",
         _ => kind,
     };
 }
