@@ -27,9 +27,6 @@ export function btn({ label, kind = 'secondary', icon: name = null, iconOnly = f
   return b;
 }
 
-/** Sets the pressed state of a toggle button (aria-pressed only; the label stays). */
-export const setPressed = (button, on) => button.setAttribute('aria-pressed', String(!!on));
-
 /**
  * The segmented filter: one of several, counts in muted text. items: [{ value, label, count, hot, on }]; onPick(value).
  * Returns the group element; `update(items)` redraws it.

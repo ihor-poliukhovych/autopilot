@@ -5,9 +5,8 @@ import { SECTION_NAMES } from './taskedit-panel.js';
 /** The touch / phone query of docs/ui-tokens.md: a coarse pointer or a phone width (375px is one). */
 export const PHONE_QUERY = '(pointer: coarse), (max-width: 640px)';
 
-/** The first accordion (Text, then the side panel sections) and the second one (History, Comments). */
+/** The first accordion: Text, then the side panel sections. */
 export const ACCORDION = ['Text', ...SECTION_NAMES];
-export const SECOND_ACCORDION = ['History', 'Comments'];
 
 /** Store fields and the accordion section that shows them, for the changed marker. */
 const FIELD_SECTION = { title: 'Text', text: 'Text', labels: 'Labels', paths: 'Paths', parent: 'Parent group' };

@@ -20,16 +20,6 @@ export function fileOfPath(path) {
 /** Address of a record on the Knowledge page. */
 export const recordHref = (key, file) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(recordPath(file))}`;
 
-/** The records that match the search text (number, title, status) and the status filter. */
-export function filterRecords(items, { q = '', status = '' } = {}) {
-  const words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
-  return (items || []).filter(r => {
-    if (status && r.statusKind !== status) return false;
-    const hay = `${r.number} ${r.title} ${r.status}`.toLowerCase();
-    return words.every(w => hay.includes(w));
-  });
-}
-
 /** The required "## Heading" sections a markdown text lacks, in the usual order. */
 export function missingHeadings(markdown) {
   const present = new Set(String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
@@ -69,6 +59,3 @@ export function defaultReplacement(choices, file) {
 
 /** The text without its first "# NNNN. Title" line: the reader shows the title in its own header. */
 export const withoutTitle = markdown => String(markdown ?? '').replace(/^\s*#[ \t]+[^\n]*\n?/, '');
-
-/** One line for a changed file of the working tree. */
-export const changedLine = c => `${c.state} ${c.path}`;
