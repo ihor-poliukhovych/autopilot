@@ -190,6 +190,12 @@ public sealed class RedTestTaskPathsTests
     [InlineData("tests/MoreTests.cs")]
     public async Task Another_file_of_the_implementer_outside_the_task_paths_is_reported_alone(string other)
     {
+        // Where the file system ignores case, this is the red test itself, not another file.
+        if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && string.Equals(other, Red, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         using var run = await new Run().InitAsync();
         run.Implement = w =>
         {
