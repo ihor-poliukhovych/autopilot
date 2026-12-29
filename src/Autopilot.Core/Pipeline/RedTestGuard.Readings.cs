@@ -105,7 +105,8 @@ public static partial class RedTestGuard
             changes.AddRange(rows.Changes);
         }
 
-        return readings[0].Lost || readings[0].Loosened || rows.Found;
+        // A row finding names the change of the file only when nothing but rows changed; else the file is reported as setup too.
+        return readings[0].Lost || readings[0].Loosened || (rows.Found && AssertionStatements.OnlyRowsChanged(before, now, path));
     }
 
     private static Judgement JudgeAssertions(string path, string before, string now, AssertionStatements.Reading reading,
