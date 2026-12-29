@@ -77,7 +77,19 @@ public sealed class PromptAndParserTests
         Assert.Contains("a person reviews the pull request", prompt, StringComparison.Ordinal);
         Assert.Contains("before the build", prompt, StringComparison.Ordinal);
         Assert.Contains("before the merge", prompt, StringComparison.Ordinal);
-        Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(security, localAnswers: ["Only the login page."]), StringComparison.Ordinal);
+        Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(security, localAnswers: [Autopilot.Core.Tasks.TriageAnswer.CommentBody("Only the login page.")]), StringComparison.Ordinal);
+
+        // A comment that is no answer to a triage question does not make the prompt say that a person answered.
+        Assert.DoesNotContain(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(security, localAnswers: ["Raise the priority of this one."]), StringComparison.Ordinal);
+
+        // The label alone makes it a security task, as the pool master reads it.
+        var labelled = new WorkItem("3", "Panel", "Move the button.", ["Security"]);
+        Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(labelled, earlierAnswers: answered), StringComparison.Ordinal);
+
+        Assert.Contains("secrets, payments, personal data", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("a risk path or a protected path", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("only for what the answer settled", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("An answer that does not cover the question leads to a question", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
 
         // No answer, or a task that is not about security: the prompt is unchanged.
         Assert.DoesNotContain("A security task that a person has answered", PromptLibrary.TriagePrompt(security), StringComparison.Ordinal);
@@ -89,10 +101,16 @@ public sealed class PromptAndParserTests
     public async Task An_answered_security_task_is_held_for_a_person_and_never_auto_merged()
     {
         var answered = new[] { new Autopilot.Core.Tasks.TaskQuestion("Which scope?", DateTimeOffset.UnixEpoch, "Only the login page.", DateTimeOffset.UnixEpoch.AddHours(1)) };
-        var hold = Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity("Token check", "Change the sign-in token check.", answered, []);
+        var security = new WorkItem("1", "Token check", "Change the sign-in token check.", []);
+        var hold = Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(security, () => true);
         Assert.NotNull(hold);
-        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity("Token check", "Change the sign-in token check.", [], []));
-        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity("Panel", "Move the button.", answered, []));
+        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(security, () => false));
+        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(new WorkItem("2", "Panel", "Move the button.", []), () => true));
+
+        // The helper of the prompt rule: an answered question or a recorded answer, no other comment.
+        Assert.True(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer(answered, []));
+        Assert.True(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer([], [Autopilot.Core.Tasks.TriageAnswer.CommentBody("Yes.")]));
+        Assert.False(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer([answered[0] with { Answer = null, AnsweredAt = null }], ["Raise the priority of this one."]));
 
         var folder = Path.Combine(Path.GetTempPath(), "autopilot-1280-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);

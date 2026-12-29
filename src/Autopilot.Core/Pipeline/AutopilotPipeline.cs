@@ -161,6 +161,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IReadOnlyList<string>>? LocalAnswers { get; init; }
 
     /// <summary>
+    /// Whether a person wrote any comment on the task or on the local copy of a tracker item; the hold of a security task reads it
+    /// (ADR 0307). Null for a task source that keeps no comments.
+    /// </summary>
+    public Func<string, bool>? PersonCommented { get; init; }
+
+    /// <summary>
     /// The comments a person or the pool master wrote on a local task after its last implementer run (<see cref="Tasks.PersonNotes"/>,
     /// ADR 0268). Read once when a run starts; the implementer and reviewer prompts get them as "A person sent this back". Null:
     /// none (a source whose comments are tracker text, which stays untrusted).

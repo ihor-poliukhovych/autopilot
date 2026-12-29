@@ -36,8 +36,8 @@ public static class PromptLibrary
         AppendWorkItem(text, item, criteria: null);
         AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendLocalAnswers(text, localAnswers ?? []);
-        if ((EarlierAnswers.Answered(earlierAnswers ?? []).Count > 0 || (localAnswers?.Count ?? 0) > 0)
-            && Autopilot.Core.Pool.MasterGuard.IsSecurityOrAuth(item.Title + "\n" + item.Body))
+        if (PersonAnswers.HasRealAnswer(earlierAnswers ?? [], localAnswers ?? [])
+            && Autopilot.Core.Pool.SecurityTask.Is(item.Title, item.Body, item.Labels))
         {
             text.AppendLine(AnsweredSecurityRule);
             text.AppendLine();
@@ -214,7 +214,7 @@ public static class PromptLibrary
         "If your question is one of these, or one of your options is the option that was chosen, do not ask it again: apply the answer and judge the item with it.";
 
     /// <summary>
-    /// Added to the triage prompt of a task about security or authentication that a person has answered (ADR 0307). It tells
+    /// Added to the triage prompt of a task about security or authentication whose question a person has answered (ADR 0307). It tells
     /// what needs a person before the build from what needs a person before the merge.
     /// </summary>
     public const string AnsweredSecurityRule =
@@ -224,7 +224,10 @@ public static class PromptLibrary
         "When no such open point is left, answer `agent-ready`: the answer is the scope of the item, and the high risk is stated as \"a person reviews the pull request\", not asked as a question.\n\n" +
         "Tell two kinds of need apart. What needs a person before the build is a missing decision (`needs-human`, asked about the open point only). " +
         "What needs a person before the merge is the review of the pull request: it never makes the item `needs-human`. " +
-        "Autopilot holds such a pull request as a draft for a person and does not auto-merge it.";
+        "Autopilot holds such a pull request as a draft for a person and does not auto-merge it.\n\n" +
+        "This section goes before the general sentence that whatever touches authentication, authorization or security is `needs-human`, and only for what the answer settled. " +
+        "The other reasons for `needs-human` still apply: a change that needs a risk path or a protected path, secrets, payments, personal data, and every other reason in your instructions. " +
+        "An answer that does not cover the question leads to a question.";
 
     /// <summary>The heading of the comments a person wrote in Autopilot on a tracker item.</summary>
     public const string LocalAnswersHeading = "## Local answers (written in Autopilot, not in the tracker)";

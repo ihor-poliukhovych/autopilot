@@ -13,20 +13,29 @@ internal static class NeedsPersonHold
     public const string Rule = "paths.needs-person";
 
     /// <summary>
-    /// ADR 0307: a task about security or authentication that a person answered is agent-ready, but its pull request is held as a
-    /// draft for a person and never auto-merged. The warning travels with the passed decision like the needs-person path hold.
-    /// Null for a task without an answer or a task not about security.
+    /// ADR 0307: a change of a task about security or authentication is held as a draft for a person and never auto-merged when
+    /// a person answered or commented on the task; <paramref name="personSpoke"/> says whether one did, and is asked for such a
+    /// task only. It fails closed: when it cannot be read, the change is held too. The warning travels with the passed decision
+    /// like the needs-person path hold. Null for any other task.
     /// </summary>
-    public static GateFinding? AnsweredSecurity(string title, string body, IReadOnlyList<Tasks.TaskQuestion> earlier, IReadOnlyList<string> localAnswers)
+    public static GateFinding? AnsweredSecurity(WorkItem item, Func<bool> personSpoke)
     {
-        if (Tasks.EarlierAnswers.Answered(earlier).Count == 0 && localAnswers.Count == 0)
+        if (!Pool.SecurityTask.Is(item.Title, item.Body, item.Labels))
         {
             return null;
         }
 
-        return Pool.MasterGuard.IsSecurityOrAuth(title + "\n" + body)
-            ? new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, "The task is about security or authentication and a person's answer made it agent-ready.")
-            : null;
+        const string about = "The task is about security or authentication and ";
+        try
+        {
+            return item.Body.Contains(Tasks.TriageAnswer.SectionHeading, StringComparison.Ordinal) || personSpoke()
+                ? new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, about + "was made agent-ready by a person's answer or comment.")
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new GateFinding(PullRequests.AutoMergeRules.AnsweredSecurityRule, about + "whether a person answered or commented on it could not be read.");
+        }
     }
 
     /// <summary>Takes the finding out of the decision. Passed when nothing else was found.</summary>
@@ -65,7 +74,8 @@ internal static class NeedsPersonHold
             return decision;
         }
 
-        var note = needsPerson.Message + " A person reviews this change; it is not auto-merged.";        write($"{id}: merge gate: held as a draft for a person ({needsPerson.Message})");
+        var note = needsPerson.Message + " A person reviews this change; it is not auto-merged.";
+        write($"{id}: merge gate: held as a draft for a person ({needsPerson.Message})");
         await File.AppendAllTextAsync(log, $"{Environment.NewLine}gate hold: {note}{Environment.NewLine}", ct).ConfigureAwait(false);
         return new GateDecision(GateOutcome.Passed, decision.Findings)
         {

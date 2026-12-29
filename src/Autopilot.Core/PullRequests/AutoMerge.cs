@@ -56,7 +56,7 @@ public static class AutoMergeRules
         return [.. paths.Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>The warning rule of a security task made agent-ready by a person's answer (ADR 0307): a person reviews its pull request.</summary>
+    /// <summary>The warning rule of a security task a person answered or commented on (ADR 0307): a person reviews its pull request.</summary>
     public const string AnsweredSecurityRule = "security.answered-hold";
 
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
@@ -69,10 +69,10 @@ public static class AutoMergeRules
 
     private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson, string? answeredSecurity)
     {
-        // ADR 0307: a security task made agent-ready by a person's answer is held for a person's review, never auto-merged.
+        // ADR 0307: a held security task waits for a person's review, never auto-merged.
         if (!string.IsNullOrWhiteSpace(answeredSecurity))
         {
-            return $"not auto-merged: the task is about security or authentication and was made agent-ready by a person's answer ({answeredSecurity}); a person reviews the pull request";
+            return $"not auto-merged, a person reviews the pull request: {answeredSecurity}";
         }
 
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.

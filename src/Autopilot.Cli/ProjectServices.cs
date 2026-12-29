@@ -124,6 +124,7 @@ public static class ProjectServices
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
             PersonNotes = tasks is not null && workItems is LocalTaskWorkItemSource ? id => PersonNotesOf(tasks, id) : null,
+            PersonCommented = (tasks ?? trackerCopies) is not { } commented ? null : id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id),
         });
     }
 
@@ -273,6 +274,13 @@ public static class ProjectServices
             .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder && r.EndedAt is not null && r.Succeeded == true)
             .Select(r => (DateTimeOffset?)r.StartedAt).DefaultIfEmpty().Max();
         return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
+    }
+
+    /// <summary>Whether a person wrote any comment on the task, or on the local copy of a tracker item, sent to the tracker or not (ADR 0307).</summary>
+    private static bool PersonCommentedOn(LocalTaskService tasks, bool localTask, string id)
+    {
+        var task = !localTask ? tasks.FindByExternalId(id) : LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number) : null;
+        return task is not null && tasks.Show(task.Number) is { } detail && PersonAnswers.HasPersonComment(detail.Comments);
     }
 
     /// <summary>

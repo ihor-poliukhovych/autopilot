@@ -170,6 +170,26 @@ public sealed class GitHubPublisherTests
         Assert.Contains("Pull request is not mergeable", result.AutoMerge.Reason, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_answered_security_task_gets_a_draft_and_no_auto_merge_although_it_is_on_and_the_risk_is_low()
+    {
+        // ADR 0307: the hold travels as a warning of the passed decision; the diff touches no risk path and has no leak.
+        var run = new FakeRun();
+        var request = RequestWithDiff(CleanDiff) with
+        {
+            Decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("security.answered-hold", "A security task a person answered.")] },
+        };
+        Assert.Equal("low", request.Evidence.Review!.ShippingRisk!.Level);
+
+        var result = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("A security task a person answered.", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.Contains("--draft", run.Gh("create"));
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
+    }
+
     private const string PrWithAutoMerge = "[{\"number\":7,\"url\":\"https://github.com/acme/widgets/pull/7\",\"autoMergeRequest\":{\"enabledAt\":\"2026-12-28T10:00:00Z\"}}]";
 
     private static int IndexOf(FakeRun run, Func<(string File, string[] Args), bool> match) => run.Calls.FindIndex(c => match(c));

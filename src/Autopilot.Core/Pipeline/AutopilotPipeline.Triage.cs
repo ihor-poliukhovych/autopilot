@@ -247,6 +247,12 @@ public sealed partial class AutopilotPipeline
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
 
+    // For the hold of a security task (ADR 0307): any answer or comment of a person. A failed read is not caught here.
+    private bool PersonSpoke(string id) =>
+        PersonAnswers.HasRealAnswer(options.EarlierQuestions?.Invoke(id) ?? [], [])
+        || options.LocalAnswers?.Invoke(id) is { Count: > 0 }
+        || options.PersonCommented?.Invoke(id) == true;
+
     // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
     private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
     {

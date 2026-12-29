@@ -86,7 +86,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
         // Autopilot mode: security stays with a person by code too, not only by what the master says.
         if (selfAnswer)
         {
-            var labelled = info?.Labels?.Contains(AlreadyDoneClose.SecurityLabel, StringComparer.OrdinalIgnoreCase) == true;
+            var labelled = SecurityTask.IsLabelled(info?.Labels);
             if (labelled || DeferRules.LoosensACheck($"{info?.Title}\n{question}\n{string.Join('\n', options)}"))
             {
                 // ADR 0226: a person answered this task's question and the text is unchanged: the person decided, the task runs.
