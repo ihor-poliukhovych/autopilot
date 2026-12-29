@@ -37,6 +37,43 @@ public sealed class WorkspaceTests : IDisposable
     }
 
     [Fact]
+    public void Opening_a_workspace_makes_its_root_private_to_the_owner_outside_windows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        NewWorkspace().Open().Dispose();
+        Assert.Equal(PrivateFolder.OwnerOnly, File.GetUnixFileMode(Path.Combine(_temp, "ws")));
+
+        var existing = Path.Combine(_temp, "ws");
+        File.SetUnixFileMode(existing, (UnixFileMode)0b111_101_101);
+        NewWorkspace().Open().Dispose();
+        Assert.Equal(PrivateFolder.OwnerOnly, File.GetUnixFileMode(existing));
+    }
+
+    [Fact]
+    public void A_failed_chmod_warns_and_goes_on_and_windows_makes_no_call()
+    {
+        Directory.CreateDirectory(_temp);
+        var warnings = new List<string>();
+        var calls = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            PrivateFolder.Ensure(_temp, warnings.Add, (_, _) => calls++);
+            Assert.Empty(warnings);
+            Assert.Equal(0, calls);
+            return;
+        }
+
+        File.SetUnixFileMode(_temp, (UnixFileMode)0b111_101_101);
+        PrivateFolder.Ensure(_temp, warnings.Add, (_, _) => throw new IOException("denied"));
+        Assert.Single(warnings);
+        Assert.Contains("denied", warnings[0]);
+    }
+
+    [Fact]
     public void A_test_workspace_keeps_its_journal_in_memory_and_leaves_no_journal_file()
     {
         using (var connection = NewWorkspace().Open())
