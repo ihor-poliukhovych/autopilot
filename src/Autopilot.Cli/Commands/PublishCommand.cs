@@ -6,7 +6,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// <c>autopilot publish &lt;id&gt;</c> (task 1134, ADR 0229): publishes the local draft of a task whose gate passed through the
+/// <c>autopilot publish &lt;id&gt;</c> (ADR 0229): publishes the local draft of a task whose gate passed through the
 /// current publisher: pushes the branch and opens one pull request. A second call changes nothing.
 /// </summary>
 public static class PublishCommand

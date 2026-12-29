@@ -434,7 +434,7 @@ public static class ProjectServices
                 ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
                 : null;
         var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
-        // A tracker project's pool id is the tracker's number, the external id of the local copy (#1000); a local project's is the local number.
+        // A tracker project's pool id is the tracker's number, the external id of the local copy; a local project's is the local number.
         var trackerCopies = target.Project is { } tracked && tracked.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource && target.Workspace is { } trackedWorkspace
             ? new LocalTaskService(trackedWorkspace, tracked.Key)
             : null;

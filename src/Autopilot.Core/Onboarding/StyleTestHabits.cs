@@ -52,8 +52,8 @@ public static class StyleTestHabits
     {
         var files = new List<string>();
         try { Collect(repoRoot, 0, files); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException) { /* The files sampled so far are enough; none gives 'unknown' facts. */ }
+        catch (UnauthorizedAccessException) { /* Same as above. */ }
 
         var rel = files.Select(f => Path.GetRelativePath(repoRoot, f).Replace('\\', '/')).ToList();
         var testIdx = new List<int>();
