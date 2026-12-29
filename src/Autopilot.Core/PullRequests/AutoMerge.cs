@@ -10,8 +10,12 @@ namespace Autopilot.Core.PullRequests;
 /// turned on GitHub auto-merge, otherwise false. <see cref="Reason"/> says why in one sentence and never holds a secret value in full.
 /// <see cref="JudgedCommit"/> is the commit the decision was made for (ADR 0289); null for a decision stored before it existed.
 /// <see cref="SwitchOffFailed"/>: auto-merge should be off and could not be switched off; the reason says why.
+/// <see cref="Unconfirmed"/>: <c>gh</c> did not answer the call that turns it on, so whether it is on is not known.
+/// <see cref="DecidedAt"/>: when a publish stored the decision, or started on the task again; null for a decision stored before
+/// (ADR 0306).
 /// </summary>
-public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false);
+public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false,
+    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null);
 
 /// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
 public sealed record AutoMergeOptions(
@@ -212,32 +216,33 @@ public sealed class ChangeRatingStore(string folder)
 }
 
 /// <summary>The auto-merge decision of each task, kept in <c>auto-merge.json</c> in the project folder of the workspace (ADR 0235).</summary>
-public sealed class AutoMergeStore(string folder)
+public sealed class AutoMergeStore(string folder, TimeSpan? lockWait = null)
 {
     public const string FileName = "auto-merge.json";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static readonly Lock Gate = new();
 
+    /// <summary>The lock file, held around each read-modify-write: a second process (the intake) writes this file too.</summary>
+    public const string LockFileName = "auto-merge.json.lock";
+
     private string PathOfFile => Path.Combine(folder, FileName);
 
     public void Set(string taskId, AutoMergeDecision decision)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        // The wait for the lock file is outside the lock of this process: readers go on meanwhile.
+        using var _ = LockFile();
         lock (Gate)
         {
-            var data = Read();
-            data[taskId] = decision;
-            Directory.CreateDirectory(folder);
-            var temp = PathOfFile + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
-            File.Move(temp, PathOfFile, overwrite: true);
+            Write(taskId, decision);
         }
     }
 
     /// <summary>Stores <paramref name="next"/> only while the task's decision is still <paramref name="expected"/>.</summary>
     public bool Replace(string taskId, AutoMergeDecision expected, AutoMergeDecision next)
     {
+        using var _ = LockFile();
         lock (Gate)
         {
             if (Read().GetValueOrDefault(taskId) != expected)
@@ -245,8 +250,47 @@ public sealed class AutoMergeStore(string folder)
                 return false;
             }
 
-            Set(taskId, next);
+            Write(taskId, next);
             return true;
+        }
+    }
+
+    private void Write(string taskId, AutoMergeDecision decision)
+    {
+        var data = Read();
+        data[taskId] = decision;
+        // A name of its own per writer: two processes never share a temporary file.
+        var temp = $"{PathOfFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+            File.Move(temp, PathOfFile, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+        }
+    }
+
+    /// <summary>Takes the lock of all writers, in any process; waits a few seconds for the holder, then throws.</summary>
+    private FileStream LockFile()
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, LockFileName);
+        var until = TimeProvider.System.GetUtcNow() + (lockWait ?? TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (TimeProvider.System.GetUtcNow() < until)
+            {
+                Thread.Sleep(20);
+            }
         }
     }
 

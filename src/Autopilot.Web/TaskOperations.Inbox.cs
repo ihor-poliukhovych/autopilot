@@ -479,7 +479,7 @@ public sealed partial class TaskOperations
     public async Task<IReadOnlyList<InboxItem>> InboxSignalsAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
-        return [.. SignalItems(scope, entries, scope.Options.Clock.GetUtcNow()).Where(i => ReleaseCatalog.Matches(release, entries[i.Id].Release))];
+        return [.. SignalItems(scope, entries, scope.Options.Clock.GetUtcNow()).Where(i => ReleaseCatalog.Matches(release, entries.TryGetValue(i.Id, out var entry) ? entry.Release : null))];
     }
 
     /// <summary>
@@ -506,8 +506,9 @@ public sealed partial class TaskOperations
         var merges = events.OfKind(PoolRunEvent.TaskMerged);
         // A pr-conflict signal (ADR 0227) is about a task that waits for its rebuild: it goes once the task runs again.
         var runningNow = new PoolStateStore(scope.Workspace, scope.Project.Key).Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
-        var current = signals.Where(s => s.Kind is TaskSignalKinds.AutoMergeHeadMoved or TaskSignalKinds.AutoMergeStillOn
-            ? entries.ContainsKey(s.TaskId)
+        // The end of a failed switch-off is reported also for a task the pool has already closed (GitHub merged its pull request).
+        var current = signals.Where(s => s.Kind is TaskSignalKinds.AutoMergeHeadMoved or TaskSignalKinds.AutoMergeStillOn or TaskSignalKinds.AutoMergeNotSwitchedOff
+            ? entries.ContainsKey(s.TaskId) || (s.Kind == TaskSignalKinds.AutoMergeNotSwitchedOff && IsKnownLocalTask(scope, s.TaskId))
             : running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
                 && !(s.Kind is TaskSignalKinds.PrConflict or TaskSignalKinds.CiFailure && runningNow.Contains(s.TaskId))).ToList();
         var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
@@ -520,6 +521,9 @@ public sealed partial class TaskOperations
                 Signal = PoolTaskSignalView.Of(s),
             })];
     }
+
+    private static bool IsKnownLocalTask(ProjectScope scope, string id) =>
+        scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number) && local.Get(number) is not null;
 
     /// <summary>Hides the signal of this (task, kind, head) for good, and the older signals of the task. Asking again is fine.</summary>
     public void DismissSignal(ProjectScope scope, string id, string? kind, string? head)

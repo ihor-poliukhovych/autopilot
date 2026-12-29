@@ -43,6 +43,8 @@ public sealed class GitHubPublisherTests
 
         public string MergeError { get; set; } = "Pull request is not mergeable";
 
+        public bool MergeTimesOut { get; set; }
+
         public Task<ProcessResult> Run(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
         {
             var list = args.ToArray();
@@ -71,6 +73,7 @@ public sealed class GitHubPublisherTests
                 "log --format=%B" => Ok(Log),
                 "pr ready" => Ok(string.Empty),
                 "pr merge" when list.Contains("--disable-auto") => DisableExit == 0 ? Ok(string.Empty) : Fail(DisableExit, "cannot disable"),
+                "pr merge" when MergeTimesOut => new ProcessResult(-1, string.Empty, string.Empty, string.Empty, true, TimeSpan.Zero),
                 "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, MergeError),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
@@ -144,6 +147,49 @@ public sealed class GitHubPublisherTests
 
         Assert.False(result.AutoMerge!.On);
         Assert.DoesNotContain("moved away", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_switch_on_that_timed_out_is_stored_on_with_the_judged_commit_so_the_guard_watches_it()
+    {
+        var run = new FakeRun { MergeTimesOut = true };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(result.AutoMerge!.On);
+        Assert.Equal("9f3c0de1", result.AutoMerge.JudgedCommit);
+        Assert.Contains("did not answer in time", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.True(result.AutoMerge.Unconfirmed);
+    }
+
+    [Fact]
+    public async Task A_write_goes_on_after_the_lock_file_is_released_and_parallel_writers_keep_every_decision()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "am-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var store = new AutoMergeStore(folder);
+            Task writer;
+            // Another handle holds the lock file, as a second process would.
+            using (new FileStream(Path.Combine(folder, AutoMergeStore.LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                writer = Task.Run(() => store.Set("1", new AutoMergeDecision(true, "a", "c1")));
+                await Task.Delay(300); // pause-allowed: gives the writer time to reach the lock; a writer not yet started would pass too
+                Assert.False(writer.IsCompleted);
+            }
+
+            await writer.WaitAsync(TimeSpan.FromSeconds(10));
+            Parallel.For(2, 40, i => new AutoMergeStore(folder).Set(i.ToString(System.Globalization.CultureInfo.InvariantCulture), new AutoMergeDecision(false, "b")));
+
+            Assert.Equal(39, store.All().Count);
+            Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]
