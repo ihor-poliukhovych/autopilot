@@ -569,6 +569,10 @@ internal static partial class AssertionStatements
     // close: "depth" then holds the braces still open, for a hole that goes on over the next line.
     private static int HoleEnd(string raw, int at, bool script, bool python, int dollars, ref int depth, bool extended)
     {
+        var csharp = !script && !python;
+        // In C#, a ":" at the top of a hole starts a format clause: text, where "//" is no comment.
+        var format = false;
+        var round = 0;
         for (var i = script && depth == 0 ? at + 1 : at; i < raw.Length; i++)
         {
             var c = raw[i];
@@ -579,6 +583,51 @@ internal static partial class AssertionStatements
             else if (c == '}' && --depth == 0)
             {
                 return i + 1;
+            }
+            else if (csharp && c == ':' && depth == Math.Max(1, dollars) && round == 0)
+            {
+                format = true;
+            }
+            else if (csharp && c is '(' or '[')
+            {
+                round++;
+            }
+            else if (csharp && c is ')' or ']')
+            {
+                round = Math.Max(0, round - 1);
+            }
+            // A comment in a C# hole ends where C# ends it: a quote in it opens no string.
+            else if (csharp && !format && c == '/' && i + 1 < raw.Length && raw[i + 1] == '/')
+            {
+                return raw.Length;
+            }
+            else if (csharp && !format && c == '/' && i + 1 < raw.Length && raw[i + 1] == '*')
+            {
+                var close = raw.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (close < 0)
+                {
+                    return raw.Length;
+                }
+
+                i = close + 1;
+            }
+            // A raw string in a C# hole ends at as many quotes as it starts with.
+            else if (csharp && c == '"' && RawQuotes(raw, i) is var quotes && quotes >= 3 && !Prefix(raw, i).Contains('@', StringComparison.Ordinal))
+            {
+                var prefix = Prefix(raw, i);
+                var inner = extended ? Math.Max(1, prefix.Count(p => p == '$')) : 1;
+                var nested = prefix.Contains('$', StringComparison.Ordinal);
+                var mark = new string('"', quotes);
+                for (i += quotes; i < raw.Length && string.CompareOrdinal(raw, i, mark, 0, quotes) != 0; i++)
+                {
+                    if (nested && IsHole(raw, i, script, python, inner))
+                    {
+                        var open = 0;
+                        i = HoleEnd(raw, i, script, python, inner, ref open, extended) - 1;
+                    }
+                }
+
+                i = Math.Min(i + quotes - 1, raw.Length);
             }
             // A quote in a regular expression literal of a script hole opens no string.
             else if (extended && script && c == '/' && RegexEnd(raw, i, new StringBuilder(raw[..i])) is var past && past > i)
@@ -607,6 +656,18 @@ internal static partial class AssertionStatements
         }
 
         return raw.Length;
+    }
+
+    // How many quotes in a row start at the position.
+    private static int RawQuotes(string raw, int at)
+    {
+        var quotes = 0;
+        while (at + quotes < raw.Length && raw[at + quotes] == '"')
+        {
+            quotes++;
+        }
+
+        return quotes;
     }
 
     // The end of a regular expression literal that starts at the slash, or -1: a slash after a value is a division.
