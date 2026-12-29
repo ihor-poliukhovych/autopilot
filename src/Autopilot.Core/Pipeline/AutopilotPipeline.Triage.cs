@@ -234,6 +234,10 @@ public sealed partial class AutopilotPipeline
         return found;
     }
 
+    internal const string NoPersonAnswerReason =
+        "Needs a person: this task has the label security, and no answer of a person was found in its history. "
+        + "The triage text was not used, because only the history of the task shows whether a person answered.";
+
     // A failing read of the answers never stops a triage: it then runs as before.
     private IReadOnlyList<TaskQuestion> ReadEarlierQuestions(string id)
     {
@@ -389,6 +393,16 @@ public sealed partial class AutopilotPipeline
             triage = new TriageResult(TriageLabel.NeedsHuman,
                 $"Needs a person for {needed}: the tool policy blocks that path (a risk path or a protected path), so no agent can change it, even when an answer allowed it. A person must make that change.",
                 [], RiskLevel.High);
+        }
+
+        // ADR 0310: whether a person answered comes from the task history, never from the model. A security task without
+        // a real answer is not agent-ready, and the model's reason, which may claim an answer, is not stored.
+        if (triage.Label != TriageLabel.NeedsHuman
+            && Autopilot.Core.Pool.SecurityTask.IsLabelled(item.Labels)
+            && !PersonAnswers.HasRealAnswer(ReadEarlierQuestions(item.Id), localAnswers))
+        {
+            Write($"{item.Id}: triage said {triage.Label}, but the security task has no answer of a person in its history: needs a person");
+            triage = new TriageResult(TriageLabel.NeedsHuman, NoPersonAnswerReason, [], RiskLevel.High);
         }
 
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
