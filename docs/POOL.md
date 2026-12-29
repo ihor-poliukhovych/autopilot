@@ -434,7 +434,28 @@ the only GitHub write is the usual publish of the rebuilt task's new pull reques
 
 Before that, the pool tries to update the pull request's own branch: it merges the base into it and judges the result with
 the full merge gate (ADR 0241, 0301). It switches auto-merge off before it pushes, and it stays off until the task is
-published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above.
+published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above. A look
+that cannot update (the intake run) queues the rebuild of a conflict that no update was started for.
+
+- **Triage result.** The stored triage result is read first, before the agent or the gate runs. A missing one, or one made
+  for an older text of the task (the text was edited after triage), refuses the update at once, so no paid run is made.
+  The task is commented and rebuilt. An I/O or database error of this check refuses the update the same way.
+- **One look at a time.** A look claims the task while it decides and works (a task lock, so the claim ends with its
+  process). Another look, a second pool look or the intake run, leaves a claimed task alone.
+- **Unfinished update (ADR 0310).** Before the update, the main head and a count are stored for the task
+  (`conflict-updates/<number>.json` in the project folder of the workspace). The main head of the conflict is stored
+  after the update ended (pushed, refused or fell back to a rebuild). Until then the next look that can update tries
+  again. A look that cannot update leaves the task alone for two hours from the start of the unfinished update, then
+  queues the rebuild, so a task is not stuck when no pool runs. When main moved meanwhile, it queues the rebuild at once.
+- **Stop.** A pool that is stopped or cancelled during the update does not count it, so it is tried again any number of
+  times. A missing claim of the task source (ADR 0261) is not counted either.
+- **Error.** An update that ends with an error, or a process that was killed, counts. The task comment names the error.
+  After two such tries on one main head the task is commented and rebuilt. A new main head starts the count again.
+- **Cut-off run.** A test run that was cut off, or a gate that timed out, is tried once more, as in the ordinary gate
+  (ADR 0052). A second one in the same update refuses it.
+- **Warnings.** The warnings of the gate (a new package reference, flaky tests, a red base) are written to the pool log
+  and to the task comment of the update. The warning that a changed test file is not named in the doubts is left out:
+  an update has no implementer report.
 
 ## A published task whose pull request has a red CI is sent back (ADR 0251)
 
