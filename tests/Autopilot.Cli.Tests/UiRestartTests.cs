@@ -163,6 +163,24 @@ public sealed class UiRestartTests : IDisposable
         Assert.Single(_launched);
     }
 
+    [Theory]
+    [InlineData(null, "/run/user/1000", "/run/user/1000")] // cron sets none
+    [InlineData("", "/run/user/1000", "/run/user/1000")]
+    [InlineData("/own", "/run/user/1000", "/own")]
+    [InlineData(null, null, null)]
+    public void Systemctl_finds_the_systemd_of_the_user_without_a_login_environment(string? set, string? folder, string? expected)
+    {
+        var environment = new Dictionary<string, string?>();
+        if (set is not null)
+        {
+            environment["XDG_RUNTIME_DIR"] = set;
+        }
+
+        UiAutostart.AddUserBus(environment, folder);
+
+        Assert.Equal(expected, environment.GetValueOrDefault("XDG_RUNTIME_DIR"));
+    }
+
     [Fact]
     public async Task Restart_without_a_pid_file_just_starts()
     {

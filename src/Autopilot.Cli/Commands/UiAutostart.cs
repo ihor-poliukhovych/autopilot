@@ -112,17 +112,44 @@ public static class UiAutostart
     public static async Task<bool> UnitAsync(CliContext context, string verb) =>
         await (context.RunSystemCommand ?? RunAsync)(["systemctl", "--user", verb, Unit]).ConfigureAwait(false) == 0;
 
+    /// <summary>A cron job has no XDG_RUNTIME_DIR, and without it <c>systemctl --user</c> does not find the user's systemd.</summary>
+    public static void AddUserBus(IDictionary<string, string?> environment, string? runtimeFolder)
+    {
+        if (runtimeFolder is not null && (!environment.TryGetValue("XDG_RUNTIME_DIR", out var set) || string.IsNullOrEmpty(set)))
+        {
+            environment["XDG_RUNTIME_DIR"] = runtimeFolder;
+        }
+    }
+
+    /// <summary>The runtime folder systemd makes for this user, <c>/run/user/uid</c>; null when there is none.</summary>
+    private static string? OwnRuntimeFolder()
+    {
+        try
+        {
+            var uid = OperatingSystem.IsLinux()
+                ? File.ReadLines("/proc/self/status").FirstOrDefault(l => l.StartsWith("Uid:", StringComparison.Ordinal))?.Split('\t', StringSplitOptions.TrimEntries).ElementAtOrDefault(1)
+                : null;
+            return uid is not null && Directory.Exists("/run/user/" + uid) ? "/run/user/" + uid : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private static int? UnitMainPid()
     {
         try
         {
-            var info = new ProcessStartInfo("systemctl") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            var info = new ProcessStartInfo("systemctl") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            AddUserBus(info.Environment, OwnRuntimeFolder());
             foreach (var arg in new[] { "--user", "show", Unit, "--property=MainPID", "--value" })
             {
                 info.ArgumentList.Add(arg);
             }
 
             using var process = Autopilot.Core.Process.ProcessStarter.Start(info)!;
+            _ = process.StandardError.ReadToEndAsync(); // no bus or no unit: the empty answer says it
             var output = process.StandardOutput.ReadToEnd();
             process.WaitForExit();
             // 0: there is no such unit, or it does not run.
@@ -140,6 +167,7 @@ public static class UiAutostart
         try
         {
             var info = new ProcessStartInfo(command[0]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            AddUserBus(info.Environment, OwnRuntimeFolder());
             foreach (var arg in command.Skip(1))
             {
                 info.ArgumentList.Add(arg);
