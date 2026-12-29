@@ -244,6 +244,20 @@ internal sealed partial class ProjectHelpers
         return files;
     }
 
+    // A pipe or a device file reports no size and is never opened, because opening a pipe waits for a writer. An empty file
+    // is left out too: it declares nothing.
+    private static bool IsRegular(string file)
+    {
+        try
+        {
+            return new FileInfo(file).Length > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private Project Load(string root)
     {
         if (_projects.TryGetValue(root, out var known))
@@ -256,6 +270,11 @@ internal sealed partial class ProjectHelpers
         foreach (var file in Sources(root) ?? [])
         {
             var source = file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+            if (!IsRegular(file))
+            {
+                continue;
+            }
+
             try
             {
                 var text = File.ReadAllText(file);

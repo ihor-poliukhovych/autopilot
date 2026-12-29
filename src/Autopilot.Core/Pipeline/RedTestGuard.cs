@@ -339,8 +339,8 @@ public static partial class RedTestGuard
     {
         var file = path.Replace('\\', '/');
         var old = AssertionStatements.Owned(before, path, reading, helpers, followed);
-        var methods = AssertionStatements.Methods(before, path, reading.Extended);
-        var after = AssertionStatements.Methods(now, path, reading.Extended);
+        var methods = AssertionStatements.Methods(before, path, reading.Extended, reading.Holes);
+        var after = AssertionStatements.Methods(now, path, reading.Extended, reading.Holes);
         var renamed = SameTests(methods, after);
         AssertionStatements.Owner? Known(AssertionStatements.Owner? owner) =>
             owner is not null && renamed.TryGetValue(owner.Id, out var id) ? owner with { Id = id } : owner;

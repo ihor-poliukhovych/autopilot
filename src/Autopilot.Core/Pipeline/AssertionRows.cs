@@ -76,7 +76,7 @@ internal static partial class AssertionStatements
         var text = content.Replace("\r\n", "\n", StringComparison.Ordinal);
         var script = IsScript(path);
         var file = new TableFile(text, text.ToCharArray(), new bool[text.Length], []);
-        var lines = Read(content, path, extended: true, file.Mask);
+        var lines = Read(content, path, extended: true, mask: file.Mask);
         var holds = script ? text.Contains(".each", StringComparison.Ordinal) : text.Contains("Data", StringComparison.Ordinal) || text.Contains("TestCase", StringComparison.Ordinal);
         if (IsPython(path) || !holds)
         {

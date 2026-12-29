@@ -6,8 +6,9 @@ namespace Autopilot.Core.Pipeline;
 /// <summary>
 /// The assertions of a file are judged in several readings, and what any of them finds is reported (ADR 0303). The first is
 /// the plain one: the assertion shapes, the helpers of the same file, a string that ends with its line. The second adds the
-/// mock checks and holes that span lines; the third the helpers of other files. An addition can so never take a finding
-/// away: a removed assertion stays removed, also when another reading sees only a changed one.
+/// mock checks and holes that span lines; the third the helpers of other files; one more (ADR 0316) reads what stands in a
+/// C# hole, where that differs. An addition can so never take a finding away: a removed assertion stays removed, also when
+/// another reading sees only a changed one.
 /// </summary>
 public static partial class RedTestGuard
 {
@@ -50,16 +51,30 @@ public static partial class RedTestGuard
         Judgement Judge(AssertionStatements.Reading reading, HashSet<string> helpers, Regex? followed = null) =>
             JudgeAssertions(path, before, now, reading, helpers, followed, changes is not null);
 
+        // The reading with the helpers of other files, on top of the helpers "own" of the same file.
+        Judgement Through(AssertionStatements.Reading reading, HashSet<string> own, Regex foreign)
+        {
+            var through = Both(reading with { Foreign = foreign });
+            through.ExceptWith(own);
+            var followed = through.Count == 0 ? foreign : new Regex($"{foreign}|{AssertionStatements.CallOf(through)}", RegexOptions.CultureInvariant);
+            return Judge(reading with { Foreign = foreign }, own, followed);
+        }
+
         var plain = new AssertionStatements.Reading(AssertionPattern());
         var mocks = new AssertionStatements.Reading(AssertionsWithMocks(project.Moq), Extended: true);
         var own = Both(mocks);
         List<Judgement> readings = [Judge(plain, Both(plain)), Judge(mocks, own)];
         if (project.Foreign is { } foreign)
         {
-            var through = Both(mocks with { Foreign = foreign });
-            through.ExceptWith(own);
-            var followed = through.Count == 0 ? foreign : new Regex($"{foreign}|{AssertionStatements.CallOf(through)}", RegexOptions.CultureInvariant);
-            readings.Add(Judge(mocks with { Foreign = foreign }, own, followed));
+            readings.Add(Through(mocks, own, foreign));
+        }
+
+        // One more reading where the holes of a C# file are read differently; otherwise it would repeat the ones above.
+        if (AssertionStatements.HolesMatter(before, path) || AssertionStatements.HolesMatter(now, path))
+        {
+            var holes = mocks with { Holes = true };
+            var helpers = Both(holes);
+            readings.Add(project.Foreign is { } other ? Through(holes, helpers, other) : Judge(holes, helpers));
         }
 
         void Report(GateFinding finding, bool listable)

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Pipeline;
 
@@ -344,6 +345,90 @@ public sealed class AssertionShapeTests : IDisposable
         // Two braces are a hole: what is inside is part of the statement.
         var hole = Check(before.Replace("{ open", "{{Name(1)}} open", StringComparison.Ordinal), "Name(1)", "Name(2)");
         Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(hole));
+    }
+
+    // A comment, a quote and a nested string in a hole of a raw string end where C# ends them, so a later change is seen.
+    [Theory]
+    [InlineData("var s = $$\"\"\"{'\"\"\" + $\"\"\"{x/*'*/}\"\"\";")]
+    [InlineData("var s = $\"\"\"{x/*'*/}\"\"\";")]
+    [InlineData("var s = $\"\"\"{x // } \"\"\"\n        }\"\"\";")]
+    [InlineData("var s = $\"\"\"{x /* it's \" */ + \"}\" + 1}\"\"\";")]
+    [InlineData("var s = $\"\"\"{Name(\"\"\"a\"b\"\"\")}\"\"\";")]
+    [InlineData("var s = $$\"\"\"{{x /* }} \"\"\" */}}\"\"\";")]
+    public void A_comment_or_a_string_in_a_hole_of_a_raw_string_hides_nothing(string line)
+    {
+        var before = Class("    [Fact]\n    public void One()\n    {\n        " + line + "\n        Assert.Equal(\n            \"old\", s);\n    }");
+
+        var check = Check(before, "\"old\"", "\"new\"");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal("Assert.Equal( \"old\", s);", Assert.Single(check.Changes).Old);
+    }
+
+    // Valid C# that only the reading which ends a string with its line, or with its quotes, gets right: it stays held.
+    [Theory]
+    [InlineData("var s = $\"\"\"{Json(@\"{\"\"name\"\":\"\"\"\"}\")}\"\"\";")]
+    [InlineData("var s = $\"\"\"{x.Replace(@\"\"\"\", @\"\"\"\"\"\")}\"\"\";")]
+    [InlineData("var s = $@\"{Json(@\"{\"\"name\"\":\"\"\"\"}\")}\";")]
+    [InlineData("var s = $\"\"\"{x:hh\"\"mm}{Json(@\"{\"\"name\"\":\"\"\"\"}\")}\"\"\";")]
+    [InlineData("var s = $@\"a \"\" {Json(@\"{\"\"name\"\":\"\"\"\"}\")}\";")]
+    public void A_verbatim_string_with_doubled_quotes_in_a_hole_hides_nothing(string line)
+    {
+        var before = Class("    [Fact]\n    public void One()\n    {\n        " + line + "\n        Assert.Equal(\n            \"old\", s);\n    }");
+
+        var check = Check(before, "\"old\"", "\"new\"");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+    }
+
+    // The reading of holes on its own, without the other readings that would cover for it: the statement after the line is
+    // read whole.
+    [Theory]
+    [InlineData("var s = $\"\"\"{x:hh//mm}\"\"\";")]
+    [InlineData("var s = $\"\"\"{x:hh/*mm}\"\"\";")]
+    [InlineData("var s = $\"\"\"{x + @\"\"\"\"}\"\"\";")]
+    [InlineData("var s = $\"\"\"{Json(@\"{\"\"name\"\":\"\"\"\"}\")}\"\"\";")]
+    [InlineData("var s = $@\"{Json(@\"{\"\"name\"\":\"\"\"\"}\")}\";")]
+    [InlineData("var s = $@\"a \"\" {Name(\"}\")}\";")]
+    [InlineData("var s = @\"\"\"\";")]
+    [InlineData("var s = $$\"\"\"{{Name(\"\"\"a\"b\"\"\")}}\"\"\";")]
+    public void The_reading_of_holes_ends_a_string_where_the_compiler_does(string line)
+    {
+        var content = Class("    [Fact]\n    public void One()\n    {\n        " + line + "\n        Assert.Equal(\n            \"old\", s);\n    }");
+        var reading = new AssertionStatements.Reading(RedTestGuard.AssertionsWithMocks(moq: false), Extended: true, Holes: true);
+
+        var found = AssertionStatements.Of(content, "tests/T.cs", reading, new HashSet<string>());
+
+        Assert.Equal("Assert.Equal( \"old\", s);", Assert.Single(found).Assertion.Text);
+    }
+
+    private string Project(string helperPath = "tests/Support.cs")
+    {
+        File.WriteAllText(Path.Combine(_root, "tests", "P.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(_root, helperPath), "public static class Support\n{\n    public static void Check(int a)\n    {\n        Assert.Equal(1, a);\n    }\n}\n");
+        return "public class T\n{\n    public void One()\n    {\n        Support.Check(1);\n    }\n}\n";
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int mkfifo(string path, uint mode);
+
+    // A pipe called *.cs is never opened: opening it waits for a writer for ever.
+    [Fact]
+    public async Task A_named_pipe_with_a_cs_name_in_the_project_is_skipped()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.Combine(_root, "tests"));
+        var text = Project();
+        Assert.Equal(0, mkfifo(Path.Combine(_root, "tests", "Pipe.cs"), Convert.ToUInt32("600", 8)));
+
+        var scan = Task.Run(() => new ProjectHelpers().For(_root, "tests/T.cs", text, text));
+
+        // A scan that waits for the pipe never ends: the wait times out and fails the test.
+        Assert.NotNull((await scan.WaitAsync(TimeSpan.FromSeconds(10))).Foreign);
     }
 
     [Theory]

@@ -31,13 +31,13 @@ internal static partial class AssertionStatements
 
     /// <summary>Every method of the file that stands in no other method, in order.</summary>
     /// <param name="typed">A table with a type argument is a test too.</param>
-    public static List<Owner> Methods(string content, string path, bool extended = false, bool typed = false) =>
-        [.. Scopes(Read(content, path, extended), path, typed).Select(m => m.Owner)];
+    public static List<Owner> Methods(string content, string path, bool extended = false, bool holes = false, bool typed = false) =>
+        [.. Scopes(Read(content, path, extended, holes), path, typed).Select(m => m.Owner)];
 
     /// <summary>Each assertion of <see cref="Of"/> with the method it stands in; null outside every method.</summary>
     public static List<(Owner? Owner, Assertion Assertion, List<int> Lines)> Owned(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed = null)
     {
-        var methods = Scopes(Read(content, path, reading.Extended), path);
+        var methods = Scopes(Read(content, path, reading.Extended, reading.Holes), path);
         return [.. Of(content, path, reading, helpers, followed)
             .Select(a => ((Owner?)methods.FirstOrDefault(m => m.From <= a.At && a.At <= m.To).Owner, a.Assertion, a.Lines))];
     }
