@@ -21,7 +21,7 @@ internal static class IntakeConflictCheck
     private static readonly TimeSpan GhTimeout = TimeSpan.FromSeconds(60);
 
     public static async Task RunAsync(ProjectTarget target, AutopilotConfig config, PoolStateStore state, PoolService pool, TimeProvider clock, CancellationToken ct,
-        GhProcessRun? gh = null)
+        GhProcessRun? gh = null, Action<string>? log = null)
     {
         try
         {
@@ -53,7 +53,7 @@ internal static class IntakeConflictCheck
             var requeue = new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, pool, new PoolRunEventStore(workspace, project.Key),
                 new ConflictRequeueStore(workspace, project.Key), source, config.BaseBranch, config, null,
                 id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
-                new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
+                new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key), log);
             await AutoMergeGuard(target, config, tasks, source, run)
                 .RunAroundAsync(runId, () => now, token => requeue.RunAsync(runId, head, now, token), ct).ConfigureAwait(false);
         }
@@ -89,7 +89,8 @@ internal static class IntakeConflictCheck
             log: context.Out.WriteLine);
         var requeue = new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, new PoolService(workspace, project.Key),
             new PoolRunEventStore(workspace, project.Key), new ConflictRequeueStore(workspace, project.Key, context.IsProcessAlive), source, config.BaseBranch, config, updater,
-            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder), new PushedHeadStore(workspace, project.Key));
+            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder), new PushedHeadStore(workspace, project.Key),
+            log: context.Out.WriteLine);
         return (requeue, guard);
     }
 
