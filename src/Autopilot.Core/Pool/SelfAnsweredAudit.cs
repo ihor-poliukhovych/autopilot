@@ -102,7 +102,7 @@ public static class SelfAnsweredAudit
         return true;
     }
 
-    // #843: an answer the master gave to a task outside the pool leaves the task and the saved triage verdict comes back, so
+    // An answer the master gave to a task outside the pool leaves the task and the saved triage verdict comes back, so
     // the question shows in the Inbox again. No agent runs; the task is neither added to the pool nor parked.
     private static bool UndoOutsidePool(PoolStateStore state, LocalTaskService? tasks, PoolDecision decision, string author, DateTimeOffset at, Autopilot.Core.Local.TriageStore? triage)
     {

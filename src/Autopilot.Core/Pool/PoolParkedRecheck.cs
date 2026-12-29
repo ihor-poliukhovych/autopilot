@@ -13,7 +13,7 @@ namespace Autopilot.Core.Pool;
 /// <item>Not ready, or waiting for a task: a depends-on task or a task named in the reason merged since the park,
 /// so the task is triaged again and goes back to the pool.</item>
 /// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.
-/// A held lock or a failed helper run (task 745) is put back after each park instead, within the daily cap.</item>
+/// A held lock or a failed helper run is put back after each park instead, within the daily cap.</item>
 /// <item>Used-up retries: files the agents cannot write are named in the park reason, and the task waits; once they
 /// can be written it gets one attempt. Otherwise the master reviews the failure, and the task gets one attempt when
 /// <see cref="ParkReviewGuard"/> agrees. One such attempt per task, until a person puts it back.</item>
@@ -48,7 +48,7 @@ public sealed partial class PoolParkedRecheck(
     public const string DependencyAnswer = "Put back and triaged again: the task it waited for has merged.";
 
     /// <summary>
-    /// The answer of a put-back of a dependent whose root has merged (task 746). It is code, not a decision: it counts
+    /// The answer of a put-back of a dependent whose root has merged. It is code, not a decision: it counts
     /// against neither <see cref="MaxPutBacksPerDay"/> nor the master's decision limit.
     /// </summary>
     public const string RootMergedAnswer = "Put back: the task it waited for has merged.";
@@ -56,10 +56,10 @@ public sealed partial class PoolParkedRecheck(
     /// <summary>The answer of a put-back after an infrastructure error.</summary>
     public const string InfrastructureAnswer = "Put back once: the infrastructure error is over and the pool is not paused.";
 
-    /// <summary>The answer of a put-back after a held lock or a failed helper run, which may come again after each park (task 745).</summary>
+    /// <summary>The answer of a put-back after a held lock or a failed helper run, which may come again after each park.</summary>
     public const string TransientAnswer = "Put back: the passing error is over and the pool is not paused.";
 
-    /// <summary>The answer of a put-back of a task whose time budget ended on idle time (task 817).</summary>
+    /// <summary>The answer of a put-back of a task whose time budget ended on idle time.</summary>
     public const string UnderBudgetAnswer = "Put back: its active time is under the budget.";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -101,7 +101,7 @@ public sealed partial class PoolParkedRecheck(
         return ParkCodes.CodeOf(parked) is { } known ? ParkCodes.Of(known).Recheck : null;
     }
 
-    /// <summary>Task ids a park reason names: "task 565", "tasks 12 and 13", "#565".</summary>
+    /// <summary>Task ids a park reason names: "task N", "tasks N and M", "#N".</summary>
     public static IReadOnlyList<string> NamedTasks(string reason)
     {
         var ids = new List<string>();
@@ -123,7 +123,7 @@ public sealed partial class PoolParkedRecheck(
     /// Looks at the parked tasks one at a time and puts back the ones whose cause is gone. Does nothing unless
     /// Autopilot mode answers questions. <paramref name="mergedSince"/> tells whether a task merged after a time;
     /// <paramref name="reserve"/> counts an agent run against the budget (null when allowed, else why not);
-    /// <paramref name="decisionLimit"/> holds the master's sliding decision window (task 747): each master run counts
+    /// <paramref name="decisionLimit"/> holds the master's sliding decision window: each master run counts
     /// one decision, a put-back by code counts none. At the limit the parks that need the master wait for the next
     /// re-check; the others are still looked at.
     /// <paramref name="putBack"/>, when given, hears of each put-back at once, just before the task is added to the pool.
@@ -201,12 +201,12 @@ public sealed partial class PoolParkedRecheck(
                     continue;
                 }
 
-                // Task 748: a task whose budget is used up is never put back as it is; the master chooses its final outcome once.
+                // A task whose budget is used up is never put back as it is; the master chooses its final outcome once.
                 var classified = Classify(parked, stayHuman, settings.AlwaysAsk);
                 var use = TaskBudget.Of(state, settings.Budget, parked.WorkItemId, clock.GetUtcNow());
                 // ADR 0051: a task that only waits for its merge runs no agent again, so a used-up budget does not end it.
                 var mergeWaits = ParkCodes.CodeOf(parked) == ParkCode.MergeWaiting;
-                // Task 861: a task the integration branch already holds is never put back, nor split or rewritten at a
+                // A task the integration branch already holds is never put back, nor split or rewritten at a
                 // budget end. The "already done" check only adds evidence to the park, so it still runs.
                 var mightPutBack = (classified is { } kind && kind != Cause.AlreadyDone) || ParkCodes.CodeOf(parked) is ParkCode.Budget or ParkCode.BudgetPending;
                 if (mightPutBack && await IntegratedAsync(parked.WorkItemId, ct).ConfigureAwait(false))
@@ -214,7 +214,7 @@ public sealed partial class PoolParkedRecheck(
                     continue;
                 }
 
-                // Task 817: a budget end for time alone whose active time is under the cap (idle time was counted then).
+                // A budget end for time alone whose active time is under the cap (idle time was counted then).
                 if (EndedOnIdleTime(parked, use, stayHuman, settings.AlwaysAsk))
                 {
                     if (PutBacksToday(parked.WorkItemId) < MaxPutBacksPerDay)
@@ -261,7 +261,7 @@ public sealed partial class PoolParkedRecheck(
                     continue;
                 }
 
-                // Task 746: a dependent parked behind its root comes back by code when the root merges, outside the caps.
+                // A dependent parked behind its root comes back by code when the root merges, outside the caps.
                 var behindRoot = ParkCodes.CodeOf(parked) == ParkCode.DependencyParked;
                 if (!behindRoot && PutBacksToday(parked.WorkItemId) >= MaxPutBacksPerDay)
                 {
@@ -298,7 +298,7 @@ public sealed partial class PoolParkedRecheck(
                     continue;
                 }
 
-                // A put-back by code is not a master decision (task 747): it counts nothing against the decision window.
+                // A put-back by code is not a master decision: it counts nothing against the decision window.
                 if (cause == Cause.NotReady)
                 {
                     if (reserve(parked.WorkItemId, "triage") is not null)
@@ -624,7 +624,7 @@ public sealed partial class PoolParkedRecheck(
             return null;
         }
 
-        // A held lock or a failed helper run (task 745) comes back after each park, within the daily cap.
+        // A held lock or a failed helper run comes back after each park, within the daily cap.
         if (EveryPark(parked))
         {
             return $"It was parked for a passing error ({Short(parked.Reason)}); the pool is not paused any more, so it is tried again.";
@@ -651,7 +651,7 @@ public sealed partial class PoolParkedRecheck(
             dependsOn = [];
         }
 
-        // A dependent parked behind its root (task 746) names the root; a root or a depends-on task that is closed counts like a merged one.
+        // A dependent parked behind its root names the root; a root or a depends-on task that is closed counts like a merged one.
         var root = ParkCodes.CodeOf(parked) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(parked.Reason) : null;
         var merged = new List<string>();
         foreach (var id in dependsOn.Concat(NamedTasks(parked.Reason)).Concat(root is null ? [] : [root])
@@ -686,7 +686,7 @@ public sealed partial class PoolParkedRecheck(
     }
 
     /// <summary>
-    /// Whether the re-check may still put this park back on its own (task 746): the dependents of such a task wait for
+    /// Whether the re-check may still put this park back on its own: the dependents of such a task wait for
     /// it instead of being parked. False when it is left for a person: Autopilot mode is off, a person holds it, its kind
     /// never comes back, its one extra attempt or its one infrastructure retry is spent, or the master's review left it
     /// for a person. <see cref="ParkCode.DependencyParked"/> is not judged here: the caller follows it to its root.

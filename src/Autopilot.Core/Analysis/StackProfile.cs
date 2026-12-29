@@ -225,6 +225,7 @@ public static partial class StackProfile
         }
         catch (IOException)
         {
+            // Same as an unreadable manifest: an empty profile.
         }
 
         return new NodeManifest(scripts, dependencies, engines, packageManager);

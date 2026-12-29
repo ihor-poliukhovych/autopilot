@@ -5,7 +5,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>
-/// The Inbox questions a person dismissed (#826, ADR 0081), kept in the workspace database, one row per item and
+/// The Inbox questions a person dismissed (ADR 0081), kept in the workspace database, one row per item and
 /// per triage it hid. A new triage of the item has a new time, so its new question shows again. The row says who
 /// dismissed it and when; for a task of a local-task project the task history says it too.
 /// </summary>

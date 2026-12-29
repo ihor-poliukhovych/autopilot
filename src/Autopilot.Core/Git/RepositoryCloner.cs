@@ -6,7 +6,7 @@ namespace Autopilot.Core.Git;
 public sealed record CloneResult(bool Succeeded, string Folder, string Output, string? Problem);
 
 /// <summary>
-/// Clones a repository into a new folder for the add-project wizard (task 645). Uses the person's own git and
+/// Clones a repository into a new folder for the add-project wizard. Uses the person's own git and
 /// credentials; nothing is stored. The URL and the folder are separate arguments of the process, never a shell string.
 /// </summary>
 public static class RepositoryCloner

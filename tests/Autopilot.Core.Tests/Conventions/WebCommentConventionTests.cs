@@ -45,6 +45,33 @@ public sealed class WebCommentConventionTests
         Assert.True(findings.Count == 0, "Say in the comment why, without the task number (CONTRIBUTING.md, \"Code rules\"):\n" + string.Join('\n', findings));
     }
 
+    // Every project under src/ except Autopilot.Web (scanned above). Gate, PromptLibrary.cs, Auth files and
+    // Workspace/Migrations are never scanned: they are not part of this change.
+    private static readonly string[] ProjectsDone =
+        ["Autopilot.Core", "Autopilot.Cli", "Autopilot.AzureDevOps", "Autopilot.ClaudeCode", "Autopilot.Diagnostics"];
+
+    [Fact]
+    public void Core_Cli_and_the_other_projects_cite_no_bare_task_number_and_no_catch_is_empty_without_a_reason()
+    {
+        var root = RepositoryRoot();
+        var findings = new List<string>();
+        foreach (var file in ProjectsDone
+            .SelectMany(project => Directory.EnumerateFiles(Path.Combine(root, "src", project), "*.cs", SearchOption.AllDirectories))
+            .Order(StringComparer.Ordinal))
+        {
+            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (relative.Split('/').Any(p => p is "bin" or "obj" or "Gate" or "Migrations")
+                || Path.GetFileName(file) is "PromptLibrary.cs" || relative.Contains("Auth", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            findings.AddRange(WebSourceScanner.Scan(File.ReadAllText(file), ".cs").Select(f => $"{relative}:{f.Line}: {f.Problem}"));
+        }
+
+        Assert.True(findings.Count == 0, "Say in the comment why, without the task number (CONTRIBUTING.md, \"Code rules\"):\n" + string.Join('\n', findings));
+    }
+
     [Fact]
     public void Every_listed_exception_is_still_in_its_file()
     {

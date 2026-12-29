@@ -14,7 +14,7 @@ public sealed partial class PoolRunner
     private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct) =>
         Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct), CancellationToken.None);
 
-    // Task 745: a file of the task held by another process, or a git lock, is gone after a while. The same task is tried
+    // A file of the task held by another process, or a git lock, is gone after a while. The same task is tried
     // again after a pause (30 s, then 2 min, plus jitter; transientLock.retries) without using a retry; after the last try it is parked with
     // the TransientLock code, which the re-check puts back.
     private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)

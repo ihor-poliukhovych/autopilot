@@ -241,7 +241,7 @@ public sealed partial class GitHubPublisher : IPublisher
     private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 
     /// <summary>
-    /// Publishes a draft that was made earlier by the local publisher (task 1134): pushes the branch and opens one pull request from the
+    /// Publishes a draft that was made earlier by the local publisher: pushes the branch and opens one pull request from the
     /// stored <c>PULL_REQUEST.md</c> text. A branch that already has a pull request is left as it is (nothing is edited). The caller
     /// has checked that the gate passed; <paramref name="title"/> is already fitted to the repository's title rule.
     /// </summary>

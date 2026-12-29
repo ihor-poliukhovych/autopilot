@@ -599,9 +599,11 @@ public sealed class GitClient
             }
             catch (IOException)
             {
+                // Best-effort cleanup: a folder that stays locked is cleared by the next run or by hand.
             }
             catch (UnauthorizedAccessException)
             {
+                // Same as a locked folder: cleanup is best effort.
             }
         }
     }
@@ -1285,6 +1287,7 @@ public sealed class GitClient
         }
         catch (DirectoryNotFoundException)
         {
+            // Already gone: the folder is deleted, which is what was asked for.
         }
 
         return Task.CompletedTask;

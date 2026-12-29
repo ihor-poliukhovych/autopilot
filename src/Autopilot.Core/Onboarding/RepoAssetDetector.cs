@@ -52,6 +52,7 @@ public static class RepoAssetDetector
             }
             catch (IOException)
             {
+                // A file that vanished or cannot be sized is not listed as an asset.
             }
         }
 

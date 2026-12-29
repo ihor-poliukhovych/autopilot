@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Autopilot.Core.Workspace;
 
 /// <summary>
-/// The result of the last <c>autopilot doctor</c> run of a project (task 968): when it ran and how many checks failed.
+/// The result of the last <c>autopilot doctor</c> run of a project: when it ran and how many checks failed.
 /// It lives in the project's workspace folder; the setup checklist item "Doctor passes" reads it.
 /// </summary>
 public sealed record DoctorLastRun(DateTimeOffset At, int Failed)
@@ -23,6 +23,7 @@ public sealed record DoctorLastRun(DateTimeOffset At, int Failed)
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            // Doctor's own result matters more than its saved copy (see the summary above).
         }
     }
 

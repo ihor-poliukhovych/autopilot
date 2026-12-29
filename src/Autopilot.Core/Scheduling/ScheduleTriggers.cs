@@ -3,10 +3,10 @@ using System.Globalization;
 namespace Autopilot.Core.Scheduling;
 
 /// <summary>
-/// The events of a project that can start an automation (task 585, ADR 0110). The kind of a task event is <c>task-&lt;name&gt;</c>:
+/// The events of a project that can start an automation (ADR 0110). The kind of a task event is <c>task-&lt;name&gt;</c>:
 /// <c>task-imported</c>, <c>task-triaged</c>, <c>task-queued</c>, <c>task-started</c>, <c>task-pull-request</c>, <c>task-needs-human</c>,
 /// <c>task-merged</c>, <c>task-done</c>, <c>task-failed</c>, <c>task-parked</c>, <c>task-released</c>, <c>task-closed</c>. The three
-/// kinds of task 585 keep their names. The payload of each is <see cref="Autopilot.Core.Sync.TaskEvent"/>.
+/// kinds that are not lifecycle events (label, pool run finished, run failed) keep their own names. The payload of each is <see cref="Autopilot.Core.Sync.TaskEvent"/>.
 /// </summary>
 public static class ScheduleEventKinds
 {
@@ -22,7 +22,7 @@ public static class ScheduleEventKinds
     /// <summary>The stored repeat word of an automation that fires on an event.</summary>
     public const string RepeatWord = "event";
 
-    /// <summary>Every kind an automation can wait for: the twelve lifecycle events and the three of task 585.</summary>
+    /// <summary>Every kind an automation can wait for: the twelve lifecycle events and the three that are not lifecycle events.</summary>
     public static IReadOnlyList<string> All { get; } =
         [.. Sync.TaskEventNames.Lifecycle.Select(Sync.TaskEventNames.KindOf), TaskLabelled, PoolRunFinished, TaskRunFailed];
 
@@ -139,8 +139,8 @@ public interface IScheduleEventSource
 }
 
 /// <summary>
-/// Reads the events of one project from its event log (<see cref="Sync.TaskEventLog"/>, ADR 0110). The three events of task 585
-/// are recorded there too, where they happen: the label history, the finished pool runs and the failed implementer steps.
+/// Reads the events of one project from its event log (<see cref="Sync.TaskEventLog"/>, ADR 0110). The three events that are not
+/// lifecycle events are recorded there too, where they happen: the label history, the finished pool runs and the failed implementer steps.
 /// </summary>
 public sealed class WorkspaceScheduleEventSource(Workspace.Workspace workspace, string projectKey) : IScheduleEventSource
 {

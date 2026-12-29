@@ -69,7 +69,7 @@ public sealed partial record DoctorOptions
     /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
     public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
 
-    /// <summary>The tasks merged into the stored integration branch, with their commits (task 916).</summary>
+    /// <summary>The tasks merged into the stored integration branch, with their commits.</summary>
     public IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> IntegrationMergeRecords { get; init; } = [];
 
     /// <summary>The schema version of the workspace database (ADR 0201). Null skips the check (no workspace yet).</summary>
@@ -269,6 +269,7 @@ public static partial class DoctorCommand
             }
             catch (OperationCanceledException)
             {
+                // The check finished and stopped the progress line; that is its normal end.
             }
         }, CancellationToken.None);
         try
@@ -667,7 +668,7 @@ public static partial class DoctorCommand
     public const string IntegrationBehindCheckName = "integration branch freshness";
 
     /// <summary>
-    /// WARN when the stored integration branch is behind its base branch (task 872), with the distance, whether it is left over
+    /// WARN when the stored integration branch is behind its base branch, with the distance, whether it is left over
     /// from an earlier cycle, and the commands to catch up or start anew. Null (no line) when there is nothing to say. Reads git only.
     /// </summary>
     public static async Task<CheckResult?> IntegrationBehindCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, IReadOnlyList<string> mergedCommits, CancellationToken ct)
@@ -690,7 +691,7 @@ public static partial class DoctorCommand
     public const string IntegrationRemoteCheckName = "integration branch on the remote";
 
     /// <summary>
-    /// Task 916 (ADR 0124): OK when the local integration branch equals its remote copy, WARN when it is ahead, not pushed yet, or
+    /// ADR 0124: OK when the local integration branch equals its remote copy, WARN when it is ahead, not pushed yet, or
     /// the remote has commits it lacks, FAIL when the two have diverged. Null (no line) with integration off, no branch or no remote.
     /// Reads the refs as last fetched; nothing is fetched or changed.
     /// </summary>

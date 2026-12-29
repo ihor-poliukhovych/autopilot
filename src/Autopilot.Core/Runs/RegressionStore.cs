@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Runs;
 
-/// <summary>The kinds of a regression link (task 681). The text is what the table stores.</summary>
+/// <summary>The kinds of a regression link. The text is what the table stores.</summary>
 public static class RegressionKinds
 {
     /// <summary>The merge into the integration branch was undone.</summary>
@@ -23,7 +23,7 @@ public static class RegressionKinds
 
 /// <summary>
 /// Regression links: a record, per merged task, of a sign of trouble after its merge. It is a proxy for incidents and only
-/// records and counts: trust levels, gate decisions and park or re-check behaviour never read it (task 681).
+/// records and counts: trust levels, gate decisions and park or re-check behaviour never read it.
 /// </summary>
 public sealed partial class RegressionStore(Workspace.Workspace workspace, string projectKey)
 {

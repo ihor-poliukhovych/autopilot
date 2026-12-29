@@ -7,7 +7,7 @@ public sealed record DisplaySubStep(string Id, string Name);
 public sealed record DisplayStep(string Id, string Name, IReadOnlyList<DisplaySubStep> SubSteps);
 
 /// <summary>
-/// The one list of the steps a person sees, in order: Triage (id <c>intake</c>), Spec, Build, Gate, Merge, Verify, Done (ADR 0095, task 635;
+/// The one list of the steps a person sees, in order: Triage (id <c>intake</c>), Spec, Build, Gate, Merge, Verify, Done (ADR 0095;
 /// ADR 0158). Spec and Verify show only in a project that runs them, so a pipeline usually has five steps. Triage has no
 /// sub-step (its who badge sits on the step, ADR 0167) and Review is one of Build. The Gate keeps the id <c>approve</c>. The Web, the UI scripts and the docs
 /// read the names from here. This layer also reads the older names that can still arrive from saved filters and addresses:

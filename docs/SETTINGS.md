@@ -129,7 +129,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.budget.maxAgentRuns` | number | `null` | acts | Most agent runs (implement attempts and master calls) in 24 hours. |
 | `pool.budget.stopAtUsagePercent` | number | `80` | acts | Not active yet: no usage source is connected, so this stops nothing. |
 | `pool.budget.taskHours` | number | `24` | acts | The budget of one task in hours since its first work run. |
-| `pool.budget.taskRuns` | number | `8` | acts | The budget of one task (task 748): most work runs (implement, retry and research) since its budget started. |
+| `pool.budget.taskRuns` | number | `8` | acts | The budget of one task: most work runs (implement, retry and research) since its budget started. |
 | `pool.concurrency` | number | `1` | acts | How many agents work at once, 1 to MaxConcurrency. |
 | `pool.effort` | string | `null` | acts | Effort for every role while the pool runs: low, medium or high. |
 | `pool.integration` | object |  | acts |  |
@@ -142,7 +142,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.master.answerHumanQuestions` | bool | `false` | acts | The old place of Autopilot mode. |
 | `pool.master.decisionWindowHours` | number | `6` | acts | The length of the sliding window of MaxDecisions, in hours. |
 | `pool.master.enabled` | bool | `true` | acts |  |
-| `pool.master.maxDecisions` | number | `100` | acts | The master makes at most this many decisions in any DecisionWindowHours (a sliding window, task 747). |
+| `pool.master.maxDecisions` | number | `100` | acts | The master makes at most this many decisions in any DecisionWindowHours (a sliding window). |
 | `pool.master.maxDecisionsPerRun` | number | `null` | acts | The old key of the limit, once per pool run. |
 | `pool.master.model` | string | `null` | acts | Claude Code model name or alias for the master. |
 | `pool.master.stayHuman` | list | `["secrets","stored-data","contracts","paid","settings","r...` | acts | Categories that stay with a person even when AnswerHumanQuestions is on. |
@@ -150,7 +150,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.maxWaitingForYou` | number | `0` | acts | pool.maxWaitingForYou: while this many tasks or more wait for a person (the "You" group of PoolWaiting), the pool starts no new task; running ones finish. |
 | `pool.model` | string | `null` | acts | Model for every role while the pool runs (a known model id). |
 | `pool.onFailure` | object |  | acts |  |
-| `pool.onFailure.maxHelperPauses` | number | `3` | acts | How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10 (task 745). |
+| `pool.onFailure.maxHelperPauses` | number | `3` | acts | How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10. |
 | `pool.onFailure.pauseMinutes` | number | `30` | acts | How long the pool stays paused after an infrastructure failure, in minutes. |
 | `pool.onFailure.retries` | number | `1` | acts | How many times a task that failed for its own reasons is tried again with the master's notes. |
 | `pool.onFailure.steps` | map |  | acts | The retry table: rows by StepFailureKind name in camel case (testFailure, network), each overriding the defaults of its kind. |

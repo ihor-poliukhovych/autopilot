@@ -277,7 +277,7 @@ public sealed class PoolConflictRequeue(
             return open[0];
         }
 
-        // Task 1304: the same head is sent back again only when a check run that was not sent back has failed (a restart that failed again).
+        // The same head is sent back again only when a check run that was not sent back has failed (a restart that failed again).
         if (CiRework.LastChecks(folder) is { } sent)
         {
             var known = sent.Select(CiRework.CheckKey).ToHashSet(StringComparer.Ordinal);

@@ -13,7 +13,7 @@ public sealed record LinkPlanResult(string State, IReadOnlyList<ProposedLink> Li
 }
 
 /// <summary>
-/// The result of a link-planner run (#823), one small file per run in the project's workspace folder. The web page starts the
+/// The result of a link-planner run, one small file per run in the project's workspace folder. The web page starts the
 /// planner as a separate process and reads the file until it is done. Nothing in it changes a task.
 /// </summary>
 public sealed partial class LinkPlanStore(Workspace.Workspace workspace, string projectKey)
@@ -48,7 +48,7 @@ public sealed partial class LinkPlanStore(Workspace.Workspace workspace, string 
         // Old runs are not kept: the page reads a run within minutes.
         foreach (var old in Directory.EnumerateFiles(Folder, "*.json").Where(f => File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1)))
         {
-            try { File.Delete(old); } catch (IOException) { }
+            try { File.Delete(old); } catch (IOException) { /* held open by another process; a later write deletes it */ }
         }
     }
 

@@ -876,9 +876,11 @@ public sealed class UpdateService
         }
         catch (IOException)
         {
+            // An unreadable props file means no version there: the current base number is used below.
         }
         catch (UnauthorizedAccessException)
         {
+            // Same as an unreadable file: fall back to the current base number.
         }
 
         return Current.BaseNumber;

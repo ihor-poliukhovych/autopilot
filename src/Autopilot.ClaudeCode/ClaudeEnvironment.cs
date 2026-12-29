@@ -47,7 +47,7 @@ public static class ClaudeEnvironment
         // own environment, passEnvironment or the run's extras can turn it back on. Nothing in the config folder changes.
         environment[DisableAutoMemoryVariable] = "1";
 
-        // A build the agent starts must not hand projects to a foreign MSBuild node that cannot see the worktree (#878).
+        // A build the agent starts must not hand projects to a foreign MSBuild node that cannot see the worktree.
         environment["MSBUILDDISABLENODEREUSE"] = "1";
         environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
     }
