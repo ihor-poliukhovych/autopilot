@@ -47,6 +47,7 @@ public sealed partial class AutopilotPipeline
             }
 
             var path = SpecSection.MockupPath(id);
+            var file = Path.Combine(run.Worktree, path.Replace('/', Path.DirectorySeparatorChar));
             var writable = plan.IsUi ? new[] { path } : [];
             p.ReportStage(id, Pool.PoolStages.Spec);
             p.Write($"{id}: spec");
@@ -70,16 +71,23 @@ public sealed partial class AutopilotPipeline
                         throw new InvalidOperationException("The Spec step returned no structured output.");
                     }
 
+                    var saysWritten = SpecResult.MockupWritten(json);
+                    if ((plan.IsUi || saysWritten) && !File.Exists(file))
+                    {
+                        // Asked whatever the agent says: one that admits it wrote no mockup gets the same second run.
+                        refused = SpecHookLog.RefusedWrite(run.RunFolder);
+                        if (refused is not null)
+                        {
+                            throw new InvalidOperationException($"The Spec step's mockup {path} was not written: its Write was refused ({refused}).");
+                        }
+                    }
+
                     spec = SpecResult.Parse(json, plan.IsUi, path, out var written);
                     if (written)
                     {
-                        var file = Path.Combine(run.Worktree, path.Replace('/', Path.DirectorySeparatorChar));
                         if (!File.Exists(file))
                         {
-                            refused = SpecHookLog.RefusedWrite(run.RunFolder);
-                            throw new InvalidOperationException(refused is null
-                                ? $"The Spec step's mockup {path} is not usable: the mockup file does not exist (the agent said it wrote it)."
-                                : $"The Spec step's mockup {path} was not written: its Write was refused ({refused}).");
+                            throw new InvalidOperationException($"The Spec step's mockup {path} is not usable: the mockup file does not exist (the agent said it wrote it).");
                         }
 
                         var problem = SpecMockup.Check(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false));
