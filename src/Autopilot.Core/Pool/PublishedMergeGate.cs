@@ -22,31 +22,64 @@ public sealed class PublishedMergeGate(
 {
     private static readonly string[] NoReviewRules = ["evidence.self-review", MergeGate.ReviewRule];
 
-    /// <summary>Null when the gate passed, else the failed rules, each with its rule id.</summary>
-    public async Task<string?> JudgeAsync(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct)
+    /// <summary>
+    /// Null when the stored triage result can be used, else why not. As in the pipeline, no stored triage, or one made for
+    /// another text of the task, means no gate: the task's paths and slices are unknown. It is asked before the paid agent run.
+    /// </summary>
+    public async Task<string?> CheckTriageAsync(string taskId, CancellationToken ct) =>
+        (await LoadTriageAsync(taskId, ct).ConfigureAwait(false)).Failure;
+
+    private async Task<(TriageResult? Triage, WorkItem? Item, string? Failure)> LoadTriageAsync(string taskId, CancellationToken ct)
     {
-        // As in the pipeline, no stored triage means no gate: without it the task's paths and slices are unknown.
-        if (await triages.LoadAsync(taskId, ct).ConfigureAwait(false) is not { } triage)
+        var record = await triages.LoadRecordAsync(taskId, ct).ConfigureAwait(false);
+        if (record?.Result is not { } triage)
         {
-            return $"[evidence.triage] the stored triage result of task {taskId} cannot be read, so its paths and size limits are unknown";
+            return (null, null, $"[evidence.triage] the stored triage result of task {taskId} cannot be read, so its paths and size limits are unknown");
         }
 
         var item = await workItem(taskId, ct).ConfigureAwait(false);
+        if (item is not null && !string.Equals(record.TextHash, TriageStore.TextHash(item), StringComparison.Ordinal))
+        {
+            return (null, item, $"[evidence.triage] {Autopilot.Core.Triage.StaleTriageText.Message(taskId)}");
+        }
+
+        return (triage, item, null);
+    }
+
+    /// <summary>Passed (no failure), or the failed rules, each with its rule id; the warnings of the gate are in both cases.</summary>
+    public async Task<PublishedGateResult> JudgeAsync(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct)
+    {
+        var (triage, item, failure) = await LoadTriageAsync(taskId, ct).ConfigureAwait(false);
+        if (triage is null)
+        {
+            return new PublishedGateResult(failure, []);
+        }
+
         var evidence = new Evidence(taskId, TaskScope.WithDeclaredPaths(triage, item?.Body), null, null) { Labels = item?.Labels };
         var input = await facts.CollectAsync(taskId, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+        if (input.Tests.TestsCutOff)
+        {
+            // ADR 0052: a cut-off test run judged nothing. The update tries the gate once more; a second cut-off is a failure.
+            throw GateTimedOutException.CutOff(input.Tests.Log);
+        }
+
         var decision = MergeGate.Evaluate(input, config);
 
+        var warnings = decision.Warnings.ToList();
         var findings = decision.Findings.Where(f => !NoReviewRules.Contains(f.RuleId, StringComparer.Ordinal)).ToList();
         var existing = await ExistingTestsAsync(baseCommit, ct).ConfigureAwait(false);
-        findings.AddRange(RedTestGuard.CheckExisting(existing, worktree, [], null).Findings.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule));
+        var existingCheck = RedTestGuard.CheckExisting(existing, worktree, [], null);
+        // "Not named in the doubts" is left out: no implementer report exists here, so it would be said of every changed test.
+        findings.AddRange(existingCheck.Findings.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule));
 
         var diff = await git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
         var detected = SecurityDetectorGate.Apply(new GateDecision(GateOutcome.Passed, []), diff, config.Gate.TestPaths);
         findings.AddRange(detected.Findings);
+        warnings.AddRange(detected.Warnings);
 
-        return findings.Count == 0
-            ? null
-            : string.Join("; ", findings.Select(f => $"[{f.RuleId}] {f.Message}"));
+        return new PublishedGateResult(
+            findings.Count == 0 ? null : string.Join("; ", findings.Select(f => $"[{f.RuleId}] {f.Message}")),
+            [.. warnings.Select(w => $"[{w.RuleId}] {w.Message}")]);
     }
 
     private async Task<RedTestSnapshot> ExistingTestsAsync(string commit, CancellationToken ct)
