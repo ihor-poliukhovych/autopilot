@@ -202,15 +202,15 @@ public sealed class UpdateService
         $"cd {SharedFormats.QuoteCommandPart(clone ?? "<your clone of the repository>")}",
         "git pull --ff-only origin main",
         "dotnet pack src/Autopilot.Cli -c Release -o artifacts",
-        "dotnet tool update --global Autopilot --add-source artifacts");
+        "dotnet tool update --global Autopilot --source artifacts");
 
     /// <summary>The command that installs the newest release from the package feed.</summary>
-    public const string FeedCommand = "dotnet tool update --global Autopilot --add-source " + PackageFeedOptions.SourceUrl;
+    public const string FeedCommand = "dotnet tool update --global Autopilot --source " + PackageFeedOptions.SourceUrl;
 
     /// <summary>The command that installs a packed version from a folder (or, with no folder, the newest release from the feed).</summary>
     public static string CommandFor(string version, string? folder) => folder is null
         ? FeedCommand
-        : $"dotnet tool update --global Autopilot --version {version} --add-source {SharedFormats.QuoteCommandPart(folder)} --allow-downgrade";
+        : $"dotnet tool update --global Autopilot --version {version} --source {SharedFormats.QuoteCommandPart(folder)} --allow-downgrade";
 
     private static string Label(string version, string? folder) => folder is null ? "The newest release of Autopilot" : $"Autopilot {version}";
 
@@ -622,10 +622,10 @@ public sealed class UpdateService
 
     // ---------- steps ----------
 
-    private static readonly string[] FeedArguments = ["tool", "update", "--global", "Autopilot", "--add-source", PackageFeedOptions.SourceUrl];
+    private static readonly string[] FeedArguments = ["tool", "update", "--global", "Autopilot", "--source", PackageFeedOptions.SourceUrl];
 
     private static string[] UpdateArguments(string version, string folder) =>
-        ["tool", "update", "--global", "Autopilot", "--version", version, "--add-source", folder, "--allow-downgrade"];
+        ["tool", "update", "--global", "Autopilot", "--version", version, "--source", folder, "--allow-downgrade"];
 
     /// <summary>Copies the package of the running version out of the tool store, so a failed update can go back to it.</summary>
     private (string Version, string Folder)? SavePrevious(string version, Action<string> log)
@@ -741,7 +741,7 @@ public sealed class UpdateService
         text.AppendLine($">>\"%LOG%\" echo Running: {CommandFor(version, folder)}");
         text.AppendLine(folder is null
             ? $"{FeedCommand} >>\"%LOG%\" 2>&1"
-            : $"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
+            : $"dotnet tool update --global Autopilot --version {version} --source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
         text.AppendLine("if not errorlevel 1 goto installed");
         text.AppendLine("set /a fails+=1");
         text.AppendLine("if %fails% GEQ 3 goto failed");
@@ -755,7 +755,7 @@ public sealed class UpdateService
         if (previous is { } back)
         {
             text.AppendLine($">>\"%LOG%\" echo The update failed. Putting {back.Version} back.");
-            text.AppendLine($"dotnet tool update --global Autopilot --version {back.Version} --add-source \"{back.Folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
+            text.AppendLine($"dotnet tool update --global Autopilot --version {back.Version} --source \"{back.Folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
             text.AppendLine("if errorlevel 1 goto lost");
             text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}rollback The update failed and Autopilot {back.Version} is installed again.");
             text.AppendLine("goto restart");

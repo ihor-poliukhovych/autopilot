@@ -23,7 +23,7 @@ public sealed class FeedSelfUpdateHost(ISelfUpdateHost inner, PackageFeed feed, 
 
     public async Task<bool> PublishAsync(string sha, string folder, Action<string> log, CancellationToken ct)
     {
-        var run = await runner.RunAsync("dotnet", ["tool", "install", "Autopilot", "--tool-path", folder, "--version", sha, "--add-source", PackageFeedOptions.SourceUrl], workingDirectory, ct).ConfigureAwait(false);
+        var run = await runner.RunAsync("dotnet", ["tool", "install", "Autopilot", "--tool-path", folder, "--version", sha, "--source", PackageFeedOptions.SourceUrl], workingDirectory, ct).ConfigureAwait(false);
         foreach (var line in run.Output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             log(line.TrimEnd());

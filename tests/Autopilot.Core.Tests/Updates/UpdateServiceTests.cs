@@ -577,7 +577,9 @@ public sealed class UpdateServiceTests : IDisposable
         var result = await Service(source: UpdateSource.Feed, commit: null).ApplyAsync(Info(), null, null, default);
 
         Assert.Equal(UpdateState.Updated, result.State);
-        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runner.Calls);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--source", "https://api.nuget.org/v3/index.json"]], _runner.Calls);
+        Assert.Equal(UpdateService.FeedCommand, string.Join(' ', _runner.Calls.Single()));
+        Assert.DoesNotContain("--add-source", UpdateService.FeedCommand, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -749,7 +751,9 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal(UpdateState.Scheduled, result.State);
         var script = File.ReadAllText(Path.Combine(UpdatesFolder(workspace), "update.cmd"));
-        Assert.Contains("dotnet tool update --global Autopilot --add-source https://api.nuget.org/v3/index.json", script, StringComparison.Ordinal);
+        Assert.Contains(UpdateService.FeedCommand, script, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --source https://api.nuget.org/v3/index.json", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("--add-source", script, StringComparison.Ordinal);
         Assert.DoesNotContain("--version 0.9.0-main", script, StringComparison.Ordinal);
     }
 
@@ -856,7 +860,7 @@ public sealed class UpdateServiceTests : IDisposable
                 ["git", "tag", "--merged", "HEAD", "--list", "v*"],
                 ["git", "rev-list", "--count", "HEAD"],
                 ["dotnet", "pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, "-p:Version=0.9.0-main.1234"],
-                ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder, "--allow-downgrade"],
+                ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--source", folder, "--allow-downgrade"],
             ],
             _runner.Calls);
         var progress = Service(workspace).ReadProgress();
@@ -899,7 +903,7 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal(UpdateState.Manual, result.State);
         Assert.Contains("git pull --ff-only origin main", result.Command, StringComparison.Ordinal);
         Assert.Contains("dotnet pack src/Autopilot.Cli -c Release -o artifacts", result.Command, StringComparison.Ordinal);
-        Assert.Contains("dotnet tool update --global Autopilot --add-source artifacts", result.Command, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --source artifacts", result.Command, StringComparison.Ordinal);
         Assert.Empty(_runner.Calls);
     }
 
@@ -936,7 +940,7 @@ public sealed class UpdateServiceTests : IDisposable
         var result = await Service(globalTool: false).ApplyAsync(Info(), null, null, default);
 
         Assert.Equal(UpdateState.Manual, result.State);
-        Assert.Contains("dotnet tool update --global Autopilot --add-source artifacts", result.Command, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --source artifacts", result.Command, StringComparison.Ordinal);
         Assert.Empty(_runner.Calls);
     }
 
@@ -1062,7 +1066,7 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal(UpdateState.RolledBack, result.State);
         var previous = Path.Combine(UpdatesFolder(workspace), "previous");
-        Assert.Equal(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0", "--add-source", previous, "--allow-downgrade"], _runner.Calls.Last());
+        Assert.Equal(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0", "--source", previous, "--allow-downgrade"], _runner.Calls.Last());
         Assert.True(File.Exists(Path.Combine(previous, "Autopilot.0.9.0.nupkg")));
         Assert.StartsWith("rollback ", Service(workspace).ReadProgress().Result, StringComparison.Ordinal);
     }
@@ -1119,8 +1123,9 @@ public sealed class UpdateServiceTests : IDisposable
         var script = File.ReadAllText(launched.Arguments[1]);
         Assert.Contains("tasklist /FI \"PID eq 777\"", script, StringComparison.Ordinal);
         Assert.Contains("taskkill /PID 31 /T /F", script, StringComparison.Ordinal);
-        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0-main.1234 --add-source", script, StringComparison.Ordinal);
-        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0 --add-source", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0-main.1234 --source", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("--add-source", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0 --source", script, StringComparison.Ordinal);
         Assert.Equal(2, script.Split('\n').Count(l => l.StartsWith("dotnet tool update", StringComparison.Ordinal) && l.Contains("--allow-downgrade", StringComparison.Ordinal)));
         Assert.Contains("start \"\" C:\\tools\\autopilot.exe ui --no-open", script, StringComparison.Ordinal);
         Assert.Contains("RESULT updated", script, StringComparison.Ordinal);

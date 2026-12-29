@@ -177,7 +177,7 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Contains("Autopilot 0.9.0-main.55 is installed", output, StringComparison.Ordinal);
         var folder = _temp.Combine("ws", "updates", "0.9.0-main.55");
         Assert.Contains(_runs, r => r is ["git", "pull", "--ff-only", "origin", "main"]);
-        Assert.Contains(_runs, r => r.SequenceEqual(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.55", "--add-source", folder, "--allow-downgrade"]));
+        Assert.Contains(_runs, r => r.SequenceEqual(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.55", "--source", folder, "--allow-downgrade"]));
     }
 
 
@@ -271,7 +271,7 @@ public sealed class UpdateCommandTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Contains("The newest release of Autopilot is installed", output, StringComparison.Ordinal);
-        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runs);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--source", "https://api.nuget.org/v3/index.json"]], _runs);
     }
 
     [Fact]
@@ -538,7 +538,7 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Equal(0, exit);
         Assert.Contains("Updating from NuGet.org", output, StringComparison.Ordinal);
         Assert.Contains("The newest release of Autopilot is installed", output, StringComparison.Ordinal);
-        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runs);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--source", "https://api.nuget.org/v3/index.json"]], _runs);
         Assert.Null(new UpdateSettings(new WorkspaceSettings(new Workspace(_temp.Combine("ws")))).Clone);
 
         var (clash, _) = await RunAsync(true, "update", "--from-feed", "--from-clone");
