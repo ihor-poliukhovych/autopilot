@@ -32,12 +32,14 @@ name, and opening it waits for a writer.
 
 ## Consequences
 
-Good: a later change after such a hole is held, and no finding of the earlier readings is lost, because the new reading
+Good: a changed assertion of the test file, or a changed call of a helper of the same file, after such a hole is held, and no finding of the earlier readings is lost, because the new reading
 only adds to the union. A pipe in a test project does not stop the check.
 
-Bad: more changes are held for a person where the new reading ends a statement later than the others. A file that needs the
-reading is read once more. The reading is still not a parser: nested shapes it does not know are read as before. The
-helpers of other files are parsed without it. A file that reports a size but never ends its reading is not covered.
+Bad: more changes are held for a person where the new reading ends a statement later than the others. Each changed
+C# file is read twice more per version to tell whether the reading is needed, and once more when it is. The reading is still not a parser: nested shapes it does not know are read as before. The
+helpers of other files, the names searched for them and the rows of table tests (ADR 0313) are read without it. A file that reports a size but never ends its reading is not covered.
+
+Amends ADR 0303: a C# file has up to four readings.
 
 ## Alternatives considered
 
