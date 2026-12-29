@@ -292,7 +292,15 @@ public sealed partial class AutopilotPipeline
         saved = created.Saved;
         // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
         var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
-        if (retry is not null && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
+        // A comment a person wrote since the last implementer run makes this a rework: the kept change stays, but the implementer
+        // and the reviewer run again and read the comment (ADR 0268).
+        var sentBack = item.PersonNotes is { Count: > 0 };
+        if (sentBack && saved?.ImplementedHead is not null)
+        {
+            Write($"{id}: sent back with a comment: the finished change is reworked, implementer and reviewer run again");
+        }
+
+        if (retry is not null && !sentBack && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
             && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
         {
             // The change on the kept branch is the finished one: the implementer, and a finished review, are not run again.

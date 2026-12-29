@@ -140,9 +140,10 @@ public sealed class DeltaAttemptTests : IDisposable
     }
 
     /// <summary>The pipeline as the pool runs it: its base is the integration branch. The first gate lets another task land.</summary>
-    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true) =>
+    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true, IReadOnlyList<string>? personNotes = null) =>
         new(new AutopilotPipelineOptions
         {
+            PersonNotes = personNotes is null ? null : _ => personNotes,
             ProjectRoot = Root,
             Config = _config with { BaseBranch = Integration },
             WorkItems = new LocalWorkItemSource(Root),
@@ -457,6 +458,36 @@ public sealed class DeltaAttemptTests : IDisposable
         Assert.Contains("src/own.txt", roles[2].Prompt, StringComparison.Ordinal);
         using var evidence = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(RunFolder, "evidence.json")));
         Assert.False(evidence.RootElement.TryGetProperty("delta", out _));
+    }
+
+    [Fact]
+    public async Task A_finished_draft_sent_back_with_a_comment_is_reworked_on_the_kept_change()
+    {
+        // Task 1323: the kept branch merges with the base without a conflict, so the run took the finished change as final.
+        await InitAsync();
+        var first = Pipeline(otherTaskLands: false);
+        await first.TriageAsync(Id, CancellationToken.None);
+        Assert.Equal(ImplementOutcome.Published, (await first.ImplementAsync(Id, CancellationToken.None)).Outcome);
+        var gated = _gatedHeads[0];
+        await Tasks(first).PrepareRetryAsync(Id, CancellationToken.None);
+        var before = _requests.Count;
+
+        var second = Pipeline(
+            implement: request =>
+            {
+                Write(request.WorkingDirectory, "src/rework.txt", "rework\n");
+                return Implemented();
+            },
+            otherTaskLands: false,
+            personNotes: ["Rename the helper as the person asked."]);
+        var result = await second.ImplementAsync(Id, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var runs = After(before);
+        Assert.Equal([AgentRole.Implementer, AgentRole.Reviewer], runs.Select(r => r.Role));
+        Assert.All(runs, r => Assert.Contains("Rename the helper as the person asked.", r.Prompt, StringComparison.Ordinal));
+        Assert.NotEqual(gated, _gatedHeads[^1]);
+        Assert.True(await _git.IsAncestorAsync(gated, _gatedHeads[^1]));
     }
 
     [Fact]
