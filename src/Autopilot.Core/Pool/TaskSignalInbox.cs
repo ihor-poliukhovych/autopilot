@@ -13,10 +13,11 @@ public static class TaskSignalInbox
     {
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(dismissals);
-        // An auto-merge signal is about one pull request or one decision: only its own (kind, head) hides it, so that
-        // dismissing the report of one pull request does not hide the report of another one of the same time (ADR 0311).
+        // An auto-merge signal is about one pull request or one decision: a dismissal hides only signals of its own kind (the
+        // same head, or an older one), so dismissing one report does not hide the report of another kind of the same time (ADR 0311).
         return dismissals.Any(d => d.WorkItemId == signal.TaskId
-            && ((d.Kind == signal.Kind && d.Head == (signal.Head ?? string.Empty)) || (!TaskSignalKinds.IsAutoMerge(signal.Kind) && signal.At <= d.SignalAt)));
+            && ((d.Kind == signal.Kind && d.Head == (signal.Head ?? string.Empty))
+                || (TaskSignalKinds.IsAutoMerge(signal.Kind) ? d.Kind == signal.Kind && signal.At <= d.SignalAt : signal.At <= d.SignalAt)));
     }
 
     /// <summary>
