@@ -5,7 +5,7 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// The one place that reads the id of a <c>depends-on:N</c> label (#1073). The pool, triage and <c>task label</c> all ask
+/// The one place that reads the id of a <c>depends-on:N</c> label. The pool, triage and <c>task label</c> all ask
 /// here, so the check of the command and the wait of the pool cannot disagree.
 /// </summary>
 public static class DependencyIds

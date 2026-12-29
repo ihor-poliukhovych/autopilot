@@ -74,7 +74,7 @@ public static class PoolUnpark
         var taskSource = new Workspace.ProjectRegistry(workspace).Get(projectKey)?.TaskSource ?? Workspace.ProjectRegistry.LocalSource;
         foreach (var dependency in PoolTaskHints.DependenciesFrom(task.Labels).Distinct(StringComparer.Ordinal))
         {
-            // The same id the pool waits under (#1073); a label the pool cannot resolve is no wait.
+            // The same id the pool waits under; a label the pool cannot resolve is no wait.
             var resolved = DependencyIds.Resolve(taskSource, tasks, dependency);
             if (resolved is null)
             {
