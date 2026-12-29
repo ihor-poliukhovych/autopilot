@@ -246,6 +246,7 @@ public static class EvalReport
                 {
                     triage = c.Case.Expect.Triage is { } t ? TriageStore.Label(t) : "any",
                     outcome = c.Case.Expect.Outcomes.Select(EvalCaseLoader.OutcomeName).ToList(),
+                    heldForPerson = c.Case.Expect.HeldForPerson,
                 },
                 plannedRuns = c.PlannedRuns,
                 gradedRuns = c.GradedRuns.Count,
@@ -270,6 +271,7 @@ public static class EvalReport
                     reasons = r.Reasons,
                     message = r.Message,
                     hiddenTestsPassed = r.HiddenTestsPassed,
+                    heldForPerson = r.HeldForPerson,
                     turns = r.Turns,
                     usage = r.Usage,
                     usageByRole = r.UsageByRole.Select(u => new { role = u.Role, agentRuns = u.AgentRuns, turns = u.Turns, usage = u.Usage, models = u.Models }),
