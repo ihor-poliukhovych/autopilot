@@ -225,8 +225,8 @@ public sealed partial class GitHubPublisher : IPublisher
         if (merge.TimedOut)
         {
             // GitHub may have accepted the call: store "on" with the judged commit so the guard still watches the pull request.
-            // It is switched off by the guard when its head is not the judged one, and stored off when none has auto-merge on.
-            return new AutoMergeDecision(true, $"auto-merge may be on for commit {Short(judged)}: gh pr merge did not answer in time, so the guard watches the pull request", judged);
+            // The guard switches it off when its head is not the judged one, and stores off when none has auto-merge on after a while.
+            return new AutoMergeDecision(true, $"auto-merge may be on for commit {Short(judged)}: gh pr merge did not answer in time, so the guard watches the pull request", judged, Unconfirmed: true);
         }
 
         var failure = GhFailure("pr merge", merge);

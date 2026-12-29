@@ -1,4 +1,5 @@
 using Autopilot.Core.Config;
+using Autopilot.TestSupport;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
@@ -1070,8 +1071,145 @@ public sealed class PoolConflictRequeueTests : IDisposable
         await guard.RunAsync("run1", DateTimeOffset.UtcNow);
 
         Assert.False(store.Get(_task.Id)!.On);
-        var signal = TaskSignal.Since(_events, DateTimeOffset.MinValue).Single(s => s.Kind == TaskSignalKinds.AutoMergeHeadMoved);
+        var signal = TaskSignal.Since(_events, DateTimeOffset.MinValue).Single(s => s.Kind == TaskSignalKinds.AutoMergeNotSwitchedOff);
         Assert.Contains(state == "MERGED" ? "merged without anyone deciding" : "is now closed", signal.Summary, StringComparison.Ordinal);
+    }
+
+    private static TaskPullRequest Ended(int number, string state, string? sha = HeadB) =>
+        new("#1 Add the thing", Url(number), state, Head: "autopilot/1", HeadSha: sha);
+
+    private async Task<(PoolAutoMergeGuard Guard, Autopilot.Core.PullRequests.AutoMergeStore Store, List<string> Disabled)> FailedSwitchOffOfSevenAsync()
+    {
+        var made = Guard(_ => "permission denied");
+        _source.Listed = [Pull(7, "autopilot/1")];
+        await made.Guard.RunAsync("run1", DateTimeOffset.UtcNow);
+        Assert.True(made.Store.Get(_task.Id)!.SwitchOffFailed);
+        return made;
+    }
+
+    private IEnumerable<TaskSignal> Reports() =>
+        TaskSignal.Since(_events, DateTimeOffset.MinValue).Where(s => s.Kind == TaskSignalKinds.AutoMergeNotSwitchedOff);
+
+    [Fact]
+    public async Task The_report_of_an_ended_pull_request_has_its_own_title_and_does_not_say_auto_merge_is_off_or_still_on()
+    {
+        var (guard, _, _) = await FailedSwitchOffOfSevenAsync();
+        _source.Listed = [Ended(7, "MERGED")];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        var report = Assert.Single(Reports());
+        Assert.Equal("switching auto-merge off failed and the pull request is no longer open, check what was merged", TaskSignalKinds.Words(report.Kind));
+        Assert.DoesNotContain("still ON", report.Summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("tries again", report.Summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("was switched off", report.Summary, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("CLOSED", false)]
+    [InlineData("OPEN", false)]
+    [InlineData("OPEN", true)]
+    public async Task A_merged_pull_request_is_reported_although_a_newer_one_is_listed_first(string newer, bool newerHasAutoMerge)
+    {
+        var (guard, _, _) = await FailedSwitchOffOfSevenAsync();
+        _source.Listed = [Ended(8, newer, HeadA) with { AutoMergeOn = newerHasAutoMerge }, Ended(7, "MERGED")];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Contains(Url(7) + " is now merged", Assert.Single(Reports()).Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_merged_pull_request_that_can_be_meant_is_reported()
+    {
+        var (guard, _, _) = await FailedSwitchOffOfSevenAsync();
+        _source.Listed = [Ended(9, "CLOSED"), Ended(8, "MERGED"), Ended(7, "MERGED")];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        var summary = Assert.Single(Reports()).Summary;
+        Assert.Contains(Url(7) + " is now merged", summary, StringComparison.Ordinal);
+        Assert.Contains(Url(8) + " is now merged", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain(Url(9), summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_closed_task_whose_pull_request_left_the_listing_is_ended_after_a_day_with_a_report()
+    {
+        var (guard, store, _) = await FailedSwitchOffOfSevenAsync();
+        _tasks.Close(_task.Number);
+        _source.Listed = [];
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddHours(1));
+        Assert.True(store.Get(_task.Id)!.On);
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddHours(25));
+
+        Assert.False(store.Get(_task.Id)!.On);
+        Assert.Contains("no longer in the listing", Assert.Single(Reports()).Summary, StringComparison.Ordinal);
+        var listings = _source.Listings;
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddHours(26));
+        Assert.Equal(listings, _source.Listings);
+    }
+
+    private sealed class Publishes(Func<Task<Autopilot.Core.PullRequests.AutoMergeDecision>> publish) : IPublisher
+    {
+        public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) =>
+            new(true, Url(7), null, AutoMerge: await publish());
+    }
+
+    private Task<PublishResult> PublishAsync(DateTimeOffset at, Func<Task<Autopilot.Core.PullRequests.AutoMergeDecision>> publish) =>
+        new AutoMergeRecordingPublisher(new Publishes(publish), _tasks, TestClock.At(at)).PublishAsync(
+            new PublishRequest(new WorkItem(_task.Id, "Add the thing", string.Empty, []), "autopilot/1", string.Empty, new GateDecision(GateOutcome.Passed, []), null!), default);
+
+    [Fact]
+    public async Task A_publish_of_the_same_commit_during_a_look_is_not_stored_off()
+    {
+        var (guard, store, _) = Guard(_ => null);
+        var same = store.Get(_task.Id)!;
+        _source.WhileListing = () => PublishAsync(DateTimeOffset.UtcNow, () => Task.FromResult(same)).GetAwaiter().GetResult();
+
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.True(store.Get(_task.Id)!.On);
+    }
+
+    [Fact]
+    public async Task A_look_while_a_publish_runs_keeps_the_decision_on_also_when_the_publish_dies_before_it_stores()
+    {
+        var (guard, store, disabled) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+
+        // Auto-merge is off between the publisher's switch-off and its switch-on; it is on again when the publish dies.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PublishAsync(now, async () =>
+        {
+            await guard.RunAsync("run1", now.AddMinutes(1));
+            throw new InvalidOperationException("the pool was stopped");
+        }));
+        Assert.True(store.Get(_task.Id)!.On);
+
+        _source.AutoMergeOn = true;
+        _source.HeadSha = HeadB;
+        await guard.RunAsync("run1", now.AddMinutes(10));
+
+        Assert.Equal([Url(7)], disabled);
+    }
+
+    [Fact]
+    public async Task A_switch_on_without_an_answer_is_watched_for_half_an_hour_and_the_history_does_not_say_on()
+    {
+        var (guard, store, disabled) = Guard(_ => null);
+        var now = DateTimeOffset.UtcNow;
+        await PublishAsync(now, () => Task.FromResult(new Autopilot.Core.PullRequests.AutoMergeDecision(true, "no answer", HeadA, Unconfirmed: true)));
+        var history = _tasks.Show(_task.Number)!.History.Select(h => h.Summary).ToList();
+        Assert.Contains("Auto-merge may be on.", history);
+        Assert.DoesNotContain("Auto-merge on.", history);
+
+        await guard.RunAsync("run1", now.AddMinutes(29));
+        Assert.True(store.Get(_task.Id)!.On);
+        await guard.RunAsync("run1", now.AddMinutes(31));
+        Assert.False(store.Get(_task.Id)!.On);
+        Assert.Empty(disabled);
     }
 
     [Fact]

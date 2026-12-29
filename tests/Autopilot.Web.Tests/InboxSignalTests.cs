@@ -213,9 +213,24 @@ public sealed class InboxSignalTests
         pullRequests.State = "MERGED";
         await guard.RunAsync("run1", DateTimeOffset.UtcNow);
 
-        var item = (await ItemsAsync(ui)).Single(i => i.GetProperty("signal").GetProperty("kind").GetString() == TaskSignalKinds.AutoMergeHeadMoved);
+        var item = (await ItemsAsync(ui)).Single(i => i.GetProperty("signal").GetProperty("kind").GetString() == TaskSignalKinds.AutoMergeNotSwitchedOff);
+        Assert.Equal("Task #1: switching auto-merge off failed and the pull request is no longer open, check what was merged", item.GetProperty("title").GetString());
         Assert.Equal("1", item.GetProperty("id").GetString());
         Assert.Contains("merged without anyone deciding", item.GetProperty("signal").GetProperty("facts")[0].GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_closed_task_shows_no_signal_that_auto_merge_was_switched_off()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new LocalTaskService(ui.Workspace, "demo").Add("task 1");
+        new PoolRunEventStore(ui.Workspace, "demo").Append("run1", PoolRunEvent.TaskSignal, DateTimeOffset.UtcNow, "1",
+            new TaskSignal("1", TaskSignalKinds.AutoMergeHeadMoved, "warning", "c1", ["switched off"], [], DateTimeOffset.UtcNow).ToDetail());
+
+        await ui.PostAsync("/api/projects/demo/tasks/1/close", new { });
+
+        Assert.Empty(await ItemsAsync(ui));
     }
 
     private const string Api = """

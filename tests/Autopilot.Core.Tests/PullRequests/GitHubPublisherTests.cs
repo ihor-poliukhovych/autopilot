@@ -160,10 +160,11 @@ public sealed class GitHubPublisherTests
         Assert.True(result.AutoMerge!.On);
         Assert.Equal("9f3c0de1", result.AutoMerge.JudgedCommit);
         Assert.Contains("did not answer in time", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.True(result.AutoMerge.Unconfirmed);
     }
 
     [Fact]
-    public async Task Writers_that_share_no_in_process_lock_keep_every_decision_because_of_the_file_lock()
+    public async Task A_write_goes_on_after_the_lock_file_is_released_and_parallel_writers_keep_every_decision()
     {
         var folder = Path.Combine(Path.GetTempPath(), "am-" + Guid.NewGuid().ToString("N"));
         try
@@ -171,11 +172,11 @@ public sealed class GitHubPublisherTests
             Directory.CreateDirectory(folder);
             var store = new AutoMergeStore(folder);
             Task writer;
-            // Another process holds the lock file: the write waits for it instead of going on.
+            // Another handle holds the lock file, as a second process would.
             using (new FileStream(Path.Combine(folder, AutoMergeStore.LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
             {
                 writer = Task.Run(() => store.Set("1", new AutoMergeDecision(true, "a", "c1")));
-                await Task.Delay(300); // pause-allowed: shows the writer waits for the lock held by another process
+                await Task.Delay(300); // pause-allowed: gives the writer time to reach the lock; a writer not yet started would pass too
                 Assert.False(writer.IsCompleted);
             }
 
