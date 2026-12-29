@@ -120,6 +120,85 @@ public sealed class RedTestFilesTests
         Assert.Empty(await UnchangedAsync(repo, runFolder, red));
     }
 
+    // main holds what the base tip has; the record and the judged head are on a task branch from the commit before.
+    private static async Task<IReadOnlyList<string>?> ForGateAsync(Action<Repo> onBase, string baseBranch = "main", string? originOnly = null)
+    {
+        var (repo, runFolder, red) = await RedStepAsync();
+        using var _ = repo;
+        var start = (await GitClient.RunAsync(repo.Root, ["rev-parse", $"{red}~1"])).StandardOutput.Trim();
+        await GitClient.RunAsync(repo.Root, ["branch", "task", red]);
+        await GitClient.RunAsync(repo.Root, ["reset", "--hard", start]);
+        onBase(repo);
+        // Not CommitAsync: its "add -A" would drop an entry that a case wrote to the index only.
+        await GitClient.RunAsync(repo.Root, ["add", "--ignore-removal", "."]);
+        await GitClient.RunAsync(repo.Root, ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "base"]);
+        if (originOnly is not null)
+        {
+            repo.Write(originOnly, "// pushed by another\n");
+            var pushed = await CommitAsync(repo);
+            await GitClient.RunAsync(repo.Root, ["update-ref", "refs/remotes/origin/main", pushed]);
+            await GitClient.RunAsync(repo.Root, ["reset", "--hard", "HEAD~1"]);
+            repo.Write("diverged.txt", "local\n");
+            await CommitAsync(repo);
+        }
+
+        return await RedTestFiles.ForGateAsync(repo.Git, new AutopilotConfig { BaseBranch = baseBranch }, runFolder, start, red, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("tests/Other.cs")]
+    [InlineData("tests/NewTests.cs.bak")]
+    public async Task A_base_tip_with_nothing_at_the_path_keeps_the_exception(string other)
+    {
+        Assert.Equal([Red], await ForGateAsync(repo => repo.Write(other, "// other\n")));
+    }
+
+    [Theory]
+    [InlineData("tests/NewTests.cs")]
+    [InlineData("tests/newtests.cs")]
+    [InlineData("Tests/NewTests.cs")]
+    [InlineData("tests/NewTests.cs/inside.txt")]
+    public async Task A_file_or_folder_of_the_base_tip_at_the_path_ends_the_exception(string taken)
+    {
+        Assert.Null(await ForGateAsync(repo => repo.Write(taken, "// theirs\n")));
+    }
+
+    [Fact]
+    public async Task A_file_of_the_base_tip_where_the_path_needs_a_folder_ends_the_exception()
+    {
+        Assert.Null(await ForGateAsync(repo =>
+        {
+            GitClient.RunAsync(repo.Root, ["rm", "-r", "-q", "tests"]).GetAwaiter().GetResult();
+            repo.Write("tests", "a file\n");
+        }));
+    }
+
+    [Theory]
+    [InlineData("120000")]
+    [InlineData("160000")]
+    public async Task A_link_or_a_submodule_of_the_base_tip_at_the_path_ends_the_exception(string mode)
+    {
+        Assert.Null(await ForGateAsync(repo =>
+        {
+            // Written to the index directly, so it also runs where the file system has no links.
+            var id = GitClient.RunAsync(repo.Root, ["rev-parse", "HEAD"]).GetAwaiter().GetResult().StandardOutput.Trim();
+            if (mode == "120000")
+            {
+                id = GitClient.RunAsync(repo.Root, ["rev-parse", "HEAD:tests/Old.cs"]).GetAwaiter().GetResult().StandardOutput.Trim();
+            }
+
+            GitClient.RunAsync(repo.Root, ["update-index", "--add", "--cacheinfo", $"{mode},{id},{Red}"]).GetAwaiter().GetResult();
+        }));
+    }
+
+    [Fact]
+    public async Task A_base_branch_that_cannot_be_read_ends_the_exception() =>
+        Assert.Null(await ForGateAsync(_ => { }, baseBranch: "gone"));
+
+    [Fact]
+    public async Task A_file_only_on_the_remote_branch_of_a_diverged_base_ends_the_exception() =>
+        Assert.Null(await ForGateAsync(_ => { }, originOnly: Red));
+
     [Fact]
     public void Removing_the_record_of_a_run_folder_that_is_not_there_does_nothing()
     {

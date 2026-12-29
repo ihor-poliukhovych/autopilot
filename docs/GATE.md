@@ -200,6 +200,10 @@ The red-test step may create a test file outside the task's paths. `scope.task-p
 - the step created the file: it was not there before the step, and it is not a rename, a link or a submodule;
 - against the judged base the change at this path adds a file (also as the new path of a rename). When the base has a
   file there, for example one that another task merged meanwhile, the change is reported; so is a type change;
+- neither the judged base nor the current tip of the base branch (the commit the pipeline takes as the base, and the
+  remote-tracking branch when there is one) has anything at this path: no file, link, folder or submodule, also in another case, and no file in place of
+  one of its folders. The tip counts even when the merge of the base before the gate was undone and the gate judges an
+  older base. When the tip cannot be read, the file is reported;
 - at the judged head its content and mode are those of the step's commit;
 - it matches `gate.testPaths`, spelled exactly as git has it (another case or a backslash is another file);
 - the pipeline's record `red-test-files.json` in the run folder says so. It holds the step's commit and each file's mode
@@ -219,7 +223,7 @@ A warning never rejects a change. It is written to the `warnings` list in `gate.
 | `tests.count` | the test count is unknown, or it dropped on a task with the `consolidation` label (see below) |
 | `tests.budget` | more lines were added to test files than `gate.maxTestLinesAdded` (default 400; 0 or less turns it off). Extend existing tests instead of adding new ones |
 | `tests.base-failing` | tests that fail on the branch also fail on the base; it names them (ADR 0130) |
-| `scope.red-test` | a file outside the task's paths is allowed because the red-test step created it, nobody changed it since and the base has no file there; it names the files (ADR 0317) |
+| `scope.red-test` | a file outside the task's paths is allowed because the red-test step created it, nobody changed it since and neither the judged base nor the current base branch has anything there; it names the files (ADR 0317) |
 
 With `tests.base-failing`, `tests.pass` names only the tests that fail on the branch and not on the base, and there is
 none when there is no such test. The gate's fix round gets only those names. The comparison uses the full test names,

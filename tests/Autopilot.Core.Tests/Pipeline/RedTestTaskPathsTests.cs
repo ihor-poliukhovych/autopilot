@@ -133,11 +133,16 @@ public sealed class RedTestTaskPathsTests
     // Another task's file at the path of the red test, merged into main while this task runs.
     private const string Helper = "public static class Helper\n{\n    public const int Five = 5;\n}\n";
 
-    private static void MergeHelperIntoMain(Repo repo)
+    private static void MergeHelperIntoMain(Repo repo, string path = Red, bool more = true)
     {
-        repo.Write(Red, Helper);
-        repo.Write("src/Other.cs", "// more of the other task\n");
-        Git(repo.Root, "add", Red, "src/Other.cs");
+        repo.Write(path, Helper);
+        Git(repo.Root, "add", path);
+        if (more)
+        {
+            repo.Write("src/Other.cs", "// more of the other task\n");
+            Git(repo.Root, "add", "src/Other.cs");
+        }
+
         Git(repo.Root, "commit", "-m", "other task");
     }
 
@@ -320,6 +325,65 @@ public sealed class RedTestTaskPathsTests
 
             // The conflict of the two new files is resolved by keeping the red one.
             Write(w, Red, Text);
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // The resolver keeps only the branch's version and the base brought nothing else: there is nothing to commit.
+    [InlineData(false, true)]
+    // The resolver leaves the conflict markers.
+    [InlineData(true, false)]
+    public async Task A_red_test_whose_path_the_base_got_is_reported_when_the_merge_before_the_gate_is_undone(bool more, bool resolves)
+    {
+        using var run = await new Run().InitAsync();
+        var implemented = false;
+        run.Implement = w =>
+        {
+            if (!implemented)
+            {
+                implemented = true;
+                Calc(w);
+                MergeHelperIntoMain(run.Repo, more: more);
+            }
+            else if (resolves)
+            {
+                Write(w, Red, Text);
+            }
+        };
+
+        await run.ImplementAsync();
+
+        // The gate judged the old base, where the red test is a new file.
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_red_test_that_differs_only_in_case_from_a_file_of_the_base_is_reported()
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            MergeHelperIntoMain(run.Repo, "tests/newtests.cs");
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_base_tip_that_cannot_be_read_keeps_the_finding()
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            Git(run.Repo.Root, "branch", "-m", "main", "gone");
         };
 
         await run.ImplementAsync();

@@ -122,7 +122,7 @@ public static class MergeGate
             if (redOutside.Count > 0)
             {
                 warnings.Add(new(RedTestPathsRule,
-                    $"Allowed outside this task's paths, because the red-test step created them, nobody changed them since and the base has no file there: {Names(redOutside)}."));
+                    $"Allowed outside this task's paths, because the red-test step created them, nobody changed them since and neither the judged base nor the current base branch has anything there: {Names(redOutside)}."));
             }
 
             // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).
