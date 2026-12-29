@@ -5,15 +5,11 @@
 "use strict";
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
-const { neverGotRunner, lostRunner } = require("./job-result.js");
+const jobResult = require("./job-result.js");
 
 const env = process.env;
 const MACOS = "test (macos-latest)";
 const REQUIRED = ["test (windows-latest)", "test (ubuntu-latest)"];
-// The annotation GitHub puts on the job. It tells a machine that was never given from a run that a person cancelled.
-const NO_RUNNER = /^The job was not acquired by Runner of type hosted\b/;
-const LOST_RUNNER = /^The hosted runner lost communication with the server\b/;
-
 function ghApi(url) {
   const [file, first] = env.REPORT_GH ? [process.execPath, [env.REPORT_GH]] : ["gh", []];
   const answer = execFileSync(file, [...first, "api", url],
@@ -28,14 +24,8 @@ function jobsOf(run) {
   return jobs;
 }
 
-function onlyFailure(job, expected) {
-  const failures = ghApi(`repos/${env.GH_REPO}/check-runs/${job.id}/annotations?per_page=100`)
-    .filter((annotation) => annotation.annotation_level === "failure");
-  return failures.length > 0 && failures.every((annotation) => expected.test(annotation.message));
-}
-
-const noMachine = (job) =>
-  (neverGotRunner(job) && onlyFailure(job, NO_RUNNER)) || (lostRunner(job) && onlyFailure(job, LOST_RUNNER));
+const annotationsOf = (job) => ghApi(`repos/${env.GH_REPO}/check-runs/${job.id}/annotations?per_page=100`);
+const noMachine = (job) => jobResult.noMachine(job, annotationsOf);
 
 /** Every attempt of the macOS job ended without a result because of the machine. */
 function withoutMacMachine(jobs) {

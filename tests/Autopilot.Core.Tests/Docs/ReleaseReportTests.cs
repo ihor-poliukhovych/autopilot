@@ -20,6 +20,11 @@ public sealed class ReleaseReportTests : IDisposable
         const after = (flag) => args[args.indexOf(flag) + 1];
         const answer = (value) => process.stdout.write(JSON.stringify(value));
         if (args[0] === "api" && args[1].includes("/jobs")) answer({ jobs: scenario.jobs });
+        else if (args[0] === "api" && args[1].includes("/attempts/")) {
+          const actor = (scenario.actors || {})[args[1].split("/attempts/")[1]];
+          if (!actor) process.exit(1);
+          answer({ triggering_actor: { login: actor } });
+        }
         else if (args[0] === "api" && args[1] === "graphql") answer({ data: { repository: { issue: scenario.issue } } });
         else if (args[0] === "api" && after("--jq") === ".status") console.log(scenario.compare[args[1].split("/compare/")[1].split("...")[0]]);
         else if (args[0] === "issue" && args[1] === "list") answer((scenario.open[after("--label")] || []).map((number) => ({ number })));
@@ -210,6 +215,47 @@ public sealed class ReleaseReportTests : IDisposable
         Assert.DoesNotContain("without macOS", create, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("1", "", "0", true)]
+    [InlineData("2", "github-actions[bot]", "1", true)]
+    [InlineData("3", "github-actions[bot],github-actions[bot]", "2", false)]
+    [InlineData("2", "a-person", "0", true)] // a rerun by hand is no automatic restart
+    [InlineData("2", "", "unknown", true)] // the count cannot be read: the issue is written all the same
+    public void The_stopped_issue_names_how_many_restarts_were_tried(string attempt, string actors, string tried, bool mayFollow)
+    {
+        var jobs = Jobs(macos: "failure", release: "skipped");
+        Machine(jobs[2]!, runner: 7, test: null);
+        var byAttempt = new JsonObject();
+        foreach (var (actor, i) in actors.Split(',', StringSplitOptions.RemoveEmptyEntries).Select((a, i) => (a, i)))
+        {
+            byAttempt[$"{i + 2}"] = actor;
+        }
+
+        if (Run(jobs, attempt: attempt, actors: byAttempt) is not { } calls) return;
+
+        var create = Assert.Single(calls);
+        Assert.Contains($"Automatic restarts of the macOS job tried in this run: {tried} (at most 2).", create, StringComparison.Ordinal);
+        Assert.Equal(mayFollow, create.Contains("may start it again", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_cancelled_job_that_is_not_a_missing_macos_machine_announces_no_restart()
+    {
+        if (Run(Jobs(windows: "cancelled", release: "skipped")) is not { } calls) return;
+
+        Assert.DoesNotContain("may start it again", Assert.Single(calls), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_restart_that_released_closes_the_stopped_issue()
+    {
+        var open = new JsonObject { ["release-cancelled"] = new JsonArray(8) };
+
+        if (Run(Jobs(), open, publish: "true", attempt: "2") is not { } calls) return;
+
+        Assert.StartsWith("issue close 8 --reason completed", Assert.Single(calls), StringComparison.Ordinal);
+    }
+
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     private static void Machine(JsonNode job, int runner, string? test)
@@ -238,7 +284,7 @@ public sealed class ReleaseReportTests : IDisposable
     /// <summary>The writes the script made through `gh`, each with its body; null when Node is not installed.</summary>
     private List<string>? Run(JsonArray jobs, JsonObject? open = null, string? mergedAt = null, string compare = "ahead",
         string repository = "o/r", string publish = "", string gitRef = "refs/heads/main", string trigger = "schedule",
-        string attempt = "1")
+        string attempt = "1", JsonObject? actors = null)
     {
         var pulls = new JsonArray();
         if (mergedAt is not null)
@@ -258,6 +304,7 @@ public sealed class ReleaseReportTests : IDisposable
         var scenario = new JsonObject
         {
             ["jobs"] = jobs,
+            ["actors"] = actors ?? [],
             ["open"] = open ?? [],
             ["issue"] = new JsonObject { ["createdAt"] = "2026-01-01T00:00:00Z", ["timelineItems"] = new JsonObject { ["nodes"] = pulls } },
             ["compare"] = new JsonObject { ["fix"] = compare },

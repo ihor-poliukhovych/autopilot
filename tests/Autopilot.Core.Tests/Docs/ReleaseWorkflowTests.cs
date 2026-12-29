@@ -108,6 +108,50 @@ public sealed class ReleaseWorkflowTests
         Assert.DoesNotContain("secrets.", workflow, StringComparison.Ordinal);
     }
 
+    /// <summary>ADR 0318; when the script restarts is in <see cref="ReleaseRestartTests"/>.</summary>
+    [Fact]
+    public void Only_the_restart_job_may_write_actions_and_it_runs_only_after_a_scheduled_release_run()
+    {
+        var restart = Workflow("restart-macos.yml");
+        var job = Job(restart, "restart");
+
+        foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), ".github", "workflows")))
+        {
+            var name = Path.GetFileName(file);
+            Assert.Equal(name == "restart-macos.yml" ? 1 : 0, Regex.Matches(Workflow(name), "actions: write|write-all").Count);
+            // One direction only: no workflow listens to the restart one, and only it listens to another.
+            Assert.Equal(name == "restart-macos.yml", Workflow(name).Contains("workflow_run:", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("\non:\n  workflow_run:\n    workflows: [Release]\n    types: [completed]\n    branches: [main]\npermissions: {}\njobs:\n", restart, StringComparison.Ordinal);
+        Assert.StartsWith("name: Release\n", Workflow("release.yml"), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(restart, "^  [a-z-]+:\n    name:", RegexOptions.Multiline));
+        Assert.Contains("""
+                if: >-
+                  github.event.workflow_run.event == 'schedule' &&
+                  github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+                  github.event.workflow_run.head_repository.full_name == github.repository &&
+                  github.event.workflow_run.conclusion == 'failure' &&
+                  github.event.workflow_run.run_attempt <= 2
+            """.ReplaceLineEndings("\n") + "\n", job, StringComparison.Ordinal);
+        Assert.Contains("""
+                permissions:
+                  contents: read # the script
+                  actions: write # start the job again; no other job of any workflow has this
+                  checks: read # the annotation of a job, which says that the machine was missing or lost
+                steps:
+                  - uses: actions/checkout@v5
+                    with:
+                      sparse-checkout: .github/ci
+                      persist-credentials: false
+                  - name: Decide and restart
+            """.ReplaceLineEndings("\n") + "\n", job, StringComparison.Ordinal);
+        // The default branch is checked out (no `ref`), and the one command is the script: no event text in a shell.
+        Assert.DoesNotContain("ref:", job, StringComparison.Ordinal);
+        Assert.Equal("        run: node .github/ci/restart-macos.js", Assert.Single(job.Split('\n'), l => l.Contains("run:", StringComparison.Ordinal)));
+        Assert.Single(Regex.Matches(job, "uses:"));
+    }
+
     private static string Workflow(string name) =>
         File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", name)).ReplaceLineEndings("\n");
 

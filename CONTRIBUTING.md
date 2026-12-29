@@ -280,6 +280,11 @@ The full test suite runs once a day (schedule 02:00 UTC, GitHub often starts it 
 and macOS, in the "Release" workflow (`release.yml`). "Run workflow" starts it by hand; on a branch other than `main` it
 only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are attached to the run for 14 days).
 
+When a scheduled run failed only because GitHub gave the macOS job no machine, or lost it, the workflow `Restart macOS`
+(`restart-macos.yml`) starts that job again, at most twice and not later than 6 hours after the run began. Red tests, a
+failed build and a run that a person cancelled are never started again. The `release-cancelled` issue names how many
+restarts were tried ([ADR 0318](docs/adr/0318-a-macos-job-without-a-machine-is-started-again-by-a-second-workflow.md)).
+
 A run of `main` or of a version tag that neither published nor had nothing new to publish opens one issue labelled
 `bug`, `urgent` and one of `tests-red` (a test job failed; with the failing test names per system),
 `release-cancelled` (a job was cancelled, timed out, got no runner or lost it) or `publish-failed` (the tests passed, publishing failed), with

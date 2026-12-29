@@ -116,6 +116,21 @@ public sealed class ReleaseMacOsGateTests : IDisposable
         Assert.NotEqual(true, Allowed(1));
     }
 
+    [Theory]
+    [InlineData(nameof(Mac.NoMachine), true)]
+    [InlineData(nameof(Mac.Green), false)]
+    [InlineData(nameof(Mac.RedTests), false)]
+    public void A_day_with_restarts_counts_only_when_every_attempt_had_no_machine(string restarted, bool allowed)
+    {
+        AddRun(1, "2026-03-01", Mac.NoMachine);
+        _jobs["1"]!.AsArray().Add(Job("test (macos-latest)", Parse(restarted), attempt: 2));
+        _jobs["1"]!.AsArray().Add(Job("test (macos-latest)", Mac.NoMachine, attempt: 3));
+        _runs[^1]!["run_attempt"] = 3;
+        AddRun(2, "2026-03-02", Mac.NoMachine);
+
+        Assert.NotEqual(!allowed, Allowed(2));
+    }
+
     [Fact]
     public void A_rerun_of_an_older_scheduled_run_releases_nothing_without_macos()
     {
