@@ -38,6 +38,12 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 
     /// <summary>The warnings of the gate (new package reference, flaky tests, red base), when it ran.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>The commit that was pushed, when it could be read.</summary>
+    public string? PushedHead { get; init; }
+
+    /// <summary>The branch was pushed but storing its head as the pool's own failed: the error text.</summary>
+    public string? HeadStoreFailure { get; init; }
 }
 
 /// <summary>
@@ -51,7 +57,8 @@ public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
     PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null,
     Func<string, CancellationToken, Task<bool>>? confirmClaim = null, PublishedAutoMergeOff? autoMergeOff = null,
-    Func<string, CancellationToken, Task<string?>>? precheck = null, Action<string>? log = null)
+    Func<string, CancellationToken, Task<string?>>? precheck = null, Action<string>? log = null,
+    Func<string, CancellationToken, Task>? removeWorktree = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
@@ -197,18 +204,34 @@ public sealed class PublishedBranchUpdater(
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
+            string? pushedSha = null;
+            string? storeFailure = null;
             if (push.Succeeded && pushed is not null)
             {
                 // ADR 0269: the pushed head is the pool's own, so the next conflict look can tell it from a person's commit.
-                var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
-                if (pushedHead.Succeeded)
+                // The branch is pushed by now, so a store that fails is told, not thrown: the update did not fail.
+                // Without the pool's token: a stop that arrives now must not leave the pushed head unrecorded.
+                try
                 {
-                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), TimeProvider.System.GetUtcNow());
+                    var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], CancellationToken.None).ConfigureAwait(false);
+                    if (pushedHead.Succeeded)
+                    {
+                        pushedSha = pushedHead.StandardOutput.Trim();
+                        pushed.Record(taskId, branch, pushedSha, TimeProvider.System.GetUtcNow());
+                    }
+                    else
+                    {
+                        storeFailure = $"the pushed commit could not be read: {pushedHead.Output.Trim()}";
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    storeFailure = ex.Message;
                 }
             }
 
             return push.Succeeded
-                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan) { Warnings = warnings }
+                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan) { Warnings = warnings, PushedHead = pushedSha, HeadStoreFailure = storeFailure }
                 : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan) { Warnings = warnings };
         }
         catch (Exception ex) when (ex is GitException or IOException)
@@ -219,9 +242,10 @@ public sealed class PublishedBranchUpdater(
         {
             try
             {
-                await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+                // A removal that fails after the push is no failure of the update (the push stands).
+                await (removeWorktree?.Invoke(path, CancellationToken.None) ?? git.RemoveWorktreeAsync(path, CancellationToken.None)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is GitException or IOException)
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
             {
                 // A leftover temporary worktree is pruned later.
             }

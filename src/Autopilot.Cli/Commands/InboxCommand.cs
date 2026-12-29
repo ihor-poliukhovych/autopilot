@@ -11,7 +11,7 @@ using Autopilot.Core.Triage;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// <c>inbox dismiss|restore|retriage</c> (#826): the Inbox actions of the web page for a question. A dismissal is kept in the
+/// <c>inbox dismiss|restore|retriage</c>: the Inbox actions of the web page for a question. A dismissal is kept in the
 /// workspace database, never in the tracker, and hides the question of the current triage only: a later triage that
 /// asks a new question shows it again.
 /// </summary>
@@ -71,7 +71,7 @@ public static class InboxCommand
         return new Command("inbox", "Act on Inbox questions: dismiss, restore, retriage, retriage-stale.") { dismiss, restore, retriage, retriageStale };
     }
 
-    /// <summary>The automatic re-triage of task 842, as a job when <paramref name="jobId"/> is given (the job list shows it).</summary>
+    /// <summary>The automatic re-triage of stale needs-human items, as a job when <paramref name="jobId"/> is given (the job list shows it).</summary>
     private static async Task<int> RetriageStaleAsync(ProjectTarget target, string? jobId, int? max, CliContext context, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
@@ -137,7 +137,7 @@ public static class InboxCommand
     }
 
     /// <summary>
-    /// The pool's look at the triage rules (task 842): the first time this workspace sees a new triage prompt version for the
+    /// The pool's look at the triage rules: the first time this workspace sees a new triage prompt version for the
     /// project, one job re-triages its stale needs-human items. Never stops the pool: a problem here is only not starting.
     /// </summary>
     internal static async Task QueueAutoRetriageAsync(ProjectTarget target, AutopilotConfig config, IWorkItemSource items, CliContext context, CancellationToken ct)

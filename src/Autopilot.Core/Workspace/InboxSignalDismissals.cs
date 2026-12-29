@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Workspace;
 
 /// <summary>
-/// One task signal a person dismissed in the Inbox (task 830): the task, the kind and the head ("" when the signal had
+/// One task signal a person dismissed in the Inbox: the task, the kind and the head ("" when the signal had
 /// none), and when that signal was written (null when no such signal was found).
 /// </summary>
 public sealed record InboxSignalDismissal(string WorkItemId, string Kind, string Head, DateTimeOffset? SignalAt);

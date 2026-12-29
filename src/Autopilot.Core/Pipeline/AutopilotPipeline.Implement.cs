@@ -330,7 +330,7 @@ public sealed partial class AutopilotPipeline
         run.Branch = branch;
         // An approved head is on its old branch, which may lack the commits the base got while it was held. The gate compares
         // with a commit the branch contains (the merge base), so tests other tasks added meanwhile are not "removed"; the
-        // catch-up step then merges the current head (task 1186).
+        // catch-up step then merges the current head.
         run.BaseCommit = approvedHold is not null
             ? await _git.MergeBaseAsync(baseCommit, branch, ct).ConfigureAwait(false) ?? baseCommit
             : baseCommit;
@@ -407,7 +407,7 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private async Task<RunCheckpoint?> ApprovedHoldOnBranchAsync(string id, WorkItem item, string branch, CancellationToken ct)
     {
-        // A held head waits for a person's approval; a head whose gate was cut off (task 1199) needs none: its review approved it already.
+        // A held head waits for a person's approval; a head whose gate was cut off needs none: its review approved it already.
         if (await RunCheckpoint.LoadAsync(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder), ct).ConfigureAwait(false)
                 is not { Review.Verdict: ReviewVerdict.Approve } stored
             || stored.TextHash != TriageStore.TextHash(item)

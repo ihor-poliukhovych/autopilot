@@ -119,6 +119,7 @@ public sealed class SystemInstallProcessLister : IInstallProcessLister
                     }
                     catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException)
                     {
+                        // The process ended or is not ours to read: it is listed without a start time.
                     }
 
                     found.Add(new InstallProcess(pid, line, started));
@@ -126,6 +127,7 @@ public sealed class SystemInstallProcessLister : IInstallProcessLister
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // A process that ended while its entry was read, or one we may not read, is not an install process.
             }
         }
 

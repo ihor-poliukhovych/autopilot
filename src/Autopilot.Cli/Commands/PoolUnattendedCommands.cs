@@ -98,7 +98,7 @@ internal static class PoolUnattendedCommands
 
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
-        // Task 804 (ADR 0102): a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
+        // ADR 0102: a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
         var catalog = new ReleaseCatalog(config.Releases);
         if (!catalog.TryRunScope(releaseScope, out var scope))
         {
@@ -148,7 +148,7 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
         }
 
-        // Task 916 (ADR 0124): the remote copy of the branch, fetched now, so a commit someone pushed there is said at the start.
+        // ADR 0124: the remote copy of the branch, fetched now, so a commit someone pushed there is said at the start.
         if (branch is not null && await integration.RemoteStateAsync(ct, fetch: true).ConfigureAwait(false) is { InSync: false } remote)
         {
             await context.Out.WriteLineAsync("Warning: " + remote.Message).ConfigureAwait(false);
@@ -260,7 +260,7 @@ internal static class PoolUnattendedCommands
                 MachineLoad = new SystemMachineLoad(),
                 ProcessProbe = new SystemProcessProbe(),
                 SignIns = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
-                // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
+                // A project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
                 Release = scope,
@@ -433,7 +433,7 @@ internal static class PoolUnattendedCommands
             PoolStateStore.DefaultHostEvents ??= new WindowsHostEventLog();
         }
 
-        // Task 1199: an exception nobody handles ends the process; the pool log keeps its type, message and stack first.
+        // An exception nobody handles ends the process; the pool log keeps its type, message and stack first.
         UnhandledExceptionEventHandler onUnhandled = (_, e) =>
         {
             if (e.ExceptionObject is Exception crash)
@@ -623,7 +623,7 @@ internal static class PoolUnattendedCommands
             var parked = state.Parked();
             var decisions = state.Decisions(10);
             var release = new PoolRunEventStore(workspace, project.Key).LatestRunRelease();
-            // Task 1001: a pool that is not running is told apart from one that runs with nothing to do.
+            // A pool that is not running is told apart from one that runs with nothing to do.
             var isAlive = context.IsProcessAlive ?? ProjectRunLock.IsAlive;
             var runAlive = state.IsRunAlive(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
             var lastBeat = state.LastHeartbeat();
@@ -663,7 +663,7 @@ internal static class PoolUnattendedCommands
                 await context.Out.WriteLineAsync($"Release of the latest run: {release}").ConfigureAwait(false);
             }
 
-            // Task 1157: a waiting task shows how long it has waited, from the idle interval the pool keeps.
+            // A waiting task shows how long it has waited, from the idle interval the pool keeps.
             var idle = state.TaskIdle().ToDictionary(i => i.WorkItemId, i => i.Since, StringComparer.Ordinal);
             // ADR 0270: an urgent task says so in words.
             var urgentIds = new PoolService(workspace, project.Key).List().Where(e => e.Urgent).Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
@@ -870,7 +870,7 @@ internal static class PoolUnattendedCommands
             var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
             var state = new PoolStateStore(workspace, project.Key);
             var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key));
-            // A tracker project's run is made with the tracker id, so that is the id the task is parked and held under (#891).
+            // A tracker project's run is made with the tracker id, so that is the id the task is parked and held under.
             var found = tasks.FindByExternalId(taskId)
                 ?? (Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(taskId, out var parsed) ? tasks.Get(parsed) : null);
             if (found is null)

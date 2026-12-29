@@ -126,7 +126,7 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
         return removed;
     }
 
-    // #537: a task that leaves the pool leaves its pool_status row too, in any state (an interrupted row would say it is still in the pool).
+    // A task that leaves the pool leaves its pool_status row too, in any state (an interrupted row would say it is still in the pool).
     private void DropStatusRow(SqliteConnection connection, string workItemId) =>
         Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
 

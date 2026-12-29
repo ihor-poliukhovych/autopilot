@@ -11,7 +11,7 @@ namespace Autopilot.Cli.Commands;
 
 /// <summary>
 /// <c>pool master-review</c>: the pool master answers the needs-human Inbox questions of tasks outside the pool, under the
-/// pool's rules, and waits for it (#843). The web page starts this command in the background.
+/// pool's rules, and waits for it. The web page starts this command in the background.
 /// </summary>
 internal static class PoolMasterReviewCommand
 {

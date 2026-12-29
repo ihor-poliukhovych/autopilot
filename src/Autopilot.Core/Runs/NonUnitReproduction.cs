@@ -21,7 +21,7 @@ public sealed record NonUnitReproductionResult(bool Accepted, IReadOnlyList<stri
 }
 
 /// <summary>
-/// Implement step for a bug that no unit test can show (task 472, slice 3). The bug was reproduced in the dev
+/// Implement step for a bug that no unit test can show. The bug was reproduced in the dev
 /// environment; the step keeps that evidence in the run's records and builds the "Post-deploy check" section of the
 /// pull request text, where every step says whether it is safe on prod. A step with no mark rejects the whole input.
 /// </summary>

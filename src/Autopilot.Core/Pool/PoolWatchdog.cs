@@ -6,7 +6,7 @@ namespace Autopilot.Core.Pool;
 public sealed class PoolStartRefusedException(string message) : Exception(message);
 
 /// <summary>
-/// Task 1199. Starts the pool again when its heartbeat is older than <see cref="Limit"/> and the machine did not restart (a restart
+/// Starts the pool again when its heartbeat is older than <see cref="Limit"/> and the machine did not restart (a restart
 /// is the scheduled start's job). A fresh heartbeat, a person's pause, an empty pool or a live run: nothing happens. One line in
 /// <c>pool.log</c> says <c>restarted by watchdog</c>. The start is made once per limit, so a run that has not beaten yet is not doubled.
 /// A run whose process lives while its heartbeat is old is not started again; one line in <c>pool.log</c> says so, once per run

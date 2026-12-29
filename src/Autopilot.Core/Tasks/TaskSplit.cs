@@ -64,7 +64,7 @@ public sealed class TaskSplit(LocalTaskService tasks, PoolService pool)
     /// <summary>The child body followed by a <c>Paths:</c> line, the format <see cref="PoolTaskHints.PathsFrom"/> reads.</summary>
     private static string BodyWithPaths(SplitProposal proposal)
     {
-        // Task 821: only real globs reach the Paths line; a note such as "src/X (a.cs, b.cs)" is read as the files it names.
+        // Only real globs reach the Paths line; a note such as "src/X (a.cs, b.cs)" is read as the files it names.
         var text = new StringBuilder(TaskPaths.Normalize(proposal.Body).TrimEnd());
         var paths = TaskPaths.Globs(proposal.Paths);
         if (paths.Count > 0)

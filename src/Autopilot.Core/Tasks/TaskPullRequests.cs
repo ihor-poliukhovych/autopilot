@@ -27,7 +27,7 @@ public sealed record TaskPullRequest(string Title, string Url, string State, str
 
     public bool IsMerged => string.Equals(State, "MERGED", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>True when the title starts with <c>#&lt;number&gt;</c> and a space: <c>#12 </c> is task 12, never task 1 or 123.</summary>
+    /// <summary>True when the title starts with <c>#&lt;number&gt;</c> and a space: <c>#12 </c> is number 12, never 1 or 123.</summary>
     public bool IsFor(int taskNumber) =>
         Title.StartsWith($"#{taskNumber.ToString(CultureInfo.InvariantCulture)} ", StringComparison.Ordinal);
 }

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Autopilot.Core.Scheduling;
 
-/// <summary>Why a scheduled run could not even start: when, which build, and the message (task 697).</summary>
+/// <summary>Why a scheduled run could not even start: when, which build, and the message.</summary>
 public sealed record ScheduleFailure(DateTimeOffset At, string Version, string Message);
 
 /// <summary>

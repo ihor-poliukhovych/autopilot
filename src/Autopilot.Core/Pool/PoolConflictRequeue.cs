@@ -15,7 +15,8 @@ namespace Autopilot.Core.Pool;
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
     ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null,
-    Func<string, string>? runFolder = null, PushedHeadStore? pushed = null)
+    Func<string, string>? runFolder = null, PushedHeadStore? pushed = null,
+    Action<string>? log = null)
 {
     /// <summary>How often an update may start without a result on one base head before the task is rebuilt.</summary>
     public const int MaxUpdateTries = 2;
@@ -23,11 +24,15 @@ public sealed class PoolConflictRequeue(
     /// <summary>How long a look that cannot update leaves an unfinished update to a pool run before it queues the rebuild.</summary>
     public static readonly TimeSpan LeftForPool = TimeSpan.FromHours(2);
 
+    /// <summary>After this many looks in a row at which one task's attempt file could not be read, a person gets one Inbox signal.</summary>
+    public const int UnreadableLooksBeforeSignal = 3;
+
     private enum UpdateEnd
     {
         Updated,
         Rebuild,
         Later,
+        Unreadable,
     }
 
     /// <summary>The tasks put back in the pool by this look.</summary>
@@ -89,13 +94,14 @@ public sealed class PoolConflictRequeue(
 
             var queued = false;
             var updated = false;
+            var unreadable = false;
             if (conflicting)
             {
                 var url = open[0].Url;
                 if (!PoolOnly(task.Id, open))
                 {
                     store.Record(task.Id, mainHead!, url, now);
-                    store.ClearAttempt(task.Number);
+                    TryClearAttempt(task);
                     // ADR 0269: the head is not one the pool pushed (or nothing is recorded), so a person's commits may be on it.
                     // No rebuild, no update, nothing written to GitHub; the Inbox gets the signal once per main head.
                     var person = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
@@ -107,16 +113,17 @@ public sealed class PoolConflictRequeue(
 
                 if (open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
                 {
-                    var end = await UpdateInPlaceAsync(task, url, prBranch, mainHead!, now, ct).ConfigureAwait(false);
+                    var end = await UpdateInPlaceAsync(task, url, prBranch, mainHead!, runId, now, ct).ConfigureAwait(false);
                     if (end == UpdateEnd.Later)
                     {
                         continue;
                     }
 
+                    unreadable = end == UpdateEnd.Unreadable;
                     updated = end == UpdateEnd.Updated;
                 }
 
-                if (!updated)
+                if (!updated && !unreadable)
                 {
                     pool.Add(task.Id);
                     var signal = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
@@ -127,8 +134,12 @@ public sealed class PoolConflictRequeue(
 
                 // Only now, after the update ended (pushed, failed or fell back to a rebuild): a pool stopped meanwhile
                 // leaves the head unrecorded, so the next look on the same base head tries the update again.
-                store.Record(task.Id, mainHead!, url, now);
-                store.ClearAttempt(task.Number);
+                // An unreadable attempt file leaves the head unrecorded too: the next look tries the task again.
+                if (!unreadable)
+                {
+                    store.Record(task.Id, mainHead!, url, now);
+                    TryClearAttempt(task);
+                }
             }
 
             if (red is not null)
@@ -152,9 +163,31 @@ public sealed class PoolConflictRequeue(
     /// ADR 0241, 0310: brings the task's own branch up to date, when this look can. The update is stored before it starts, so
     /// one that never ends (a stopped or killed process, an error) is known to the next look.
     /// </summary>
-    private async Task<UpdateEnd> UpdateInPlaceAsync(LocalTask task, string url, string branch, string mainHead, DateTimeOffset now, CancellationToken ct)
+    private async Task<UpdateEnd> UpdateInPlaceAsync(LocalTask task, string url, string branch, string mainHead, string runId, DateTimeOffset now, CancellationToken ct)
     {
-        var last = store.Attempt(task.Number) is { } a && string.Equals(a.MainHead, mainHead, StringComparison.OrdinalIgnoreCase) ? a : null;
+        ConflictUpdateAttempt? stored;
+        try
+        {
+            stored = store.Attempt(task.Number);
+            store.ClearUnreadable(task.Number);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only this task waits for the next look; the other tasks of this look are still handled. A red CI is still sent back.
+            log?.Invoke($"{task.Id}: conflict update: the attempt file of task {task.Number} could not be read, the task is left for the next look: {ex.Message}");
+            if (store.NoteUnreadable(task.Number) == UnreadableLooksBeforeSignal)
+            {
+                var file = store.AttemptFile(task.Number);
+                var signal = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
+                    [$"the pull request {url} conflicts with {baseBranch} but the attempt file {file} could not be read at {UnreadableLooksBeforeSignal} looks in a row: {ex.Message}",
+                        $"a person must fix or remove the file {file}; until then the conflict of this task is not handled"], [], now);
+                events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
+            }
+
+            return UpdateEnd.Unreadable;
+        }
+
+        var last = stored is { } a && string.Equals(a.MainHead, mainHead, StringComparison.OrdinalIgnoreCase) ? a : null;
         if (last is { Tries: >= MaxUpdateTries })
         {
             tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update was started {last.Tries} times and never got a result. The task is rebuilt.", "autopilot");
@@ -168,7 +201,13 @@ public sealed class PoolConflictRequeue(
 
         var tries = last?.Tries ?? 0;
         var stopped = new ConflictUpdateAttempt(mainHead, tries, now);
-        store.SetAttempt(task.Number, stopped with { Tries = ++tries });
+        if (!TrySetAttempt(task, stopped with { Tries = tries + 1 }))
+        {
+            // Not counted, so not started: an update that cannot be counted could be repeated without a limit.
+            return UpdateEnd.Later;
+        }
+
+        tries++;
         PublishedUpdateResult update;
         try
         {
@@ -182,12 +221,13 @@ public sealed class PoolConflictRequeue(
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
-            store.SetAttempt(task.Number, stopped);
+            TrySetAttempt(task, stopped);
             ct.ThrowIfCancellationRequested();
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // Also an OperationCanceledException of something else than the pool (an HTTP timeout): the pool's own token is not cancelled here.
             var next = tries < MaxUpdateTries ? "It is tried again." : "The task is rebuilt.";
             tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update ended with an error (attempt {tries} of {MaxUpdateTries}): {ex.Message} {next}", "autopilot");
             return tries < MaxUpdateTries ? UpdateEnd.Later : UpdateEnd.Rebuild;
@@ -196,7 +236,7 @@ public sealed class PoolConflictRequeue(
         if (update.ClaimMissing)
         {
             // ADR 0261: nothing is pushed and nothing rebuilt without the claim; the next look tries again.
-            store.SetAttempt(task.Number, stopped);
+            TrySetAttempt(task, stopped);
             store.Record(task.Id, string.Empty, url, now);
             return UpdateEnd.Later;
         }
@@ -208,12 +248,67 @@ public sealed class PoolConflictRequeue(
             return UpdateEnd.Rebuild;
         }
 
+        if (update.HeadStoreFailure is { } storeFailure)
+        {
+            // The branch is pushed. Try once more to store its head as the pool's own, so the next look does not take the commits for a person's.
+            var again = TryStoreHead(task.Id, branch, update.PushedHead);
+            tasks.Comment(task.Number, $"The branch {branch} of the pull request {url} was pushed, but storing its head failed: {storeFailure}."
+                + (again ? " The head was stored on a second try." : " The next look may take the commits for a person's.") + warned, "autopilot");
+            return UpdateEnd.Updated;
+        }
+
         if (warned.Length > 0)
         {
             tasks.Comment(task.Number, $"The pull request {url} was updated in place ({update.Detail}).{warned}", "autopilot");
         }
 
         return UpdateEnd.Updated;
+    }
+
+    /// <summary>Writes the attempt file; a write error holds only this task (false), it never ends the look.</summary>
+    private bool TrySetAttempt(LocalTask task, ConflictUpdateAttempt attempt)
+    {
+        try
+        {
+            store.SetAttempt(task.Number, attempt);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"{task.Id}: conflict update: the attempt file of task {task.Number} could not be written: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void TryClearAttempt(LocalTask task)
+    {
+        try
+        {
+            store.ClearAttempt(task.Number);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"{task.Id}: conflict update: the attempt file of task {task.Number} could not be removed: {ex.Message}");
+        }
+    }
+
+    private bool TryStoreHead(string taskId, string branch, string? head)
+    {
+        if (pushed is null || string.IsNullOrWhiteSpace(head))
+        {
+            return false;
+        }
+
+        try
+        {
+            pushed.Record(taskId, branch, head, TimeProvider.System.GetUtcNow());
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"{taskId}: conflict update: the pushed head {head} of {branch} could not be stored: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>True when the one open pull request's head is a commit the pool pushed. Anything else (no record, several pull requests, a fork) is a person's.</summary>
@@ -235,7 +330,7 @@ public sealed class PoolConflictRequeue(
             return open[0];
         }
 
-        // Task 1304: the same head is sent back again only when a check run that was not sent back has failed (a restart that failed again).
+        // The same head is sent back again only when a check run that was not sent back has failed (a restart that failed again).
         if (CiRework.LastChecks(folder) is { } sent)
         {
             var known = sent.Select(CiRework.CheckKey).ToHashSet(StringComparer.Ordinal);

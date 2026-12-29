@@ -54,7 +54,7 @@ public sealed record PoolDecision(
     long? CarriedFrom = null,
     bool OutsidePool = false);
 
-/// <summary>Why a task was not active (task 817). None of this time counts against its hours.</summary>
+/// <summary>Why a task was not active. None of this time counts against its hours.</summary>
 public static class TaskWaitKinds
 {
     public const string Gate = "gate";
@@ -82,7 +82,7 @@ public sealed record ParkReviewState(bool ExtraAttemptUsed, bool Held, DateTimeO
 }
 
 /// <summary>
-/// How a task stood before the final outcome of its used-up budget (task 748): the outcome, the task text before a
+/// How a task stood before the final outcome of its used-up budget: the outcome, the task text before a
 /// rewrite, the subtasks a split created and its counted failures.
 /// </summary>
 public sealed record BudgetEndUndo(string Outcome, string? Title, string? Body, IReadOnlyList<string> Created, int Failures);
@@ -155,7 +155,7 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
 /// </summary>
 public sealed class PoolStateStore(Workspace.Workspace workspace, string projectKey)
 {
-    /// <summary>The review of Inbox questions outside the pool (#843): its lock, progress, notes and saved verdicts.</summary>
+    /// <summary>The review of Inbox questions outside the pool: its lock, progress, notes and saved verdicts.</summary>
     public MasterReviewStore Review(Func<int, bool>? isProcessAlive = null) => new(workspace, projectKey, isProcessAlive);
 
     // ---------- decisions ----------
@@ -164,7 +164,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
     private const string PutBackMarker = "@put-back";
 
-    // A final outcome of a used-up budget (task 748) is stored the same way, as 'failure' with this category.
+    // A final outcome of a used-up budget is stored the same way, as 'failure' with this category.
     private const string BudgetEndMarker = "@budget-end";
 
     // A decision about a task signal (ADR 0054) is stored the same way.
@@ -383,7 +383,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             .ToList();
     }
 
-    /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed (task 681). It only records.</summary>
+    /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed. It only records.</summary>
     public bool RecordRegression(string workItemId, string kind) =>
         new Runs.RegressionStore(workspace, projectKey).Record(workItemId, kind);
 
@@ -540,7 +540,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
-    // ---------- free pauses for a failed helper run (task 745) ----------
+    // ---------- free pauses for a failed helper run ----------
 
     /// <summary>How many free pauses in a row a failed helper run (master or triage) has caused for this task.</summary>
     public int HelperPauses(string workItemId)
@@ -573,7 +573,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
-    // ---------- the master's decision window (task 747) ----------
+    // ---------- the master's decision window ----------
 
     /// <summary>Counts one real decision of the pool master; rows older than <paramref name="keepSince"/> are dropped.</summary>
     public void CountMasterDecision(string workItemId, DateTimeOffset at, DateTimeOffset keepSince)
@@ -710,7 +710,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$d", detail));
     }
 
-    /// <summary>Records the command the running gate of a slot executes now (task 919); null when it ended. Does not change the stage.</summary>
+    /// <summary>Records the command the running gate of a slot executes now; null when it ended. Does not change the stage.</summary>
     public void SetStep(string workItemId, Facts.GateStepNote? step)
     {
         using var connection = workspace.Open();
@@ -769,7 +769,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return ids.ToHashSet(StringComparer.Ordinal);
     }
 
-    // ---------- a person stops one slot (task 852) ----------
+    // ---------- a person stops one slot ----------
 
     /// <summary>The park reason of a task a person stopped in its slot; the task is parked as interrupted.</summary>
     public const string PersonSlotStopReason = "Stopped by a person";
@@ -1041,8 +1041,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return interrupted;
     }
 
-    // #537: an interrupted row says "the task is still in the pool"; when the task is not in the pool (closed, merged, removed) the row is stale.
-    // Task 1034: a task closed while its pool item stayed (a tracker copy the query no longer returns) is closed all the same.
+    // An interrupted row says "the task is still in the pool"; when the task is not in the pool (closed, merged, removed) the row is stale.
+    // A task closed while its pool item stayed (a tracker copy the query no longer returns) is closed all the same.
     private void DropInterruptedOutsidePool(Microsoft.Data.Sqlite.SqliteConnection connection) =>
         Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND state = 'interrupted' "
             + "AND (work_item_id NOT IN (SELECT work_item_id FROM pool_items WHERE project_key = $k) "
@@ -1097,7 +1097,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             return $"host restart, the machine started at {Utc(booted)}";
         }
 
-        // Task 1199: the machine stayed up, so the process itself ended. The host's event log may say how (crash, out of memory).
+        // The machine stayed up, so the process itself ended. The host's event log may say how (crash, out of memory).
         if (lastBeat is { } beat && (HostEvents ?? DefaultHostEvents) is { } events)
         {
             foreach (var pid in deadPids)
@@ -1119,7 +1119,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return null;
     }
 
-    /// <summary>Reads the host's event log for how a pool process ended (task 1199). Null reads nothing.</summary>
+    /// <summary>Reads the host's event log for how a pool process ended. Null reads nothing.</summary>
     public IHostEventLog? HostEvents { get; set; }
 
     /// <summary>The reader used when <see cref="HostEvents"/> is not set; the CLI and the web host set it on Windows. Null in tests.</summary>
@@ -1128,11 +1128,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>Adds one line to the pool log.</summary>
     public void AppendPoolLog(string line) => WritePoolLog(line);
 
-    /// <summary>Task 1199: a clean end of a pool run leaves <c>stopped: &lt;cause&gt;</c> in the pool log.</summary>
+    /// <summary>A clean end of a pool run leaves <c>stopped: &lt;cause&gt;</c> in the pool log.</summary>
     public void LogStopped(DateTimeOffset at, int pid, string cause) =>
         WritePoolLog($"{Utc(at)} stopped: {cause.ReplaceLineEndings(" ")} (pid {pid})");
 
-    /// <summary>Task 1199: an unhandled exception that ends a pool run leaves its type, message, task and stack in the pool log.</summary>
+    /// <summary>An unhandled exception that ends a pool run leaves its type, message, task and stack in the pool log.</summary>
     public void LogCrash(DateTimeOffset at, int pid, string? taskId, Exception ex) =>
         WritePoolLog($"{Utc(at)} crashed: unhandled {ex.GetType().FullName}: {ex.Message.ReplaceLineEndings(" ")}"
             + $"{(taskId is null ? string.Empty : $"; slot task {taskId}")} (pid {pid}); stack: {(ex.StackTrace ?? "none").ReplaceLineEndings(" | ")}");
@@ -1348,7 +1348,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return rows.Count(s => Db.ParseStamp(s) > now.AddHours(-24));
     }
 
-    // ---------- the budget of one task (task 748) ----------
+    // ---------- the budget of one task ----------
 
     /// <summary>
     /// The agent runs of the tasks since each task's budget started (the start of time when it never was reset), oldest

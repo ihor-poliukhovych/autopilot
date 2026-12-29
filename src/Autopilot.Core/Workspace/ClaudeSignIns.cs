@@ -27,7 +27,7 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
 
     /// <summary>
     /// Set when the first sign-in was added from the UI while the default one was in use: the default sign-in then stays in
-    /// the rotation next to the added ones, so adding a sign-in never signs out the existing one (task 850).
+    /// the rotation next to the added ones, so adding a sign-in never signs out the existing one.
     /// </summary>
     public const string IncludeDefaultSetting = "claude.signIns.includeDefault";
 

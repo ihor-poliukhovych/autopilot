@@ -29,7 +29,7 @@ public static class CiRework
     /// <summary>Who a check run is: its name and its address (the job or run URL), so a restart is another run of the same name.</summary>
     public static string CheckKey(TaskPullRequestCheck check) => $"{check.Name}\t{check.Url}";
 
-    /// <summary>The check runs that sent the task back for <see cref="LastHead"/>, or null when none were stored (a request written before task 1304).</summary>
+    /// <summary>The check runs that sent the task back for <see cref="LastHead"/>, or null when none were stored (a request written by an older build, before check runs were stored).</summary>
     public static IReadOnlyList<TaskPullRequestCheck>? LastChecks(string runFolder)
     {
         var path = Path.Combine(runFolder, ChecksFileName);

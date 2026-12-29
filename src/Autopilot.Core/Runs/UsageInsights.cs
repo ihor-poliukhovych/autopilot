@@ -13,10 +13,10 @@ public sealed record UsageInsights(
 {
     public const string UnknownModel = "unknown";
 
-    /// <summary>The seven speed and quality metrics (task 678), next to the usage data. Empty until a caller sets them.</summary>
+    /// <summary>The seven speed and quality metrics, next to the usage data. Empty until a caller sets them.</summary>
     public IReadOnlyList<QualityMetric> Quality { get; init; } = [];
 
-    /// <summary>The funnel by week (task 1069). Null until a caller sets it.</summary>
+    /// <summary>The funnel by week. Null until a caller sets it.</summary>
     public QualityFunnel? Funnel { get; init; }
 
     /// <summary>

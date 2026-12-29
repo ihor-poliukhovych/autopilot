@@ -3,7 +3,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Core.Knowledge;
 
-/// <summary>The hard limits of one question to the knowledge base (task 728).</summary>
+/// <summary>The hard limits of one question to the knowledge base.</summary>
 public static class KbAskLimits
 {
     public const int MaxQuestionChars = 500;

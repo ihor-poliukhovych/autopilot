@@ -70,7 +70,7 @@ public sealed partial class PoolRunner
 
                             attempted.Add(id);
 
-                            // Task 861: a task the integration branch already holds gets no agent, also not an early triage.
+                            // A task the integration branch already holds gets no agent, also not an early triage.
                             if (await tasks.IntegratedAsync(id, token).ConfigureAwait(false) is not null
                                 || (await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
                                 || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
@@ -111,6 +111,7 @@ public sealed partial class PoolRunner
             }
             catch (OperationCanceledException)
             {
+                // The pool is stopping; the look-ahead ends with it.
             }
             catch (Exception)
             {
@@ -118,7 +119,7 @@ public sealed partial class PoolRunner
             }
             finally
             {
-                try { await Task.WhenAll(active).ConfigureAwait(false); } catch (Exception) { }
+                try { await Task.WhenAll(active).ConfigureAwait(false); } catch (Exception) { /* each triage reports its own failure; this only waits for them to end */ }
             }
         }
 
@@ -201,7 +202,7 @@ public sealed partial class PoolRunner
                 var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
                 var verdict = await _runner.AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, NoPause, decisions,
                     decisionLimit, tasks, token).ConfigureAwait(false);
-                // The decision limit (task 747) holds every further answer until the window frees a place: the task's own
+                // The decision limit holds every further answer until the window frees a place: the task's own
                 // run answers it then.
                 if (verdict.Stop is not null || verdict.Down is not null || verdict.Held is not null)
                 {

@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>What a running slot is doing, in one line for <c>pool status</c> and the Pool page (task 919).</summary>
+/// <summary>What a running slot is doing, in one line for <c>pool status</c> and the Pool page.</summary>
 public static class PoolSlotText
 {
     /// <summary>

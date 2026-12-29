@@ -15,7 +15,7 @@ public sealed record ConflictUpdateAttempt(string? MainHead, int Tries, DateTime
 /// the workspace database; the claim of the look that works on a task now, a task lock (so it ends with its process); and the
 /// update that has no result yet, a small file per task in the project folder, which an older build does not read.
 /// </summary>
-public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null)
+public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null, Func<string, string>? readFile = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -35,13 +35,16 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
         }
     }
 
-    /// <summary>The update of the task without a result, or null. A file that cannot be read counts as none.</summary>
+    /// <summary>
+    /// The update of the task without a result, or null. A file that is not JSON counts as none; an I/O or permission error is
+    /// thrown to the caller, which stops only that task.
+    /// </summary>
     public ConflictUpdateAttempt? Attempt(int taskNumber)
     {
         var path = AttemptPath(taskNumber);
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<ConflictUpdateAttempt>(File.ReadAllText(path), Json) : null;
+            return File.Exists(path) ? JsonSerializer.Deserialize<ConflictUpdateAttempt>((readFile ?? File.ReadAllText)(path), Json) : null;
         }
         catch (JsonException)
         {
@@ -62,6 +65,46 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
         if (File.Exists(AttemptPath(taskNumber)))
         {
             File.Delete(AttemptPath(taskNumber));
+        }
+    }
+
+    /// <summary>The full path of the task's attempt file, for a message to a person.</summary>
+    public string AttemptFile(int taskNumber) => AttemptPath(taskNumber);
+
+    /// <summary>
+    /// Counts one more look in a row at which the attempt file could not be read, and returns the count. The count is a small
+    /// file next to the attempt file, never a column or a table (ADR 0310). A count that cannot be stored is 1.
+    /// </summary>
+    public int NoteUnreadable(int taskNumber)
+    {
+        var path = AttemptPath(taskNumber) + ".unreadable";
+        try
+        {
+            var count = File.Exists(path) && int.TryParse(File.ReadAllText(path), NumberStyles.Integer, CultureInfo.InvariantCulture, out var before) ? before : 0;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, (++count).ToString(CultureInfo.InvariantCulture));
+            return count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 1;
+        }
+    }
+
+    /// <summary>Forgets the count of unreadable looks of the task; never throws.</summary>
+    public void ClearUnreadable(int taskNumber)
+    {
+        try
+        {
+            var path = AttemptPath(taskNumber) + ".unreadable";
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The count stays; the next readable look tries again.
         }
     }
 

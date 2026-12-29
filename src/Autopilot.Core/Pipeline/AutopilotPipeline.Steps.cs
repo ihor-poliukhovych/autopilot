@@ -672,7 +672,7 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>
     /// Appends the finished review round to review-rounds.json and stores its verdict and the number of blocking findings on the
-    /// reviewer step (#495), so the Pipeline panel can name each round. A history that cannot be written is logged and never fails the run.
+    /// reviewer step, so the Pipeline panel can name each round. A history that cannot be written is logged and never fails the run.
     /// </summary>
     private static async Task RecordRoundAsync(AutopilotPipeline p, StepRun run, int round, ReviewResult? review, CancellationToken ct)
     {
@@ -689,7 +689,7 @@ public sealed partial class AutopilotPipeline
         {
             await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(run.RunFolder, round, review, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) // The history only feeds the Pipeline panel; the review itself stays valid.
         {
         }
     }
@@ -704,7 +704,7 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private sealed class GateStep(AutopilotPipeline p) : IPipelineStep
     {
-        /// <summary>The run folder file the gate appends its start, commands and ends to as it goes (task 919).</summary>
+        /// <summary>The run folder file the gate appends its start, commands and ends to as it goes.</summary>
         public const string GateProgressFile = "gate-progress.txt";
 
         public bool NeedsWorktree => true;
@@ -739,7 +739,7 @@ public sealed partial class AutopilotPipeline
             // The changed assertions of existing tests, when approving them is all that is left (ADR 0203).
             IReadOnlyList<AssertionChange>? held = null;
             RedTestCheck existingCheck = new([], []);
-            // Advice only (task 806): the draft targets the base branch of this run, which may not be the branch of the
+            // Advice only: the draft targets the base branch of this run, which may not be the branch of the
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
@@ -784,7 +784,7 @@ public sealed partial class AutopilotPipeline
                     }
                     else
                     {
-                        // The run folder shows what the gate does while it runs, and the slot shows the command and its minutes (task 919).
+                        // The run folder shows what the gate does while it runs, and the slot shows the command and its minutes.
                         var progressFile = Path.Combine(run.RunFolder, GateProgressFile);
                         var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note),
                             reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok),
@@ -898,7 +898,7 @@ public sealed partial class AutopilotPipeline
                 }
 
                 // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
-                // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
+                // task to a whole new attempt: it is fixed in this round on the same branch instead (D-097).
                 var untested = input.Tests.NotRun is not null;
                 var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(Autopilot.Core.Tasks.AcceptanceRemoval.WithoutProposed(atResults, run.Triage))) : null;
                 if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
@@ -980,7 +980,7 @@ public sealed partial class AutopilotPipeline
             return null;
         }
 
-        // The result of every check as the pipeline page lists them (#488, ADR 0158), in its order, a failed one with its rules.
+        // The result of every check as the pipeline page lists them (ADR 0158), in its order, a failed one with its rules.
         // Builds and Tests pass are written only when the gate built or the diff alone broke a rule of theirs.
         private static void RecordGateChecks(string runFolder, GateInput input, GateDecision decision, bool security)
         {
@@ -1212,7 +1212,7 @@ public sealed partial class AutopilotPipeline
             if (await p.Options.WorkItems.GetAsync(id, ct).ConfigureAwait(false) is not { } current || current.Finished
                 || string.Equals(current.State, "closed", StringComparison.OrdinalIgnoreCase))
             {
-                // Task 1091: closed while it ran, so its work is not published.
+                // The task was closed while it ran, so its work is not published.
                 p.Write($"{id}: closed while running, not publishing");
                 return new ImplementResult(id, ImplementOutcome.Failed, "The task was closed while it ran, so nothing is published.", run.Branch, run.RunFolder, decision);
             }

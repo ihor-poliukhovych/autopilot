@@ -150,7 +150,7 @@ public static class ProjectAutoSetup
 
     /// <summary>
     /// The history without merge subjects, and pull request titles read from merge subjects when the tracker gave none
-    /// ("Merged PR 12: title" of Azure DevOps, "title (#12)" of a GitHub squash merge).
+    /// ("Merged PR 12: title" of Azure DevOps, "title (#n)" of a GitHub squash merge).
     /// </summary>
     public static ConventionInput CleanHistory(ConventionInput history)
     {
@@ -169,7 +169,7 @@ public static class ProjectAutoSetup
             titles = found.Count > 0 ? found : null;
         }
 
-        // A squash merge subject is also the commit itself: keep it as a commit, without the "(#12)".
+        // A squash merge subject is also the commit itself: keep it as a commit, without the "(#n)" suffix.
         commits = [.. commits.Select(s => SquashSuffix.Match(s.Trim()) is { Success: true } q ? q.Groups[1].Value.Trim() : s)];
         return history with { CommitSubjects = commits, PullRequestTitles = titles };
     }

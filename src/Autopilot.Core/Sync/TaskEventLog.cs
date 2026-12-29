@@ -94,7 +94,7 @@ public static class TaskEventNames
 /// <summary>
 /// One lifecycle event as it is stored once in the project's event log (ADR 0110). The common part is in every event; the
 /// rest is filled only for the events that have it, and left out of the JSON otherwise. This JSON is the contract that the
-/// prompt automations, and later the write-back (#898) and the release check (#900), read.
+/// prompt automations, and later the write-back and the release check, read.
 /// </summary>
 public sealed record TaskEvent
 {

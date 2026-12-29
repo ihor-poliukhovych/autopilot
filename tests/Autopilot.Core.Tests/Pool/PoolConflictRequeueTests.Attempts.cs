@@ -1,3 +1,4 @@
+using Autopilot.Core.Config;
 using Autopilot.Core.Pool;
 using Microsoft.Data.Sqlite;
 
@@ -91,13 +92,14 @@ public sealed partial class PoolConflictRequeueTests
         Assert.Empty(CommentBodies());
     }
 
-    [Fact]
-    public async Task An_update_that_throws_is_commented_tried_a_limited_number_of_times_and_then_rebuilt()
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(TaskCanceledException))] // a cancellation that is not the pool's stop, as an HTTP timeout throws it
+    public async Task An_update_that_throws_is_commented_tried_a_limited_number_of_times_and_then_rebuilt(Type error)
     {
         var (_, _, mainHead, git) = await ConflictingPoolBranchAsync(codeConflict: true);
         var agent = 0;
-        var requeue = RequeueWith(git, () => null, () => { agent++; throw new InvalidOperationException("the runner broke"); });
-
+        var requeue = RequeueWith(git, () => null, () => { agent++; throw (Exception)Activator.CreateInstance(error, "the runner broke")!; });
         Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
         Assert.Contains("attempt 1 of 2", Assert.Single(CommentBodies()), StringComparison.Ordinal);
         Assert.Contains("the runner broke", CommentBodies()[0], StringComparison.Ordinal);
@@ -116,12 +118,24 @@ public sealed partial class PoolConflictRequeueTests
     public async Task An_update_that_never_gets_a_result_is_not_started_a_third_time(bool laterLookCanUpdate)
     {
         var (_, _, mainHead, git) = await ConflictingPoolBranchAsync(codeConflict: true);
+        var file = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", $"{_task.Number}.json");
         var agent = 0;
-        // A cancellation that is not the look's own stop, as a killed or timed out run leaves it: nothing says how it ended.
-        var requeue = RequeueWith(git, () => null, () => { agent++; throw new OperationCanceledException(); });
+        var leftByAKill = string.Empty;
+        CancellationTokenSource? current = null;
+        var requeue = RequeueWith(git, () => null, () =>
+        {
+            agent++;
+            // What is on disk while the update runs is all that a killed process leaves behind.
+            leftByAKill = File.ReadAllText(file);
+            current!.Cancel();
+            throw new OperationCanceledException(current.Token);
+        });
         for (var i = 0; i < 2; i++)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+            using var source = current = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow, source.Token));
+            // The stop took the start back; a kill would not have, so put the file of the running update there again.
+            File.WriteAllText(file, leftByAKill);
         }
 
         var next = laterLookCanUpdate ? requeue : _requeue;
@@ -176,6 +190,92 @@ public sealed partial class PoolConflictRequeueTests
         Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
         Assert.DoesNotContain(log, l => l.Contains("existingtest.unreported", StringComparison.Ordinal));
         Assert.DoesNotContain(CommentBodies(), c => c.Contains("existingtest.unreported", StringComparison.Ordinal));
+    }
+
+    private ConflictRequeueStore UnreadableAttemptStore()
+    {
+        var path = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", _task.Number + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{}");
+        return new ConflictRequeueStore(_workspace, "shop", null, _ => throw new UnauthorizedAccessException("access denied"));
+    }
+
+    private IReadOnlyList<TaskSignal> Signals(string kind) =>
+        [.. _events.OfKind(PoolRunEvent.TaskSignal).Select(TaskSignal.Parse).OfType<TaskSignal>().Where(s => s.Kind == kind)];
+
+    [Fact]
+    public async Task A_red_ci_is_still_sent_back_when_the_attempt_file_cannot_be_read()
+    {
+        _source.Mergeable = "CONFLICTING";
+        RedCheck(HeadA);
+        _pushed.Record(_task.Id, "autopilot/1", HeadA, DateTimeOffset.UtcNow);
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => "stale"), UnreadableAttemptStore());
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", HeadB, DateTimeOffset.UtcNow));
+
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Single(Signals(TaskSignalKinds.CiFailure));
+        Assert.Empty(Signals(TaskSignalKinds.PrConflict));
+    }
+
+    [Fact]
+    public async Task A_person_gets_one_signal_after_a_fixed_number_of_unreadable_looks_and_not_again()
+    {
+        _source.Mergeable = "CONFLICTING";
+        PoolHead(HeadA);
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => "stale"), UnreadableAttemptStore());
+
+        for (var look = 1; look <= PoolConflictRequeue.UnreadableLooksBeforeSignal + 2; look++)
+        {
+            Assert.Empty(await requeue.RunAsync("run1", HeadB, DateTimeOffset.UtcNow));
+            Assert.Equal(look >= PoolConflictRequeue.UnreadableLooksBeforeSignal ? 1 : 0, Signals(TaskSignalKinds.PrConflict).Count);
+        }
+
+        var facts = string.Join(' ', Signals(TaskSignalKinds.PrConflict)[0].Facts);
+        Assert.Contains($"{_task.Number}.json", facts, StringComparison.Ordinal);
+        Assert.Contains("a person must fix or remove", facts, StringComparison.Ordinal);
+        Assert.Empty(_pool.List());
+    }
+
+    [Fact]
+    public async Task A_write_error_of_the_attempt_file_holds_only_its_own_task()
+    {
+        var second = AddSecondConflictingTask();
+        // A folder where the temporary file goes: writing it is refused.
+        var blocked = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", _task.Number + ".json.tmp");
+        Directory.CreateDirectory(blocked);
+        var log = new List<string>();
+        var requeue = RequeueWithUpdater(PrecheckUpdater(id => id == _task.Id ? null : "stale"), log: log.Add);
+
+        Assert.Equal([second.Id], await requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        Assert.Contains(log, l => l.Contains(_task.Id, StringComparison.Ordinal) && l.Contains("could not be written", StringComparison.Ordinal));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
+    [Fact]
+    public async Task A_refused_removal_of_the_temporary_worktree_after_the_push_is_no_failed_update()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        var calls = new List<string>();
+        var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false }, Commands = new CommandsConfig { Regenerate = ["regen"] }, WritablePaths = ["src/**", "tests/**", "gen/**"] };
+        var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])),
+            null, (_, dir, _, _, _) =>
+            {
+                File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            }, _pushed, (_, _) => { calls.Add("claim"); return Task.FromResult(true); }, (_, _, _, _) => { calls.Add("off"); return Task.FromResult<string?>(null); },
+            removeWorktree: (_, _) => throw new UnauthorizedAccessException("access denied"));
+
+        var result = await updater.UpdateAsync(_task.Id, "autopilot/1");
+
+        Assert.True(result.Updated, result.Detail);
+        Assert.Equal(["claim", "off"], calls);
+        Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+        Assert.Empty(CommentBodies());
+        Assert.NotNull(mainHead);
     }
 
     [Fact]

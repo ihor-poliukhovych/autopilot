@@ -8,7 +8,7 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Core.Triage;
 
 /// <summary>
-/// Decides whether a new triage prompt version needs an automatic re-triage (task 842). The last version a project saw is
+/// Decides whether a new triage prompt version needs an automatic re-triage. The last version a project saw is
 /// kept in the workspace settings. Staleness keeps its meaning: a triage is stale only when <see cref="TriagePromptVersion"/>
 /// changed; saving settings never starts this.
 /// </summary>

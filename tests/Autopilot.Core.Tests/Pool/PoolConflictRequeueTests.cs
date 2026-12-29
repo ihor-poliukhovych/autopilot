@@ -614,9 +614,10 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
         PoolHead(taskHead);
         var stopped = true;
-        var requeue = RequeueWith(git, () => stopped ? throw new OperationCanceledException() : null, () => true);
+        using var poolStop = new CancellationTokenSource();
+        var requeue = RequeueWith(git, () => { if (stopped) { poolStop.Cancel(); throw new OperationCanceledException(poolStop.Token); } return null; }, () => true);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow, poolStop.Token));
         Assert.Null(new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
         Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
 
@@ -624,6 +625,130 @@ public sealed partial class PoolConflictRequeueTests : IDisposable
         Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
         Assert.NotEqual(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
         Assert.Equal(mainHead, new ConflictRequeueStore(_workspace, "shop").LastHead(_task.Id));
+    }
+
+    /// <summary>A second published task with a conflicting pull request, listed after the first one.</summary>
+    private LocalTask AddSecondConflictingTask()
+    {
+        var second = _tasks.Add("Add the other thing");
+        new RunStore(_workspace, "shop").Record(new ImplementResult(second.Id, ImplementOutcome.Published, "ok", $"autopilot/{second.Number}", null, new GateDecision(GateOutcome.Passed, [])), DateTimeOffset.UtcNow);
+        _pushed.Record(second.Id, $"autopilot/{second.Number}", "p002", DateTimeOffset.UtcNow);
+        _pushed.Record(_task.Id, "autopilot/1", "p001", DateTimeOffset.UtcNow);
+        _source.Listed =
+        [
+            new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", "OPEN", Head: "autopilot/1", Mergeable: "CONFLICTING", HeadSha: "p001"),
+            new TaskPullRequest($"#{second.Number} Add the other thing", "https://github.com/acme/shop/pull/8", "OPEN", Head: $"autopilot/{second.Number}", Mergeable: "CONFLICTING", HeadSha: "p002"),
+        ];
+        return second;
+    }
+
+    private PoolConflictRequeue RequeueWithUpdater(PublishedBranchUpdater? updater, ConflictRequeueStore? store = null, Action<string>? log = null) =>
+        new(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            store ?? new ConflictRequeueStore(_workspace, "shop"), _source, "main", null, updater, RunFolder, _pushed, log);
+
+    private PublishedBranchUpdater PrecheckUpdater(Func<string, string?> precheck, PushedHeadStore? pushed = null) =>
+        new(new Autopilot.Core.Git.GitClient(Path.Combine(_temp, "none")), new AutopilotConfig(), Path.Combine(_temp, "wt"),
+            (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])), null, null, pushed, null, null,
+            (id, _) => Task.FromResult(precheck(id)));
+
+    [Fact]
+    public async Task A_cancellation_that_is_not_a_stop_of_the_pool_is_a_failed_update_and_the_look_goes_on()
+    {
+        var second = AddSecondConflictingTask();
+        var updater = PrecheckUpdater(id => id == _task.Id ? throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout") : "stale");
+        var requeue = RequeueWithUpdater(updater);
+
+        Assert.Equal([second.Id], await requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        Assert.Contains(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("HttpClient.Timeout", StringComparison.Ordinal) && c.Body.Contains("It is tried again", StringComparison.Ordinal));
+        Assert.Contains(_tasks.Show(second.Number)!.Comments, c => c.Body.Contains("the gate would refuse the update", StringComparison.Ordinal));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == second.Id);
+    }
+
+    [Fact]
+    public async Task A_cancelled_pool_token_still_stops_the_look()
+    {
+        var second = AddSecondConflictingTask();
+        using var stop = new CancellationTokenSource();
+        // The stop arrives during the update, and what the update throws does not name the pool's token.
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => { stop.Cancel(); throw new OperationCanceledException(); }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow, stop.Token));
+
+        // The pool's own stop is no failure: the start is taken back and nothing is said.
+        var store = new ConflictRequeueStore(_workspace, "shop");
+        var started = new[] { _task.Number, second.Number }.Select(store.Attempt).Where(a => a is not null).ToList();
+        Assert.Equal(0, Assert.Single(started)!.Tries);
+        Assert.Empty(_tasks.Show(_task.Number)!.Comments);
+        Assert.Empty(_tasks.Show(second.Number)!.Comments);
+        Assert.Empty(_pool.List());
+    }
+
+    /// <summary>Makes the next <paramref name="times"/> inserts of a pushed head fail in the database.</summary>
+    private void FailPushedHeadStore(int times)
+    {
+        using var connection = _workspace.Open();
+        using var command = connection.CreateCommand();
+        // RAISE(FAIL) keeps what the trigger did before it, so the count goes down with each failure.
+        command.CommandText = "CREATE TABLE test_failures (n INTEGER); INSERT INTO test_failures VALUES (" + times.ToString(System.Globalization.CultureInfo.InvariantCulture) + "); "
+            + "CREATE TRIGGER test_fail_pushed_head BEFORE INSERT ON pool_pushed_heads WHEN (SELECT n FROM test_failures) > 0 "
+            + "BEGIN UPDATE test_failures SET n = n - 1; SELECT RAISE(FAIL, 'disk full'); END;";
+        command.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task A_failed_store_of_the_pushed_head_is_said_as_such_and_tried_once_more(int failures, bool stored)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        PoolHead(taskHead);
+        FailPushedHeadStore(failures);
+        var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"], RequireTestChange = false }, Commands = new CommandsConfig { Regenerate = ["regen"] }, WritablePaths = ["src/**", "tests/**", "gen/**"] };
+        var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _, _, _, _) => Task.FromResult(new PublishedGateResult(null, [])),
+            (_, _, _, _) => Task.FromResult(true),
+            (_, dir, _, _, _) =>
+            {
+                File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            }, _pushed);
+        var requeue = new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater, RunFolder, _pushed);
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        var pushedHead = await RemoteGitAsync(remote, "rev-parse", "autopilot/1");
+        Assert.NotEqual(taskHead, pushedHead);
+        var comment = Assert.Single(_tasks.Show(_task.Number)!.Comments, c => c.Body.Contains("storing its head failed", StringComparison.Ordinal)).Body;
+        Assert.Contains("was pushed", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be updated", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("tried again", comment, StringComparison.Ordinal);
+        Assert.Contains(stored ? "stored on a second try" : "may take the commits for a person's", comment, StringComparison.Ordinal);
+        Assert.Empty(_pool.List());
+        Assert.Equal(stored, _pushed.WasPushed(_task.Id, "autopilot/1", pushedHead));
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    public async Task An_attempt_file_that_cannot_be_read_stops_only_that_task_and_is_logged(Type error)
+    {
+        var second = AddSecondConflictingTask();
+        var log = new List<string>();
+        var store = new ConflictRequeueStore(_workspace, "shop", null, _ =>
+            throw (Exception)Activator.CreateInstance(error, "access denied")!);
+        // The attempt file exists only for the first task; the second has none and is not read.
+        var path = Path.Combine(_workspace.ProjectFolder("shop"), "conflict-updates", _task.Number + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{}");
+        var requeue = RequeueWithUpdater(PrecheckUpdater(_ => "stale"), store, log.Add);
+
+        Assert.Equal([second.Id], await requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        Assert.Contains(log, l => l.Contains(_task.Id, StringComparison.Ordinal) && l.Contains("access denied", StringComparison.Ordinal));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains(_pool.List(), e => e.WorkItemId == second.Id);
     }
 
     [Theory]

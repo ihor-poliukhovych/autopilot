@@ -38,7 +38,7 @@ public sealed class PoolCiReworkCheck(
         string why;
         if (sameHead)
         {
-            // Task 1304: the head is the one that was sent back. Without stored check runs (an older request) nothing is known, so nothing changes.
+            // The head is the one that was sent back. Without stored check runs (an older request) nothing is known, so nothing changes.
             if (CiRework.LastChecks(folder) is not { } sent)
             {
                 return false;

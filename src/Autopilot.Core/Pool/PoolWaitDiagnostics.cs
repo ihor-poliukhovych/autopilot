@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>One process in the "top by memory" list of the pool log (task 1157).</summary>
+/// <summary>One process in the "top by memory" list of the pool log.</summary>
 public sealed record ProcessUse(string Name, int Pid, long MemoryBytes, bool StartedByPool);
 
 /// <summary>Lists the processes that use the most memory. Never throws: what cannot be read is left out.</summary>
@@ -140,7 +140,7 @@ public sealed class SystemProcessProbe : IProcessProbe
     private static extern bool CloseHandle(IntPtr handle);
 }
 
-/// <summary>The words of the memory log line, the wait time in <c>pool status</c> and the run-folder wait record (task 1157).</summary>
+/// <summary>The words of the memory log line, the wait time in <c>pool status</c> and the run-folder wait record.</summary>
 public static class PoolWaitDiagnostics
 {
     /// <summary>The file in a task's run folder that lists the waits between its rounds, one JSON object per line.</summary>

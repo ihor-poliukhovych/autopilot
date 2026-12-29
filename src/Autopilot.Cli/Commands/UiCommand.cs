@@ -104,7 +104,7 @@ public static class UiCommand
     }
 
     /// <summary>
-    /// The Ask box's run for one project (task 728): the usual Claude Code runner, at most 20 turns, and the kb MCP server of this
+    /// The Ask box's run for one project: the usual Claude Code runner, at most 20 turns, and the kb MCP server of this
     /// program for the project. Null when the project's settings cannot be read, so the box says it is not available.
     /// </summary>
     private static Autopilot.Core.Knowledge.KbAsk? KbAskFor(CliContext context, Workspace workspace, ProjectRecord project)

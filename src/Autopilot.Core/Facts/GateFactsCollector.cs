@@ -86,7 +86,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine(TestPlan.Full.Description);
             // The branch runs first, so a failed branch run can limit the base run to the failing tests. A run that went on after
             // its tests ended (the pool died, the gate started again) finds the result of the same head commit in the cache and
-            // does not run the tests again (task 1001).
+            // does not run the tests again.
             after = await ReusedHeadAsync(headCommit, log, ct).ConfigureAwait(false)
                 ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
@@ -852,7 +852,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         /// <summary>The names of the failed tests; null when unknown, as in an entry written before they were stored.</summary>
         public IReadOnlyList<string>? FailedNames { get; init; }
 
-        /// <summary>The head commit whose own gate run made this entry (task 1001); null for a base result and for an older entry.</summary>
+        /// <summary>The head commit whose own gate run made this entry; null for a base result and for an older entry.</summary>
         public string? HeadCommit { get; init; }
 
         /// <summary>The tests that passed only on a rerun in this run; null for none and for an older entry.</summary>
