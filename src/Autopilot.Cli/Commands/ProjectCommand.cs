@@ -448,14 +448,27 @@ public static class ProjectCommand
 
             var workspace = options.OpenWorkspace(parse);
             var k = parse.GetRequiredValue(key);
-            if (!new ProjectRegistry(workspace).Remove(k, wipe))
+            var undeleted = new List<string>();
+            try
             {
-                throw new UsageException($"There is no project \"{k}\" in {workspace.Root}.");
+                if (!new ProjectRegistry(workspace).Remove(k, wipe, undeleted))
+                {
+                    throw new UsageException($"There is no project \"{k}\" in {workspace.Root}.");
+                }
+            }
+            catch (ProjectBusyException busy)
+            {
+                throw new UsageException(busy.Message);
             }
 
             await context.Out.WriteLineAsync(wipe
                 ? $"Removed project {k} and deleted {workspace.ProjectFolder(k)}."
                 : $"Removed project {k}. Its data stays in {workspace.ProjectFolder(k)}.").ConfigureAwait(false);
+            foreach (var id in undeleted)
+            {
+                await context.Out.WriteLineAsync($"Could not delete the Claude session {id}; the next sweep tries again.").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

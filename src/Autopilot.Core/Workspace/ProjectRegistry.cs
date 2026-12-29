@@ -235,11 +235,17 @@ public sealed partial class ProjectRegistry(Workspace workspace)
     /// <paramref name="deleteData"/> is true. The linked repository is never touched.
     /// Returns false when there is no such project.
     /// </summary>
-    public bool Remove(string key, bool deleteData = false)
+    /// <exception cref="ProjectBusyException">With <paramref name="deleteData"/>, when a run, the pool or a task of the project is active; nothing is deleted then.</exception>
+    public bool Remove(string key, bool deleteData = false, ICollection<string>? undeletedSessions = null)
     {
         if (Get(key) is null)
         {
             return false;
+        }
+
+        if (deleteData && ProjectActivity.ActiveWork(Workspace, key) is { } active)
+        {
+            throw new ProjectBusyException($"Project \"{key}\" is busy: {active} Stop it (pause the pool) and run the removal again. Nothing was deleted.");
         }
 
         using (var connection = Workspace.Open())
@@ -253,7 +259,10 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         var folder = Workspace.ProjectFolder(key);
         if (deleteData)
         {
-            SessionRecordPaths.DeleteInside(Workspace.Root, folder);
+            foreach (var id in SessionRecordPaths.DeleteInside(Workspace.Root, folder))
+            {
+                undeletedSessions?.Add(id);
+            }
         }
 
         if (deleteData && Directory.Exists(folder))
