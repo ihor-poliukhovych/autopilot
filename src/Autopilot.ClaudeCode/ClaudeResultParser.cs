@@ -13,7 +13,8 @@ public static class ClaudeResultParser
         string stderr,
         int exitCode,
         TimeSpan duration,
-        bool expectStructuredOutput)
+        bool expectStructuredOutput,
+        Autopilot.Core.Pool.KillDiagnostics? diagnostics = null)
     {
         stdout ??= string.Empty;
         stderr ??= string.Empty;
@@ -27,6 +28,11 @@ public static class ClaudeResultParser
             if (stdout.Trim().Length == 0 && Autopilot.Core.Pool.HostFailures.IsExitCode(exitCode))
             {
                 text = $"Claude Code was stopped by Windows (console closed or Ctrl+C), not by the task. {text}";
+            }
+            else if (exitCode == Autopilot.Core.Pool.AgentKill.SigKillExitCode)
+            {
+                // Parse runs only for a run Autopilot did not end (its own kills return their own failure first), so 137 is a kill from outside (ADR 0309).
+                text = $"{Autopilot.Core.Pool.AgentKill.Outside("Claude Code", (diagnostics ?? Autopilot.Core.Pool.KillDiagnostics.ForThisMachine).Describe())} {text}";
             }
 
             return Failure(text, duration, KindOf(text, AgentFailureKind.Protocol));
