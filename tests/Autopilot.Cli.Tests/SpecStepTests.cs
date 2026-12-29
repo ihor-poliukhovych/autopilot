@@ -167,7 +167,11 @@ public sealed class SpecStepTests
 
         var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);
 
-        Assert.Equal(ImplementOutcome.Failed, Assert.Single(summary.Implemented).Outcome);
+        var result = Assert.Single(summary.Implemented);
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("wrote no mockup for a UI task", result.Message, StringComparison.Ordinal);
+        // No Write was refused, so there is no reason for a second run.
+        Assert.Equal(1, runner.Requests.Count(r => r.Role == AgentRole.Spec));
         Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.Implementer);
     }
 
@@ -178,8 +182,10 @@ public sealed class SpecStepTests
             "{\"time\":\"t\",\"tool\":\"Grep\",\"call\":41,\"decision\":\"deny\",\"reason\":\"" + CeilingReason + "\"}\n"
             + "{\"time\":\"t\",\"tool\":\"Write\",\"call\":42,\"decision\":\"deny\",\"reason\":\"" + CeilingReason + "\"}\n");
 
-    [Fact]
-    public async Task A_refused_write_of_the_mockup_reruns_the_spec_once_and_a_written_mockup_goes_on()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // the agent admits that it wrote no mockup
+    public async Task A_refused_write_of_the_mockup_reruns_the_spec_once_and_a_written_mockup_goes_on(bool saysWritten)
     {
         using var repo = await ProjectAsync("Redesign the update banner");
         var specRuns = 0;
@@ -188,7 +194,7 @@ public sealed class SpecStepTests
             if (++specRuns == 1)
             {
                 LogRefusedWrite(request);
-                return Answer(true);
+                return Answer(saysWritten);
             }
 
             return WriteMockup(request, Mockup);
@@ -205,14 +211,16 @@ public sealed class SpecStepTests
         Assert.Equal("docs(design): add the mockup for task 001", commits[0]);
     }
 
-    [Fact]
-    public async Task A_mockup_still_missing_after_the_one_rerun_fails_with_the_refused_write_named()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_mockup_still_missing_after_the_one_rerun_fails_with_the_refused_write_named(bool saysWritten)
     {
         using var repo = await ProjectAsync("Redesign the update banner");
         var runner = Runner(request =>
         {
             LogRefusedWrite(request);
-            return Answer(true);
+            return Answer(saysWritten);
         });
 
         var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);

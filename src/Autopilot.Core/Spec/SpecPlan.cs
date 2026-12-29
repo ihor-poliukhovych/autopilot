@@ -41,10 +41,14 @@ public sealed record SpecPlan(bool IsUi, bool HasMockup, bool Run, string? SkipR
 /// <summary>What the Spec agent answered, read and checked.</summary>
 public static class SpecResult
 {
+    /// <summary>Whether the agent says it wrote the mockup.</summary>
+    public static bool MockupWritten(JsonElement json) =>
+        json.TryGetProperty("mockupWritten", out var w) && w.ValueKind == JsonValueKind.True;
+
     /// <summary>Reads the agent's JSON. Requirements are required; a mockup is required when <paramref name="needsMockup"/>.</summary>
     public static SpecContent Parse(JsonElement json, bool needsMockup, string mockupPath, out bool mockupWritten)
     {
-        mockupWritten = json.TryGetProperty("mockupWritten", out var w) && w.ValueKind == JsonValueKind.True;
+        mockupWritten = MockupWritten(json);
         var requirements = Strings(json, "requirements");
         if (requirements.Count == 0)
         {
