@@ -62,6 +62,22 @@ public sealed class PullRequestConnectorTests
     }
 
     [Fact]
+    public async Task A_draft_or_review_that_holds_a_token_is_refused_before_gh_runs_and_the_reason_does_not_repeat_it()
+    {
+        var token = "ghp_" + new string('b', 36);
+        var calls = new List<string>();
+        var gh = Gh(calls, _ => Ok("[]"));
+
+        var draft = await Assert.ThrowsAsync<InvalidOperationException>(() => gh.OpenDraftAsync(new PullRequestDraft("feat/x", "main", "Title", "key " + token), CancellationToken.None));
+        var summary = await Assert.ThrowsAsync<InvalidOperationException>(() => gh.PostReviewAsync(PullRequestReview.Parse(7, $$"""{"summary": "key {{token}}"}"""), CancellationToken.None));
+        var line = await Assert.ThrowsAsync<InvalidOperationException>(() => gh.PostReviewAsync(PullRequestReview.Parse(7, $$"""{"summary": "s", "comments": [{"file": "a.cs", "line": 1, "text": "{{token}}"}]}"""), CancellationToken.None));
+
+        Assert.Empty(calls);
+        Assert.All(new[] { draft, summary, line }, ex => Assert.DoesNotContain(token, ex.Message, StringComparison.Ordinal));
+        Assert.Contains("description", draft.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_an_open_pull_request_a_draft_is_opened_and_its_number_read_from_the_address()
     {
         var calls = new List<string>();

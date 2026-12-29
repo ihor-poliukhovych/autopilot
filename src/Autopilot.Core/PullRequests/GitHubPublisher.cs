@@ -80,6 +80,11 @@ public sealed partial class GitHubPublisher : IPublisher
                 throw new GitHubPublishException("Refusing to open a pull request: the merge gate did not pass this change.");
             }
 
+            if (PullRequestTextGuard.Refusal(("title", Title(request)), ("body", LocalPublisher.PullRequestText(request))) is { } refusal)
+            {
+                throw new GitHubPublishException(refusal);
+            }
+
             EnsureAgentBranch(request.BranchName);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
@@ -251,6 +256,11 @@ public sealed partial class GitHubPublisher : IPublisher
         ArgumentNullException.ThrowIfNull(item);
         try
         {
+            if (PullRequestTextGuard.Refusal(("title", title), ("body", pullRequestMarkdown)) is { } refusal)
+            {
+                throw new GitHubPublishException(refusal);
+            }
+
             EnsureAgentBranch(branch);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);

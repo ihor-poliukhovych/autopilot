@@ -16,6 +16,11 @@ public sealed class AzureDevOpsPullRequestConnector(IAzureDevOpsPullRequests pul
     public async Task<OpenedPullRequest> OpenDraftAsync(PullRequestDraft draft, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        if (PullRequestTextGuard.Refusal(("title", draft.Title), ("description", draft.Description)) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
         int? workItem = int.TryParse(draft.ExternalId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
         var result = await pullRequests.EnsureDraftAsync(
             new DraftPullRequestRequest(draft.SourceBranch, draft.TargetBranch, draft.Title, draft.Description, workItem), ct).ConfigureAwait(false);
@@ -25,6 +30,11 @@ public sealed class AzureDevOpsPullRequestConnector(IAzureDevOpsPullRequests pul
     public async Task<IReadOnlyList<string>> PostReviewAsync(PullRequestReview review, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(review);
+        if (PullRequestTextGuard.RefusalOfReview(review) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
         var said = new List<string>
         {
             await pullRequests.PostThreadAsync(review.Number, review.Summary, "review:" + review.Key, ct).ConfigureAwait(false)

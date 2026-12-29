@@ -105,6 +105,11 @@ public sealed class GitHubPullRequestConnector(string repositoryFolder, Func<IRe
     public async Task<OpenedPullRequest> OpenDraftAsync(PullRequestDraft draft, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        if (PullRequestTextGuard.Refusal(("title", draft.Title), ("description", draft.Description)) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
         var list = await GhAsync(["pr", "list", "--head", draft.SourceBranch, "--base", draft.TargetBranch, "--state", "open", "--json", "number,url"], "list the pull requests", ct).ConfigureAwait(false);
         using (var doc = Json(list, "[]"))
         {
@@ -125,7 +130,12 @@ public sealed class GitHubPullRequestConnector(string repositoryFolder, Func<IRe
     public async Task<IReadOnlyList<string>> PostReviewAsync(PullRequestReview review, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(review);
-        var number = review.Number.ToString(CultureInfo.InvariantCulture);
+        if (PullRequestTextGuard.RefusalOfReview(review) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
+        var number =review.Number.ToString(CultureInfo.InvariantCulture);
         var reference = "ref:review:" + review.Key;
         var view = await GhAsync(["pr", "view", number, "--json", "comments"], "read the pull request", ct).ConfigureAwait(false);
         using (var doc = Json(view, "{}"))

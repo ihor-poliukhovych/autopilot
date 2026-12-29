@@ -105,6 +105,56 @@ public sealed class GitHubPublisherTests
 
     private const string CleanDiff = "diff --git a/src/Api/Products.cs b/src/Api/Products.cs\n--- a/src/Api/Products.cs\n+++ b/src/Api/Products.cs\n+return NotFound();";
 
+    private static string FakeToken() => "ghp_" + new string('a', 36);
+
+    [Theory]
+    [InlineData("title")]
+    [InlineData("body")]
+    public async Task A_token_in_the_title_or_body_never_reaches_git_or_gh_and_the_reason_does_not_repeat_it(string part)
+    {
+        var token = FakeToken();
+        var request = Request();
+        request = part == "title"
+            ? request with { Title = "fix with " + token }
+            : request with { WorkItem = request.WorkItem with { Body = "The key is " + token } };
+        var run = new FakeRun();
+
+        var result = await Publisher(run).PublishAsync(request, default);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(part, result.Error, StringComparison.Ordinal);
+        Assert.Contains("looks like a secret", result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(token, result.Error, StringComparison.Ordinal);
+        Assert.Empty(run.Calls);
+        Assert.Null(run.BodyFile);
+    }
+
+    [Fact]
+    public async Task A_draft_published_later_is_refused_when_its_text_holds_a_token()
+    {
+        var run = new FakeRun();
+
+        var result = await Publisher(run).PublishDraftAsync(Request().WorkItem, "autopilot/42", "title", "# t\n\nkey " + FakeToken(), default);
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(run.Calls);
+    }
+
+    [Fact]
+    public async Task A_body_with_ordinary_paths_hosts_and_urls_is_published_unchanged()
+    {
+        var request = Request();
+        request = request with { WorkItem = request.WorkItem with { Body = "See src/Api/Products.cs and C:/work/shop on build-01.corp.local at https://example.com/docs/a?x=1 (user@example.com)." } };
+        var run = new FakeRun();
+        var publisher = Publisher(run);
+
+        var result = await publisher.PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(publisher.Body(request, "acme/widgets"), run.Body);
+        Assert.Contains("C:/work/shop on build-01.corp.local at https://example.com/docs/a?x=1", run.Body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Auto_merge_off_runs_the_same_commands_as_before_and_never_readies_or_merges()
     {

@@ -63,6 +63,24 @@ public class AzureDevOpsPublisherTests
     }
 
     [Fact]
+    public async Task A_token_in_the_text_is_refused_before_anything_is_pushed_or_sent_and_the_reason_does_not_repeat_it()
+    {
+        var token = "ghp_" + new string('c', 36);
+        var handler = Handler();
+        var pusher = new RecordingPusher();
+        var request = Ado.Request();
+        request = request with { WorkItem = request.WorkItem with { Body = "key " + token } };
+
+        var result = await Publisher(handler, pusher).PublishAsync(request, default);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("looks like a secret", result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(token, result.Error, StringComparison.Ordinal);
+        Assert.Empty(pusher.Pushes);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public async Task Publishes_under_the_name_the_pusher_chose_and_keeps_the_title()
     {
         var handler = Handler();

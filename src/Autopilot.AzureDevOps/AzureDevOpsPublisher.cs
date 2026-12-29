@@ -63,6 +63,13 @@ public sealed class AzureDevOpsPublisher : IPublisher
                 throw new AzureDevOpsPublishException("Refusing to open a pull request: the merge gate did not pass this change.");
             }
 
+            var title = request.Title ?? Title(request.WorkItem.Title);
+            var description = _description(request);
+            if (Autopilot.Core.PullRequests.PullRequestTextGuard.Refusal(("title", title), ("description", description)) is { } refusal)
+            {
+                throw new AzureDevOpsPublishException(refusal);
+            }
+
             GitPusher.EnsureAgentBranch(request.BranchName, _branchPrefix);
             var repository = await _client.GetRepositoryAsync(_settings.Repository!, ct).ConfigureAwait(false);
             var credential = await _client.GetCredentialAsync(ct).ConfigureAwait(false);
@@ -75,8 +82,8 @@ public sealed class AzureDevOpsPublisher : IPublisher
                 new DraftPullRequestRequest(
                     branch,
                     StripHeads(_baseBranch),
-                    request.Title ?? Title(request.WorkItem.Title),
-                    _description(request),
+                    title,
+                    description,
                     int.TryParse(request.WorkItem.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var workItemId) ? workItemId : null),
                 ct).ConfigureAwait(false);
 

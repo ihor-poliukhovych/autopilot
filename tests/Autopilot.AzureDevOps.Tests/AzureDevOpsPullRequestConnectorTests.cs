@@ -48,6 +48,21 @@ public sealed class AzureDevOpsPullRequestConnectorTests
           {"file": "src/B.cs", "line": 3, "text": "Check for null."}]}
         """);
 
+    [Fact]
+    public async Task A_draft_or_review_that_holds_a_token_is_refused_before_anything_is_posted()
+    {
+        var token = "ghp_" + new string('d', 36);
+        var fake = new Fake();
+        var connector = new AzureDevOpsPullRequestConnector(fake);
+
+        var draft = await Assert.ThrowsAsync<InvalidOperationException>(() => connector.OpenDraftAsync(new PullRequestDraft("a", "main", "T", "key " + token), CancellationToken.None));
+        var review = await Assert.ThrowsAsync<InvalidOperationException>(() => connector.PostReviewAsync(
+            PullRequestReview.Parse(22, $$"""{"summary": "s", "comments": [{"file": "a.cs", "line": 1, "text": "{{token}}"}]}"""), CancellationToken.None));
+
+        Assert.Empty(fake.Calls);
+        Assert.DoesNotContain(token, draft.Message + review.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("42", 42)]
     [InlineData(null, null)]
