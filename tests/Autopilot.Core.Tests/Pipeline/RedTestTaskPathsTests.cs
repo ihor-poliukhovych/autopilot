@@ -1,0 +1,299 @@
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Git;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Repo = Autopilot.Core.Tests.Pipeline.GreenTestStepTests.Repo;
+using Agent = Autopilot.Core.Tests.Pipeline.GreenTestStepTests.ScriptedAgent;
+
+namespace Autopilot.Core.Tests.Pipeline;
+
+/// <summary>A red test the red-test step created outside the task's paths, through the whole pipeline and the real merge gate.</summary>
+public sealed class RedTestTaskPathsTests
+{
+    private const string Rule = "scope.task-paths";
+    private const string Red = "tests/NewTests.cs";
+    private const string Old = "tests/CalcTests.cs";
+    private const string Text = "public class NewTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
+
+    private static readonly AutopilotConfig Config = new()
+    {
+        Commands = new CommandsConfig { Build = "fake build", Test = "fake test" },
+        WritablePaths = ["src/**", "tests/**", "other/**"],
+    };
+
+    // Real changes from git, faked build and tests.
+    private sealed class Facts(GitClient git, Func<bool> passes) : IGateFactsCollector
+    {
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            new(await git.GetChangesAsync(baseCommit, headCommit, ct), new TestFacts(true, passes(), 1, 2, 0, "log"), evidence);
+    }
+
+    private sealed class Run : IDisposable
+    {
+        public Repo Repo { get; } = new();
+        public Action<string> Implement { get; set; } = Calc;
+        public Action<string> WriteRed { get; set; } = w => Write(w, Red, Text);
+        public string[] Doubts { get; set; } = [];
+        public bool TestsPass { get; set; } = true;
+        public List<GateDecision> Decisions { get; } = [];
+        public List<Evidence?> Judged { get; } = [];
+
+        public string RunFolder => ProjectPaths.RunFolder(Repo.Root, "001");
+
+        public async Task<Run> InitAsync()
+        {
+            await Repo.InitAsync(new Dictionary<string, string>
+            {
+                [".gitignore"] = ".autopilot/out/\n",
+                ["src/Calc.cs"] = "public static class Calc { }\n",
+                [Old] = Text.Replace("NewTests", "CalcTests", StringComparison.Ordinal),
+            });
+            Repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\nPaths: src/**\n");
+            await Pipeline().TriageAsync("001", CancellationToken.None);
+            return this;
+        }
+
+        /// <summary>A new pipeline object every time, as after a restart: only the repository and the run folder stay.</summary>
+        public AutopilotPipeline Pipeline()
+        {
+            var runner = new Agent(request =>
+            {
+                switch (request.Role)
+                {
+                    case AgentRole.Triage:
+                        return Agent.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
+                    case AgentRole.RedTest:
+                        WriteRed(request.WorkingDirectory);
+                        return Agent.Answer(new { summary = "Red.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
+                    case AgentRole.Implementer:
+                        Implement(request.WorkingDirectory);
+                        return Agent.Answer(new { summary = "Added.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Doubts });
+                    default:
+                        return Agent.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+                }
+            });
+            var workspace = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+            return new AutopilotPipeline(new AutopilotPipelineOptions
+            {
+                ProjectRoot = Repo.Root,
+                Config = Config,
+                WorkItems = new LocalWorkItemSource(Repo.Root),
+                Runner = runner,
+                Publisher = new LocalPublisher(Repo.Root),
+                Git = Repo.Git,
+                Facts = new Facts(Repo.Git, () => TestsPass),
+                WorktreeRoot = Repo.WorktreeRoot,
+                EvaluateGate = (input, config) =>
+                {
+                    var decision = MergeGate.Evaluate(input, config);
+                    Decisions.Add(decision);
+                    Judged.Add(input.Evidence);
+                    return decision;
+                },
+                ResolvePipeline = config =>
+                {
+                    var simple = PipelineRegistry.Resolve(config);
+                    return simple with
+                    {
+                        Stages = [.. simple.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix")]), .. simple.Stages.Skip(3)],
+                    };
+                },
+                RunSliceCommand = (_, _, _) => Task.FromResult(new SliceCommandResult(false, "failed")),
+            })
+            {
+                AgentRunRecorder = new AgentRunRecorder(new AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspace), "demo")),
+            };
+        }
+
+        public Task<ImplementResult> ImplementAsync() => Pipeline().ImplementAsync("001", CancellationToken.None);
+
+        public string? TaskPathsFinding => Decisions[^1].Findings.SingleOrDefault(f => f.RuleId == Rule)?.Message;
+
+        public void Dispose() => Repo.Dispose();
+    }
+
+    private static void Write(string root, string path, string content)
+    {
+        var full = Path.Combine([root, .. path.Split('/')]);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content);
+    }
+
+    private static void Calc(string worktree) =>
+        Write(worktree, "src/Calc.cs", "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
+
+    [Fact]
+    public async Task An_untouched_red_test_outside_the_task_paths_is_not_reported_and_the_warning_names_it()
+    {
+        using var run = await new Run().InitAsync();
+
+        var result = await run.ImplementAsync();
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Null(run.TaskPathsFinding);
+        Assert.Contains(run.Decisions[^1].Warnings, w => w.RuleId == MergeGate.RedTestPathsRule && w.Message.Contains(Red, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_implementers_change_to_the_red_test_is_reported()
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            Write(w, Red, "using System;\n" + Text);
+        };
+        run.Doubts = [$"{Red}: added a missing using (compile error)"];
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("other/Helper.cs")]
+    [InlineData("tests/newtests.cs")]
+    [InlineData("tests/MoreTests.cs")]
+    public async Task Another_file_of_the_implementer_outside_the_task_paths_is_reported_alone(string other)
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            Write(w, other, Text);
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(other, run.TaskPathsFinding, StringComparison.Ordinal);
+        Assert.DoesNotContain(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_test_that_was_there_before_the_red_step_stays_reported()
+    {
+        using var run = await new Run().InitAsync();
+        run.WriteRed = w => Write(w, Old, Text.Replace("NewTests", "CalcTests", StringComparison.Ordinal) + "// one more\n");
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Old, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_red_commit_message_written_by_the_implementer_vouches_for_nothing()
+    {
+        using var run = await new Run().InitAsync();
+        run.WriteRed = _ => { };
+        run.Implement = w =>
+        {
+            Calc(w);
+            Write(w, Red, Text);
+            Write(w, RedTestFiles.FileName, "{\"commit\":\"HEAD\",\"files\":[]}");
+            GitClient.RunAsync(w, ["add", "-A"]).GetAwaiter().GetResult();
+            GitClient.RunAsync(w, ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-m", "#001 test: add failing tests"]).GetAwaiter().GetResult();
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task A_missing_or_unreadable_record_keeps_the_finding(string? content)
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            var record = Path.Combine(run.RunFolder, RedTestFiles.FileName);
+            if (content is null)
+            {
+                File.Delete(record);
+            }
+            else
+            {
+                File.WriteAllText(record, content);
+            }
+        };
+
+        await run.ImplementAsync();
+
+        Assert.Contains(Red, run.TaskPathsFinding, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_continued_attempt_after_a_restart_still_knows_the_red_test(bool rebuilt)
+    {
+        using var run = await new Run().InitAsync();
+        // The first attempt is rejected: for a file outside the paths (the next one is rebuilt) or for red tests (merged).
+        run.TestsPass = rebuilt;
+        run.Implement = w =>
+        {
+            Calc(w);
+            if (rebuilt)
+            {
+                Write(w, "other/Helper.cs", "// helper\n");
+            }
+        };
+        Assert.Equal(ImplementOutcome.Rejected, (await run.ImplementAsync()).Outcome);
+        run.Repo.Write("src/Other.cs", "// merged meanwhile\n");
+        await GitClient.RunAsync(run.Repo.Root, ["add", "src/Other.cs"]);
+        await GitClient.RunAsync(run.Repo.Root, ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-m", "other work"]);
+        run.TestsPass = true;
+        run.Implement = w => Write(w, "src/More.cs", "// more\n");
+
+        var result = await run.ImplementAsync();
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Null(run.TaskPathsFinding);
+        Assert.Equal([Red], run.Judged[^1]!.UnchangedRedTests);
+    }
+
+    [Fact]
+    public async Task The_base_merged_in_at_the_gate_keeps_the_red_test_unreported()
+    {
+        using var run = await new Run().InitAsync();
+        run.Implement = w =>
+        {
+            Calc(w);
+            run.Repo.Write("src/Other.cs", "// merged meanwhile\n");
+            GitClient.RunAsync(run.Repo.Root, ["add", "src/Other.cs"]).GetAwaiter().GetResult();
+            GitClient.RunAsync(run.Repo.Root, ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-m", "other work"]).GetAwaiter().GetResult();
+        };
+
+        var result = await run.ImplementAsync();
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Null(run.TaskPathsFinding);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_gate_of_a_conflict_update_reads_the_same_record(bool knowsRunFolder)
+    {
+        using var run = await new Run().InitAsync();
+        var published = await run.ImplementAsync();
+        Assert.Equal(ImplementOutcome.Published, published.Outcome);
+        var head = await run.Repo.Git.GetCommitAsync("autopilot/001");
+        var gate = new PublishedMergeGate(run.Repo.Git, Config, new Facts(run.Repo.Git, () => true), new TriageStore(run.Repo.Root),
+            async (id, ct) => await new LocalWorkItemSource(run.Repo.Root).GetAsync(id, ct),
+            knowsRunFolder ? id => ProjectPaths.RunFolder(run.Repo.Root, id) : null);
+
+        var judged = await gate.JudgeAsync("001", run.Repo.Root, await run.Repo.Git.GetCommitAsync("main"), head, CancellationToken.None);
+
+        Assert.Equal(!knowsRunFolder, judged.Failure?.Contains(Rule, StringComparison.Ordinal) ?? false);
+    }
+}

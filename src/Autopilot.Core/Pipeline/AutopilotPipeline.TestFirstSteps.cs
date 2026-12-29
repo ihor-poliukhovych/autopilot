@@ -45,6 +45,10 @@ public sealed partial class AutopilotPipeline
             var testPaths = RedTestPlan.TestPaths(p._config);
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = true }, ct).ConfigureAwait(false);
             p.Write($"{id}: red test");
+            // The files the step creates are told apart from what was there before it (ADR 0317). A failed step leaves no record.
+            var start = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+            var carried = await RedTestFiles.UnchangedAsync(p._git, run.RunFolder, start, ct).ConfigureAwait(false);
+            RedTestFiles.Delete(run.RunFolder);
             var prompt = PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context);
             var result = await WriteTestsAsync(run, prompt, testPaths, ct).ConfigureAwait(false);
             if (!result.Succeeded)
@@ -52,8 +56,8 @@ public sealed partial class AutopilotPipeline
                 return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red-test step failed: {result.Error}").ConfigureAwait(false);
             }
 
-            await SnapshotAsync(run, testPaths, ct).ConfigureAwait(false);
-            await CheckRedAsync(run, prompt, testPaths, ct).ConfigureAwait(false);
+            await SnapshotAsync(run, testPaths, start, carried, ct).ConfigureAwait(false);
+            await CheckRedAsync(run, prompt, testPaths, start, carried, ct).ConfigureAwait(false);
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = false }, ct).ConfigureAwait(false);
             return null;
         }
@@ -75,7 +79,7 @@ public sealed partial class AutopilotPipeline
                 });
 
         // Commits what the agent wrote and keeps the red snapshot: the test files this step wrote, as they are now. The green step compares them after the fix.
-        private async Task SnapshotAsync(StepRun run, IReadOnlyList<string> testPaths, CancellationToken ct)
+        private async Task SnapshotAsync(StepRun run, IReadOnlyList<string> testPaths, string start, IReadOnlyList<string> carried, CancellationToken ct)
         {
             var id = run.Id;
             var message = CommitMessages.FailingTests(p._config.CommitStyle, run.Item);
@@ -95,6 +99,7 @@ public sealed partial class AutopilotPipeline
                 .ToList();
             run.RedTests = RedTestSnapshot.Take(run.Worktree, files);
             await run.RedTests.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
+            await RedTestFiles.SaveAsync(p._git, run.RunFolder, start, head, carried, testPaths, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -102,7 +107,7 @@ public sealed partial class AutopilotPipeline
         /// When every test passes, the red-test agent is asked once for a real failing test and the check runs again. A result
         /// that is still not red goes on with a warning; the result and the failing test names are stored on the Red Test step.
         /// </summary>
-        private async Task CheckRedAsync(StepRun run, string prompt, IReadOnlyList<string> testPaths, CancellationToken ct)
+        private async Task CheckRedAsync(StepRun run, string prompt, IReadOnlyList<string> testPaths, string start, IReadOnlyList<string> carried, CancellationToken ct)
         {
             var id = run.Id;
             if (run.RedTests is not { Count: > 0 })
@@ -121,7 +126,7 @@ public sealed partial class AutopilotPipeline
                 var retry = await WriteTestsAsync(run, PromptLibrary.RedTestRetryPrompt(prompt, [.. run.RedTests.Paths.Order(StringComparer.Ordinal)]), testPaths, ct).ConfigureAwait(false);
                 if (retry.Succeeded)
                 {
-                    await SnapshotAsync(run, testPaths, ct).ConfigureAwait(false);
+                    await SnapshotAsync(run, testPaths, start, carried, ct).ConfigureAwait(false);
                     check = await RunCheckAsync(run, ct).ConfigureAwait(false);
                 }
                 else

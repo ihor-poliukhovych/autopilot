@@ -18,7 +18,7 @@ namespace Autopilot.Core.Pool;
 /// </summary>
 public sealed class PublishedMergeGate(
     GitClient git, AutopilotConfig config, IGateFactsCollector facts,
-    TriageStore triages, Func<string, CancellationToken, Task<WorkItem?>> workItem)
+    TriageStore triages, Func<string, CancellationToken, Task<WorkItem?>> workItem, Func<string, string>? runFolder = null)
 {
     private static readonly string[] NoReviewRules = ["evidence.self-review", MergeGate.ReviewRule];
 
@@ -56,6 +56,11 @@ public sealed class PublishedMergeGate(
         }
 
         var evidence = new Evidence(taskId, TaskScope.WithDeclaredPaths(triage, item?.Body), null, null) { Labels = item?.Labels };
+        if (runFolder is not null)
+        {
+            evidence = evidence with { UnchangedRedTests = await RedTestFiles.ForGateAsync(git, runFolder(taskId), headCommit, ct).ConfigureAwait(false) };
+        }
+
         var input = await facts.CollectAsync(taskId, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
         if (input.Tests.TestsCutOff)
         {

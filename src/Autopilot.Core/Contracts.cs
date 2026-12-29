@@ -618,6 +618,13 @@ public sealed record Evidence(
     public IReadOnlyList<string>? Labels { get; init; }
 
     /// <summary>
+    /// The test files the red-test step created that are unchanged at the judged head (ADR 0317), as git spells them.
+    /// Only <c>scope.task-paths</c> reads them. Set by the pipeline from its own record, never by an agent. Null when none.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? UnchangedRedTests { get; init; }
+
+    /// <summary>
     /// Set when the draft pull request's target is not the branch of the task's own release
     /// (<see cref="Config.ReleaseCatalog.TargetWarning"/>). A warning only: the gate never judges it. Null otherwise.
     /// </summary>
