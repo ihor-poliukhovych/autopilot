@@ -37,6 +37,26 @@ a task with the label `security` that no person has answered never goes to an ag
 - Triage and investigation themselves still read such a task: they produce the question, and they change nothing. The pool
   master may read a held question; its own rules are unchanged.
 
+### Tasks made from a labelled task
+
+A task made from a task with the label gets the label (`DerivedSecurityLabel`) and waits for its own answer: the answer on the
+task it was made from does not count for it, and a new task has no history of its own. This holds for:
+
+- the children of a split at the end of a budget, and of `TaskSplit`;
+- a task added under a parent (`task add --under`);
+- the proposals of a research task, also when they join a group whose task has no label;
+- the follow-up of an answered question, in the same project or in a related one;
+- the defect the pool master files about a failing task, and the task for a flaky test, taken from the run that reached the
+  threshold;
+- the tasks filed for review comments and failed checks of the integration pull request, when one of the tasks merged into its
+  branch has the label.
+
+The HTTP task source takes no labels, so no task is made there from a labelled one (the follow-up, `task add --under`, the
+pool master's defect; a split is already refused, ADR 0261): the refusal says to create it by hand.
+
+A task that waits for a person is not put to the pool master at the end of its budget, so no model splits, rewrites or closes
+it; it is left to a person. `TaskSplit` refuses such a task.
+
 ### What this changes in ADR 0307
 
 In ADR 0307 a security task that nobody answered or commented on ran and was not held, and one with a comment or a section
@@ -51,7 +71,12 @@ Good: no model decides that a person answered, and a label added after triage ho
 Bad:
 
 - A task file keeps no history, so a labelled one must be loaded with `task import-files` before it can be answered.
-- An answer written only in a tracker is not seen; the person gives it with `task answer` or in the Inbox.
+- A comment written in Azure DevOps or GitHub is not read as an answer; the person gives it with `task answer` or in the
+  Inbox. The HTTP task source is different: a comment written there after the question was posted is recorded as an answer
+  (ADR 0261).
+- Code cannot tell what was answered: any answer to any question of the task counts, also one about another subject or one
+  given before the label was added.
+- Code cannot tell who answered: an interactive agent session that runs `task answer` looks like a person.
 - On a task with its own history, an answer given before any question of triage does not count. The hold records the
   question, so the next answer does. The pool master's lift of ADR 0226 reads such a comment, but the task still does not run.
 - The author of an answer comment is not checked: a comment that starts like an answer and follows a question counts.

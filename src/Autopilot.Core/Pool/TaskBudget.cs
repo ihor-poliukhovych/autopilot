@@ -341,6 +341,22 @@ public sealed class TaskBudgetEnd(PoolStateStore state, PoolService pool, IPoolT
             return await ApplyAsync(id, category, budget, PersonOutcome("The master already chose a final outcome for this task once; a person decides now."), null, ct).ConfigureAwait(false);
         }
 
+        // The master is a model that may split or rewrite the task, so a task waiting for a person is not put to it (ADR 0312).
+        string? held;
+        try
+        {
+            held = await tasks.SecurityHoldAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            held = "Whether the task waits for a person could not be read, so a person decides.";
+        }
+
+        if (held is not null)
+        {
+            return await ApplyAsync(id, category, budget, PersonOutcome(held), null, ct).ConfigureAwait(false);
+        }
+
         if (master is null)
         {
             return await ApplyAsync(id, category, budget, PersonOutcome("No pool master can choose a final outcome."), null, ct).ConfigureAwait(false);

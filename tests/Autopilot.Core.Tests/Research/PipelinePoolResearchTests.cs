@@ -151,6 +151,23 @@ public sealed class PipelinePoolResearchTests : IDisposable
         Assert.Equal(research.Number, proposal.ParentNumber);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_proposal_of_a_labelled_research_task_carries_the_security_label(bool inAGroup)
+    {
+        // In a group the proposal joins the group, whose task has no label: the research task is the source.
+        var research = inAGroup
+            ? _tasks.AddChild(_tasks.Add("Feature", "Article link.", ["group"]).Number, "Research it", "Question.", ["research", "security"])
+            : _tasks.Add("Research it", "Question.", ["research", "security"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research", "security"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Labels.Contains("proposal"));
+        Assert.Contains("security", proposal.Labels);
+    }
+
     [Fact]
     public async Task The_research_task_gets_a_comment_with_the_report_path_and_stays_open()
     {

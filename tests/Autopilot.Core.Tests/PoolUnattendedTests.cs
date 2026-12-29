@@ -279,7 +279,7 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<DoneProof?> ProveDoneAsync(string id, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult(Prove(id, check));
 
-    public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
+    public Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct)
     {
         lock (Bugs) { Bugs.Add(title); }
         return Task.FromResult("#bug" + Bugs.Count);

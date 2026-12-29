@@ -69,6 +69,23 @@ public sealed class SecurityHoldWiringTests : IDisposable
         Assert.NotNull(result.NeedsPersonHold);
     }
 
+    [Theory]
+    [InlineData("pool master", false)]
+    [InlineData("research", false)]
+    [InlineData("autopilot", false)]
+    [InlineData("ihor", true)]
+    public async Task On_a_task_about_security_by_its_words_only_the_comment_of_a_person_holds_the_change(string author, bool held)
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        var tasks = new LocalTaskService(new Workspace(_temp.Combine("ws")), "demo");
+        var task = tasks.Add("Token check", "Add hello.txt.", []);
+        tasks.Comment(task.Number, "Only the greeting.", author);
+
+        var result = await ImplementAsync(repo, tasks, task.Id);
+
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+    }
+
     private static async Task<ImplementResult> ImplementAsync(TestRepo repo, LocalTaskService? tasks, string id)
     {
         var result = await RunAsync(repo, tasks, id);

@@ -24,7 +24,7 @@ public sealed record PrFeedbackReport(IReadOnlyList<int> CreatedTasks, int Ignor
 /// thing it writes to GitHub is a reply in a thread. It never merges, approves, marks ready or resolves a conversation: the
 /// gateway has no operation for it.
 /// </summary>
-public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbackGateway gateway)
+public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbackGateway gateway, IReadOnlyList<string>? carried = null)
 {
     public const string FromReviewLabel = "from-pr-review";
     public const string FixLabel = "pr-fix";
@@ -194,7 +194,9 @@ public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbac
 
     private LocalTask Create(string externalId, string title, string body, string[] labels, string repository, int number)
     {
-        var (task, _) = tasks.Import(new TaskImport(externalId, IssueText.Title(title), body, labels, false, $"https://github.com/{repository}/pull/{number.ToString(CultureInfo.InvariantCulture)}"));
+        // The tasks the pull request carries are what this one is made from (ADR 0312).
+        var sources = (carried ?? []).SelectMany(id => LocalTaskService.TryParseNumber(id, out var n) ? tasks.Get(n)?.Labels ?? [] : []).ToList();
+        var (task, _) = tasks.Import(new TaskImport(externalId, IssueText.Title(title), body, DerivedSecurityLabel.For(sources, labels), false, $"https://github.com/{repository}/pull/{number.ToString(CultureInfo.InvariantCulture)}"));
         return task;
     }
 

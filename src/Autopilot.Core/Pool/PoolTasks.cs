@@ -208,7 +208,7 @@ public interface IPoolTasks
     Task CommentAsync(string workItemId, string comment, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Creates a bug task and returns its id.</summary>
-    Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
+    Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct);
 
     /// <summary>
     /// Creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the

@@ -414,7 +414,9 @@ implemented again as before.
 A task with the label `security` gets no agent work (no implementer, no research) until its history holds a person's answer:
 `autopilot task answer <id> --note "..."` or the Inbox. Until then it is needs-human, also when a stored verdict says
 agent-ready (the label may have come later). A comment or a section "Answer from a person" alone is not an answer
-([ADR 0312](adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
+A task made from a labelled one (a split, a task under it, a research proposal, a follow-up, a defect or flaky-test task,
+pull request feedback) has the label too and waits for its own answer. A waiting task is not put to the pool master at the
+end of its budget ([ADR 0312](adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
 
 ## A published change that waits for a person's review
 

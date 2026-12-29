@@ -222,7 +222,7 @@ public sealed partial class PoolRunner
                         return StepResult.Finish(InfrastructurePause(c, verdict.Reason, config) ?? Pause(c, c.Id, verdict.Reason, config));
                     case FailureKind.AutopilotDefect:
                         var title = string.IsNullOrWhiteSpace(verdict.BugTitle) ? $"Autopilot defect while working on task {c.Id}" : verdict.BugTitle!;
-                        var bugId = await tasks.CreateBugAsync(title, $"Found by the pool master while task {c.Id} failed.\n\n{verdict.Reason}\n\nLog excerpt:\n{Excerpt(result.Message)}", c.Ct).ConfigureAwait(false);
+                        var bugId = await tasks.CreateBugAsync(c.Id, title, $"Found by the pool master while task {c.Id} failed.\n\n{verdict.Reason}\n\nLog excerpt:\n{Excerpt(result.Message)}", c.Ct).ConfigureAwait(false);
                         lock (c.Bugs) { c.Bugs.Add($"{bugId}: {title}"); }
                         return StepResult.Finish(Parked(c, result, null, $"The pool master suspects a defect in Autopilot (bug task {bugId}): {verdict.Reason}", ParkCode.Defect));
                     default:

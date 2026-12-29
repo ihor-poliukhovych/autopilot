@@ -426,15 +426,16 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return ChildrenCore(connection, parentNumber);
     }
 
-    /// <summary>Creates a task linked to a parent task. The parent must exist.</summary>
+    /// <summary>Creates a task linked to a parent task. The parent must exist. A parent with <c>security</c> passes it on.</summary>
     public LocalTask AddChild(int parentNumber, string title, string? body = null, IEnumerable<string>? labels = null, string? author = null)
     {
+        IReadOnlyList<string> parentLabels;
         using (var connection = workspace.Open())
         {
-            RequireTask(connection, parentNumber);
+            parentLabels = RequireTask(connection, parentNumber).Labels;
         }
 
-        return Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false,
+        return Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(DerivedSecurityLabel.For(parentLabels, labels)), author ?? DefaultAuthor(), null, null, false,
             HistoryKind.Created, $"Task created as part of #{parentNumber}.", parentNumber);
     }
 

@@ -36,13 +36,45 @@ internal static class UnansweredSecurityTask
             return new Hold(Start + "its history could not be read, so whether a person answered is not known. Run 'autopilot doctor', then try again.", false);
         }
 
-        // Task files keep no history, so an answer can only be given after they are loaded into a project.
-        var taskFile = options.WorkItems is LocalWorkItemSource || (options.EarlierQuestions is null && options.LocalAnswers is null);
-        var way = taskFile
-            ? "A task file keeps no history. Register the folder with 'autopilot project add', load the files with 'autopilot task import-files', then run 'autopilot triage <number>' and 'autopilot task answer <number> --note \"...\"'."
-            : $"Answer with 'autopilot task answer {item.Id} --note \"...\"' or in the Inbox. An answer written only in a tracker is not read; "
-                + "when Autopilot has no copy of the tracker item yet, import it first ('autopilot ado import').";
-        return new Hold(Start + "no answer of a person was found in its history. " + way, true);
+        return new Hold(Start + "no answer of a person was found in its history. " + WayToAnswer(item.Id, options), true);
+    }
+
+    // What a person can do depends on where the task comes from, behind the wrappers a run puts around the source.
+    private static string WayToAnswer(string id, AutopilotPipelineOptions options)
+    {
+        var source = options.WorkItems;
+        while (true)
+        {
+            if (source is PoolNotesWorkItemSource notes)
+            {
+                source = notes.Inner;
+            }
+            else if (source is LocalTriageRecordingSource recording)
+            {
+                source = recording.Inner;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (source is LocalWorkItemSource)
+        {
+            return "A task file keeps no history. Load the files into a registered project ('autopilot project add' when the folder is not one yet, "
+                + "then 'autopilot task import-files'), then run 'autopilot triage <number>' and 'autopilot task answer <number> --note \"...\"'.";
+        }
+
+        if (options.EarlierQuestions is null && options.LocalAnswers is null)
+        {
+            return "The answer of a person is read from the history of a registered project, and this folder is not one. Register it with "
+                + "'autopilot project add', import the item ('autopilot ado import'), then run 'autopilot triage <id>' and "
+                + "'autopilot task answer <id> --note \"...\"'.";
+        }
+
+        return $"Answer with 'autopilot task answer {id} --note \"...\"' or in the Inbox. A task of the HTTP task source is also answered by a "
+            + "comment written there after this question was posted to it. A comment in another tracker is not read; when Autopilot has no "
+            + "copy of the tracker item yet, import it first ('autopilot ado import').";
     }
 
     /// <summary>

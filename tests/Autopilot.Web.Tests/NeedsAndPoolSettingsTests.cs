@@ -87,6 +87,24 @@ public sealed class NeedsAndPoolSettingsTests
         Assert.DoesNotContain("person", created.Labels);
     }
 
+    [Theory]
+    [InlineData("", "demo")]
+    [InlineData("backend", "backend")]
+    public async Task A_follow_up_of_a_labelled_task_has_the_label(string related, string createdIn)
+    {
+        await using var ui = await WithTasksAsync();
+        await ui.CreateProjectAsync("backend");
+        var data = ui.Workspace.ProjectFolder("demo");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, data) with { Related = [new RelatedProjectConfig { Project = "backend", Why = "its API" }] }, ui.RepoFolder, data);
+        new LocalTaskService(ui.Workspace, "demo").ChangeLabels(1, ["security"], null);
+        await SaveTriageAsync(ui, 1, "What now?", ["Add the field", "Hide it"], 1, ["close-and-follow-up", "keep"], [related, ""]);
+
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: x", option = 1 });
+
+        var created = Assert.Single(new LocalTaskService(ui.Workspace, createdIn).List(includeClosed: true), t => t.Title.StartsWith("Add the field", StringComparison.Ordinal));
+        Assert.Contains("security", created.Labels);
+    }
+
     [Fact]
     public async Task A_long_follow_up_option_gets_a_short_title_and_keeps_its_full_text_in_the_body()
     {

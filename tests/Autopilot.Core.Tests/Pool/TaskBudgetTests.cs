@@ -82,6 +82,23 @@ public sealed class TaskBudgetTests : IDisposable
 
     private bool InPool(string id) => _pool.List().Any(e => e.WorkItemId == id);
 
+    [Fact]
+    public async Task A_task_that_waits_for_a_person_is_not_put_to_the_master_at_the_end_of_its_budget()
+    {
+        var tasks = new FakeTasks { SecurityHold = "Needs a person: held." };
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Split, "Split it.", Subtasks: [new BudgetSubtask("One", "Text"), new BudgetSubtask("Two", "Text")]);
+        _pool.Add("1");
+
+        var result = await new TaskBudgetEnd(_state, _pool, tasks, _master, () => _config, _clock)
+            .DecideAsync("1", TaskBudget.Of(_state, _config.Budget, "1", _clock.GetUtcNow()), null, _ => true, (_, _) => { }, CancellationToken.None);
+
+        Assert.Equal(BudgetOutcomes.Person, result.Outcome);
+        Assert.Empty(_master.BudgetAsked);
+        Assert.Empty(tasks.Subtasks);
+        Assert.False(InPool("1"));
+        Assert.Contains("Needs a person: held.", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
     // ---------- the acceptance test ----------
 
     [Fact]

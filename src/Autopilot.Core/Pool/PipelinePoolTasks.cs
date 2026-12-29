@@ -421,16 +421,23 @@ public sealed class PipelinePoolTasks(
         }
     }
 
-    public async Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
+    public async Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct)
     {
         if (tasks is null)
         {
             return "(not created: this project's tasks live in a tracker)";
         }
 
+        // The bug is made from the task that failed (ADR 0312).
+        var source = LocalTaskService.TryParseNumber(sourceId, out var number) ? tasks.Get(number) : null;
         // ADR 0261: with the HTTP task source the bug is raised in the source; a source without that call refuses, and the pool goes on.
         if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
         {
+            if (DerivedSecurityLabel.SourceRefusal(source) is { } refusal)
+            {
+                return "(not created: " + refusal + ")";
+            }
+
             try
             {
                 var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Raised by the pool master."), ct).ConfigureAwait(false);
@@ -442,7 +449,7 @@ public sealed class PipelinePoolTasks(
             }
         }
 
-        var bug = tasks.Add(title, body, ["bug", "from-pool"], "pool master");
+        var bug = tasks.Add(title, body, DerivedSecurityLabel.For(source?.Labels, ["bug", "from-pool"]), "pool master");
         return "#" + bug.Id;
     }
 

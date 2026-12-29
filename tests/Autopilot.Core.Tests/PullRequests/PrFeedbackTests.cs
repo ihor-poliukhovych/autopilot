@@ -73,6 +73,21 @@ public sealed class PrFeedbackTests : IDisposable
     private static Task<PrFeedbackReport> Run(LocalTaskService tasks, FakeGateway gateway, PullRequestFeedbackConfig config) =>
         new PrFeedbackService(tasks, gateway).RunAsync(config, Repo, Pr, default);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_feedback_task_of_a_pull_request_that_carries_a_labelled_task_has_the_label(bool labelled)
+    {
+        var tasks = Tasks();
+        var carried = tasks.Add("Carried", "Text", labelled ? ["security"] : []);
+        var gateway = new FakeGateway(Snap([Comment("1", "alice", "Please rename this.")], [new PrFeedbackCheck("build", "ci", true, null)]));
+
+        var report = await new PrFeedbackService(tasks, gateway, [carried.Id]).RunAsync(On(), Repo, Pr, default);
+
+        Assert.Equal(2, report.CreatedTasks.Count);
+        Assert.All(report.CreatedTasks, n => Assert.Equal(labelled, tasks.Get(n)!.Labels.Contains("security")));
+    }
+
     [Fact]
     public void The_feature_is_off_and_the_allow_list_is_empty_by_default()
     {
