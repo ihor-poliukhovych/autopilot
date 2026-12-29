@@ -1,4 +1,4 @@
-// The three evidence steps of the step by step wizard (task 321): Conventions, Repository assets and Style facts.
+// The three evidence steps of the step by step wizard:Conventions, Repository assets and Style facts.
 // Each shows what the folder says; Conventions and Repository assets are settings with an edit field, Style facts are
 // evidence only. None of them needs a server check, and none of them starts an analysis (owner decision of 30 November).
 import { post } from './api.js';

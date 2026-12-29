@@ -23,7 +23,7 @@ public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis,
     /// <summary>Shown next to the context checkboxes: a ticked file reaches every agent run.</summary>
     public const string RepositoryInstructionsWarning = "Every agent run will receive the text of the files you tick here. " + RepoAssets.PromptInjectionWarning;
 
-    /// <summary>Task 1134: set when the remote is GitHub and the publisher starts as local. The wizard shows it with a link to the Settings publisher card; nothing is saved.</summary>
+    /// <summary>Set when the remote is GitHub and the publisher starts as local. The wizard shows it with a link to the Settings publisher card; nothing is saved.</summary>
     public string? PublisherWarning { get; init; }
 }
 
@@ -117,7 +117,7 @@ public sealed partial class SetupService(WebUiOptions options)
     }
 
     /// <summary>
-    /// Task 1134 (ADR 0147): a new project whose remote is GitHub starts with the local publisher, so its drafts stay local branches. The wizard says so
+    /// ADR 0147: a new project whose remote is GitHub starts with the local publisher, so its drafts stay local branches. The wizard says so
     /// and links to the Settings publisher card; it saves no publisher. Null when the remote is not GitHub or cannot be read.
     /// </summary>
     private static async Task<string?> GitHubRemoteWarningAsync(string folder, CancellationToken ct)
@@ -461,7 +461,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var withoutBuild = draft.AddWithoutBuild;
         if (withoutBuild)
         {
-            // Task 644: the commands and paths that are still empty get placeholders that fail loudly, so the gate never passes by accident.
+            // The commands and paths that are still empty get placeholders that fail loudly, so the gate never passes by accident.
             draft = draft with
             {
                 BuildCommand = string.IsNullOrWhiteSpace(draft.BuildCommand) ? NotSetUpCommand : draft.BuildCommand,
@@ -514,6 +514,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The project is added either way; the checklist shows what the auto-setup did not set.
         }
 
         return Load(new ProjectScope(options, record));

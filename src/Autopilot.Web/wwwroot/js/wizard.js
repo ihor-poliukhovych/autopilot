@@ -149,7 +149,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const message = h('div', { 'aria-live': 'polite' });
     const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
     const labelButton = () => { analyze.textContent = isGitUrl(input.value) ? 'Clone and analyze' : 'Analyze the folder'; };
-    // The agent CLI account (task 614) is read in the background, by the same read as Settings (607), and the answer is
+    // The agent CLI account is read in the background, by the same read as Settings, and the answer is
     // kept for ten minutes. It never holds Analyze back: the analysis uses no model. Its state sits next to the button.
     const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
     const accountState = h('span', { class: 'muted', 'data-part': 'account-state' }, 'Agent CLI sign-in: checking in the background…');
@@ -187,7 +187,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       message.append(progress);
       try {
         if (isGitUrl(folderText)) {
-          // Task 645: clone first into an empty folder under the parent, with the person's own git credentials; then analyze the clone.
+          // Clone first into an empty folder under the parent, with the person's own git credentials; then analyze the clone.
           progress.lastChild.textContent = ' Starting git clone…';
           folderText = await cloneRepository({ url: folderText, parent: url.parent(), onProgress: view => { progress.lastChild.textContent = ` ${progressText(view)}`; } });
           progress.lastChild.textContent = ' Cloned. Reading the folder…';
@@ -290,7 +290,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     let creating = false;
     // Invalid naming templates block creating the project; the message sits in the Naming section.
     let namingOk = true;
-    // Task 644: the edit count at which the newest run failed only on what the choice 'Add without a passing build and test' covers.
+    // The edit count at which the newest run failed only on what the choice 'Add without a passing build and test' covers.
     let coveredAt = -1;
     const choice = noBuildChoice(draft, analysis, { onChange: () => { create.disabled = creating || !ready(); } });
     const ready = () => namingOk && (passedAt === edits || (choice.checked() && coveredAt === edits));
@@ -456,7 +456,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     // Steps whose last check failed or never ran: each is listed with a link to that step, instead of a disabled button.
     const open = STEPS.filter(s => !last.get(s.id)?.passed);
     if (open.length) {
-      // Task 644: a repository without a passing build and test can still be added after the explicit choice. The full check runs
+      // A repository without a passing build and test can still be added after the explicit choice. The full check runs
       // here, and the choice is offered only when it failed on the build, the tests or what an empty repository lacks.
       const openResults = h('div', { 'aria-live': 'polite' });
       const openCreate = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');

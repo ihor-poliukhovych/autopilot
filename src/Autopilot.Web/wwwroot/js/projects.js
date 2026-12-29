@@ -4,7 +4,7 @@ import { patchChildren } from './dompatch.js';
 import { pipelineHref } from './pipelinelink.js';
 import { summaryLine, lastRunText, updatedText, ageText, countText, shortPath, stateTone, poolNumbers, hasPoolNumbers, needYouText, moreText, needSource } from './overview-model.js';
 
-// The home page (task 1221): one card per project from ONE request (GET /overview). A large card when the pool runs or something
+// The home page: one card per project from ONE request (GET /overview). A large card when the pool runs or something
 // waits for a person, a small one for the rest; what waits for the whole workspace stands once above them. Start and Resume open
 // the Pool page's own run dialog (#/p/<key>/pool/run), so the confirmation and the refusals are the Pool page's. Nothing is
 // approved from here. The page reads again every 10 s while the tab is seen and changes the drawn cards in place, so the focus
@@ -72,7 +72,7 @@ export function cardView(p, first = { given: false }, workspace = '') {
     : pill(p.state, stateTone(p.state));
   const top = h('div', { class: 'ov-top' }, name, state);
   if (p.needCount) top.append(h('span', { class: 'ov-right' }, h('a', { class: 'ov-hit', href: `#/p/${keyOf(p)}/inbox`, 'data-part': 'need-count' }, pill(needYouText(p.needCount), 'warn'))));
-  // Issue 1012: a stored schedule with no job in the scheduler, whether or not a pool runs.
+  // A stored schedule with no job in the scheduler, whether or not a pool runs.
   const missing = () => (p.missingSchedules?.length
     ? h('div', { class: 'ov-error', 'data-part': 'missing-schedules' },
       `Not installed in the system's scheduler: ${p.missingSchedules.join('; ')}. Run: `, h('code', {}, p.reinstallCommand))

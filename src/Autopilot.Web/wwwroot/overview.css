@@ -1,4 +1,4 @@
-/* The home page (task 1221): one card per project. Every rule starts with .ov-page, so nothing reaches another page.
+/* The home page: one card per project. Every rule starts with .ov-page, so nothing reaches another page.
    Colours are the tokens of app.css (both themes); sizes are the existing tokens. The red of app.css is too faint for
    words on a dark card, so this page mixes it with the text colour. */
 .ov-page .ov-head { display: flex; align-items: baseline; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s4); }

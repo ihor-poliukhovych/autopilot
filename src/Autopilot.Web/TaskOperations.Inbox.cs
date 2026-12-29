@@ -39,7 +39,7 @@ public sealed partial class TaskOperations
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
         // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
         // yet, and the task is triaged again when that task is done.
-        // Task 1133: a dependency the pool merged is finished although it stays open until it is closed, so it hides nothing.
+        // A dependency the pool merged is finished although it stays open until it is closed, so it hides nothing.
         var merged = new PoolRunEventStore(scope.Workspace, scope.Project.Key).OfKind(PoolRunEvent.TaskMerged)
             .Select(e => e.TaskId).OfType<string>().ToHashSet(StringComparer.Ordinal);
         bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(d => titles.ContainsKey(d) && !merged.Contains(d));
@@ -66,7 +66,7 @@ public sealed partial class TaskOperations
                 && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
             .Select(i => ProcessImprovementQuestion(scope, i))
             .OfType<InboxItem>());
-        // #843: which questions the pool master may review outside the pool, and what a review said about the others.
+        // Which questions the pool master may review outside the pool, and what a review said about the others.
         var reviewNotes = store.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
         var askedAgain = questions.Where(q => q.Question?.AskedAgain is not null).Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         var reviewScope = ReviewScope(scope, items, store) with { AskedAgain = e => askedAgain.Contains(e.Id) };
@@ -85,9 +85,9 @@ public sealed partial class TaskOperations
         }
 
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
-        // Task 1155: an earlier answered or stale needs-human verdict does not hide a task that was parked later: the
+        // An earlier answered or stale needs-human verdict does not hide a task that was parked later: the
         // parked record is newer than the answer, and a parked task the pool lists as waiting for you always has its card.
-        // #523: a parked task that waits for another task or is held by the pool is not for a person.
+        // A parked task that waits for another task or is held by the pool is not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         bool AnsweredAfterPark(ParkedTask p) => answeredIds.Contains(p.WorkItemId) && AnswerTime(scope, p.WorkItemId) is { } at && at >= p.ParkedAt;
         var parked = parkedEntries
@@ -158,9 +158,9 @@ public sealed partial class TaskOperations
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
             .Concat(ScheduleInbox.StartFailures(scope.Workspace.Root, scope.Project.Key))
             .Select(e => new InboxItem(InboxKinds.Schedule, e.RunId == 0 ? "start-failed-" + e.ScheduleId : e.ScheduleId, e.Title, e.At, e.Detail, null));
-        // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
+        // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes.
         var dismissed = InboxDismissals.For(scope).All();
-        // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
+        // A question a person dismissed stays away until a later triage asks a new one (ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
         return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(skippedIssues).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(removals).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
@@ -244,7 +244,7 @@ public sealed partial class TaskOperations
                 $"Sign in again with CLAUDE_CONFIG_DIR set to {folders.GetValueOrDefault(m.Name)}: claude auth login. Until then the pool runs on the other sign-ins.", null))];
     }
 
-    // ---------- the pool master reviews questions outside the pool (#843) ----------
+    // ---------- the pool master reviews questions outside the pool ----------
 
     private MasterReviewScope ReviewScope(ProjectScope scope, IReadOnlyList<WorkItemListEntry> entries, PoolStateStore store)
     {
@@ -408,7 +408,7 @@ public sealed partial class TaskOperations
             .ToArray();
     }
 
-    /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
+    /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox. Undo with <see cref="RestoreInboxItem"/>.</summary>
     public async Task<object> DismissInboxItemAsync(ProjectScope scope, string kind, string id, CancellationToken ct)
     {
         if (!InboxDismissals.CanDismiss(kind) && kind != InboxKinds.Question)
@@ -420,7 +420,7 @@ public sealed partial class TaskOperations
             ?? throw new NotFoundException($"The Inbox has no {kind} item {id}.");
         if (kind == InboxKinds.Question)
         {
-            // #826: the row says who and when, for a tracker item too; a local task also gets a history entry.
+            // The row says who and when, for a tracker item too; a local task also gets a history entry.
             new QuestionDismissals(scope.Workspace, scope.Project.Key).Dismiss(item.Id, item.CreatedAt, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow(), scope.LocalTasks);
         }
         else
@@ -435,7 +435,7 @@ public sealed partial class TaskOperations
     public static object RestoreInboxItem(ProjectScope scope, string kind, string id) =>
         new { restored = kind == InboxKinds.Question ? new QuestionDismissals(scope.Workspace, scope.Project.Key).Restore(id) : InboxDismissals.For(scope).Restore(kind, id) };
 
-    /// <summary>The text of a research report of the Inbox (#857: "Read the report").</summary>
+    /// <summary>The text of a research report of the Inbox ("Read the report").</summary>
     public static object InboxReport(ProjectScope scope, string id)
     {
         var path = ProjectPaths.IsValidId(id) ? Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research", id + ".md") : null;
@@ -595,7 +595,7 @@ public sealed partial class TaskOperations
     /// <summary>
     /// What the pool master answered, newest first, without the answers a person undid. By default only today (since
     /// local midnight); with <paramref name="all"/> the last 200 decisions, so an older answer can still be undone
-    /// (the Pool page's tables are gone, #613). The Inbox shows them next to what waits for you, each with Undo.
+    /// (the Pool page's tables are gone). The Inbox shows them next to what waits for you, each with Undo.
     /// </summary>
     public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct, bool all = false)
     {

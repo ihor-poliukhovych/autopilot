@@ -1,4 +1,4 @@
-// The unsaved values of the pool settings dialog (#618). Pure functions, so they run in Node.
+// The unsaved values of the pool settings dialog. Pure functions, so they run in Node.
 // The dialog edits a draft; Save sends the fields that differ from what was in effect when the dialog opened.
 
 export const MIN_SELF_CHECK = 5;

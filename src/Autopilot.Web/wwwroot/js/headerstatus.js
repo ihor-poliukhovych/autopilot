@@ -1,4 +1,4 @@
-// Task 662: the pool state in the header status box (dot and word). The live time and the refresh icon of the page sit
+// The pool state in the header status box (dot and word). The live time and the refresh icon of the page sit
 // in the same box (dom.js mountLive). Tones: run (green), idle (grey), paused (amber), failed (red).
 
 /** What the box shows. `failed`: the state could not be read; `paused`: a pool waits on the account; `running`: how many runs are active (a project: 0 or 1). */
@@ -15,7 +15,7 @@ export const poolHref = key => (key ? `#/p/${encodeURIComponent(key)}/pool` : '#
 const EVERY_MS = 10000;
 
 /**
- * The status box on every page (task 662). The chip (dot and word) shows the open project's pool state, or the overall state
+ * The status box on every page. The chip (dot and word) shows the open project's pool state, or the overall state
  * without a project. ONE timer reads it every 10 s while the tab is visible. A page with its own live indicator keeps it
  * (dom.js mountLive); on every other page ensureLive() mounts the header's own indicator (time and refresh icon) in the same box.
  * `readRuns(key)` gives { status: { busy } }, `readPauses()` the list of { key, pause }, `readState()` { projects }, `readCounts(key)` { running }.

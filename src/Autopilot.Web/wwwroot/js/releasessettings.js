@@ -1,4 +1,4 @@
-// The Releases section of Settings (task 198). It reads GET /releases and saves with PUT /releases, which runs the same
+// The Releases section of Settings. It reads GET /releases and saves with PUT /releases, which runs the same
 // checks as the settings file. It has its own Save button: it does not use the shared draft of the other sections.
 import { get, put } from './api.js';
 import { h, clear, toast, busy, badge } from './dom.js';

@@ -20,6 +20,7 @@ export function signInBannerFor(groups, note) {
   const ready = import('./claudeaccount.js').then(m => {
     const message = m.signInMessageFor(groups, note);
     if (message) slot.append(m.notSignedInBanner(message));
+    // The banner is a hint only: if the helper module does not load, the slot stays empty and the run error is still shown.
   }).catch(() => {});
   slot.ready = ready;
   return slot;
@@ -85,7 +86,7 @@ export function runningOf(tasks, jobs = []) {
   }
   for (const e of jobs || []) {
     const j = e && e.job;
-    // #504: a triage job whose verdict is already stored no longer runs for the page (it only writes to the tracker and cleans up).
+    // A triage job whose verdict is already stored no longer runs for the page (it only writes to the tracker and cleans up).
     if (j && j.isActive && !out.has(String(j.workItemId)) && !triageSettled(items.get(String(j.workItemId)), j)) {
       out.set(String(j.workItemId), { stage: j.step || j.status || 'running', since: j.stepStartedAt || j.startedAt || j.createdAt, job: j });
     }
@@ -202,7 +203,7 @@ export function sortItems(items, mode, jobs = new Map(), cards = {}) {
 const CLOSED = 'closed';
 const NO_OPEN_TASKS = 'No open tasks. Choose State closed or All to see finished ones.';
 
-/** The open read with the closed items of the State filter (task 927) after it; the open cards win over a closed one of the same id. */
+/** The open read with the closed items of the State filter after it; the open cards win over a closed one of the same id. */
 export function withClosed(open, closed) {
   if (!closed || !closed.items.length) return open;
   const known = new Set(open.items.map(i => String(i.id)));
@@ -269,7 +270,7 @@ export function stepsSignature(steps) {
 }
 
 /**
- * #504: a Triage step that asked a person a question waits for that person; nothing failed. Its node is the amber "needs a
+ * A Triage step that asked a person a question waits for that person; nothing failed. Its node is the amber "needs a
  * person" one, not the red problem one. A triage that failed to run (the step says runFailed, or a chip of it is a problem) stays red.
  */
 export function triageWaitStages(stages, item, c) {
@@ -304,7 +305,7 @@ export function shortModel(id) {
 }
 
 /**
- * What a chip says (#495): its label when the server gives one ("Review: 2 findings"), else its name without the attempt suffix.
+ * What a chip says: its label when the server gives one ("Review: 2 findings"), else its name without the attempt suffix.
  * Who did it is the badge, not words (ADR 0158).
  */
 export function chipText(x) {
@@ -334,7 +335,7 @@ export function mcpBadges(list) {
 }
 
 /**
- * What the panel says is next (#605, #853): the state of the next-step bar (nextbar.js) with its sentence and the short
+ * What the panel says is next: the state of the next-step bar (nextbar.js) with its sentence and the short
  * reason the stepper shows under its first open step. Returns { state, text, reason }; the bar decides every state from
  * the same facts as the steps.
  */
@@ -344,7 +345,7 @@ export function nextState(item, jobs = [], ctx = {}) {
   return { state: model.state, text: model.say, reason: stepReason(model) };
 }
 
-// The step whose sub-steps are grouped by attempt, by id (task 635): the ids are the Core registry's.
+// The step whose sub-steps are grouped by attempt, by id: the ids are the Core registry's.
 const BUILD_ID = 'build';
 // The steps whose chips can fail an attempt: Build, then the Gate (id approve), each on its own chips.
 const ATTEMPT_IDS = [BUILD_ID, 'approve'];
@@ -390,14 +391,14 @@ export function poolStateOf(status) {
 }
 
 /**
- * The pipeline of the task page (task 646, frame 7): step names above, big circles on one line, and under each step an
+ * The pipeline of the task page (design frame 7): step names above, big circles on one line, and under each step an
  * always-open list of its sub-steps as small pills: done is bold with a green dot, not run grey and hollow, running a
  * green pill, failed a red pill, paused (usage limit, gate timeout) amber. The times are only in the tooltips. A stage
  * that ran more than one attempt groups its pills under a small header per attempt; only the last one is open.
  */
 /**
  * A stage's sub-steps as drawn: a skipped pill next to a pill of the same name that ran is dropped, and a stage whose sub-steps
- * all ran (done, none pending, running or failed) is done even when its data still says pending (#413).
+ * all ran (done, none pending, running or failed) is done even when its data still says pending.
  */
 export function tidyStage(s) {
   const subs = s.subSteps || [];
@@ -409,14 +410,14 @@ export function tidyStage(s) {
 }
 
 function stepper(allStages, reason = null, ctx = null, visible = null) {
-  // Only the stages the project's pipeline runs are drawn (#413): the server's visible list when it sends one, else every stage that is not marked hidden.
+  // Only the stages the project's pipeline runs are drawn: the server's visible list when it sends one, else every stage that is not marked hidden.
   const stages = allStages.map(tidyStage).filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
   // A failure's reason sits under the step that failed; any other reason under the first step that has not run.
   const failedAt = reason && ctx && ctx.failed ? stages.findIndex(s => s.state === 'problem') : -1;
   const first = reason ? (failedAt >= 0 ? failedAt : stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem')) : -1;
   let viewer = null;
   let openChip = null;
-  // A sub-step with a log folder opens the log viewer under the stepper; a second click closes it (#411).
+  // A sub-step with a log folder opens the log viewer under the stepper; a second click closes it.
   const toggleLog = async (x, li) => {
     const was = openChip;
     if (viewer) { viewer.remove(); viewer = null; openChip.setAttribute('aria-expanded', 'false'); openChip = null; }
@@ -524,7 +525,7 @@ const baseName = name => { const m = ATTEMPT_SUFFIX.exec(name || ''); return m ?
 
 /**
  * The sub-steps of Build by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Build
- * chip's attempt (`attempt`: a new pool run or a new attempt within one, task 762); without it the name says ("Gate
+ * chip's attempt (`attempt`: a new pool run or a new attempt within one); without it the name says ("Gate
  * (attempt 2)"), and a chip with neither belongs to the attempt before it. Within an attempt the chips keep the order
  * they ran in and each sub-step is one chip in the place of the first, with the state and time of the latest, so a
  * retry that passed turns the red chip green; pending chips come last. A group that is not the last says in a few words
@@ -540,7 +541,7 @@ export function attemptGroups(subSteps) {
     if (at !== null) current = Math.max(current, at);
     let g = groups[groups.length - 1];
     if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
-    // A chip with a label of its own (a fix round: #495) or of another review round is a sub-step of its own, not a repeat.
+    // A chip with a label of its own (a fix round) or of another review round is a sub-step of its own, not a repeat.
     g.byBase.set([base, x.label || '', Number.isInteger(x.group) ? x.group : ''].join('\u0000'), { ...x, base, attempt: current });
   }
   return groups.map((g, i) => {
@@ -558,7 +559,7 @@ export function attemptGroups(subSteps) {
 }
 
 /**
- * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise (task 604). It opens
+ * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise. It opens
  * the viewer (logviewer.js, loaded on the first click) under the step's row; a second click closes it.
  */
 export function openLogLink(line, ctx, row) {
@@ -577,7 +578,7 @@ export function openLogLink(line, ctx, row) {
 }
 
 /**
- * The log by step (task 646, frame 9): one block per step, always open: the step name and its time span, a bar on the left
+ * The log by step (design frame 9): one block per step, always open: the step name and its time span, a bar on the left
  * and a dark monospace block with one line per event (time, who, step, event, detail). Null when there is no data.
  */
 export function logBlock(log, ctx) {
@@ -613,7 +614,7 @@ export function logBlock(log, ctx) {
 const PASSED = /^(done|passed|merged|answered|created|succeeded|ok)$/i;
 
 /**
- * Splits the lines of one stage into parts, in time order (task 674): each run of consecutive lines with a success state
+ * Splits the lines of one stage into parts, in time order: each run of consecutive lines with a success state
  * is one `{ fold: [lines] }`; every other line (failed, denied, paused, question, running, no state, unknown state) is a
  * `{ line }` of its own, so it is never hidden and it ends the run before it.
  */
@@ -669,7 +670,7 @@ export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(
 export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
 /**
- * The Cost block (task 646, frame 9): the total in the title ("Cost $1.47 at API prices") and one row per run: name, when, price
+ * The Cost block (design frame 9): the total in the title ("Cost $1.47 at API prices") and one row per run: name, when, price
  * on the right. The token sums are one muted line under the rows. Null when nothing ran yet.
  */
 export function costBlock(cost) {
@@ -688,7 +689,7 @@ export function costBlock(cost) {
 }
 
 /**
- * Gate steps that took over twice the median of the project's earlier runs (task 1189): the step, its time against the
+ * Gate steps that took over twice the median of the project's earlier runs: the step, its time against the
  * median, and the machine's load at that moment on hover. Null when there is none.
  */
 export function slowStepsBlock(slow) {
@@ -700,7 +701,7 @@ export function slowStepsBlock(slow) {
 }
 
 /**
- * The token total of the task and of each slice of its plan (task 629). A step that reported no usage reads "unknown" and adds
+ * The token total of the task and of each slice of its plan. A step that reported no usage reads "unknown" and adds
  * nothing; a total that misses such a step says "incomplete". Context is the size the agent CLI reported, else "unknown".
  */
 function tokensBlock(cost) {
@@ -734,7 +735,7 @@ const NOT_HERE = 'This work item has not been triaged or run here yet.';
 /** The whole body of an empty tab: one sentence that says why there is nothing to show. */
 const emptyTab = (part, sentence) => h('p', { class: 'pdetail-empty tab-empty', 'data-part': part }, sentence);
 
-/** One background job: id, step or status, start time and latest output. Stop is on the next-step bar (#853). */
+/** One background job: id, step or status, start time and latest output. Stop is on the next-step bar. */
 export function jobSection(key, entry, reload) {
   const job = entry && entry.job;
   if (!job) return null;
@@ -792,7 +793,7 @@ export async function decide(key, run, decision, reload) {
 
 /**
  * The gate report of the task's last run and, once a person decided, what they decided. The decision itself ("I merged
- * it", "I rejected it") is on the next-step bar, only while a draft waits (#853). A pool task gets the pool's line: the
+ * it", "I rejected it") is on the next-step bar, only while a draft waits. A pool task gets the pool's line: the
  * pool merges it into the integration branch and a person merges the final PR (D-051).
  */
 export function runSection(key, item, reload, byPool = false) {
@@ -853,7 +854,7 @@ export const hasDiffPage = (item, c) => !!(c && c.hasSystemDiff && item && item.
 export const hasDiff = item => !!(item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
-/** True for the address of a task's live log: #/p/<key>/pipeline/<id>/log (#858). */
+/** True for the address of a task's live log: #/p/<key>/pipeline/<id>/log. */
 export const logFromRest = rest => Array.isArray(rest) && !!rest[0] && rest[0] !== 'running' && rest[0] !== 'job' && rest[1] === 'log';
 
 export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
@@ -947,7 +948,7 @@ export function diffFrame(src) {
 export const rawDiffUrl = (key, runId, scope) => `${base(key)}/runs/${encodeURIComponent(runId)}/diff${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`;
 
 /**
- * The raw diff with its scope selector, one segmented filter (whole branch, Red Test, Implement/Fix, Self-review; #854).
+ * The raw diff with its scope selector, one segmented filter (whole branch, Red Test, Implement/Fix, Self-review).
  * The server lists the scopes this run has.
  */
 export function rawDiff(key, run) {
@@ -968,8 +969,9 @@ export function rawDiff(key, run) {
 /** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
 export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
-  // The 'Changed lines' section (task 213) loads on demand, like the other parts that only some tasks need.
+  // The 'Changed lines' section loads on demand, like the other parts that only some tasks need.
   const lines = h('div', { 'data-part': 'changed-lines-slot' });
+  // The section is optional: if its module fails to load the diff is still shown without it.
   import('./linecomments.js').then(m => lines.append(m.changedLines(key, run))).catch(() => {});
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
     rawDiff(key, run),
@@ -989,7 +991,7 @@ export function panelLog(steps, cardLog) {
 }
 
 /**
- * #504: what the panel of a task is drawn from, as one string. Two refreshes with the same string draw the same bar, head
+ * What the panel of a task is drawn from, as one string. Two refreshes with the same string draw the same bar, head
  * and Task tab facts; a change (a triage verdict, a job that ended, a new run) draws them again.
  */
 export function panelSignature(item, c, running, jobs) {
@@ -1044,7 +1046,7 @@ export async function questionBlock(key, item, onAnswered) {
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
 }
 
-/** The bar of a closed task: how it ended, in words, with no button (task 927). */
+/** The bar of a closed task: how it ended, in words, with no button. */
 function closedNote(item, c, jobs, facts) {
   const model = barModel(barFacts(item, c, jobs, facts));
   const root = h('div', { class: 'nstep', 'data-part': 'next-step' },
@@ -1071,7 +1073,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const taskBranch = item.lastRun && item.lastRun.branch;
   if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
-  const readOnly = !!opts.readOnly; // a closed task: nothing to run, answer or edit (task 927)
+  const readOnly = !!opts.readOnly; // a closed task: nothing to run, answer or edit
   const tabs = panelTabs(item, c, steps, jobs).filter(t => !(readOnly && t === 'task'));
   const active = readOnlyTab(readOnly, resolveTab(item, c, tabState.tab, from, steps, jobs));
   const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
@@ -1121,10 +1123,10 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
   // The tabs come first, then the head (D-055): the big task number and the title; then the next-step bar, the same on
-  // every tab (#853). The run actions are only on the bar.
+  // every tab. The run actions are only on the bar.
   return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
-      // The head has only icon buttons (rule 6 of panel-actions.md, #854): ↗ opens the task in a new tab, ✕ closes the panel.
+      // The head has only icon buttons (rule 6 of panel-actions.md): ↗ opens the task in a new tab, ✕ closes the panel.
       h('div', { class: 'end' },
         h('a', { class: 'bt i pico', href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab', title: 'Open in a new tab', 'aria-label': 'Open in a new tab' }, '↗'),
         opts.onClose ? h('button', { type: 'button', class: 'bt i pico', title: 'Close the panel', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose }, '✕') : null)),
@@ -1145,7 +1147,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       resultRows({ result, note }),
-      // Task 681: regression links recorded after the merge of this task; 0 when there are none.
+      // Regression links recorded after the merge of this task; 0 when there are none.
       h('div', { class: 'meta', 'data-row': 'regressions', title: 'A merge undone, a failed check, a reopen or a bug task that names this task within 14 days of its merge' },
         `Regressions after merge: ${(steps && steps.regressions) || 0}`),
       slowStepsBlock(steps && steps.slowSteps),
@@ -1162,7 +1164,7 @@ export async function render({ view, key, rest, go }) {
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = taskFromRest(rest);
   const tabState = { tab: tabFromRest(rest) }; // null means "the default for the task"
-  // #/p/<key>/pipeline/<id>/log (the Pool row's "Live log", #858): the panel opens on its jobs and log, once.
+  // #/p/<key>/pipeline/<id>/log (the Pool row's "Live log"): the panel opens on its jobs and log, once.
   let revealLog = logFromRest(rest);
   let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
   let shown = null; // what the detail panel shows now: task id and tab
@@ -1196,8 +1198,8 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    // Closed work items are read when the State filter asks for them (task 927): All and closed. Otherwise one row is read,
-    // for the "of N" count and to tell a project with finished work from an empty one (task 931).
+    // Closed work items are read when the State filter asks for them: All and closed. Otherwise one row is read,
+    // for the "of N" count and to tell a project with finished work from an empty one.
     const seq = ++latestLoad;
     const all = wantsClosed();
     const term = searchTerm();
@@ -1301,7 +1303,7 @@ export async function render({ view, key, rest, go }) {
       if (!force && tab === 'diff' && sel.lastRun && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
       const sig = sel ? panelSignature(sel, c, running.get(String(sel.id)), jobs) : null;
       // The Task tab holds a form: a refresh leaves it alone while nothing about the task changed, or while a person types in it.
-      // #504: once the task changed (a triage ended), the bar, the head and the tab's facts are drawn again on that refresh.
+      // Once the task changed (a triage ended), the bar, the head and the tab's facts are drawn again on that refresh.
       if (!force && tab === 'task' && shown && shown.id === String(sel.id) && shown.tab === 'task'
         && ((shown.sig === sig && (!taskTab || taskTab.sig === sig)) || typingIn(detail))) return;
       shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' && sel.lastRun ? sel.lastRun.id : null, sig } : null;
@@ -1328,6 +1330,7 @@ export async function render({ view, key, rest, go }) {
           selected = String(to); tabState.tab = null; order = null;
           load().catch(e => toast(e.message, true));
         };
+        // A failed reload is ignored: the live refresh reads again, and the tab keeps what it shows.
         import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
       } else if (sel && tab === 'task' && taskTab && taskTab.id === String(sel.id) && taskTab.sig !== sig && refreshTaskTab(taskTab.element)) {
@@ -1445,12 +1448,13 @@ export async function render({ view, key, rest, go }) {
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
   mountLive(live);
   live.start();
-  // #493: a step can start and end between two 10 s reads, so it was never seen running. While the open task runs, its
+  // A step can start and end between two 10 s reads, so it was never seen running. While the open task runs, its
   // steps are read every 2 s, and the page is read again only when a stage or a chip changed its state.
   const watch = setInterval(async () => {
     if ((globalThis.document && document.hidden) || !selected || !filters.active.has(String(selected))) return;
     const id = String(selected);
     const before = stepsSignature(steps.get(id));
+    // A failed refresh is ignored: the next live tick tries again.
     if (await loadSteps(id) && stepsSignature(steps.get(id)) !== before) live.refresh().catch(() => {});
   }, 2000);
   if (watch && typeof watch.unref === 'function') watch.unref();
@@ -1458,7 +1462,7 @@ export async function render({ view, key, rest, go }) {
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */
-/** True on a phone width: the compact cards replace the wide rows there (task 646, frame 6). */
+/** True on a phone width: the compact cards replace the wide rows there (design frame 6). */
 export const phoneWidth = () => !!(globalThis.matchMedia && globalThis.matchMedia('(max-width: 640px)').matches);
 
 export const TABLE_COLUMNS = [
@@ -1515,6 +1519,7 @@ async function renderJob({ view, key }, id) {
   }
   let job;
   try { job = await load(); } catch (e) { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); return; }
+  // A failed poll is ignored: the next tick reads the log again.
   if (job.isActive) timer = setInterval(() => load().catch(() => {}), 3000);
   return () => { if (timer) clearInterval(timer); };
 }

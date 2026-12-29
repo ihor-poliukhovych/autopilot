@@ -1,4 +1,4 @@
-// Project scope (task 624): the one place that keeps an old project's answers out of a newer route, for every page.
+// Project scope: the one place that keeps an old project's answers out of a newer route, for every page.
 // A page reads its data with fetch under /api/projects/<key>/. A read that started in an earlier route and answers after
 // another project is shown never reaches its caller (its promise stays pending): the old page draws nothing, writes no
 // address and starts no timer. Reads of the same project, reads started in the current route and writes pass untouched.

@@ -1,4 +1,4 @@
-// The Ctrl+K command palette (task 675): one search field and one list in groups (Tasks, Actions, Pages, Projects).
+// The Ctrl+K command palette: one search field and one list in groups (Tasks, Actions, Pages, Projects).
 // The rules (matching, ranking, groups, actions) are in commandpalettemodel.js; this file draws them in a native <dialog>.
 import { h, clear, put, toast } from './dom.js';
 import { buildPalette, isPaletteShortcut, emptyText, HINT } from './commandpalettemodel.js';

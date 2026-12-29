@@ -33,7 +33,7 @@ export const canStartRework = (comments, busy) => pendingOf(comments).length > 0
 export const whereOf = c => `${c.file}:${c.line}`;
 
 /**
- * The 'Changed lines' section under the explainer frame (task 213). The app draws it itself: the frame is sandboxed.
+ * The 'Changed lines' section under the explainer frame. The app draws it itself: the frame is sandboxed.
  * It reads the run's diff lines once and the comments, mirror and run state again every 10 s; an open editor or dialog is
  * never rebuilt, because a read that arrives meanwhile waits until it is closed. The pending count goes to the next-step
  * bar (notifyPending), which starts the rework.
@@ -194,7 +194,7 @@ export function changedLines(key, run) {
       }) : null);
   };
 
-  // The count and the mirror state. "Start rework" is on the next-step bar of the panel, on every tab (#853).
+  // The count and the mirror state. "Start rework" is on the next-step bar of the panel, on every tab.
   const bar = () => {
     const pending = pendingOf(state.comments).length;
     return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
@@ -230,7 +230,7 @@ export function changedLines(key, run) {
 }
 
 /**
- * The confirm of "Start rework" (the next-step bar's blue button while line comments wait, #853): the comments it sends,
+ * The confirm of "Start rework" (the next-step bar's blue button while line comments wait): the comments it sends,
  * Cancel first. On Start it posts the rework with exactly these comments. A modal dialog: Tab stays inside, Escape cancels
  * and the focus goes back to `trigger`. Resolves to the started job, or null when nothing started.
  */

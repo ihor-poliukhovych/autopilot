@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 
 /**
- * The shared step dots (task 646, frames 2, 5, 8): the steps of a task as dots joined by a line, no numbers, the same
+ * The shared step dots: the steps of a task as dots joined by a line, no numbers, the same
  * component in every list. The names and ids come from the card's own dots (the Core registry, via PipelineSteps on the server),
  * never from a list here. Dot states: done (green, passed), run (blue ring: running), wait (amber: needs a person, a dependency
  * or a usage limit), bad (red: failed), '' (hollow: waiting). Each dot's tooltip is "Step · status".
@@ -30,7 +30,7 @@ export const isTriageQuestion = (card, d) => !!card && !!d && d.id === 'intake' 
  * Returns { dots: [{ step, cls, state, title }], note } where note is the text for the whole strip (the reason a dot waits).
  */
 export function dotStates(card, job = null, waitsFor = null) {
-  // A stage the project's pipeline does not run is not drawn (#413).
+  // A stage the project's pipeline does not run is not drawn.
   // Only the steps the card says are visible are drawn, like the detail stepper; an older card without the list draws every dot.
   const dots = visibleDots(card);
   const status = card && card.status;
