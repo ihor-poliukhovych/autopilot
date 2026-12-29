@@ -146,6 +146,8 @@ public sealed partial class AutopilotPipeline
 
         // A clean start has no failed head yet: the red commit of an earlier attempt is not this attempt's.
         DeleteIfExists(Path.Combine(runFolder, RedCommitFileName));
+        // Nor are the red tests of an earlier attempt: the new branch does not hold what its red-test step committed.
+        RedTestFiles.Delete(runFolder);
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);

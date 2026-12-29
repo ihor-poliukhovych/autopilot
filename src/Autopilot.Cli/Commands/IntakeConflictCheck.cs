@@ -78,7 +78,8 @@ internal static class IntakeConflictCheck
         var guard = AutoMergeGuard(target, config, tasks, source, gh);
         var mergeGate = new PublishedMergeGate(git, config,
             context.FactsCollectorFactory?.Invoke(config) ?? ProjectServices.CreateFacts(git, config, worktreeRoot, target.RepoRoot, target.DataFolder, workspace),
-            new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder), getItem);
+            new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder), getItem,
+            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder));
         var updater = new PublishedBranchUpdater(git, config, worktreeRoot, mergeGate.JudgeAsync,
             async (taskId, dir, files, agentToken) => await getItem(taskId, agentToken).ConfigureAwait(false) is { } item
                 && await resolveConflicts(item, dir, files, agentToken).ConfigureAwait(false),

@@ -172,7 +172,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `generated.regenerate` | a `commands.regenerate` command failed; the message names it | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
-| `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
+| `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856), and so is an unchanged test file that the red-test step created and the base does not have (ADR 0317, see below) | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `paths.needs-person` | a change touches a built-in `MergeGate.NeedsPersonPaths` path (ADR 0252). The pipeline, not the gate, holds it: when it is the only finding (build and tests pass, the reviewer approves) the change is published as a draft for a person, no retry is used and auto-merge refuses it; with other findings the fix round and the retry note name only those (ADR 0258) | yes |
@@ -192,6 +192,28 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
+### Red tests outside the task's paths
+
+The red-test step may create a test file outside the task's paths. `scope.task-paths` leaves it out, and the warning
+`scope.red-test` names it, only when all of this holds (ADR 0317):
+
+- the step created the file: it was not there before the step, and it is not a rename, a link or a submodule;
+- against the judged base the change at this path adds a file (also as the new path of a rename). When the base has a
+  file there, for example one that another task merged meanwhile, the change is reported; so is a type change;
+- neither the judged base nor the current tip of the base branch (the commit the pipeline takes as the base, and the
+  remote-tracking branch when there is one) has anything at this path: no file, link, folder or submodule, also in another case, and no file in place of
+  one of its folders. The tip counts even when the merge of the base before the gate was undone and the gate judges an
+  older base. When the tip cannot be read, the file is reported;
+- at the judged head its content and mode are those of the step's commit;
+- it matches `gate.testPaths`, spelled exactly as git has it (another case or a backslash is another file);
+- the pipeline's record `red-test-files.json` in the run folder says so. It holds the step's commit and each file's mode
+  and blob id. With no record, or one that cannot be read, the file is reported. A clean start of an attempt removes it.
+
+A test file that was there before the step is reported as before, also when the step only added a test to it: such a
+task can still be rejected for a test that the pool wrote. The old path of a rename is never left out. No other rule reads
+the record: `paths.allowed`, `paths.protected`, `paths.risk`, `paths.needs-person`, the size limits and the checks of
+tests judge these files like any other. The gate of a conflict update reads the same record.
+
 ## Warnings
 
 A warning never rejects a change. It is written to the `warnings` list in `gate.json`.
@@ -201,6 +223,7 @@ A warning never rejects a change. It is written to the `warnings` list in `gate.
 | `tests.count` | the test count is unknown, or it dropped on a task with the `consolidation` label (see below) |
 | `tests.budget` | more lines were added to test files than `gate.maxTestLinesAdded` (default 400; 0 or less turns it off). Extend existing tests instead of adding new ones |
 | `tests.base-failing` | tests that fail on the branch also fail on the base; it names them (ADR 0130) |
+| `scope.red-test` | a file outside the task's paths is allowed because the red-test step created it, nobody changed it since and neither the judged base nor the current base branch has anything there; it names the files (ADR 0317) |
 
 With `tests.base-failing`, `tests.pass` names only the tests that fail on the branch and not on the base, and there is
 none when there is no such test. The gate's fix round gets only those names. The comparison uses the full test names,

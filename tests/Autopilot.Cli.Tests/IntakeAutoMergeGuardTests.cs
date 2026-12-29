@@ -109,6 +109,26 @@ public sealed class IntakeAutoMergeGuardTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_conflict_update_of_a_pool_run_reads_the_red_test_record_of_the_run_folder(bool recorded)
+    {
+        using var wired = await WiredAsync("src/**", redTest: true);
+        if (recorded)
+        {
+            var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(wired.Repo.Root, wired.Task.Id, wired.Workspace.ProjectFolder("demo"));
+            Directory.CreateDirectory(folder);
+            await Autopilot.Core.Gate.RedTestFiles.SaveAsync(new Autopilot.Core.Git.GitClient(wired.Repo.Root), folder,
+                $"{wired.TaskHead}~1", wired.TaskHead, [], ["tests/**"], default);
+        }
+
+        await wired.RunAsync();
+
+        Assert.Equal(!recorded, await wired.RemoteHeadAsync() == wired.TaskHead);
+        Assert.Equal(!recorded, wired.Comments().Any(c => c.Contains("[scope.task-paths]", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task The_conflict_update_of_a_pool_run_confirms_the_claim_of_the_task_source_before_it_pushes()
     {
@@ -172,7 +192,7 @@ public sealed class IntakeAutoMergeGuardTests : IDisposable
         public void Dispose() => Repo.Dispose();
     }
 
-    private async Task<Wired> WiredAsync(string taskPaths, bool codeConflict = false, bool triaged = true, string? sourceId = null, string[]? flaky = null)
+    private async Task<Wired> WiredAsync(string taskPaths, bool codeConflict = false, bool triaged = true, string? sourceId = null, string[]? flaky = null, bool redTest = false)
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.txt"] = "base\n", ["docs/x.txt"] = "base\n" });
         var remote = _temp.Combine("remote.git");
@@ -182,6 +202,10 @@ public sealed class IntakeAutoMergeGuardTests : IDisposable
         await repo.GitAsync("push", "--quiet", "origin", "main");
         await repo.GitAsync("checkout", "--quiet", "-b", "autopilot/1");
         repo.Write("src/b.txt", "task\n");
+        if (redTest)
+        {
+            repo.Write("tests/NewTests.cs", "// red\n");
+        }
         await repo.GitAsync("add", "-A");
         await repo.GitAsync("commit", "--quiet", "-m", "task");
         await repo.GitAsync("push", "--quiet", "origin", "autopilot/1");
@@ -217,7 +241,7 @@ public sealed class IntakeAutoMergeGuardTests : IDisposable
         new PushedHeadStore(workspace, "demo").Record(task.Id, "autopilot/1", taskHead, DateTimeOffset.UtcNow);
         var store = new AutoMergeStore(workspace.ProjectFolder("demo"));
         store.Set(task.Id, new AutoMergeDecision(true, "auto-merge on", taskHead));
-        var config = new AutopilotConfig { WritablePaths = ["src/**", "docs/**"], Gate = new Autopilot.Core.Config.GateConfig { RequireTestChange = false } };
+        var config = new AutopilotConfig { WritablePaths = ["src/**", "docs/**", "tests/**"], Gate = new Autopilot.Core.Config.GateConfig { RequireTestChange = false } };
 
         var wired = new Wired
         {

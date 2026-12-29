@@ -27,6 +27,9 @@ public static class MergeGate
 
     private const int MaxNamesInMessage = 10;
 
+    /// <summary>The warning that names red tests the task's paths do not cover (ADR 0317).</summary>
+    public const string RedTestPathsRule = "scope.red-test";
+
     public static GateDecision Evaluate(GateInput input, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -97,8 +100,34 @@ public static class MergeGate
 
         if (input.Evidence?.Triage?.TaskPaths is { Count: > 0 } taskPaths)
         {
+            // A red test nobody changed since the red-test step wrote it is the pool's own, not the implementer's (ADR 0317).
+            // It is matched on the path as git spells it, before the list is normalised: a file that differs only in case
+            // or in a backslash is another file and stays reported.
+            var redTests = new HashSet<string>(input.Evidence.UnchangedRedTests ?? [], StringComparer.Ordinal);
+            var redOutside = new List<string>();
+            var rest = new List<string>();
+            foreach (var change in changes)
+            {
+                // It must also be new against the judged base. When the base has got a file at that path meanwhile, the same
+                // red test replaces another task's work, and the change is no longer only the pool's own.
+                var ownRed = change.Kind is FileChangeKind.Added or FileChangeKind.Renamed
+                    && redTests.Contains(change.Path) && IsTest(change.Path) && !GlobMatcher.IsMatch(change.Path, taskPaths);
+                (ownRed ? redOutside : rest).Add(GlobMatcher.Normalize(change.Path));
+                if (change.OldPath is not null)
+                {
+                    rest.Add(GlobMatcher.Normalize(change.OldPath));
+                }
+            }
+
+            if (redOutside.Count > 0)
+            {
+                warnings.Add(new(RedTestPathsRule,
+                    $"Allowed outside this task's paths, because the red-test step created them, nobody changed them since and neither the judged base nor the current base branch has anything there: {Names(redOutside)}."));
+            }
+
             // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).
-            var outsideTask = touched
+            var outsideTask = rest
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(p => !GlobMatcher.IsMatch(p, taskPaths) && !TaskScope.IsOwnMockup(p, input.Evidence.WorkItemId))
                 .ToList();
             if (outsideTask.Count > 0)
