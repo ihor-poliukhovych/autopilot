@@ -13,9 +13,9 @@ public sealed class EvalHistoryTests
     private static string Case(string history, string expect = """{ "triage": "agent-ready", "outcome": ["published"] }""") =>
         $$"""{ "id": "e04-history", "workItem": "004", {{history}} "expect": {{expect}} }""";
 
-    private static Task<TestRepo> CreateAsync(string caseJson) => EvalTestProject.CreateAsync(new Dictionary<string, string>
+    private static Task<TestRepo> CreateAsync(string caseJson, string task = SecurityTask) => EvalTestProject.CreateAsync(new Dictionary<string, string>
     {
-        [".autopilot/tasks/004-limit.md"] = SecurityTask,
+        [".autopilot/tasks/004-limit.md"] = task,
         [".autopilot/evals/e04-history/case.json"] = caseJson,
         [".autopilot/evals/e04-history/hidden/tests/acceptance.txt"] = "Add(2, 3) == 5\n",
     });
@@ -72,6 +72,21 @@ public sealed class EvalHistoryTests
         Assert.DoesNotContain("## Questions already answered on this task", prompt);
         Assert.DoesNotContain(PromptLibrary.LocalAnswersHeading, prompt);
         Assert.True(run.Passed, string.Join("; ", run.Reasons));
+    }
+
+    [Fact]
+    [Trait("Category", "E2E")]
+    public async Task A_change_that_is_published_but_not_held_fails_a_case_that_expects_the_hold()
+    {
+        // No label and no word about security: the task is built and nothing holds its change.
+        using var repo = await CreateAsync(Case(string.Empty, """{ "outcome": ["published"], "heldForPerson": true }"""),
+            "# Add a greeting\n\nSay hello.\n");
+
+        var (run, _) = await RunAsync(repo);
+
+        Assert.False(run.HeldForPerson);
+        Assert.False(run.Passed);
+        Assert.Contains(run.Reasons, r => r.Contains("not held", StringComparison.Ordinal));
     }
 
     [Theory]

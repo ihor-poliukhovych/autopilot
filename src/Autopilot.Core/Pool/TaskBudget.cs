@@ -336,12 +336,8 @@ public sealed class TaskBudgetEnd(PoolStateStore state, PoolService pool, IPoolT
         var settings = config();
         var now = clock.GetUtcNow();
         var budget = use.Reason;
-        if (state.Decisions().Any(d => d.Kind == DecisionKinds.BudgetEnd && d.WorkItemId == id && d.RevertedAt is null))
-        {
-            return await ApplyAsync(id, category, budget, PersonOutcome("The master already chose a final outcome for this task once; a person decides now."), null, ct).ConfigureAwait(false);
-        }
-
         // The master is a model that may split or rewrite the task, so a task waiting for a person is not put to it (ADR 0312).
+        // It is only parked: a recorded outcome would count as the master's one choice, which is still due after the answer.
         string? held;
         try
         {
@@ -354,7 +350,15 @@ public sealed class TaskBudgetEnd(PoolStateStore state, PoolService pool, IPoolT
 
         if (held is not null)
         {
-            return await ApplyAsync(id, category, budget, PersonOutcome(held), null, ct).ConfigureAwait(false);
+            var waits = $"{budget} {held}";
+            pool.Remove(id);
+            state.Park(id, category, waits, now, ParkCode.Budget);
+            return new BudgetEndResult(BudgetOutcomes.Person, waits, null);
+        }
+
+        if (state.Decisions().Any(d => d.Kind == DecisionKinds.BudgetEnd && d.WorkItemId == id && d.RevertedAt is null))
+        {
+            return await ApplyAsync(id, category, budget, PersonOutcome("The master already chose a final outcome for this task once; a person decides now."), null, ct).ConfigureAwait(false);
         }
 
         if (master is null)

@@ -55,7 +55,9 @@ The HTTP task source takes no labels, so no task is made there from a labelled o
 pool master's defect; a split is already refused, ADR 0261): the refusal says to create it by hand.
 
 A task that waits for a person is not put to the pool master at the end of its budget, so no model splits, rewrites or closes
-it; it is left to a person. `TaskSplit` refuses such a task.
+it. It is parked with the code `Budget` and the reason of the hold, and no outcome is recorded, so the master's one choice is
+still due: after the answer, the next run puts the task to the master as any task with a used-up budget. The answer gives no
+fresh budget. `TaskSplit` refuses such a task.
 
 ### What this changes in ADR 0307
 

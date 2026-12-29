@@ -238,7 +238,7 @@ public sealed partial class PoolParkedRecheck(
                             putBack?.Invoke(budgetDecision);
                         }
                     }
-                    else if (Ends())
+                    else if (ended.Outcome == BudgetEndResult.Pending && Ends())
                     {
                         break;
                     }
