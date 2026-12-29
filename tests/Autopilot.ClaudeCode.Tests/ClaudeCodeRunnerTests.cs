@@ -245,6 +245,27 @@ public class ClaudeCodeRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_version_check_that_throws_does_not_fail_the_run()
+    {
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = MadeUpConfig,
+            ReadVersion = (_, _) => throw new InvalidDataException("not foreseen"),
+            ConfigureProcess = psi =>
+            {
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add("--version");
+            },
+        });
+
+        var exception = await Record.ExceptionAsync(() => runner.RunAsync(TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")), CancellationToken.None));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
     public async Task An_api_run_gives_the_key_to_the_claude_process_only_and_writes_it_to_no_run_file()
     {
         const string key = "sk-test-not-a-real-key-123";
