@@ -37,14 +37,14 @@ public sealed class ReleaseWorkflowTests
     }
 
     [Fact]
-    public void The_daily_run_tests_everything_on_all_three_systems()
+    public void The_daily_run_tests_everything_on_windows_and_ubuntu()
     {
         var release = Workflow("release.yml");
         var test = Job(release, "test");
 
         Assert.Single(Regex.Matches(release, "- cron: \"\\d+ \\d+ \\* \\* \\*\""));
         Assert.Contains("\n  workflow_dispatch:\n", release, StringComparison.Ordinal);
-        Assert.Contains("        os: [windows-latest, ubuntu-latest, macos-latest]\n", test, StringComparison.Ordinal);
+        Assert.Contains("        os: [windows-latest, ubuntu-latest]\n", test, StringComparison.Ordinal);
         Assert.Contains("        run: dotnet test Autopilot.slnx --configuration Release --no-build ", test, StringComparison.Ordinal);
         Assert.DoesNotContain("--filter", release, StringComparison.Ordinal);
         Assert.DoesNotContain("continue-on-error", release, StringComparison.Ordinal);
@@ -86,70 +86,19 @@ public sealed class ReleaseWorkflowTests
         Assert.DoesNotContain("contents: write", report, StringComparison.Ordinal);
     }
 
-    /// <summary>ADR 0294; when the gate says yes is in <see cref="ReleaseMacOsGateTests"/>.</summary>
+    /// <summary>ADR 0319.</summary>
     [Fact]
-    public void A_release_without_macos_needs_the_gate_of_a_scheduled_run_on_main_and_says_it()
+    public void No_workflow_uses_a_macos_machine_or_may_start_another_run()
     {
-        var workflow = Workflow("release.yml");
-        var gate = Job(workflow, "macos-gate");
-        var release = Job(workflow, "release-without-macos");
-
-        Assert.Contains("    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && needs.test.result != 'success' }}\n", gate, StringComparison.Ordinal);
-        Assert.Contains("        run: node .github/ci/macos-gate.js\n", gate, StringComparison.Ordinal);
-        Assert.DoesNotContain(": write", gate, StringComparison.Ordinal);
-        Assert.Contains("    needs: [test, macos-gate]\n", release, StringComparison.Ordinal);
-        Assert.Contains("    if: ${{ !cancelled() && github.run_attempt == 1 && needs.macos-gate.outputs.allowed == 'true' }}\n", release, StringComparison.Ordinal);
-        Assert.Contains("      NOT_TESTED_ON_MACOS: \"true\"\n", release, StringComparison.Ordinal);
-        Assert.Contains("      group: release ", release, StringComparison.Ordinal);
-        // The same steps as a full release, written once.
-        Assert.Contains("    steps: &publish\n", Job(workflow, "release"), StringComparison.Ordinal);
-        Assert.Contains("    steps: *publish\n", release, StringComparison.Ordinal);
-        Assert.Contains("**Not tested on macOS.**", Job(workflow, "release"), StringComparison.Ordinal);
-        Assert.DoesNotContain("secrets.", workflow, StringComparison.Ordinal);
-    }
-
-    /// <summary>ADR 0318; when the script restarts is in <see cref="ReleaseRestartTests"/>.</summary>
-    [Fact]
-    public void Only_the_restart_job_may_write_actions_and_it_runs_only_after_a_scheduled_release_run()
-    {
-        var restart = Workflow("restart-macos.yml");
-        var job = Job(restart, "restart");
-
         foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), ".github", "workflows")))
         {
-            var name = Path.GetFileName(file);
-            Assert.Equal(name == "restart-macos.yml" ? 1 : 0, Regex.Matches(Workflow(name), "actions: write|write-all").Count);
-            // One direction only: no workflow listens to the restart one, and only it listens to another.
-            Assert.Equal(name == "restart-macos.yml", Workflow(name).Contains("workflow_run:", StringComparison.Ordinal));
+            var workflow = Workflow(Path.GetFileName(file));
+            Assert.DoesNotContain("macos-", workflow, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotMatch("actions: write|write-all|workflow_run:", workflow);
         }
 
-        Assert.Contains("\non:\n  workflow_run:\n    workflows: [Release]\n    types: [completed]\n    branches: [main]\npermissions: {}\njobs:\n", restart, StringComparison.Ordinal);
-        Assert.StartsWith("name: Release\n", Workflow("release.yml"), StringComparison.Ordinal);
-        Assert.Single(Regex.Matches(restart, "^  [a-z-]+:\n    name:", RegexOptions.Multiline));
-        Assert.Contains("""
-                if: >-
-                  github.event.workflow_run.event == 'schedule' &&
-                  github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-                  github.event.workflow_run.head_repository.full_name == github.repository &&
-                  github.event.workflow_run.conclusion == 'failure' &&
-                  github.event.workflow_run.run_attempt <= 2
-            """.ReplaceLineEndings("\n") + "\n", job, StringComparison.Ordinal);
-        Assert.Contains("""
-                permissions:
-                  contents: read # the script
-                  actions: write # start the job again; no other job of any workflow has this
-                  checks: read # the annotation of a job, which says that the machine was missing or lost
-                steps:
-                  - uses: actions/checkout@v5
-                    with:
-                      sparse-checkout: .github/ci
-                      persist-credentials: false
-                  - name: Decide and restart
-            """.ReplaceLineEndings("\n") + "\n", job, StringComparison.Ordinal);
-        // The default branch is checked out (no `ref`), and the one command is the script: no event text in a shell.
-        Assert.DoesNotContain("ref:", job, StringComparison.Ordinal);
-        Assert.Equal("        run: node .github/ci/restart-macos.js", Assert.Single(job.Split('\n'), l => l.Contains("run:", StringComparison.Ordinal)));
-        Assert.Single(Regex.Matches(job, "uses:"));
+        // Publishing uses a short-lived key only.
+        Assert.DoesNotContain("secrets.", Workflow("release.yml"), StringComparison.Ordinal);
     }
 
     private static string Workflow(string name) =>

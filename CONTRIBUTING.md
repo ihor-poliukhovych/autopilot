@@ -220,10 +220,9 @@ git config commit.template .gitmessage
 
 ## Release checklist
 
-A push to `main` publishes nothing. Once a day `release.yml` runs the full test suite on `main` on Windows, Ubuntu and
-macOS, and only when all three are green it publishes the tested commit to NuGet.org as the next patch version, with a
-GitHub release (the one exception: a release marked "not tested on macOS" when GitHub gave macOS no machine two days in a
-row, [ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)); with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
+A push to `main` publishes nothing. Once a day `release.yml` runs the full test suite on `main` on Windows and
+Ubuntu, and only when both are green it publishes the tested commit to NuGet.org as the next patch version, with a
+GitHub release (nothing is tested on macOS, [ADR 0319](docs/adr/0319-releases-are-tested-on-windows-and-ubuntu-not-on-macos.md)); with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
 starts the same run by hand. A minor or major version is a tag `vX.Y.0` pushed by hand; it runs the same tests first.
 Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
@@ -276,15 +275,9 @@ Show a test stable with 20 or more green runs and a fix with 30.
 ## Daily tests
 
 Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164).
-The full test suite runs once a day (schedule 02:00 UTC, GitHub often starts it hours later) on `main` on Windows, Ubuntu
-and macOS, in the "Release" workflow (`release.yml`). "Run workflow" starts it by hand; on a branch other than `main` it
+The full test suite runs once a day (schedule 02:00 UTC, GitHub often starts it hours later) on `main` on Windows and
+Ubuntu, in the "Release" workflow (`release.yml`). "Run workflow" starts it by hand; on a branch other than `main` it
 only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are attached to the run for 14 days).
-
-When a scheduled run failed only because GitHub gave the macOS job no machine, or lost it, the workflow `Restart macOS`
-(`restart-macos.yml`) starts that job again, at most twice and not later than 6 hours after the run began. Red tests, a
-failed build and a run that a person cancelled are never started again. A machine counts as lost only while the `Test`
-step has no result: one lost after the tests, or before GitHub listed that step, is not restarted. The
-`release-cancelled` issue names how many restarts were tried ([ADR 0318](docs/adr/0318-a-macos-job-without-a-machine-is-started-again-by-a-second-workflow.md)).
 
 A run of `main` or of a version tag that neither published nor had nothing new to publish opens one issue labelled
 `bug`, `urgent` and one of `tests-red` (a test job failed; with the failing test names per system),

@@ -86,6 +86,6 @@ them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#rest
   test with your user's rights. Use a machine or OS user without access to secrets you
   care about. A container or separate OS user sandbox is an open idea (see [ROADMAP.md](ROADMAP.md)).
 - Supported on Windows and macOS. CI builds pull requests on Windows and Linux; the test suite runs
-  there every night on main on all three systems (D-124), so day-to-day testing is on Windows.
+  there every night on main. Nothing is tested on macOS (ADR 0319). Day-to-day testing is on Windows.
   On macOS the Claude Code sign-in opens in Terminal and schedules use crontab instead of
-  Windows Task Scheduler. Linux works the same way as macOS but is less tested.
+  Windows Task Scheduler. Linux works the same way as macOS.

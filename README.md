@@ -65,7 +65,7 @@ one or more implementer runs and up to two reviewer runs. `pool.budget` caps age
 at the subscription limit the pool pauses until the reset. `stopAtUsagePercent` is not active: Claude Code gives
 Autopilot no usage percentage ([docs/POOL.md](docs/POOL.md#a-configuration-example)).
 
-Supported on Windows and macOS. A release marked "not tested on macOS" went out without the macOS tests ([ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)). Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
+Supported on Windows and macOS. Releases are not tested on macOS ([ADR 0319](docs/adr/0319-releases-are-tested-on-windows-and-ubuntu-not-on-macos.md)). Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
 
 ## The safety promise
 

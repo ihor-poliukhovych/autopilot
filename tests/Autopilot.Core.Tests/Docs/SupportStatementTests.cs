@@ -1,17 +1,17 @@
 namespace Autopilot.Core.Tests.Docs;
 
-/// <summary>#615: the README says Windows and macOS are supported, so CI must build on both.</summary>
+/// <summary>#615: the README says Windows and macOS are supported, and what is tested where.</summary>
 [Trait("Category", "Convention")]
 public sealed class SupportStatementTests
 {
     [Fact]
-    public void The_ci_builds_pull_requests_on_windows_and_linux_and_tests_daily_on_all_three()
+    public void The_ci_builds_pull_requests_and_tests_daily_on_windows_and_linux()
     {
         var workflow = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "build.yml"));
 
         Assert.Contains("os: [windows-latest, ubuntu-latest]", workflow, StringComparison.Ordinal);
         var daily = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "release.yml"));
-        Assert.Contains("os: [windows-latest, ubuntu-latest, macos-latest]", daily, StringComparison.Ordinal);
+        Assert.Contains("os: [windows-latest, ubuntu-latest]", daily, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -23,11 +23,11 @@ public sealed class SupportStatementTests
     }
 
     [Fact]
-    public void The_readme_says_what_a_release_without_macos_tests_is_called()
+    public void The_readme_says_that_releases_are_not_tested_on_macos()
     {
         var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
 
-        Assert.Contains("\"not tested on macOS\"", readme, StringComparison.Ordinal);
+        Assert.Contains("Releases are not tested on macOS", readme, StringComparison.Ordinal);
     }
 
     private static string RepositoryRoot()
