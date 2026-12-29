@@ -75,7 +75,7 @@ export function effectiveStatus(status, busy = status?.busy === true) {
 }
 
 /**
- * How many tasks wait for the person. With the classification of the status API (#523) only the "you" group counts;
+ * How many tasks wait for the person. With the classification of the status API only the "you" group counts;
  * without it, the parked tasks. The run itself counts when it needs a person.
  */
 export function waitingCount(status) {
@@ -86,7 +86,7 @@ export function waitingCount(status) {
 /**
  * Tasks done: `inRun` is what the latest run finished; `total` adds the tasks merged into the integration
  * branches since their last final PR (status.integration.merges and every release's, so the count does not drop
- * when the next run starts for another branch, #493), the tasks merged into the base branch when
+ * when the next run starts for another branch), the tasks merged into the base branch when
  * there is no integration branch (status.mergedTaskIds) and the merged ones in the run timeline, each task
  * counted once. Never below the run's own count, so finished work shows without an active run.
  * `ids` lists the merged task ids.
@@ -103,7 +103,7 @@ export function doneCounts(status) {
 
 /** Where the tasks that wait for the person are, in words. Empty when nothing waits. */
 export function waitingPlace(status) {
-  // With the classification of #523 only the tasks that need a person count.
+  // With the classification of the status API only the tasks that need a person count.
   const parked = status?.waitCounts ? status.waitCounts.you : status?.parked?.length ?? 0;
   const run = effectiveStatus(status) === 'NeedsPerson';
   if (parked && run) return `${plural(parked, 'task')} parked in the queue below; the run also needs your decision`;
@@ -186,7 +186,7 @@ export function stageLine(slot, now = new Date()) {
  * The one sentence at the top of the Pool page, in plain words. Examples:
  * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
  * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now",
- * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind, #575).
+ * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind).
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
@@ -236,7 +236,7 @@ export function readinessChips(counts) {
   return out;
 }
 
-/** Task 1203: shown while autopilot.json was written after the running pool started. */
+/** Shown while autopilot.json was written after the running pool started. */
 export const SETTINGS_CHANGED_NOTE =
   'autopilot.json changed after this pool run started. The pool settings are read again before each task; all other changes, the gate settings included, apply from the next pool run.';
 
@@ -284,7 +284,7 @@ export function subChips(status) {
 }
 
 /**
- * How the summary shows the project's own branch (#493). When the latest run was a release's, that branch is not the
+ * How the summary shows the project's own branch. When the latest run was a release's, that branch is not the
  * run's: it is 'earlier' while it still holds merges (they wait for its final PR), else 'hidden'. Otherwise 'current'.
  */
 export function projectBranchRole(status) {
@@ -293,7 +293,7 @@ export function projectBranchRole(status) {
 }
 
 /**
- * Segments of the progress strip: done, running and the four waiting groups of #523 (you, other, slot, pool). They add
+ * Segments of the progress strip: done, running and the four waiting groups (you, other, slot, pool). They add
  * up to the tasks counted. `waiting` (= you) and `queued` (the other three) are kept for the older readers.
  */
 export function progressSegments(status) {
@@ -314,7 +314,7 @@ export function progressSegments(status) {
   return { done, running, you: waiting, other: 0, slot: queued, pool: 0, waiting, queued, total: done + queue.length };
 }
 
-/** The waiting groups of #523 in the order the page names them: [status key, segment key, words]. */
+/** The waiting groups in the order the page names them: [status key, segment key, words]. */
 export const WAIT_GROUPS = [
   ['you', 'you', 'waiting for you'],
   ['otherTask', 'other', 'waiting for another task'],
@@ -346,7 +346,7 @@ const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinute
 const perHourText = n => String(Math.round(n * 10) / 10);
 
 /**
- * The words of the estimate (#525) from status.estimate: percent, the main line, the range, the rate, what is left
+ * The words of the estimate from status.estimate: percent, the main line, the range, the rate, what is left
  * out and the budget line. Null without an estimate.
  */
 export function estimateLines(status) {
@@ -480,11 +480,11 @@ export function rowPill(row, slot, wait = null) {
 }
 
 const sentence = text => { const t = String(text ?? '').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : ''; };
-// Bare words of a triage state must never stand alone in a row (#634): they become a sentence.
+// Bare words of a triage state must never stand alone in a row: they become a sentence.
 const LOOSE_WORDS = { stale: 'The earlier verdict is out of date.', 'triage failed': 'Triage failed; the earlier verdict is out of date.', 'stale triage': 'The earlier verdict is out of date.' };
 
 /**
- * One queue row as three things (#634): one status chip, one grey reason sentence and one action.
+ * One queue row as three things: one status chip, one grey reason sentence and one action.
  * `action` is 'triage' (the existing triage call), 'putback', 'answer' (a person must answer it in the Inbox) or null. No data beyond what rowPill and waitOf have.
  */
 export function queueRowView(row, slot, wait = null) {
@@ -500,7 +500,7 @@ export function queueRowView(row, slot, wait = null) {
     chip = wait.group === 'you' ? 'Needs a person' : wait.group === 'pool' ? 'Held' : wait.waitsFor ? `Waits for #${wait.waitsFor}` : 'Waiting';
     reason = sentence(wait.text);
     if (wait.code === 'not-triaged') { chip = 'Not triaged'; action = 'triage'; }
-    else if (wait.group === 'you') action = 'answer'; // #858: "Answer ↗" to the Inbox
+    else if (wait.group === 'you') action = 'answer'; // "Answer ↗" goes to the Inbox
   } else if (loose) { chip = 'Needs a person'; reason = loose; action = 'triage'; }
   else if (word === 'not triaged') { reason = 'The pool triages it when its turn comes.'; action = 'triage'; }
   return { chip, tone: pill.tone, reason, action, waitsFor: pill.waitsFor ?? null, again: !!loose };
@@ -592,7 +592,7 @@ export function agentFailureText(status) {
 const clock = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : hhmm(d); };
 
 /**
- * The state line next to the Pool chip (#858, docs/design/button-design/page-pool.html): one sentence and the one step.
+ * The state line next to the Pool chip (docs/design/button-design/page-pool.html): one sentence and the one step.
  * Pure. Returns { state, text, step, links, menu, pause }:
  * - step: { action, label, kind: 'p' | 'bt' } or null when there is nothing to press;
  * - links: quiet links before the step ({ action, label, href? });
@@ -719,7 +719,7 @@ const outText = row => row.state === 'signed-out' ? 'is signed out'
   : row.state === 'limit' ? (row.until ? `is at its usage limit until ${clockOf(row.until)}` : 'is at its usage limit') : 'is ready';
 
 /**
- * The account line under the state bar (#913, task 1192). Pure: lineState is poolStateLine(...).state, account the answer of
+ * The account line under the state bar. Pure: lineState is poolStateLine(...).state, account the answer of
  * GET /claude/account or null, signIns the rows of GET /claude/sign-ins in turn order (null before the first read).
  * Quiet while no sign-in needs anything; a warning when one is signed out or at its limit, or the single default one failed
  * the account check. again: the signed-out names that get Sign in again; none while the state bar says signed-out, its Sign
@@ -751,7 +751,7 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
 }
 
 /**
- * The lines of the row "Claude sign-ins" in Settings in effect (task 1257): [{ name, age }] for a sign-in that is fine
+ * The lines of the row "Claude sign-ins" in Settings in effect: [{ name, age }] for a sign-in that is fine
  * (age null when none is known) and [{ warn }] for one that is signed out or at its limit. One default sign-in is the
  * account of this computer: its e-mail (or "Claude Code account") with its age. Same facts as poolAccountLine.
  */
@@ -766,7 +766,7 @@ export function signInLines(lineState, account, signIns, now = Date.now()) {
 }
 
 /**
- * True when nothing has ever run in this project's pool (#624): no queue, no events, nothing merged or running, no
+ * True when nothing has ever run in this project's pool: no queue, no events, nothing merged or running, no
  * agent runs. The page then says so in one sentence instead of showing a row of zeros.
  */
 export function poolIsEmpty(status, items = []) {

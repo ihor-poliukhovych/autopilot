@@ -12,7 +12,8 @@ namespace Autopilot.Core.Tasks;
 /// <paramref name="PullRequestUrl"/> is set when the evidence is a merged pull request (ADR 0121) instead of the branch tip.
 /// </summary>
 /// <param name="AlreadyClosed">The task was closed before its merge was found: only the merge is recorded.</param>
-public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false);
+/// <param name="Into">The branch the work was found in when it is not the base branch (the task's release branch, ADR 0298); null means the base branch.</param>
+public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false, string? Into = null);
 
 /// <summary>The result of closing one task with a merge lookup: whether it changed, the merged pull request recorded (or null), why the lookup was skipped (or null).</summary>
 public sealed record CloseWithMergeResult(bool Changed, string? MergedPullRequest, string? LookupSkipped);
@@ -21,7 +22,7 @@ public sealed record CloseWithMergeResult(bool Changed, string? MergedPullReques
 public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files, IReadOnlyList<string>? Remaining = null, string? StopReason = null, bool ReviewNotRun = false);
 
 /// <summary>
-/// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
+/// Finds the open tasks whose work already reached the base branch (main) and closes them. A task is done
 /// when its work is in main, not when the pool merges it into the pool branch: the test is that the tip of the task's
 /// branch is an ancestor of <c>&lt;remote&gt;/&lt;base&gt;</c>, the gate passed, and the task is not parked, queued or running.
 /// A draft that still waits for a person is never in the base, so it is never closed.
@@ -32,12 +33,23 @@ public sealed class MergedTaskCloser(
     Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
     Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin",
     AutopilotConfig? naming = null, string? closedCheckedFile = null,
-    Func<(string Ref, IReadOnlyList<IntegrationMerge> Merges)?>? integration = null)
+    Func<(string Ref, IReadOnlyList<IntegrationMerge> Merges)?>? integration = null,
+    Func<LocalTask, string?>? releaseBranch = null)
 {
     private readonly DecisionDeriver _decisions = new(runs, git, baseBranch, remote);
 
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
+
+    /// <summary>
+    /// The release-branch lookup every path that builds a closer for the released check passes, so each gives the same answer:
+    /// the branch of the task's <c>release:</c> label, or null for a task without a release.
+    /// </summary>
+    public static Func<LocalTask, string?> ReleaseBranchLookup(AutopilotConfig config, string repositoryFolder)
+    {
+        var catalog = Config.ReleaseCatalog.For(config.Releases, repositoryFolder);
+        return task => catalog.BranchOf(task.Labels, null);
+    }
 
     /// <summary>The open tasks that are already in the base branch, in task order. Nothing is changed.</summary>
     /// <param name="lookupPullRequests">
@@ -68,13 +80,17 @@ public sealed class MergedTaskCloser(
                 continue;
             }
 
-            if (baseRef is not null && lastRuns.TryGetValue(task.Id, out var run)
+            if (lastRuns.TryGetValue(task.Id, out var run)
                 && string.Equals(run.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(run.Branch)
-                && await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false) is { } tip
-                && await git.IsAncestorAsync(tip, baseRef, ct).ConfigureAwait(false))
+                && await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false) is { } tip)
             {
-                found.Add(new ReleasedTask(task.Number, task.Title, run.Branch, tip));
-                continue;
+                // ADR 0298: a task built from a release branch is released once its work is in that branch, or in the base.
+                var into = await ContainingBranchAsync(task, tip, baseRef, ct).ConfigureAwait(false);
+                if (into is not null)
+                {
+                    found.Add(new ReleasedTask(task.Number, task.Title, run.Branch, tip, Into: into == baseBranch ? null : into));
+                    continue;
+                }
             }
 
             rest.Add(task);
@@ -124,6 +140,43 @@ public sealed class MergedTaskCloser(
         PullRequestNote = notes.Count == 0 ? null : string.Join(Environment.NewLine, notes);
         MarkChecked(checkedNow);
         return found.OrderBy(t => t.Number).ToList();
+    }
+
+    /// <summary>The release branch of the task, or null for a task without a release or one whose release branch is the base.</summary>
+    private string? ReleaseBranchOf(LocalTask task) =>
+        releaseBranch?.Invoke(task) is { Length: > 0 } b && !string.Equals(b, baseBranch, StringComparison.Ordinal) ? b : null;
+
+    /// <summary>
+    /// The branches of the releases that open tasks were built from: a task that is not closed, whose last run has a branch,
+    /// and whose release has a branch other than the base. The released check fetches only these besides the base.
+    /// </summary>
+    public IReadOnlyList<string> OpenReleaseBranches()
+    {
+        if (releaseBranch is null)
+        {
+            return [];
+        }
+
+        var lastRuns = runs.LastRuns();
+        return tasks.List().Where(t => lastRuns.TryGetValue(t.Id, out var run) && !string.IsNullOrEmpty(run.Branch))
+            .Select(ReleaseBranchOf).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+    }
+
+    // The release branch first (its remote copy, else the local one), then the base; the name of the branch that holds the tip, or null.
+    private async Task<string?> ContainingBranchAsync(LocalTask task, string tip, string? baseRef, CancellationToken ct)
+    {
+        if (ReleaseBranchOf(task) is { } release)
+        {
+            var tracking = $"{remote}/{release}";
+            var releaseRef = await git.TryGetCommitAsync(tracking, ct).ConfigureAwait(false) is not null ? tracking
+                : await git.TryGetCommitAsync(release, ct).ConfigureAwait(false) is not null ? release : null;
+            if (releaseRef is not null && await git.IsAncestorAsync(tip, releaseRef, ct).ConfigureAwait(false))
+            {
+                return release;
+            }
+        }
+
+        return baseRef is not null && await git.IsAncestorAsync(tip, baseRef, ct).ConfigureAwait(false) ? baseBranch : null;
     }
 
     private TaskPullRequestMatcher Matcher() => new(naming ?? new AutopilotConfig(), tasks.List(includeClosed: true));
@@ -189,7 +242,7 @@ public sealed class MergedTaskCloser(
 
     /// <summary>
     /// Closes the given tasks. With <c>intake.github.closeOnMerge</c> on, the GitHub issue of a closed task is then
-    /// commented and closed (task 803); a failure there is logged by the service and never stops the task from closing.
+    /// commented and closed; a failure there is logged by the service and never stops the task from closing.
     /// </summary>
     public async Task<int> CloseAsync(IEnumerable<ReleasedTask> released, CancellationToken ct = default)
     {
@@ -197,8 +250,9 @@ public sealed class MergedTaskCloser(
         foreach (var task in released)
         {
             var by = task.PullRequestUrl is null ? string.Empty : $" by the merged pull request {task.PullRequestUrl}";
-            var commit = task.Sha.Length == 0 ? string.Empty : $" as {Short(task.Sha)}";
-            tasks.AppendHistory(task.Number, "released", $"Released in {baseBranch}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
+            var commit = task.Sha.Length == 0 ? string.Empty : $" as {CommitId.Short(task.Sha, 9)}";
+            var into = task.Into ?? baseBranch;
+            tasks.AppendHistory(task.Number, "released", $"Released in {into}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
 
             // ADR 0110: "released" is written before "closed(released)"; a second call for the same commit records nothing new.
             var pullRequest = FinalPullRequest();
@@ -214,7 +268,7 @@ public sealed class MergedTaskCloser(
                     StopReason = detail?.StopReason,
                     ReviewNotRun = detail?.ReviewNotRun == true ? true : null,
                     Commit = task.Sha.Length == 0 ? null : task.Sha,
-                    BaseBranch = baseBranch,
+                    BaseBranch = into,
                     Branch = task.Branch.Length == 0 ? null : task.Branch,
                     PullRequest = pullRequest,
                     MergedPullRequest = task.PullRequestUrl,
@@ -231,7 +285,7 @@ public sealed class MergedTaskCloser(
     }
 
     /// <summary>
-    /// Closes one task and records its merge when it can be proven (#439): the merged pull request given in
+    /// Closes one task and records its merge when it can be proven: the merged pull request given in
     /// <paramref name="pullRequestUrl"/> (no lookup), else the task's merged pull request (<see cref="TaskPullRequestMatcher"/>). The merge is written the way <see cref="CloseAsync"/> writes it (the <c>released</c> history line and
     /// event, then the close). With no proof, or when the lookup fails, the task still closes, with no merge recorded.
     /// </summary>
@@ -243,7 +297,7 @@ public sealed class MergedTaskCloser(
             return new CloseWithMergeResult(tasks.Close(number, author), null, null);
         }
 
-        // A head already in the local base branch is merged, whatever its pull request says (task 1140).
+        // A head already in the local base branch is merged, whatever its pull request says.
         await DeriveAsync(() => _decisions.RecordMergedIfOnLocalBaseAsync(task.Id, ct)).ConfigureAwait(false);
 
         ReleasedTask? proof = null;
@@ -299,7 +353,7 @@ public sealed class MergedTaskCloser(
         return closed;
     }
 
-    /// <summary>Records the tasks taken out of the integration branch or reverted in it as decisions (task 1068). Best effort.</summary>
+    /// <summary>Records the tasks taken out of the integration branch or reverted in it as decisions. Best effort.</summary>
     public async Task ScanIntegrationAsync(CancellationToken ct = default)
     {
         if (integration?.Invoke() is not { } current)
@@ -391,5 +445,4 @@ public sealed class MergedTaskCloser(
             : await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is not null ? baseBranch : null;
     }
 
-    private static string Short(string sha) => sha.Length > 9 ? sha[..9] : sha;
 }

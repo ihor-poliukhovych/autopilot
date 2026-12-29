@@ -137,7 +137,7 @@ public sealed class ReleaseCatalog
     }
 
     /// <summary>
-    /// The scope of a pool run, fixed at its start (task 804): the requested release name or "none". With nothing
+    /// The scope of a pool run, fixed at its start: the requested release name or "none". With nothing
     /// requested: the current release, or "none" when no release is current, so release work never lands on the base
     /// branch unasked. Null when the project defines no release and nothing is requested. False for an unknown name.
     /// </summary>

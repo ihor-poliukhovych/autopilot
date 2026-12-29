@@ -298,6 +298,30 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     /// <summary>Installs the plan. Returns a note for the person when the catch-up job could not be installed, otherwise null.</summary>
     public async Task<string?> SetAsync(SchedulePlan plan, CancellationToken ct)
     {
+        var note = await InstallJobsAsync(plan, ct).ConfigureAwait(false);
+        using var connection = workspace.Open();
+        Db.Execute(connection, "DELETE FROM schedules WHERE project_key = $k", ("$k", projectKey));
+        Db.Execute(connection,
+            "INSERT INTO schedules (project_key, at_time, run_limit, command, created_at, start_date, repeat, until_time, unattended) VALUES ($k, $t, $l, $c, $n, $d, $r, $u, $a)",
+            ("$k", projectKey), ("$t", plan.AtTime), ("$l", plan.Limit), ("$c", plan.Command), ("$n", Db.Stamp(_clock.GetUtcNow())),
+            ("$d", plan.Date), ("$r", plan.Repeat), ("$u", plan.Until), ("$a", plan.Unattended ? 1 : 0));
+        return note;
+    }
+
+    /// <summary>
+    /// Installs the jobs of the stored night schedule again with the current program path (the part of the stored command before
+    /// " pool run" is replaced). The stored plan is not changed. Returns the same note as <see cref="SetAsync"/>, or null.
+    /// </summary>
+    public async Task<string?> ReinstallAsync(string programCommand, CancellationToken ct)
+    {
+        var plan = StoredPlan() ?? throw new WorkspaceException($"Project {projectKey} has no night schedule.");
+        var at = plan.Command.IndexOf(" pool run", StringComparison.Ordinal);
+        var command = at < 0 ? plan.Command : programCommand + plan.Command[at..];
+        return await InstallJobsAsync(plan with { Command = command }, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> InstallJobsAsync(SchedulePlan plan, CancellationToken ct)
+    {
         await scheduler.RemoveAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
         await scheduler.RemoveAsync(CatchUpJobName(projectKey), ct).ConfigureAwait(false);
         await scheduler.InstallAsync(new ScheduledJob(plan.JobName, plan.AtTime, plan.Command) { Repeat = plan.Repeat, Date = plan.Date, WorkingDirectory = workingDirectory }, ct).ConfigureAwait(false);
@@ -332,12 +356,6 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
             }
         }
 
-        using var connection = workspace.Open();
-        Db.Execute(connection, "DELETE FROM schedules WHERE project_key = $k", ("$k", projectKey));
-        Db.Execute(connection,
-            "INSERT INTO schedules (project_key, at_time, run_limit, command, created_at, start_date, repeat, until_time, unattended) VALUES ($k, $t, $l, $c, $n, $d, $r, $u, $a)",
-            ("$k", projectKey), ("$t", plan.AtTime), ("$l", plan.Limit), ("$c", plan.Command), ("$n", Db.Stamp(_clock.GetUtcNow())),
-            ("$d", plan.Date), ("$r", plan.Repeat), ("$u", plan.Until), ("$a", plan.Unattended ? 1 : 0));
         return note;
     }
 
@@ -554,9 +572,11 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
             }
             catch (IOException)
             {
+                // The temporary XML file is only clutter once the job is created or has failed.
             }
             catch (UnauthorizedAccessException)
             {
+                // Same as above: a leftover temporary file is harmless.
             }
         }
     }

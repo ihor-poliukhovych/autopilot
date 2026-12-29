@@ -44,6 +44,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `gate.alwaysRunTests` | list |  | acts | Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the whole source tree). |
 | `gate.alwaysRunTests[].filter` | string | `null` | acts | A dotnet test --filter expression; empty runs the whole project. |
 | `gate.alwaysRunTests[].project` | string | `""` | acts | The test project (*.csproj) path relative to the checkout root. |
+| `gate.baseBuildsOnlyTestProjects` | bool | `false` | acts | Off by default; on, gate-base saves time by building only the plan's test projects, not the solution: only for test projects that reference all they need, else a removed test can pass (ADR 0296). |
 | `gate.commandTimeoutMinutes` | number | `null` | acts | How long one gate command (setup, build, or one test run) may take on a clean checkout. |
 | `gate.maxFilesChanged` | number | `null` | acts | gate.maxFilesChanged as the project set it. |
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |
@@ -126,9 +127,9 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.autoStart` | bool | `true` | acts | pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the pool is not paused (ADR 0204). |
 | `pool.budget` | object |  | acts |  |
 | `pool.budget.maxAgentRuns` | number | `null` | acts | Most agent runs (implement attempts and master calls) in 24 hours. |
-| `pool.budget.stopAtUsagePercent` | number | `80` | acts | The pool stops starting tasks when the subscription usage reaches this percent, when it is known. |
+| `pool.budget.stopAtUsagePercent` | number | `80` | acts | Not active yet: no usage source is connected, so this stops nothing. |
 | `pool.budget.taskHours` | number | `24` | acts | The budget of one task in hours since its first work run. |
-| `pool.budget.taskRuns` | number | `8` | acts | The budget of one task (task 748): most work runs (implement, retry and research) since its budget started. |
+| `pool.budget.taskRuns` | number | `8` | acts | The budget of one task: most work runs (implement, retry and research) since its budget started. |
 | `pool.concurrency` | number | `1` | acts | How many agents work at once, 1 to MaxConcurrency. |
 | `pool.effort` | string | `null` | acts | Effort for every role while the pool runs: low, medium or high. |
 | `pool.integration` | object |  | acts |  |
@@ -141,7 +142,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.master.answerHumanQuestions` | bool | `false` | acts | The old place of Autopilot mode. |
 | `pool.master.decisionWindowHours` | number | `6` | acts | The length of the sliding window of MaxDecisions, in hours. |
 | `pool.master.enabled` | bool | `true` | acts |  |
-| `pool.master.maxDecisions` | number | `100` | acts | The master makes at most this many decisions in any DecisionWindowHours (a sliding window, task 747). |
+| `pool.master.maxDecisions` | number | `100` | acts | The master makes at most this many decisions in any DecisionWindowHours (a sliding window). |
 | `pool.master.maxDecisionsPerRun` | number | `null` | acts | The old key of the limit, once per pool run. |
 | `pool.master.model` | string | `null` | acts | Claude Code model name or alias for the master. |
 | `pool.master.stayHuman` | list | `["secrets","stored-data","contracts","paid","settings","r...` | acts | Categories that stay with a person even when AnswerHumanQuestions is on. |
@@ -149,7 +150,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.maxWaitingForYou` | number | `0` | acts | pool.maxWaitingForYou: while this many tasks or more wait for a person (the "You" group of PoolWaiting), the pool starts no new task; running ones finish. |
 | `pool.model` | string | `null` | acts | Model for every role while the pool runs (a known model id). |
 | `pool.onFailure` | object |  | acts |  |
-| `pool.onFailure.maxHelperPauses` | number | `3` | acts | How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10 (task 745). |
+| `pool.onFailure.maxHelperPauses` | number | `3` | acts | How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10. |
 | `pool.onFailure.pauseMinutes` | number | `30` | acts | How long the pool stays paused after an infrastructure failure, in minutes. |
 | `pool.onFailure.retries` | number | `1` | acts | How many times a task that failed for its own reasons is tried again with the master's notes. |
 | `pool.onFailure.steps` | map |  | acts | The retry table: rows by StepFailureKind name in camel case (testFailure, network), each overriding the defaults of its kind. |
@@ -165,6 +166,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.retry.resumeSession` | bool | `true` | acts | When true (the default, and only with Continue) Claude Code keeps the conversation of an implementer run on disk, and a run that was interrupted is resumed. |
 | `pool.selfCheckMinutes` | number | `20` | acts | How often the pool checks itself while Autopilot mode is on, in minutes. |
 | `pool.serialPaths` | list | `[]` | acts | The hot files of the serial-list mode: tasks that both name one of them do not run together. |
+| `pool.startCommand` | string | `null` | acts | pool.startCommand (ADR 0293): the plain name of a script directly in the project's folder in the Autopilot workspace (a regular file, not a link) that starts this project's pool. |
 | `pool.taskSignalNoCommitHours` | number | `3` | acts | A running task with no new commit on its branch for this many hours gets a "no-commit" task signal (ADR 0054). |
 | `pool.triage` | object |  | acts |  |
 | `pool.triage.concurrency` | number | `3` | acts | How many queued tasks are triaged at the same time, in the background while the pool works. |

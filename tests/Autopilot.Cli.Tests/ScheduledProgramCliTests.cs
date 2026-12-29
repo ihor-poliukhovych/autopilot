@@ -109,6 +109,41 @@ public sealed class ScheduledProgramCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Doctor_warns_about_stored_schedules_without_a_job_and_reinstall_lists_then_installs_only_those_that_are_on()
+    {
+        using var repo = await AddScheduledProjectAsync();
+        Assert.Equal(0, (await RunAsync("schedule", "add", "--id", "cold", "--name", "Cold", "--at", "22:00", "--prompt", "Stay off.", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("schedule", "set", "--at", "02:30", "--yes", "--project", "demo")).Exit);
+
+        // Every stored schedule has its job: no such warning.
+        Assert.DoesNotContain("schedule not installed", (await RunAsync("doctor", "--skip-build", "--project", "demo")).Out);
+
+        // The workspace moved to another computer: the scheduler is empty.
+        _scheduler.Jobs.Clear();
+        var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
+        Assert.Contains("the night schedule of project demo", doctor.Out);
+        Assert.Contains("prompt schedule 'hello' of project demo", doctor.Out);
+        Assert.DoesNotContain("'cold'", doctor.Out);
+        Assert.Contains("autopilot schedule reinstall --project demo --yes", doctor.Out);
+
+        _program = ("newcopy", []);
+        var listed = await RunAsync("schedule", "reinstall", "--project", "demo");
+        Assert.Contains("the night schedule of project demo: NOT installed", listed.Out);
+        Assert.Contains("prompt schedule 'hello' of project demo: NOT installed", listed.Out);
+        Assert.DoesNotContain("cold", listed.Out);
+        Assert.Contains("Add --yes", listed.Out);
+        Assert.Empty(_scheduler.Jobs);
+
+        var installed = await RunAsync("schedule", "reinstall", "--project", "demo", "--yes");
+        Assert.Equal(0, installed.Exit);
+        Assert.StartsWith("newcopy ", _scheduler.Jobs["autopilot-demo"].Command);
+        Assert.Contains(" pool run", _scheduler.Jobs["autopilot-demo"].Command);
+        Assert.StartsWith("newcopy ", _scheduler.Jobs["Autopilot demo schedule hello"].Command);
+        Assert.DoesNotContain("Autopilot demo schedule cold", _scheduler.Jobs.Keys);
+        Assert.DoesNotContain("schedule not installed", (await RunAsync("doctor", "--skip-build", "--project", "demo")).Out);
+    }
+
+    [Fact]
     public async Task Doctor_says_nothing_about_jobs_of_a_workspace_without_schedules()
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
@@ -171,6 +206,21 @@ public sealed class ScheduledProgramCliTests : IDisposable
         // A pool run --scheduled that opens the workspace (empty queue) deletes its own file.
         await RunAsync("pool", "run", "--scheduled", "--project", "demo");
         Assert.Null(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.PoolJob));
+    }
+
+    [Fact]
+    public async Task A_scheduled_start_leaves_a_pool_held_for_its_start_script_alone()
+    {
+        using var repo = await AddScheduledProjectAsync();
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        state.HoldStart("the start script x does not exist", DateTimeOffset.UtcNow);
+
+        var run = await RunAsync("pool", "run", "--scheduled", "--project", "demo");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("does nothing", run.Out);
+        Assert.Contains("does nothing", File.ReadAllText(state.PoolLogPath));
+        Assert.True(Autopilot.Core.Pool.PoolStateStore.IsHeldStart(state.CurrentPause()));
     }
 
     [Fact]

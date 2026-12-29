@@ -19,7 +19,14 @@ public static partial class DoctorCommand
 
         try
         {
-            if (System.Text.Json.JsonSerializer.Serialize(ConfigLoader.LoadFile(repoFile), ConfigLoader.JsonOptions) == System.Text.Json.JsonSerializer.Serialize(ConfigLoader.LoadFile(workspaceFile), ConfigLoader.JsonOptions))
+            // pool.startCommand is the workspace's own: it is never copied from the repository (ADR 0293).
+            static string Comparable(string file)
+            {
+                var config = ConfigLoader.LoadFile(file);
+                return ConfigLoader.Serialize(config.Pool is null ? config : config with { Pool = config.Pool with { StartCommand = null } });
+            }
+
+            if (Comparable(repoFile) == Comparable(workspaceFile))
             {
                 return null;
             }

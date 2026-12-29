@@ -2,7 +2,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>What a review left on a question that stays in the Inbox (#843).</summary>
+/// <summary>What a review left on a question that stays in the Inbox.</summary>
 public static class MasterReviewOutcomes
 {
     /// <summary>The master must not answer it (always-ask, stayHuman, the safety net, the park reason).</summary>
@@ -27,7 +27,7 @@ public sealed record MasterReviewProgress(bool Running, int Done, int Total, str
 /// <summary>
 /// What the review of Inbox questions outside the pool keeps in the workspace database: one review per project at a
 /// time (the lock and the progress), a note per task for a question left to a person, and the triage verdict saved with
-/// a decision so that Undo can restore the question (#843).
+/// a decision so that Undo can restore the question.
 /// </summary>
 public sealed class MasterReviewStore(Workspace.Workspace workspace, string projectKey, Func<int, bool>? isProcessAlive = null, TimeProvider? clock = null)
 {

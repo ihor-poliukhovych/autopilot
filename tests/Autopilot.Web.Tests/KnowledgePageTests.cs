@@ -44,6 +44,20 @@ public sealed class KnowledgePageTests
 
     internal static string[] Strings(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString() ?? "")];
 
+    [Theory]
+    [InlineData("knowledge.js")]
+    [InlineData("knowledge-bar.js")]
+    [InlineData("knowledge-groups.js")]
+    [InlineData("knowledge-entry.js")]
+    [InlineData("wizard-restart.js")]
+    [InlineData("wizard-summary.js")]
+    [InlineData("wizard-account.js")]
+    public void The_page_modules_stay_flat_in_the_js_folder_and_within_400_lines(string file)
+    {
+        var path = Find("src", "Autopilot.Web", "wwwroot", "js", file);
+        Assert.True(File.ReadAllLines(path).Length <= 400, file + " has more than 400 lines");
+    }
+
     [Fact]
     public void The_system_group_comes_first_and_a_generated_page_has_a_chip_a_source_link_and_no_edit_or_delete_button()
     {
@@ -838,11 +852,11 @@ public sealed class KnowledgePageTests
         Assert.Contains("Not a cite [9]", html);
         Assert.Contains("a[1]", html);
         Assert.DoesNotContain("<b>x</b>", html);
-        Assert.Equal("Based on 2 sources", answer.GetProperty("heading").GetString());
-        Assert.Equal(["rule", "decision"], Strings(answer.GetProperty("kinds")));
-        Assert.Equal(["1 · Build steps", "2 · Store tasks as files"], Strings(answer.GetProperty("titles")));
-        Assert.Equal(["#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md", "#/p/demo/knowledge/docs%2Fadr%2F0001-storage.md"], Strings(answer.GetProperty("hrefs")));
-        Assert.Equal(["docs/knowledge/area/build.md", "docs/adr/0001-storage.md"], Strings(answer.GetProperty("paths")));
+        Assert.Equal("Based on 3 sources", answer.GetProperty("heading").GetString());
+        Assert.Equal(["rule", "decision", "note"], Strings(answer.GetProperty("kinds")));
+        Assert.Equal(["1 · Build steps", "2 · Store tasks as files", "3 · Later plan"], Strings(answer.GetProperty("titles")));
+        Assert.Equal(["#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md", "#/p/demo/knowledge/docs%2Fadr%2F0001-storage.md", "#/p/demo/knowledge/folder%2Fplans%2Flater.md"], Strings(answer.GetProperty("hrefs")));
+        Assert.Equal(["docs/knowledge/area/build.md", "docs/adr/0001-storage.md", "folder/plans/later.md"], Strings(answer.GetProperty("paths")));
         Assert.Equal("Answered in 18 s · not saved: it is gone when you leave the page.", answer.GetProperty("foot").GetString());
         Assert.True(answer.GetProperty("focusKept").GetBoolean(), "focus stays in the box");
         var opened = r.GetProperty("opened");
@@ -852,8 +866,11 @@ public sealed class KnowledgePageTests
         var back = r.GetProperty("back");
         Assert.Equal("  Why does the gate build on a clean checkout?  ", back.GetProperty("value").GetString());
         Assert.Equal("Answer to Why does the gate build on a clean checkout?", back.GetProperty("question").GetString());
-        Assert.Equal(2, back.GetProperty("sources").GetInt32());
+        Assert.Equal(3, back.GetProperty("sources").GetInt32());
         Assert.Equal(1, back.GetProperty("calls").GetInt32());
+        var folderOpened = r.GetProperty("folderOpened");
+        Assert.Equal("folder/plans/later.md", folderOpened.GetProperty("reader").GetString());
+        Assert.Equal("#/p/demo/knowledge/folder%2Fplans%2Flater.md", folderOpened.GetProperty("address").GetString());
         Assert.Equal("", r.GetProperty("fresh").GetProperty("value").GetString());
         Assert.False(r.GetProperty("fresh").GetProperty("answer").GetBoolean(), "a reload clears the answer");
         Assert.Equal(0, r.GetProperty("stored").GetInt32());

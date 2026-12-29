@@ -9,7 +9,7 @@ public static class AgentTimeout
     private const string Marker = "did not finish within";
 
     public static string Message(TimeSpan limit) =>
-        $"Claude Code {Marker} {(int)Math.Round(limit.TotalMinutes)} minutes (the role's timeoutMinutes) and was stopped.";
+        AgentKill.ByAutopilot("Claude Code", "time limit: the role's timeoutMinutes", $"{Marker} {(int)Math.Round(limit.TotalMinutes)} minutes");
 
     /// <summary>True when <paramref name="message"/> is the timeout error (the pipeline wraps it in its own words).</summary>
     public static bool IsTimeout(string? message) =>

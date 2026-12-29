@@ -1,4 +1,4 @@
-// The buttons of the Tasks page outside the task panel (#860, D-087): the group panel and the Select bar. Each shows at most
+// The buttons of the Tasks page outside the task panel (D-087): the group panel and the Select bar. Each shows at most
 // one blue button, the next step valid now, and ⋯ with the rest in flow order. The contract is the "Group panel" and
 // "Select bar" sections of docs/design/button-design/page-tasks.html. Both models are pure, so the tests read them directly.
 

@@ -53,6 +53,7 @@ public static class RepositoryRuleFiles
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                // An unreadable rule file is left out of the prompt; the other files still count.
             }
         }
 

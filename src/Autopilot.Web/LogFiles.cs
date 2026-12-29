@@ -4,7 +4,7 @@ using Autopilot.Core.Redaction;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Serves a log file from the project's <c>out\</c> folder as text, for the "Open log" viewer (task 604).
+/// Serves a log file from the project's <c>out\</c> folder as text, for the "Open log" viewer.
 /// Only relative paths inside <c>out\</c>; never settings.json, mcp.json or a file that looks like a secret;
 /// at most <see cref="DefaultKb"/> KB at a time (the end of the file first, earlier parts with <c>before</c>);
 /// anything that looks like a token or key is masked by <see cref="SecretRedactor"/>.
@@ -118,6 +118,7 @@ public static class LogFiles
         }
         catch (System.Text.Json.JsonException)
         {
+            // Output that is not JSON has no result field; the caller falls back to the raw text.
         }
 
         return null;

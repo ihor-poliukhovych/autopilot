@@ -346,6 +346,14 @@ public sealed class GitClientTests
         Assert.True(changes["fslink"].IsSymlink);
     }
 
+    // On Linux the folder ~/.local/share can be missing (a new user, or the home folder the gate gives to test runs).
+    [Fact]
+    public void The_worktrees_folder_is_a_full_path_also_when_the_data_folder_does_not_exist()
+    {
+        Assert.True(Path.IsPathFullyQualified(GitClient.WorktreesFolder()));
+        Assert.Equal(GitClient.WorktreesFolder(), Path.GetDirectoryName(GitClient.DefaultWorktreeRoot(Path.GetTempPath())));
+    }
+
     [Fact]
     public void Default_worktree_root_is_outside_the_project_and_stable()
     {
@@ -355,7 +363,7 @@ public sealed class GitClientTests
 
         Assert.Equal(a, b);
         Assert.NotEqual(a, other);
-        Assert.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "autopilot", "worktrees"), a);
+        Assert.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "autopilot", "worktrees"), a);
         Assert.Matches(@"my-repo-[0-9a-f]{8}$", a);
     }
 }

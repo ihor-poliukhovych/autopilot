@@ -42,7 +42,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. Whatever the mode, the pool triages a task that has no valid triage before it implements it; without a pool master (attended pool) a needs-human result goes to "Needs a person" and no implementer run is reserved. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
-| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. `taskRuns` (default 8) and `taskHours` (default 24) are the budget of one task; `null` turns either off. The time a task's gate waits for another task's build and test of the same base does not count against `taskHours` (ADR 0052). See "The budget of one task". |
+| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` is not active: no usage source is connected, so it stops nothing (see "Limits of this version"). `taskRuns` (default 8) and `taskHours` (default 24) are the budget of one task; `null` turns either off. The time a task's gate waits for another task's build and test of the same base does not count against `taskHours` (ADR 0052). See "The budget of one task". |
 | `concurrency` | 1 to 4 agents at once. |
 | `maxWaitingForYou` | Default 0 (off); a negative number is a config problem. Per project. Above 0, the pool starts no new task while the number of tasks that wait for a person (the "Waiting for you" count of the Pool page: parked tasks, agent failures, questions) is at or above it. The next task stays queued, not parked, and its slot reads "held: waiting for you: N task(s) wait for you (limit L) ..." (wait code `review-limit`, Pool group, so it does not count itself). Tasks that already run finish and merge. The count is read again before each task starts, so queued tasks start in the same run once it falls below the limit; a run with nothing running ends and leaves them queued. See ADR 0048. |
 | `maxTasksInFlight` | Default 0 (off); a negative number is a config problem. Per project. With 0 a task keeps its slot through the merge gate, as before. Above 0, the slots count agent steps only: a task in the gate holds no slot, so the next queued task can start its implementer while the gate tests. The cap counts the tasks in flight (holding a slot or in the gate): at the cap no new task starts, even with a free slot, and the queued task's wait text names `pool.maxTasksInFlight` (wait code `in-flight-limit`, Pool group). A task that comes back from the gate for a fix round gets the next free slot before any new task. The Pool page ("In the gate, no slot") and `pool status` list gate tasks apart from the slots. It relies on the machine-wide limit of gate test steps (`gate.maxConcurrentTestSteps`, always on, at least 1). See ADR 0272. |
@@ -409,6 +409,18 @@ reviewer and reserves no run of the task's budget: it merges the base branch and
 passes the approved changes. If the branch moved, the text changed, or the park had another code, the task is
 implemented again as before.
 
+## A published change that waits for a person's review
+
+Some changes pass the gate and are published, but are not merged into the integration branch: the task is parked with the code
+`NeedsPersonReview`, no failure or retry is counted and the re-check does not put it back. The park reason starts with the pull
+request link and says why:
+
+- the change touches a path that always needs a person ([ADR 0258](adr/0258-a-change-to-a-needs-person-path-is-held-as-a-draft-not-rejected.md));
+- the task is about security or authentication and a person answered or commented on it, or that could not be read
+  ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)).
+
+The pull request is a draft when `publisher.draft` is on (the default).
+
 ## A published task whose pull request conflicts with main (ADR 0227)
 
 The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204
@@ -419,6 +431,31 @@ leaves it alone. The put-back is stored with the main head it was made for (tabl
 is queued once per main head. The Inbox shows one signal line (`pr-conflict`) naming the conflicting pull request while
 the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
 the only GitHub write is the usual publish of the rebuilt task's new pull request.
+
+Before that, the pool tries to update the pull request's own branch: it merges the base into it and judges the result with
+the full merge gate (ADR 0241, 0301). It switches auto-merge off before it pushes, and it stays off until the task is
+published again. When the update is refused (a finding, no stored triage result), the task is rebuilt as above. A look
+that cannot update (the intake run) queues the rebuild of a conflict that no update was started for.
+
+- **Triage result.** The stored triage result is read first, before the agent or the gate runs. A missing one, or one made
+  for an older text of the task (the text was edited after triage), refuses the update at once, so no paid run is made.
+  The task is commented and rebuilt. An I/O or database error of this check refuses the update the same way.
+- **One look at a time.** A look claims the task while it decides and works (a task lock, so the claim ends with its
+  process). Another look, a second pool look or the intake run, leaves a claimed task alone.
+- **Unfinished update (ADR 0310).** Before the update, the main head and a count are stored for the task
+  (`conflict-updates/<number>.json` in the project folder of the workspace). The main head of the conflict is stored
+  after the update ended (pushed, refused or fell back to a rebuild). Until then the next look that can update tries
+  again. A look that cannot update leaves the task alone for two hours from the start of the unfinished update, then
+  queues the rebuild, so a task is not stuck when no pool runs. When main moved meanwhile, it queues the rebuild at once.
+- **Stop.** A pool that is stopped or cancelled during the update does not count it, so it is tried again any number of
+  times. A missing claim of the task source (ADR 0261) is not counted either.
+- **Error.** An update that ends with an error, or a process that was killed, counts. The task comment names the error.
+  After two such tries on one main head the task is commented and rebuilt. A new main head starts the count again.
+- **Cut-off run.** A test run that was cut off, or a gate that timed out, is tried once more, as in the ordinary gate
+  (ADR 0052). A second one in the same update refuses it.
+- **Warnings.** The warnings of the gate (a new package reference, flaky tests, a red base) are written to the pool log
+  and to the task comment of the update. The warning that a changed test file is not named in the doubts is left out:
+  an update has no implementer report.
 
 ## A published task whose pull request has a red CI is sent back (ADR 0251)
 
@@ -656,6 +693,8 @@ A `depends-on:N` label is honoured for tracker tasks too (ADR 0166). A person pu
 parks with `DependencyParked` and comes back as for a local task. A tracker sync keeps the `depends-on:` labels of a copy; its other
 labels follow the tracker and the next import removes them, so any other label is added as a tag in the tracker. `autopilot task label` on a tracker copy says so, says that N in `depends-on:N` is the tracker id (the work item id), not the Autopilot task number, and warns when no imported task has that tracker id. When triage asks whether a tracker item should wait for another, its question names the exact tag, for example "add the tag `depends-on:15360` to the work item". The tracker's own dependency links (Predecessor, "blocked by") are not read.
 
+Which number counts in `depends-on:N` is decided in one place (`DependencyIds.Resolve`), used by `task label`, triage and the pool: for local tasks N is the Autopilot task number, and this holds for tasks imported from GitHub too (write the task number, not the GitHub issue number); for the copy of a tracker item N is the tracker id. `autopilot task label` on an imported task warns when the pool cannot resolve N ("no task N" or "no imported task has the tracker id N"), and when N is another number of an existing task (for example the GitHub issue number) the warning names the label to write instead, such as `depends-on:1294`. The tracker-id note is printed only for a tracker project.
+
 Triage and investigate read the branch the task will be built on, fetched fresh: the branch of its release (the `release:<name>` label, else the iteration), else the base branch (the integration branch while one is in use). `autopilot run` builds every task on the base branch, so it reads that one. The stored result names the branch and commit read (`readBranch`, `readCommit`).
 
 Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
@@ -692,7 +731,7 @@ With `integration.enabled` (the default) the pool does not send each task to the
    (if `gh pr ready` fails, run it yourself and merge again) (see [GATE.md](GATE.md)).
 
 The pool refuses to use the base branch, `main` or `master` as the integration branch, and it never
-marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
+marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run. A pool that is running when it is used does not need to be started again: at its next merge it creates the new branch from the base branch, as `pool run` does (ADR 0291), tasks it starts after that are cut from the new branch, and tasks already running catch up from and merge into it. The switch, with the carried and put-back tasks, is written as an `IntegrationSwitch` event of the run. The new run or the switch carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 
@@ -885,8 +924,9 @@ changes from `local`. Nothing is pushed without the command or the click.
 
 ## Limits of this version
 
-- The subscription usage percentage is not available from `claude -p`, so `stopAtUsagePercent`
-  only acts where a usage reading exists (the runner takes a provider; the command line has none yet).
+- The usage stop is not active. Claude Code gives Autopilot no usage percentage and no usage source is connected, so
+  `stopAtUsagePercent` stops nothing. The setting is kept and validated (1 to 100), and `autopilot doctor` warns when
+  it is set. At the subscription limit the pool still pauses until the reset.
   `budget.maxAgentRuns` always applies.
 - **API-key runner (ADR 0195).** `runner` (project) and `roles.<role>.runner` choose `subscription` (default), `api`,
   `bedrock` or `vertex`. With `api` the key is read from the environment variable named by `apiKeyVariable` (default

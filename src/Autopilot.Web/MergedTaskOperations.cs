@@ -11,7 +11,7 @@ public sealed record MergedTaskView(int Number, string Title, string Branch);
 /// <summary>What "Close tasks that are already merged" would close: the base branch and the tasks.</summary>
 public sealed record MergedTasksView(string BaseBranch, IReadOnlyList<MergedTaskView> Tasks);
 
-/// <summary>The Tasks page button of task 623: list the open tasks whose work is in main, then close them on confirmation.</summary>
+/// <summary>The Tasks page button that lists the open tasks whose work is in main, then close them on confirmation.</summary>
 public sealed class MergedTaskOperations
 {
     public async Task<MergedTasksView> PreviewAsync(ProjectScope scope, CancellationToken ct)
@@ -28,7 +28,7 @@ public sealed class MergedTaskOperations
     }
 
     /// <summary>
-    /// Close task (#439): closes the task and records its merge when its merged pull request is found, through the same
+    /// Close task: closes the task and records its merge when its merged pull request is found, through the same
     /// <see cref="MergedTaskCloser"/> as <c>task close</c>. Null when the project cannot look (no local tasks, no repository): the caller closes plainly.
     /// A failed lookup never stops the close.
     /// </summary>
@@ -69,7 +69,8 @@ public sealed class MergedTaskOperations
             () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
             await GhTaskPullRequests.ForRepositoryAsync(root, config.Remote, ct).ConfigureAwait(false),
             Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, scope.Project.RepositoryFolder, scope.DataFolder, new GitClient(root)), config.Remote, config,
-            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null),
+            integration: () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info() is { Branch: { } b } i ? (b, i.Merges) : null,
+            releaseBranch: MergedTaskCloser.ReleaseBranchLookup(config, root)),
             config.BaseBranch);
     }
 }

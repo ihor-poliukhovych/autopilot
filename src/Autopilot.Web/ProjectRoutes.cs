@@ -32,7 +32,7 @@ internal static class ProjectRoutes
             p.Get(key);
             return Endpoints.Summary(new ProjectRegistry(o.Workspace).Update(key, new ProjectUpdate(DisplayName: name)));
         });
-        // Task 644: the setup warning of a project added without a passing build and test, and its turn-off.
+        // The setup warning of a project added without a passing build and test, and its turn-off.
         project.MapGet("/setup-warning", (string key, ProjectScopes p, WebUiOptions o) => Endpoints.SetupWarningOf(o, p.Get(key).Project));
         project.MapPost("/setup-warning/off", (string key, ProjectScopes p, WebUiOptions o) =>
         {
@@ -49,10 +49,10 @@ internal static class ProjectRoutes
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true, ops.IsAvailable));
         project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false, ops.IsAvailable));
-        // Task 881: the person points at a code style document the repository already has; the path is stored, the file is only checked to exist.
+        // The person points at a code style document the repository already has; the path is stored, the file is only checked to exist.
         project.MapPost("/checklist/style-rule/document", (string key, StyleDocumentBody b, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
             ProjectChecklist.SetStyleDocument(p.Get(key), new ProjectRegistry(o.Workspace), b?.Path, ops.IsAvailable));
-        // Task 840: the free detection (reads only) and the one-step setup, which needs an explicit confirm.
+        // The free detection (reads only) and the one-step setup, which needs an explicit confirm.
         project.MapGet("/checklist/detect", (string key, ProjectScopes p, CancellationToken ct) => OnboardingOperations.DetectAsync(p.Get(key), ct));
         project.MapPost("/checklist/setup", (string key, RepoSetupBody? b, ProjectScopes p, OnboardingOperations o, CancellationToken ct) =>
             o.SetUpAsync(p.Get(key), b, ct));
@@ -96,7 +96,7 @@ internal static class ProjectRoutes
         project.MapPut("/models", (string key, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveProject(p.Get(key), b));
         project.MapGet("/pool/models", (string key, ProjectScopes p, ModelOperations m) => m.Pool(p.Get(key)));
         project.MapPut("/pool/models", (string key, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SavePool(p.Get(key), b));
-        // Task 623: the open tasks whose work is already in main (a preview), and the close of them.
+        // The open tasks whose work is already in main (a preview), and the close of them.
         project.MapGet("/tasks/merged", (string key, ProjectScopes p, MergedTaskOperations m, CancellationToken ct) => m.PreviewAsync(p.Get(key), ct));
         project.MapPost("/tasks/close-merged", async (string key, ProjectScopes p, MergedTaskOperations m, CancellationToken ct) => new { closed = await m.CloseAsync(p.Get(key), ct).ConfigureAwait(false) });
         project.MapGet("/tasks/{number:int}/models", (string key, int number, ProjectScopes p, ModelOperations m) => m.ForTask(p.Get(key), number));

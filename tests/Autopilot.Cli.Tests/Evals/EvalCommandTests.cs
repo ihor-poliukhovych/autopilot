@@ -42,6 +42,66 @@ public sealed class EvalCommandTests
     }
 
     [Fact]
+    public async Task Eval_gives_the_history_of_a_case_to_triage()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/e02-ask/case.json"] = """
+                { "workItem": "002", "history": { "comments": ["Round half up."] }, "expect": { "outcome": ["needs-human"] } }
+                """,
+        });
+        var runner = EvalTestProject.ScriptedRunner();
+
+        var exit = await CliApp.RunAsync(["eval", "--case", "e02-ask", "--runs", "1", "--project", repo.Root], Context(repo, runner));
+
+        Assert.Equal(0, exit);
+        Assert.Contains("- Round half up.", Assert.Single(runner.Requests).Prompt);
+    }
+
+    /// <summary>A runner that stores a transcript and a folder for each session id it is given, like claude does.</summary>
+    private sealed class SessionWritingRunner(IAgentRunner inner, string slug) : IAgentRunner
+    {
+        public AgentCapabilities Capabilities => AgentCapabilities.Resume;
+
+        public List<string> Ids { get; } = [];
+
+        public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
+        {
+            if (request.SessionId is { } id)
+            {
+                Ids.Add(id);
+                File.WriteAllText(Path.Combine(slug, id + ".jsonl"), "x");
+                Directory.CreateDirectory(Path.Combine(slug, id));
+            }
+
+            return inner.RunAsync(request, ct);
+        }
+    }
+
+    [Fact]
+    public async Task Eval_deletes_the_sessions_of_its_agent_runs_when_it_ends_and_leaves_others()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        using var temp = new TempFolder();
+        var slug = Directory.CreateDirectory(temp.Combine("claude", "projects", "slug")).FullName;
+        var foreign = Guid.NewGuid().ToString();
+        File.WriteAllText(Path.Combine(slug, foreign + ".jsonl"), "x");
+        var runner = new SessionWritingRunner(EvalTestProject.ScriptedRunner(), slug);
+        var context = Context(repo, runner) with { ClaudeConfigFolder = temp.Combine("claude") };
+
+        var exit = await CliApp.RunAsync(["eval", "--case", "e01-add", "--runs", "1", "--project", repo.Root], context);
+
+        Assert.Equal(0, exit);
+        Assert.NotEmpty(runner.Ids);
+        Assert.All(runner.Ids, id =>
+        {
+            Assert.False(File.Exists(Path.Combine(slug, id + ".jsonl")));
+            Assert.False(Directory.Exists(Path.Combine(slug, id)));
+        });
+        Assert.True(File.Exists(Path.Combine(slug, foreign + ".jsonl")));
+    }
+
+    [Fact]
     public async Task Eval_of_one_case_uses_the_case_option()
     {
         using var repo = await EvalTestProject.CreateAsync();

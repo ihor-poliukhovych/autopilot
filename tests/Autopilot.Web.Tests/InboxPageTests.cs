@@ -504,6 +504,64 @@ public sealed class InboxPageTests
         Assert.DoesNotContain("21", v.GetProperty("left").EnumerateArray().Select(x => x.GetString()));
     }
 
+    private const string ReasonApi = """
+        export const calls = [];
+        const long = 'The reviewer found that the `Foo.Bar` helper drops every second record when the input arrives in batches larger than the buffer, so the change cannot ship yet. More text.';
+        const parked = (id, parkReason, extra = {}) => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z', parkReason, leftover: parkReason, question: null, ...extra });
+        export let items = [
+          parked('41', 'The merge gate rejected the `change`. Details follow.'),
+          parked('42', long),
+          parked('43', 'The research run failed: no worktree.'),
+          parked('44', 'It depends on a task that did not finish (task 37 is parked).'),
+          parked('45', 'Held.', { assertionChanges: [{ file: 'tests/T.cs', old: 'A', new: 'B' }] }),
+        ];
+        export const set = v => { items = v; };
+        export const get = async url => (url.includes('/inbox/answered') ? [] : url.endsWith('/inbox') ? items : {});
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_parked_card_starts_with_the_short_reason_cut_at_a_word_end_and_an_opened_Details_stays_open_after_a_refresh()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const say = id => text(find(row(id), e => e.attrs['data-part'] === 'decide')[0]);
+            const out = { s: ['41', '42', '43', '44', '45'].map(say),
+              chip43: find(row('43'), e => has(e, 'kind'))[0].className, ring43: has(find(row('43'), e => has(e, 'ring'))[0], 'q'),
+              full: text(find(row('42'), e => e.attrs['data-part'] === 'leftover')[0]),
+              detailsClosed: find(row('42'), e => e.tag === 'details').map(d => !!d.open) };
+            const details = find(row('42'), e => e.tag === 'details')[0];
+            details.open = true; details.listeners.toggle();
+            api.set(api.items.map(i => (i.id === '42' ? { ...i, title: 'Changed title' } : i)));
+            for (const t of intervals.filter(x => x.live)) await t.fn();
+            await flush();
+            const again = find(row('42'), e => e.tag === 'details')[0];
+            out.rebuilt = again !== details; out.reopened = !!again.open; out.otherClosed = !!find(row('41'), e => e.tag === 'details')[0].open;
+            stop();
+            console.log(JSON.stringify(out));
+            """, ReasonApi);
+        if (r is not { } v) return;
+        var s = v.GetProperty("s").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal("#41: The merge gate rejected the change.", s[0]);
+        Assert.NotEqual(s[0], s[1]);
+        Assert.StartsWith("#42: The reviewer found that the Foo.Bar helper", s[1], StringComparison.Ordinal);
+        Assert.EndsWith("…", s[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("`", s[1], StringComparison.Ordinal);
+        Assert.True(s[1].Length < 170);
+        Assert.DoesNotContain(s[1][..^1].Split(' ').Last(), new[] { "recor", "batche", "buffe" }); // the cut is at a word end
+        Assert.Equal("#43: The research run failed: no worktree.", s[2]);
+        Assert.Contains("kind act", v.GetProperty("chip43").GetString(), StringComparison.Ordinal);
+        Assert.Equal("#44: It depends on task #37, which did not finish.", s[3]);
+        Assert.StartsWith("The gate held #45 because it edits existing assertions.", s[4], StringComparison.Ordinal);
+        Assert.DoesNotContain("is parked and needs your decision", string.Join(' ', s), StringComparison.Ordinal);
+        Assert.Contains("`Foo.Bar`", v.GetProperty("full").GetString(), StringComparison.Ordinal);
+        Assert.False(v.GetProperty("detailsClosed")[0].GetBoolean());
+        Assert.True(v.GetProperty("rebuilt").GetBoolean());
+        Assert.True(v.GetProperty("reopened").GetBoolean());
+        Assert.False(v.GetProperty("otherClosed").GetBoolean());
+    }
+
     private const string RemovalApi = """
         export const calls = [];
         const removal = (test, testGone) => [{ file: 'tests/T.cs', old: 'Assert.True(x);', new: '', test, testGone }];

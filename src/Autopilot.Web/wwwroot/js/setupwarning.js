@@ -1,4 +1,4 @@
-// The setup warning of a project that was added without a passing build and test (task 644), drawn above the Pool page.
+// The setup warning of a project that was added without a passing build and test, drawn above the Pool page.
 // GET /projects/{key}/setup-warning says whether it is on; "Turn the warning off" lets the pool start the other tasks.
 import { get, post } from './api.js';
 import { h, toast, busy } from './dom.js';

@@ -54,7 +54,7 @@ public sealed record GithubIntakeAutomationReport(
                 : $", {skipped.Count} open {(skipped.Count == 1 ? "issue" : "issues")} skipped: no configured label ({Ids(skipped.Select(n => n.ToString(CultureInfo.InvariantCulture)))})";
             if (!HasNews)
             {
-                // A run with nothing new but waiting tasks must not read like a quiet one (#901).
+                // A run with nothing new but waiting tasks must not read like a quiet one: the report says tasks are waiting.
                 return waiting.Count == 0
                     ? $"{NothingNew} {IssuesRead} issues read, {AlreadyImported} already imported{skippedText}."
                     : $"Nothing new, but {waitingText}. {IssuesRead} issues read, {AlreadyImported} already imported{skippedText}.";
@@ -187,7 +187,7 @@ public sealed class GithubIntakeAutomation(
         var readyCount = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
         var needsHuman = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "needs-human");
 
-        // After its triage the intake lets the master review the open needs-human tasks (same rules as the Inbox review, #901).
+        // After its triage the intake lets the master review the open needs-human tasks (same rules as the Inbox review).
         MasterReviewResult? reviewed = null;
         if (review is not null)
         {

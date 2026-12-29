@@ -8,7 +8,7 @@ namespace Autopilot.Web;
 public sealed record CloneView(string Id, string State, string Target, int Seconds, long Bytes, string Output, string? Problem);
 
 /// <summary>
-/// The clones started from step 1 of the add-project wizard (task 645). A clone runs in the background and the page asks
+/// The clones started from step 1 of the add-project wizard. A clone runs in the background and the page asks
 /// for its state; git has no output stream here, so while it runs the page shows the time and the size of the folder.
 /// </summary>
 public sealed class CloneJobs(WebUiOptions options)

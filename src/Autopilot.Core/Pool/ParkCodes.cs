@@ -2,14 +2,14 @@ using Autopilot.Core.Evals;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>The kind of a park (task 744). Stored in <c>pool_parked.code</c>; the reason text is for display only.</summary>
+/// <summary>The kind of a park. Stored in <c>pool_parked.code</c>; the reason text is for display only.</summary>
 public enum ParkCode
 {
     /// <summary>The research agent failed: no worktree, gate or merge happened, a person looks at it.</summary>
     ResearchFailed,
 
     /// <summary>
-    /// It depends on a task that did not finish and is left for a person (task 746). The reason names that root task
+    /// It depends on a task that did not finish and is left for a person. The reason names that root task
     /// first (<see cref="ParkCodes.DependencyOf"/>); the re-check puts the task back by code when the root merges.
     /// </summary>
     DependencyParked,
@@ -30,7 +30,7 @@ public enum ParkCode
     NotMadeReady,
 
     /// <summary>
-    /// The text changed after the triage and the pool could not triage it again (task 907): the daily cap
+    /// The text changed after the triage and the pool could not triage it again: the daily cap
     /// <c>triage.autoRetriageMax</c> is reached or the new triage gave no result. A person triages it by hand.
     /// </summary>
     StaleTriage,
@@ -43,7 +43,7 @@ public enum ParkCode
 
     /// <summary>
     /// The master reached its decision limit for the run. Only an older build wrote it: the limit now holds the task in
-    /// the queue (task 747), and the pool puts such a park back at its start.
+    /// the queue, and the pool puts such a park back at its start.
     /// </summary>
     DecisionLimit,
 
@@ -70,7 +70,7 @@ public enum ParkCode
 
     /// <summary>
     /// A worktree setup error, a held lock or a usage limit: not the task's fault. A held file or git lock is tried again
-    /// with pauses first (task 745); the re-check puts the task back after each such park.
+    /// with pauses first; the re-check puts the task back after each such park.
     /// </summary>
     TransientLock,
 
@@ -100,7 +100,7 @@ public enum ParkCode
 
     /// <summary>
     /// The pool master (or triage) failed without an answer, was asked again, and the pool paused for it as often as it may
-    /// for one task (task 745). Not the task's fault: the re-check puts it back after each such park.
+    /// for one task. Not the task's fault: the re-check puts it back after each such park.
     /// </summary>
     HelperFailed,
 
@@ -111,7 +111,7 @@ public enum ParkCode
     SignalParked,
 
     /// <summary>
-    /// The task's budget is used up (task 748) and its final outcome is to leave it to a person: the master chose so, or
+    /// The task's budget is used up and its final outcome is to leave it to a person: the master chose so, or
     /// could not choose, or had chosen once before. The re-check never puts it back.
     /// </summary>
     Budget,
@@ -156,7 +156,7 @@ public enum ParkCode
     AssertionChanges,
 
     /// <summary>
-    /// The pool rejected the task and left it for a person (task 1133): the reason is the head of its REJECTED.md. Without a
+    /// The pool rejected the task and left it for a person: the reason is the head of its REJECTED.md. Without a
     /// park row nothing showed it in the Inbox or in <c>pool parked</c>. The re-check never puts it back.
     /// </summary>
     Rejected,
@@ -169,7 +169,8 @@ public enum ParkCode
     CannotFix,
 
     /// <summary>
-    /// The gate passed and the change is published, but it touches a path that always needs a person (ADR 0252, ADR 0258). Its
+    /// The gate passed and the change is published, but it touches a path that always needs a person (ADR 0252, ADR 0258) or
+    /// belongs to a security task a person answered (ADR 0307). Its
     /// pull request waits for a person's review; it is not merged into the integration branch and no retry is used. The
     /// reason carries the link. The re-check never puts it back.
     /// </summary>
@@ -211,7 +212,7 @@ public static class ParkCodes
         [ParkCode.RetriesUsedUpStays] = new(null, PoolWaitGroup.You, PoolWaitCodes.RetriesUsed, true),
         [ParkCode.Defect] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.MergeUndone] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
-        // Task 745: a held lock or a failed helper is not the task's, and the re-check puts it back: the pool waits, not a person.
+        // A held lock or a failed helper is not the task's, and the re-check puts it back: the pool waits, not a person.
         [ParkCode.TransientLock] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
         [ParkCode.Interrupted] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.BlockedFiles] = new(PoolParkedRecheck.Cause.UsedUpRetries, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, true),
@@ -224,7 +225,7 @@ public static class ParkCodes
         [ParkCode.HelperFailed] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
         // ADR 0054: parked by the master after a task signal. A person decides; the re-check leaves it.
         [ParkCode.SignalParked] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
-        // Task 748: the final outcome of a used-up budget. None of them is put back by the re-check as it is.
+        // The final outcome of a used-up budget. None of them is put back by the re-check as it is.
         [ParkCode.Budget] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.BudgetPending] = new(null, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false),
         [ParkCode.BudgetSplit] = new(null, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, false),
@@ -237,7 +238,7 @@ public static class ParkCodes
         [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // ADR 0203: only a person's approval of the listed assertion changes lets the gate pass them.
         [ParkCode.AssertionChanges] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
-        // Task 1133: a rejected task is left for a person; its REJECTED.md is the reason.
+        // A rejected task is left for a person; its REJECTED.md is the reason.
         [ParkCode.Rejected] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         // ADR 0258: published as a draft; a person reviews and merges it.
         [ParkCode.NeedsPersonReview] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),

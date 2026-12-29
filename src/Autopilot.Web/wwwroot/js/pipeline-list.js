@@ -1,4 +1,4 @@
-// The Pipeline table of the panel look (#571, D-055): rows, the compact list beside the panel, the mini stepper and its
+// The Pipeline table of the panel look (D-055): rows, the compact list beside the panel, the mini stepper and its
 // label, the stats, the filter options and the column sorting. Pure builders: pipeline.js draws the page with them.
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
@@ -119,7 +119,7 @@ const rowAttrs = (item, base, { selected, running, moved, onSelect }) => ({
 });
 
 /**
- * One wide row (task 646, frame 8): Task (#id and the title on one line), the shared Autopilot step dots and Updated.
+ * One wide row (design frame 8): Task (#id and the title on one line), the shared Autopilot step dots and Updated.
  * The same 52px row as the Tasks list, without the Triage column. The reason a step waits is the dots' tooltip.
  */
 export function tableRow(key, item, c, opts = {}) {
@@ -130,13 +130,13 @@ export function tableRow(key, item, c, opts = {}) {
       h('span', { class: 't' }, h('span', { class: 'id' }, `#${item.id}`), h('span', { class: 'ttl', title: meta ? `${item.title}
 ${meta}` : item.title }, item.title))),
     h('span', { class: 'steps' }, dotsOf(c).length ? stepDots(c, running) : null,
-      // A closed row says how it ended under the dots; open rows are unchanged (#439).
+      // A closed row says how it ended under the dots; open rows are unchanged.
       item.state === 'closed' && c.status && c.status.text
         ? h('div', { class: `stg ${c.status.text === 'Done · merged' ? 'done' : 'idle'}`, 'data-part': 'closed-status' }, c.status.text) : null),
     h('span', { class: 'num' }, running ? 'running' : dayShort(lastOf(item))));
 }
 
-/** One card of the compact list beside the panel (task 646): the shared task card of the Tasks list. */
+/** One card of the compact list beside the panel: the shared task card of the Tasks list. */
 export function listItem(key, item, c, opts = {}) {
   const { running = null, selected = false, onSelect } = opts;
   const attrs = rowAttrs(item, 'it', opts);
@@ -158,7 +158,7 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null, d
     ...(drafts > 0 ? [{ label: draftPr === false ? 'PRs to review' : 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },
     { label: 'Stale triage', n: items.filter(i => i.triage && i.triage.stale).length },
-    // Task 681: regression links after a merge (an incident proxy). Shown always; it changes no trust level.
+    // Regression links after a merge (an incident proxy). Shown always; it changes no trust level.
     ...(gate ? [{ label: 'Regressions', n: gate.regressions || 0,
       title: 'Merges undone, failed checks after a merge, reopened tasks and bug tasks that point back to a task merged within 14 days' }] : []),
     // How often a person's decision matched the gate's verdict, from the Runs page that is gone (D-056).
@@ -178,7 +178,7 @@ const stateOptions = items => {
   return [{ value: 'open', text: 'open', count: open }, ...others, ...(counts.has('closed') ? [{ value: 'closed', text: 'closed', count: counts.get('closed') }] : [{ value: 'closed', text: 'closed' }])];
 };
 
-/** A closed task needs nothing from a person: its list card shows no "needs you" mark and no action button (task 930). */
+/** A closed task needs nothing from a person: its list card shows no "needs you" mark and no action button. */
 export const quietCard = c => (c && (c.actionDue || c.actionLabel) ? { ...c, actionDue: false, actionLabel: null } : c);
 
 const NOBODY = 'Nobody';

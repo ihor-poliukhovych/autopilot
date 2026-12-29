@@ -33,7 +33,7 @@ public sealed record LinkPlan(IReadOnlyList<ProposedLink> Links, IReadOnlyList<R
 public sealed record LinkProposal(IReadOnlyList<ProposedLink> Links, string? Error = null);
 
 /// <summary>
-/// The rules of a <c>depends-on</c> link between the open tasks of one group (#823). The planner only proposes; this code
+/// The rules of a <c>depends-on</c> link between the open tasks of one group. The planner only proposes; this code
 /// decides what may be added, so a link that would close a circle is never added whatever the planner said.
 /// </summary>
 public static class DependencyLinks
@@ -158,7 +158,7 @@ public static class DependencyLinks
 }
 
 /// <summary>
-/// The link planner of a group of local tasks (#823): reads the open tasks, asks the master for links, checks them in code, and
+/// The link planner of a group of local tasks: reads the open tasks, asks the master for links, checks them in code, and
 /// adds the chosen ones as <c>depends-on:N</c> labels. Nothing here changes a task except <see cref="Apply"/>.
 /// </summary>
 public sealed class LinkPlanService(LocalTaskService tasks, TriageStore? triage = null)

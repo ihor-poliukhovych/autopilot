@@ -1016,8 +1016,11 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.Equal(0, o.GetProperty("without").GetInt32());
     }
 
-    [Fact]
-    public void Integration_block_groups_the_expanded_list_by_day()
+    [Theory]
+    [InlineData(12, 0, 0)]
+    [InlineData(0, 0, 30)]
+    [InlineData(23, 59, 30)]
+    public void Integration_block_groups_the_expanded_list_by_day(int hour, int minute, int second)
     {
         var r = Modules($$"""
             const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
@@ -1039,11 +1042,13 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.Equal("Yesterday", o.GetProperty("yesterday").GetString());
 
         // The expanded list shows one heading per day.
+        // A fixed clock for the data and the labels; each merge is at midday of its day, so the time of day cannot move it.
         var page = Modules($$"""
-            {{Merges}}
+            const now = new Date(2026, 11, 6, {{hour}}, {{minute}}, {{second}});
+            const merges = [3, 0, 1, 0, 2, 0, 4].map((d, i) => ({ workItemId: String(100 + i), taskBranch: `autopilot/${100 + i}`, mergedAt: new Date(2026, 11, 6 - d, 12, i).toISOString() }));
             const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
             localStorage.setItem(m.EXPANDED_KEY, 'true');
-            const list = m.mergesList(merges);
+            const list = m.mergesList(merges, now);
             out.headings = list.querySelectorAll('.integration-day-heading').map(x => text(x));
             out.today = out.headings[0];
             """);

@@ -1,4 +1,4 @@
-// A one-shot request from the command palette (task 675): "open the New task form on the Tasks page of this project,
+// A one-shot request from the command palette: "open the New task form on the Tasks page of this project,
 // with this title". The palette sets it and goes to the Tasks page; the page takes it once after it has loaded.
 let pending = null;
 

@@ -69,6 +69,94 @@ public sealed class AssertionShapeTests : IDisposable
         Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
     }
 
+    private static readonly string Table = Class("""
+            [Theory]
+            [InlineData(1, 2, 3)]
+            [InlineData(2, 3, 5)]
+            public void Adds(int a, int b, int sum)
+            {
+                Assert.Equal(sum, a + b);
+            }
+        """);
+
+    [Fact]
+    public void A_changed_row_of_a_table_test_is_held_with_the_test_and_both_rows()
+    {
+        var check = Check(Table, "[InlineData(2, 3, 5)]", "[InlineData(2, 3, 6)]");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal([new AssertionChange("tests/T.cs", "[InlineData(2, 3, 5)]", "[InlineData(2, 3, 6)]") { Test = "public void Adds(int a, int b, int sum)" }], check.Changes);
+        Assert.Equal(check.Findings, check.Approvable);
+    }
+
+    [Fact]
+    public void A_removed_row_of_a_table_test_is_a_removed_assertion()
+    {
+        var check = Check(Table, "    [InlineData(2, 3, 5)]\n", string.Empty);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(check));
+        Assert.Equal([new AssertionChange("tests/T.cs", "[InlineData(2, 3, 5)]", string.Empty) { Test = "public void Adds(int a, int b, int sum)" }], check.Changes);
+        Assert.Equal(check.Findings, check.Approvable);
+        Assert.Contains("tests/T.cs", check.LostAssertions);
+    }
+
+    [Theory]
+    [InlineData("    [InlineData(2, 3, 5)]\n", "    [InlineData(2, 3, 5)]\n    [InlineData(5, 5, 10)]\n")]
+    [InlineData("    [InlineData(1, 2, 3)]\n    [InlineData(2, 3, 5)]\n", "    [InlineData(2, 3, 5)]\n    [InlineData(1, 2, 3)]\n")]
+    [InlineData("[InlineData(2, 3, 5)]", "[InlineData(\n        2,\n        3,   5 // five\n    )]")]
+    public void An_added_row_and_rows_that_only_moved_or_changed_layout_are_not_held(string from, string to)
+    {
+        var check = Check(Table, from, to);
+
+        Assert.Empty(check.Findings);
+        Assert.Empty(check.Changes);
+    }
+
+    [Fact]
+    public void A_row_in_a_string_is_not_a_row_and_other_row_attributes_are_read_like_inline_data()
+    {
+        var data = Class("""
+                [Test, DataRow("[InlineData(1)]", 2)]
+                public void Rows(string s, int n)
+                {
+                    Assert.AreEqual(n, s.Length);
+                }
+            """);
+        var check = Check(data, "2)]", "3)]");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal("[DataRow(\"[InlineData(1)]\", 2)]", check.Changes.Single().Old);
+
+        var cases = Class("    [TestCase(1, 2)]\n    [TestCase(2, 3)]\n    public void Cases(int a, int b)\n    {\n        Assert.AreEqual(a + 1, b);\n    }");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(Check(cases, "(2, 3)", "(2, 4)")));
+    }
+
+    [Fact]
+    public void A_removed_test_case_row_stays_a_test_method_removed_that_nobody_approves()
+    {
+        var cases = Class("    [TestCase(1, 2)]\n    [TestCase(2, 3)]\n    public void Cases(int a, int b)\n    {\n        Assert.AreEqual(a + 1, b);\n    }");
+        var check = Check(cases, "    [TestCase(2, 3)]\n", string.Empty);
+
+        Assert.Contains(check.Findings, f => f.RuleId == RedTestGuard.ExistingRemovedRule && f.Message.Contains("test method(s) were removed", StringComparison.Ordinal));
+        Assert.Contains(check.Findings, f => !check.Approvable.Contains(f));
+        Assert.Null(RedTestGuard.ApplyApprovals([.. check.Findings], check, "1", null, null, otherwisePassed: true));
+    }
+
+    [Fact]
+    public void The_rows_of_test_each_are_read_like_inline_data()
+    {
+        var before = "describe('add', () => {\n  test.each([\n    [1, 2, 3],\n    [2, 3, 5],\n  ])('adds %i', (a, b, sum) => {\n    expect(a + b).toBe(sum);\n  });\n});\n";
+
+        var changed = Check(before, "[2, 3, 5]", "[2, 3, 6]", "web/add.test.js");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(changed));
+        Assert.Equal("[2, 3, 5]", changed.Changes.Single().Old);
+        Assert.Equal("[2, 3, 6]", changed.Changes.Single().New);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(Check(before, "    [2, 3, 5],\n", string.Empty, "web/add.test.js")));
+        Assert.Empty(Check(before, "    [2, 3, 5],\n", "    [2, 3, 5],\n    [3, 3, 6],\n", "web/add.test.js").Findings);
+        Assert.Empty(Check(before, "[1, 2, 3],\n    [2, 3, 5],", "[2, 3, 5], [1,2,3],", "web/add.test.js").Findings);
+    }
+
     [Fact]
     public void A_helper_that_asserts_through_another_helper_counts()
     {
@@ -91,6 +179,171 @@ public sealed class AssertionShapeTests : IDisposable
             """);
 
         Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(Check(before, "Outer(2);", "Outer(3);")));
+    }
+
+    private static readonly string Mocks = Class("""
+            [Fact]
+            public void Sends()
+            {
+                var service = new Service(mock.Object);
+                var ok = service.Verify(token);
+                mock.Verify(x => x.Send(2), Times.Once);
+                mock.VerifyAll();
+                mock.VerifySet(x => x.Name = "a");
+                sub.Received(1).Send(2);
+                sub.DidNotReceive().Send(3);
+                mock.VerifyNoOtherCalls();
+                Assert.True(ok);
+            }
+        """);
+
+    // Moq and NSubstitute checks are assertions: a changed or removed one is held (ADR 0303).
+    [Theory]
+    [InlineData("mock.Verify(x => x.Send(2), Times.Once);", "mock.Verify(x => x.Send(3), Times.Once);")]
+    [InlineData("mock.VerifyAll();", "other.VerifyAll();")]
+    [InlineData("mock.VerifySet(x => x.Name = \"a\");", "mock.VerifySet(x => x.Name = \"b\");")]
+    [InlineData("sub.Received(1).Send(2);", "sub.Received(1).Send(5);")]
+    [InlineData("sub.DidNotReceive().Send(3);", "sub.DidNotReceive().Send(4);")]
+    [InlineData("mock.VerifyNoOtherCalls();", "mock.VerifyAll();")]
+    public void A_changed_moq_or_nsubstitute_check_is_held(string from, string to)
+    {
+        var check = Check(Mocks, from, to);
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal(check.Findings, check.Approvable);
+        var change = Assert.Single(check.Changes);
+        Assert.Equal(from, change.Old);
+        Assert.Equal(to, change.New);
+    }
+
+    [Theory]
+    [InlineData("mock.VerifyNoOtherCalls();")]
+    [InlineData("mock.Verify(x => x.Send(2), Times.Once);")]
+    [InlineData("mock.VerifyAll();")]
+    [InlineData("mock.VerifySet(x => x.Name = \"a\");")]
+    [InlineData("sub.Received(1).Send(2);")]
+    [InlineData("sub.DidNotReceive().Send(3);")]
+    public void A_removed_moq_or_nsubstitute_check_is_held(string line)
+    {
+        var check = Check(Mocks, "        " + line + "\n", string.Empty);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(check));
+        Assert.Equal(check.Findings, check.Approvable);
+        var change = Assert.Single(check.Changes);
+        Assert.Equal(line, change.Old);
+        Assert.Equal(string.Empty, change.New);
+    }
+
+    [Fact]
+    public void A_production_verify_that_is_an_action_is_not_an_assertion()
+    {
+        var before = Class("""
+                [Fact]
+                public void Checks()
+                {
+                    var ok = service.Verify("token");
+                    Assert.True(ok);
+                }
+            """);
+        var now = before.Replace("service.Verify(\"token\")", "service.Verify(\"other\")", StringComparison.Ordinal)
+            .Replace("\n}\n", "\n\n    [Fact]\n    public void Rejects()\n    {\n        Assert.False(service.Verify(\"x\"));\n    }\n}\n", StringComparison.Ordinal);
+        var full = Path.Combine(_root, "tests/T.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, now);
+
+        var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new("tests/T.cs", before)]), _root, ["tests/T.cs: changed"]);
+
+        Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
+        Assert.Empty(check.Changes);
+    }
+
+    // A helper of a base class in another file of the same test project (ADR 0303).
+    [Theory]
+    [InlineData("AssertSent(2);", "AssertSent(3);", RedTestGuard.ExistingLoosenedRule)]
+    [InlineData("AssertSent(2);\n", "", RedTestGuard.ExistingRemovedRule)]
+    public void A_changed_call_of_an_assertion_helper_of_a_base_class_is_held(string from, string to, string rule)
+    {
+        var project = Path.Combine(_root, "tests");
+        Directory.CreateDirectory(Path.Combine(project, "support"));
+        File.WriteAllText(Path.Combine(project, "Tests.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(project, "support", "Base.cs"),
+            "public abstract class Base\n{\n    protected void AssertSent(int n) => Assert.Equal(n, Sent);\n    protected void Other(int n) => Log(n);\n}\n");
+        var before = Class("    [Fact]\n    public void One()\n    {\n        Run();\n        AssertSent(2);\n        Other(1);\n    }");
+
+        var check = Check(before, from, to);
+
+        Assert.Equal([rule], Rules(check));
+        Assert.Equal(check.Findings, check.Approvable);
+        Assert.Single(check.Changes);
+
+        Assert.True(Check(before, "Other(1);", "Other(2);").Passed);
+    }
+
+    [Fact]
+    public void A_helper_of_another_file_is_not_followed_outside_the_test_project()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "tests", "a"));
+        Directory.CreateDirectory(Path.Combine(_root, "tests", "b"));
+        File.WriteAllText(Path.Combine(_root, "tests", "a", "A.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(_root, "tests", "b", "B.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(_root, "tests", "b", "Base.cs"), "public class Base\n{\n    protected void AssertSent(int n) => Assert.Equal(n, 1);\n}\n");
+        var before = Class("    [Fact]\n    public void One()\n    {\n        AssertSent(2);\n    }");
+
+        Assert.True(Check(before, "AssertSent(2);", "AssertSent(3);", "tests/a/T.cs").Passed);
+    }
+
+    // A hole that spans lines belongs to the string; the statement ends where the call ends.
+    [Fact]
+    public void A_hole_that_spans_lines_in_a_plain_interpolated_string_hides_nothing()
+    {
+        var before = Class("""
+                [Fact]
+                public void One()
+                {
+                    Assert.Equal($"a {
+                        Name(1)
+                    } b",
+                        x);
+                    Assert.True(first);
+                    var limit = 5;
+                    Assert.Equal(1, limit);
+                }
+            """);
+
+        var changed = Check(before, "Name(1)", "Name(2)");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(changed));
+        Assert.Equal("Assert.Equal($\"a { Name(2) } b\", x);", Assert.Single(changed.Changes).New);
+
+        // The value after the end of the hole is part of the same statement.
+        var after = Check(before, "    x);", "    y);");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(after));
+        Assert.Equal("Assert.Equal($\"a { Name(1) } b\", y);", Assert.Single(after.Changes).New);
+
+        var later = Check(before, "Assert.True(first);", "Assert.True(second);");
+        var change = Assert.Single(later.Changes);
+        Assert.Equal("Assert.True(first);", change.Old);
+    }
+
+    [Fact]
+    public void A_literal_brace_in_a_one_line_raw_string_with_two_dollar_signs_is_not_a_hole()
+    {
+        var before = Class(""""
+                [Fact]
+                public void One()
+                {
+                    Assert.Equal($$"""{ open""", Run());
+                    var limit = 5;
+                    Assert.Equal(1, 1);
+                }
+            """");
+
+        var arrangement = Check(before, "var limit = 5;", "var limit = 6;");
+        Assert.True(arrangement.Passed, string.Join("; ", arrangement.Findings.Select(f => f.Message)));
+        Assert.Empty(arrangement.Changes);
+
+        // Two braces are a hole: what is inside is part of the statement.
+        var hole = Check(before.Replace("{ open", "{{Name(1)}} open", StringComparison.Ordinal), "Name(1)", "Name(2)");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(hole));
     }
 
     [Theory]

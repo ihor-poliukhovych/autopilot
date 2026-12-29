@@ -9,7 +9,7 @@ using ModelContextProtocol.Server;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// The read-only knowledge base MCP server of the Ask box (task 728): exactly two tools, kb_search and kb_read, over
+/// The read-only knowledge base MCP server of the Ask box: exactly two tools, kb_search and kb_read, over
 /// <see cref="KbToolConnector"/>. kb_list and kb_propose are not offered, so the run cannot write a proposal. The search index
 /// is a file in the system temp folder that is deleted when the server ends; nothing is written in the repository or the workspace.
 /// </summary>

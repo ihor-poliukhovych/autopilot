@@ -6,6 +6,8 @@ using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Review;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Pool;
 
 /// <summary>The kinds of task signal (ADR 0054).</summary>
@@ -35,7 +37,21 @@ public static class TaskSignalKinds
     /// <summary>Auto-merge of a published pull request should be off and could not be switched off (ADR 0289).</summary>
     public const string AutoMergeStillOn = "auto-merge-still-on";
 
-    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn];
+    /// <summary>
+    /// Switching auto-merge off failed, and the pull request is no longer open (or left the listing): it may have been merged
+    /// (ADR 0306).
+    /// </summary>
+    public const string AutoMergeNotSwitchedOff = "auto-merge-not-switched-off";
+
+    /// <summary>
+    /// The decision on auto-merge of a publish could not be stored, so the guard does not know it (ADR 0311).
+    /// </summary>
+    public const string AutoMergeNotStored = "auto-merge-not-stored";
+
+    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure, AutoMergeHeadMoved, AutoMergeStillOn, AutoMergeNotSwitchedOff, AutoMergeNotStored];
+
+    /// <summary>The signals of the auto-merge guard and the publisher: about published tasks, each one on its own.</summary>
+    public static bool IsAutoMerge(string kind) => kind is AutoMergeHeadMoved or AutoMergeStillOn or AutoMergeNotSwitchedOff or AutoMergeNotStored;
 
     /// <summary>
     /// The verdict of a kind. Only a repeated finding on an unchanged head is a problem, which the pool master acts on:
@@ -54,6 +70,8 @@ public static class TaskSignalKinds
         CiFailure => "the CI of its pull request failed, waiting for a fix in the same branch",
         AutoMergeHeadMoved => "auto-merge was switched off for a commit nobody decided on",
         AutoMergeStillOn => "auto-merge is still on for a commit nobody decided on, switching it off failed",
+        AutoMergeNotSwitchedOff => "switching auto-merge off failed and the pull request is no longer open, check what was merged",
+        AutoMergeNotStored => "the auto-merge decision of the publish could not be stored, check auto-merge of its pull request",
         _ => kind,
     };
 }
@@ -71,7 +89,7 @@ public sealed record TaskSignal(string TaskId, string Kind, string Verdict, stri
     /// <summary>The facts as one line.</summary>
     public string Summary => string.Join("; ", Facts);
 
-    /// <summary>"Task 762: same-finding (problem). facts." for a list or a log.</summary>
+    /// <summary>"Task &lt;id&gt;: same-finding (problem). facts." for a list or a log.</summary>
     public string Line => $"Task {TaskId}: {Kind} ({Verdict}). {Summary}.";
 
     /// <summary>The head as a reader sees it: twelve characters, or "no head yet".</summary>
@@ -236,8 +254,8 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         if (head is not null && (repeated.Count > 0 || gateRepeated.Count > 0))
         {
             var facts = new List<string>();
-            facts.AddRange(repeated.Select(r => $"the reviewer's finding about {r.Key} is open in {r.Rounds} rounds on the same head {Short(head)}"));
-            facts.AddRange(gateRepeated.Select(r => $"the gate finding {r} came {seen.GateRules[r]} times on the same head {Short(head)}"));
+            facts.AddRange(repeated.Select(r => $"the reviewer's finding about {r.Key} is open in {r.Rounds} rounds on the same head {CommitId.Short(head, 12)}"));
+            facts.AddRange(gateRepeated.Select(r => $"the gate finding {r} came {seen.GateRules[r]} times on the same head {CommitId.Short(head, 12)}"));
             if (checkpoint?.SelfReview?.Summary is { Length: > 0 } summary)
             {
                 facts.Add("the implementer's last self-review says: " + OneLine(summary, 200));
@@ -251,7 +269,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         {
             var started = string.Equals(slot.Stage, PoolStages.Approve, StringComparison.Ordinal);
             signals.Add(Signal(TaskSignalKinds.GateWithoutApprove,
-                [$"the reviewer's last verdict for head {Short(head)} is request-changes with {checkpoint.Review!.Findings.Count} finding(s)", started ? "the gate has started" : "the gate is next"],
+                [$"the reviewer's last verdict for head {CommitId.Short(head, 12)} is request-changes with {checkpoint.Review!.Findings.Count} finding(s)", started ? "the gate has started" : "the gate is next"],
                 RunCheckpoint.FileName, ReviewRoundHistory.FileName));
         }
 
@@ -261,7 +279,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         if (quiet >= TimeSpan.FromHours(quietHours))
         {
             signals.Add(Signal(TaskSignalKinds.NoCommit,
-                [head is null ? $"no finished change on the task branch for {Format(quiet)} while the task runs" : $"no new commit after {Short(head)} for {Format(quiet)} while the task runs",
+                [head is null ? $"no finished change on the task branch for {Format(quiet)} while the task runs" : $"no new commit after {CommitId.Short(head, 12)} for {Format(quiet)} while the task runs",
                     $"the limit is {quietHours} h", slot.Stage is { Length: > 0 } stage ? $"stage {stage}" : "stage not known"],
                 RunCheckpoint.FileName));
         }
@@ -361,7 +379,6 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
             folder is null ? [] : [.. files.Append("runs.jsonl").Select(f => Path.Combine(folder, f)).Where(File.Exists)];
     }
 
-    private static string Short(string head) => head[..Math.Min(12, head.Length)];
 
     private static string OneLine(string text, int max)
     {

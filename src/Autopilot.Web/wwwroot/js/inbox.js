@@ -9,14 +9,17 @@ import { poolStateOf } from './pipeline.js';
 import { segmented, btn } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
 
-// The Inbox (#573, panel look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
+// The Inbox (panel look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
 // "Answered by the master" (the answers of the pool master, newest first, older days too, each with Undo). The oldest question is open and
 // highlighted; "Answer" opens another one. Picking an option only selects it; "Save and continue" saves it.
-// #857 (docs/design/button-design/page-inbox.html): the counters are a filter, and every kind of item has one blue next
+// Layout (docs/design/button-design/page-inbox.html): the counters are a filter, and every kind of item has one blue next
 // step, at most one outlined button, quiet extras and a ⋯ menu. Schedule, sync, report and update items can be dismissed.
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const letter = index => String.fromCharCode(65 + index);
+
+// One task can have several signals; this is what a dismissal names on the server (task, kind, head).
+const signalKey = item => JSON.stringify([item.id, item.signal?.kind ?? null, item.signal?.head ?? null]);
 
 /** Keeps the count badge on the Inbox tab equal to the list; no badge when nothing waits. */
 function setBadge(key, count) {
@@ -133,7 +136,7 @@ export const FILTERS = ['waits', 'parked', 'questions', 'signals', 'answered'];
 /** True when the item counts as parked (the "Parked" filter). */
 const isParked = i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && !!i.parkReason);
 
-/** The kinds that tell, not ask: a person may dismiss them (#857). */
+/** The kinds that tell, not ask: a person may dismiss them. */
 export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update', 'base-red', 'flaky'];
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
@@ -142,7 +145,7 @@ const tasksText = n => `${n} ${n === 1 ? 'task' : 'tasks'}`;
 
 const normal = text => String(text || '').toLowerCase().replace(/[\s.:;,!]+/g, ' ').trim();
 
-/** True when one text says what the other says (task 1214): the second one is then left out. */
+/** True when one text says what the other says: the second one is then left out. */
 export function repeats(a, b) {
   const x = normal(a), y = normal(b);
   return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
@@ -152,7 +155,7 @@ export function repeats(a, b) {
 const RED_KINDS = ['paused', 'sign-in', 'base-red', 'sync', 'schedule', 'self-update'];
 const STANDS_STILL = /research (run |agent )?failed|base is red|red base|infrastructure|timed out|cut off/i;
 
-/** Red only for something that failed or stands still; a card that waits for a decision is amber (task 1214). */
+/** Red only for something that failed or stands still; a card that waits for a decision is amber. */
 export const stopsHere = item => RED_KINDS.includes(item.kind) || (item.kind === 'parked' && STANDS_STILL.test(item.parkReason || ''));
 
 const chipClass = item => (stopsHere(item) ? 'kind act' : 'kind q');
@@ -161,20 +164,50 @@ const plain = text => String(text || '').replace(/`/g, '');
 
 const sentenceEnd = text => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-/** The closed "Details" of a card: code, files and ADRs. Nothing when every part is empty. */
+// Which Details a person opened, by card and place, so that a repaint of the card keeps it open.
+const openDetails = new Set();
+let detailsScope = null;
+let detailsCount = 0;
+
+/** The "Details" of a card: code, files and ADRs, closed until opened. Nothing when every part is empty. */
 function detailsOf(...parts) {
   const some = parts.filter(Boolean);
-  return some.length ? h('details', { class: 'w-details', 'data-part': 'details' }, h('summary', {}, 'Details'), ...some) : null;
+  if (!some.length) return null;
+  const id = detailsScope === null ? null : `${detailsScope}#${detailsCount++}`;
+  const el = h('details', { class: 'w-details', 'data-part': 'details', open: id !== null && openDetails.has(id) }, h('summary', {}, 'Details'), ...some);
+  if (id !== null) el.addEventListener('toggle', () => { if (el.open) openDetails.add(id); else openDetails.delete(id); });
+  return el;
 }
 
-/** The one plain sentence a card starts with: what the person decides (task 1214). */
+const SHORT_REASON_MAX = 140;
+
+/** The first sentence of a park reason, without backticks, cut at a word end when long. */
+export function shortReason(item) {
+  const text = plain(firstLine(item.leftover) || firstLine(item.parkReason)).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const dep = /depends on a task that did not finish\s*\(\s*task\s+#?(\d+)/i.exec(text);
+  if (dep) return `It depends on task #${dep[1]}, which did not finish.`;
+  const stop = /[.!?](\s|$)/.exec(text);
+  let s = stop ? text.slice(0, stop.index + 1) : text;
+  if (s.length > SHORT_REASON_MAX) {
+    const cut = s.slice(0, SHORT_REASON_MAX + 1);
+    const at = cut.lastIndexOf(' ');
+    s = `${(at > 0 ? cut.slice(0, at) : s.slice(0, SHORT_REASON_MAX)).replace(/[\s.,;:!?-]+$/, '')}…`;
+  }
+  return /[.!?…]$/.test(s) ? s : `${s}.`;
+}
+
+/** The one plain sentence a card starts with: what the person decides. */
 export function decideLine(item) {
   if (item.kind === 'parked') {
-    return item.assertionChanges?.length
-      ? `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`
-      : stopsHere(item)
-        ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
-        : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
+    if (item.assertionChanges?.length) {
+      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`;
+    }
+    const why = shortReason(item);
+    if (why) return `#${item.id}: ${why}`;
+    return stopsHere(item)
+      ? `#${item.id} stands still. Send it back with a note, take it yourself, or close it.`
+      : `#${item.id} is parked and needs your decision: send it back with a note, take it yourself, or close it.`;
   }
   if (item.kind === 'done') return `Decide whether #${item.id} is already done: close it, or build it anyway.`;
   if (item.kind === 'at-removal') return `Decide whether these acceptance tests are removed from #${item.id}.`;
@@ -213,7 +246,7 @@ const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'as
   h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']),
     ...testOf(c), ...(c.testGone ? [': this test method no longer exists'] : []))));
 
-/** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
+/** What the pool is doing, from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {
   const queued = status?.queue?.length ?? 0;
   switch (poolStateOf(status)) {
@@ -240,7 +273,7 @@ export async function render({ view, key, rest = [] }) {
   const expandedAnswers = new Set();
   const chosen = new Map();   // question id -> picked option index
   const noteShown = new Set();
-  const retryOpen = new Set();    // parked task id -> "Send back with a note" was clicked and its note field is open
+  const retryOpen = new Set();   // parked task id -> "Send back with a note" was clicked and its note field is open
   const retryNotes = new Map();   // parked task id -> its note field, kept so typed text survives a refresh
   const groupRows = new Map();    // change key -> { el, els }: cards with the same changed check, shown together
   let moreWeeks = false;          // the older weeks of the master's numbers
@@ -248,10 +281,10 @@ export async function render({ view, key, rest = [] }) {
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
-  let signals = [];           // task signals (#830): something to look at, not counted in "Waits for you"
+  let signals = [];           // task signals: something to look at, not counted in "Waits for you"
   let shownSignals = [];
   const dismissing = new Set();
-  const signalRows = new Map();  // signal id -> its row, apart from the rows of the lists above
+  const signalRows = new Map();  // signal key -> its row, apart from the rows of the lists above
   const signalsCount = h('span', { class: 'n' });
   const signalsList = h('ul', { class: 'w-list' });
   const signalsPanel = h('section', { class: 'panel', 'data-part': 'signals', 'aria-label': 'Task signals' },
@@ -269,16 +302,16 @@ export async function render({ view, key, rest = [] }) {
     forYouList);
   let leftColumn = null;
   let filter = 'waits';       // the counter pressed: every waiting item, parked ones, questions, or only the master's answers
-  // #843: the pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
+  // The pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
   // so another tab or the command line shows the same progress; `reviewText` is the result of the last review, kept until the next one.
   let review = { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true };
   let reviewText = '';
   const reviewing = id => !!review.running && String(review.currentId) === String(id);
   const reviewOff = () => review.masterOn === false;
   const reviewBlock = () => review.running ? 'The master is reviewing. Wait until it ends.' : reviewOff() ? 'The pool master is off in the pool settings.' : null;
-  const reviewStatus = h('span', { class: 'rv-status', role: 'status', 'aria-live': 'polite', style: 'font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px' });
+  const reviewStatus = h('span', { class: 'rv-status', role: 'status', 'aria-live': 'polite' });
   const reviewButton = h('button', { type: 'button', class: 'bt', 'data-action': 'master-review-all', hidden: true, onclick: () => reviewAll() });
-  const reviewBar = h('div', { class: 'inbox-review', style: 'margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, reviewStatus, reviewButton);
+  const reviewBar = h('div', { class: 'inbox-review' }, reviewStatus, reviewButton);
 
   const stats = segmented({ items: [], label: 'Show', attrs: { class: 'bt-seg inbox-stats', 'data-part': 'filter' }, onPick: value => { filter = value; paint(); } });
   // The order of "Waits for you": oldest first (the server's order) or newest first; remembered in this browser.
@@ -314,7 +347,7 @@ export async function render({ view, key, rest = [] }) {
 
   const questions = () => items.filter(i => i.kind === 'question');
 
-  // Items the release filter hides (task 1196): read from the unfiltered list while a release is selected.
+  // Items the release filter hides: read from the unfiltered list while a release is selected.
   let hidden = { total: 0, questions: 0, parked: 0 };
   let hiddenName = '';
   let hiddenSig = '';
@@ -444,8 +477,7 @@ export async function render({ view, key, rest = [] }) {
     const n = item.masterReview;
     if (!n) return null;
     const left = n.outcome === 'left-to-you';
-    return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason,
-      style: `white-space:normal;border-left:3px solid var(${left ? '--violet' : '--amber'});padding-left:8px` },
+    return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason },
     // "The master left this to you: The pool master left it to a person" says the same twice: the prefix alone then.
     left ? (/left (it|this) to (a person|you)/i.test(n.reason || '') ? 'The master left this to you.' : `The master left this to you: ${n.reason}`)
       : `Not reviewed: ${n.reason}`);
@@ -509,8 +541,8 @@ export async function render({ view, key, rest = [] }) {
   function paintSignals() {
     const now = Date.now();
     const next = signals.map(item => {
-      const rowKey = `signal:${item.id}`;
-      const sig = JSON.stringify([item, dismissing.has(item.id)]);
+      const rowKey = signalKey(item);
+      const sig = JSON.stringify([item, dismissing.has(rowKey)]);
       let row = signalRows.get(rowKey);
       if (!row || row.sig !== sig) {
         row = makeSignalRow(item);
@@ -518,9 +550,12 @@ export async function render({ view, key, rest = [] }) {
         signalRows.set(rowKey, row);
       }
       row.age.textContent = waited(item.createdAt, now);
+      // Set on each paint, not at the build: a sibling that comes or goes must not rebuild this row and lose the focus.
+      const words = signals.filter(i => i.id === item.id).length > 1 ? `: ${item.title.replace(/^Task #[^:]*: /, '')}` : '';
+      row.button.setAttribute('aria-label', `Dismiss the signal of #${item.id}${words}`);
       return row.el;
     });
-    for (const k of [...signalRows.keys()]) if (!signals.some(i => `signal:${i.id}` === k)) signalRows.delete(k);
+    for (const k of [...signalRows.keys()]) if (!signals.some(i => signalKey(i) === k)) signalRows.delete(k);
     signalsCount.textContent = String(signals.length);
     // As in the list above: moving an unchanged row would take the focus out of it.
     if (shownSignals.length !== next.length || next.some((el, i) => shownSignals[i] !== el)) { signalsList.replaceChildren(...next); shownSignals = next; }
@@ -553,11 +588,11 @@ export async function render({ view, key, rest = [] }) {
   function makeSignalRow(item) {
     const s = item.signal || {};
     const problem = s.verdict === 'problem';
-    const busy = dismissing.has(item.id);
+    const busy = dismissing.has(signalKey(item));
     const facts = s.facts || [];
     const detail = [...facts, ...(s.evidence || []).map(p => 'Evidence: ' + p)].join('\n');
     const age = h('span', { class: 'age ' + (problem ? 'red' : 'amber'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
-    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal', 'aria-label': `Dismiss the signal of #${item.id}`,
+    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal',
       disabled: busy, onclick: () => dismissSignal(item) }, busy ? 'Dismissing…' : 'Dismiss');
     const li = h('li', { class: 'w-row' + (busy ? ' busy' : ''), 'data-kind': 'signal', 'data-id': item.id, 'aria-busy': busy ? 'true' : null },
       h('div', { class: 'w-line' }, h('span', { class: 'ring' + (problem ? '' : ' q'), 'aria-hidden': 'true' }),
@@ -571,24 +606,25 @@ export async function render({ view, key, rest = [] }) {
   /** Hides the signal that is shown: its kind and head go along, so a newer one that arrived meanwhile stays. */
   async function dismissSignal(item) {
     const id = item.id;
-    if (dismissing.has(id)) return;
-    const at = signals.findIndex(i => i.id === id);
-    dismissing.add(id); paint();
+    const own = signalKey(item);
+    if (dismissing.has(own)) return;
+    const at = signals.findIndex(i => signalKey(i) === own);
+    dismissing.add(own); paint();
     try {
       await post(`${base(key)}/inbox/signals/${encodeURIComponent(id)}/dismiss`, { kind: item.signal?.kind, head: item.signal?.head ?? null });
     } catch (e) {
-      dismissing.delete(id); paint();
-      signalRows.get(`signal:${id}`)?.button.focus?.();
+      dismissing.delete(own); paint();
+      signalRows.get(own)?.button.focus?.();
       toast(e.message, true);
       return;
     }
     toast(`The signal of #${id} is dismissed.`);
-    try { await load(); } catch { signals = signals.filter(i => i.id !== id); }
-    dismissing.delete(id); paint();
+    try { await load(); } catch { signals = signals.filter(i => signalKey(i) !== own); }
+    dismissing.delete(own); paint();
     // The focus goes to the next signal's Dismiss, else to the first thing to act on in the page's list.
     const following = signals[Math.min(Math.max(at, 0), signals.length - 1)];
     const focusable = 'a[href], button, input, textarea, [tabindex="0"]';
-    const target = following ? signalRows.get(`signal:${following.id}`)?.button
+    const target = following ? signalRows.get(signalKey(following))?.button
       : waitsBody.querySelector?.(focusable) ?? answeredBody.querySelector?.(focusable);
     target?.focus?.();
   }
@@ -641,7 +677,8 @@ export async function render({ view, key, rest = [] }) {
       const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id), review.running, reviewOff(), reviewing(item.id), retryOpen.has(item.id), inGroup]);
       let row = rows.get(rowKey);
       if (!row || row.sig !== sig) {
-        row = makeRow(item, open, inGroup);
+        detailsScope = rowKey; detailsCount = 0;
+        try { row = makeRow(item, open, inGroup); } finally { detailsScope = null; }
         row.sig = sig;
         rows.set(rowKey, row);
       }
@@ -657,7 +694,7 @@ export async function render({ view, key, rest = [] }) {
       placed.add(k);
       next.push(groupEl(k, sameChange.get(k).map(rowEl), sameChange.get(k)));
     }
-    for (const k of [...rows.keys()]) if (!k.startsWith('signal:') && !items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    for (const k of [...rows.keys()]) if (!items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
     for (const k of [...groupRows.keys()]) if (!placed.has(k)) groupRows.delete(k);
     // Only re-order the list when it really changed: moving a row would take the focus out of its note.
     if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }
@@ -720,15 +757,24 @@ export async function render({ view, key, rest = [] }) {
       // An open GitHub issue without a label the intake reads (ADR 0279): it becomes a task only by this click.
       const choose = async verb => {
         try {
-          await post(`${base(key)}/inbox/skipped-issue/${encodeURIComponent(item.id)}/${verb}`, undefined);
-          toast(verb === 'import' ? `Issue #${item.id} is imported as a task.` : `Issue #${item.id} is ignored.`);
+          const answer = await post(`${base(key)}/inbox/skipped-issue/${encodeURIComponent(item.id)}/${verb}`, undefined);
+          // ADR 0297: Import reads the issue again; when GitHub cannot be read the stored text is used and the toast says so.
+          toast(verb !== 'import' ? `Issue #${item.id} is ignored.`
+            : answer && answer.usedStoredText ? `Issue #${item.id} is imported as a task. GitHub could not be read, so the stored text was used.`
+            : `Issue #${item.id} is imported as a task.`);
           await load();
         } catch (e) { toast(e.message, true); }
       };
+      const idText = `#${item.id}`;
+      const author = item.issueAuthor ? h('span', { class: 'w-why', 'data-part': 'issue-author' }, `by ${item.issueAuthor}${item.issueAuthorIsBot ? ' (bot)' : ''}`) : null;
+      const issueLink = item.issueUrl && /^https:\/\/github\.com\//i.test(item.issueUrl)
+        ? h('a', { class: 'w-id', href: item.issueUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-issue', title: 'Open the issue on GitHub' }, `${idText} ↗`)
+        : h('span', { class: 'w-id' }, idText);
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), h('span', { class: 'w-id' }, `#${item.id}`), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'GitHub issue'), issueLink, title, author, h('span', { class: 'w-end' }, age)),
         decideP(item),
-        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || '')),
+        detailsOf(h('div', { class: 'w-why wrap', 'data-part': 'leftover' }, item.parkReason || ''),
+          item.issueExcerpt ? h('div', { class: 'w-why wrap issue-text', 'data-part': 'issue-text' }, item.issueExcerpt) : null),
         h('div', { class: 'w-acts' },
           h('button', { type: 'button', class: 'bt', 'data-action': 'ignore-issue', title: 'Hide this issue for good', onclick: () => choose('ignore') }, 'Ignore'),
           h('button', { type: 'button', class: 'bt p', 'data-action': 'import-issue', title: 'Make this issue a task', onclick: () => choose('import') }, 'Import')));
@@ -767,7 +813,7 @@ export async function render({ view, key, rest = [] }) {
       }
       const noteOpen = retryOpen.has(item.id);
       // A parked ending that changed nothing (the task was no longer parked) says so instead of a success.
-      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
+      // `undo: true` gives the toast an Undo button that reopens the task (a close); shown only after the request succeeded.
       const end = (path, body, message, undo) => async () => {
         try {
           const r = await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
@@ -892,7 +938,7 @@ export async function render({ view, key, rest = [] }) {
     reopenToast(item.id, `#${item.id} is closed.`);
   });
 
-  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list. */
   function reopenToast(id, message) {
     undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
   }
@@ -919,7 +965,7 @@ export async function render({ view, key, rest = [] }) {
   const dismissButton = (item, label = 'Dismiss', cls = 'bt quiet') =>
     h('button', { type: 'button', class: cls, 'data-action': 'dismiss', onclick: dismiss(item) }, label);
 
-  /** Re-triage a question: the same triage as the task panel's; the new result replaces the question (#826). */
+  /** Re-triage a question: the same triage as the task panel's; the new result replaces the question. */
   const retriage = item => act(item, async () => {
     toast(`Triage of #${item.id} started.`);
     const job = await triageAndWait(key, item.id, () => stopped, () => {});
@@ -941,7 +987,7 @@ export async function render({ view, key, rest = [] }) {
   /** The kinds that tell, not ask (schedule, sync, report, self-update): their own chip and step, and Dismiss. */
   function tellingRow(item, li, ring, idLink, title, age) {
     const p = encodeURIComponent(key);
-    // A body that says what the title says is left out (task 1214).
+    // A body that says what the title says is left out, so the card does not say it twice.
     const why = repeats(item.title, firstLine(item.parkReason)) ? null : h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || '');
     if (item.kind === 'schedule') {
       put(li,
@@ -949,7 +995,7 @@ export async function render({ view, key, rest = [] }) {
           h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${p}/automations` }, 'Open Automations'), dismissButton(item, 'Dismiss', 'bt p'))),
         why);
     } else if (item.kind === 'sync') {
-      // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
+      // One entry for the project while the sync command fails; it goes away by itself after a delivery succeeds.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sync'), title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why' }, item.parkReason || ''),
@@ -1041,7 +1087,7 @@ export async function render({ view, key, rest = [] }) {
     return note;
   }
 
-  /** The options of a tracker question, read-only and numbered in the order triage gave (task 1062). Nothing for fewer than two. */
+  /** The options of a tracker question, read-only and numbered in the order triage gave. Nothing for fewer than two. */
   function trackerOptions(q) {
     const options = q.options || [];
     if (options.length < 2) return null;
@@ -1067,7 +1113,7 @@ export async function render({ view, key, rest = [] }) {
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
       q.trackerAnswer ? trackerAnswerPart(item, q, busy) : null,
-      // The same card as the task panel (#857): the blue step first, the quiet ones after it, ⋯ at the end.
+      // The same card as the task panel: the blue step first, the quiet ones after it, ⋯ at the end.
       h('div', { class: 'qfoot' },
         reviewOneButton(item),
         h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: reviewing(id) ? 'The master is reviewing this question. Wait until it ends.' : busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
@@ -1077,7 +1123,7 @@ export async function render({ view, key, rest = [] }) {
     ];
   }
 
-  /** Tracker project (issue 703): the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
+  /** Tracker project: the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
   function trackerAnswerPart(item, q, busy) {
     const id = item.id;
     return h('div', { class: 'q-tracker', 'data-part': 'tracker-answer' },
@@ -1136,7 +1182,7 @@ export async function render({ view, key, rest = [] }) {
   /** One answer: a single line (time, task, question, short answer, Undo); click, Enter or Space shows it in full. */
   function answeredRow(d) {
     const id = String(d.id);
-    // The line is the master's answer, whole; the question, the reason and Undo open with a click (task 1214).
+    // The line is the master's answer, whole; the question, the reason and Undo open with a click, so a long answer takes one line.
     const undoButton = h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';

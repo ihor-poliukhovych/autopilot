@@ -42,14 +42,14 @@ public static partial class TaskPaths
     }
 
     /// <summary>
-    /// Task 821: the written paths as real globs only, each read by <see cref="Pool.PoolTaskHints.GlobsFrom"/>, so a note
+    /// The written paths as real globs only, each read by <see cref="Pool.PoolTaskHints.GlobsFrom"/>, so a note
     /// such as <c>src/X (a.cs, b.cs)</c> never reaches a Paths line.
     /// </summary>
     public static IReadOnlyList<string> Globs(IEnumerable<string>? paths) =>
         [.. (paths ?? []).SelectMany(Pool.PoolTaskHints.GlobsFrom).Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// Task 821: the text with its Paths lines rewritten as one line of real globs. A text without a Paths line is
+    /// The text with its Paths lines rewritten as one line of real globs. A text without a Paths line is
     /// returned as it is.
     /// </summary>
     public static string Normalize(string? body)

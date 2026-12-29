@@ -27,7 +27,7 @@ public static class ProjectServices
     /// <c>.autopilot/tasks/</c> for this run whatever <c>modules.workItems</c> says, and then drafts stay
     /// local bundles too, so a local task id is never linked to an unrelated remote work item.
     /// </summary>
-    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false, LocalTaskService? trackerCopies = null)
+    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false, LocalTaskService? trackerCopies = null, Func<AutopilotPipelineOptions, AutopilotPipelineOptions>? adjustOptions = null)
     {
         AutopilotConfig config;
         try
@@ -72,7 +72,7 @@ public static class ProjectServices
             await context.Out.WriteLineAsync(DraftDestination(config, localSource, noPublish)).ConfigureAwait(false);
         }
 
-        return new AutopilotPipeline(new AutopilotPipelineOptions
+        var built = new AutopilotPipelineOptions
         {
             ProjectRoot = projectRoot,
             DataFolder = dataFolder,
@@ -119,13 +119,25 @@ public static class ProjectServices
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
+            DependencyTasks = tasks ?? trackerCopies,
             EarlierQuestions = (tasks ?? trackerCopies) is not { } answerTasks ? null
                 : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(answerTasks, id)
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
             PersonNotes = tasks is not null && workItems is LocalTaskWorkItemSource ? id => PersonNotesOf(tasks, id) : null,
-        });
+            // Task files keep no comments. Any other source without a store is not wired: null, and a security task is held.
+            PersonCommented = (tasks ?? trackerCopies) is { } commented ? id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id)
+                : workItems is LocalWorkItemSource ? _ => false : null,
+        };
+        return new AutopilotPipeline(adjustOptions?.Invoke(built) ?? built);
     }
+
+    /// <summary>
+    /// The local copies of a tracker project's items: they carry the answers and comments a person gave in Autopilot. Null for a
+    /// project with its own tasks and for a folder without a workspace. Every command that builds a pipeline passes it.
+    /// </summary>
+    public static LocalTaskService? TrackerCopiesOf(ProjectTarget target) =>
+        target.LocalTasks is null && target.Project is { } project && target.Workspace is { } workspace ? new LocalTaskService(workspace, project.Key) : null;
 
     /// <summary>
     /// Counts a gate run with flaky passes per test and files one task for a test that reached the threshold, none while an
@@ -275,6 +287,13 @@ public static class ProjectServices
         return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
     }
 
+    /// <summary>Whether a person wrote any comment on the task, or on the local copy of a tracker item, sent to the tracker or not (ADR 0307).</summary>
+    private static bool PersonCommentedOn(LocalTaskService tasks, bool localTask, string id)
+    {
+        var task = !localTask ? tasks.FindByExternalId(id) : LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number) : null;
+        return task is not null && tasks.Show(task.Number) is { } detail && PersonAnswers.HasPersonComment(detail.Comments);
+    }
+
     /// <summary>
     /// The comments a person wrote in Autopilot on the copy of a tracker item, oldest first: not the ones Autopilot wrote itself
     /// and not the ones already sent to the tracker (triage reads those there).
@@ -290,6 +309,10 @@ public static class ProjectServices
     /// </summary>
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config, string projectRoot, string? dataFolder, Autopilot.Core.Workspace.Workspace? workspace = null, ClaudeCodeRunnerOptions? options = null) =>
         new ProjectSkillRunner(context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(options ?? RunnerOptions(context, config, workspace)), projectRoot, dataFolder);
+
+    /// <summary>The bare agent runner (no project skill): the context's, otherwise Claude Code headless.</summary>
+    public static IAgentRunner CreateBareRunner(CliContext context, AutopilotConfig config) =>
+        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
 
     /// <summary>
     /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner
@@ -311,6 +334,9 @@ public static class ProjectServices
             // The sessions of runs, so one that was killed hard is deleted later (ADR 0287).
             Sessions = workspace is null ? null : new ClaudeSessionRecords(Path.Combine(workspace.Root, ClaudeSessionRecords.FolderName)),
             Log = context.Error.WriteLine,
+            // The version check starts claude with the environment of an agent run; only a successful answer is kept.
+            // Its hook-failure warning (ADR 0299) goes to Log, which is the error output of the command, not the run log.
+            ReadVersion = (executable, ct) => ClaudeVersionProbe.Shared.ReadAsync(executable, config.PassEnvironment, ct),
         };
     }
 
@@ -410,11 +436,21 @@ public static class ProjectServices
                 ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
                 : null;
         var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
+        // A tracker project's pool id is the tracker's number, the external id of the local copy; a local project's is the local number.
+        var trackerCopies = target.Project is { } tracked && tracked.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource && target.Workspace is { } trackedWorkspace
+            ? new LocalTaskService(trackedWorkspace, tracked.Key)
+            : null;
+        var history = target.LocalTasks ?? trackerCopies;
         return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => EffectiveWriteBack(config()),
             number => target.LocalTasks?.Get(number), () => routed,
             new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
             clock,
-            audit: (number, summary, detail) => target.LocalTasks?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail));
+            audit: (number, summary, detail) => history?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail),
+            findTrackerTask: trackerCopies is null ? null : id => trackerCopies.FindByExternalId(id),
+            log: target.Workspace is { } ws
+                ? line => new Autopilot.Core.Pool.PoolStateStore(ws, projectKey).AppendPoolLog(
+                    clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) + " " + line)
+                : null);
     }
 
     /// <summary>The write-back settings in effect: <c>sync.writeBack</c> plus the legacy <c>intake.github.closeOnMerge</c> rule (ADR 0110, section 6).</summary>

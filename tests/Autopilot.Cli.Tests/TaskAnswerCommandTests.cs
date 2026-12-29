@@ -1,6 +1,9 @@
 using Autopilot.AzureDevOps;
 using Autopilot.Core;
 using Autopilot.Core.Config;
+using Autopilot.Core.Prompts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Facts;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
@@ -24,6 +27,8 @@ public sealed class TaskAnswerCommandTests : IDisposable
     // The tracker's side of item 4321: its comments are empty and its one work item is "Sign out".
     private sealed class TrackerItem : HttpMessageHandler
     {
+        public string Tags { get; init; } = string.Empty;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var json = request.RequestUri!.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal)
@@ -31,13 +36,20 @@ public sealed class TaskAnswerCommandTests : IDisposable
                 : System.Text.Json.JsonSerializer.Serialize(new
                 {
                     count = 1,
-                    value = new[] { new { id = 4321, rev = 1, fields = new Dictionary<string, object> { ["System.Title"] = "Sign out", ["System.Description"] = "<p>Add a button</p>", ["System.State"] = "Active", ["System.WorkItemType"] = "Task" } } },
+                    value = new[] { new { id = 4321, rev = 1, fields = new Dictionary<string, object> { ["System.Title"] = "Sign out", ["System.Description"] = "<p>Add a button</p>", ["System.State"] = "Active", ["System.WorkItemType"] = "Task", ["System.Tags"] = Tags } } },
                 });
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
         }
     }
 
+    private sealed class PassingFacts : IGateFactsCollector
+    {
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
+    }
+
     private FakeAgentRunner? _runner;
+    private string _tags = string.Empty;
     private string? _worktreeRoot;
 
     private string WorkspacePath => _temp.Combine("ws");
@@ -51,10 +63,12 @@ public sealed class TaskAnswerCommandTests : IDisposable
         var context = new CliContext(TextReader.Null, output, error)
         {
             DoctorChecksTools = false,
-            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new AzureDevOpsWorkItemCommandTests.FixedToken(), Handler = new TrackerItem() },
+            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new AzureDevOpsWorkItemCommandTests.FixedToken(), Handler = new TrackerItem { Tags = _tags } },
             AzureDevOpsClient = _client,
             RunnerFactory = _runner is null ? null : () => _runner,
             WorktreeRoot = _worktreeRoot,
+            FactsCollectorFactory = _ => new PassingFacts(),
+            EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
         };
         var exit = await CliApp.RunAsync([.. args, "--project", "demo", "--workspace", WorkspacePath], context);
         return (exit, output.ToString(), error.ToString());
@@ -180,6 +194,65 @@ public sealed class TaskAnswerCommandTests : IDisposable
         Assert.Equal(2, prompts.Count);
         Assert.Contains("Footer is fine.", prompts[0], StringComparison.Ordinal);
         Assert.NotEmpty(Tasks().Show(copy.Number)!.Comments);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pool_run_on_a_tracker_project_holds_a_security_task_only_when_its_copy_carries_an_answer(bool answered)
+    {
+        // ADR 0307: the pool reads the answers on the local copy of the tracker item, like triage, implement and run.
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        _worktreeRoot = repo.WorktreeRoot;
+        _tags = "security";
+        ConfigLoader.Save(ConfigLoader.Load(repo.Root, DataFolder) with
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" },
+            WritablePaths = ["src/**"],
+        }, repo.Root, DataFolder);
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+        if (answered)
+        {
+            TriageAnswer.Record(Tasks(), copy.Number, "Only the header menu.", "ihor", trackerCopy: true);
+        }
+
+        var prompts = new List<string>();
+        _runner = new FakeAgentRunner((request, _) =>
+        {
+            switch (request.Role)
+            {
+                case AgentRole.Triage:
+                    prompts.Add(request.Prompt);
+                    return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "A button" }, risk = "low" });
+                case AgentRole.Implementer:
+                    Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "src"));
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "button.cs"), "class Button {}\n");
+                    return FakeAgentRunner.Answer(new { summary = "Added.", testsThatProveIt = new[] { "none" }, doubts = Array.Empty<string>() });
+                default:
+                    return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+            }
+        });
+        var added = await RunAsync("pool", "add", "4321");
+        Assert.True(added.Exit == 0, added.Out + added.Err);
+
+        var run = await RunAsync("pool", "run", "--unattended");
+
+        var all = run.Out + run.Err;
+        Assert.True(run.Exit == 0, all);
+        var parked = new PoolStateStore(new Workspace(WorkspacePath), "demo").Parked();
+        Assert.True(prompts.Count > 0, all);
+        Assert.Equal(answered, prompts[0].Contains(PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal));
+        if (answered)
+        {
+            var held = Assert.Single(parked);
+            Assert.Equal(ParkCodes.Name(ParkCode.NeedsPersonReview), held.Code);
+            Assert.Contains("made agent-ready by a person's answer or comment", held.Reason, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.True(parked.Count == 0, all);
+            Assert.Contains("Done 1,", run.Out, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

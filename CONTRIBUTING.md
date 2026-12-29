@@ -121,10 +121,27 @@ git push . HEAD:<branch>
 
 A change that sets a new rule for the code adds it here, with the reason.
 
+- **A file has at most 400 lines.** This holds for `.cs`, `.js` and `.css` files under `src/`. Divide a longer file by
+  subject into units with their own names, not into more parts of one partial class. Why: a short file can be
+  reviewed, and parallel tasks conflict less. The convention test `SourceFileLengthTests` lists today's longer files;
+  the list only shrinks, so remove a file from it in the pull request that divides it, and never add one.
+- **A comment says why.** Write what the code cannot show: the reason, the limit, the trap. Do not repeat what the line
+  does. Why: a reader has the code, but not the thinking behind it.
+- **A task number is never the only explanation.** Do not write `(task 1189)` or `before #582` in a comment; say what
+  the code does and why. A reference to an ADR or a `D-` entry is fine. Why: the task list is not in the repository,
+  so a bare number tells a reader nothing.
+- **No empty `catch` without a reason.** A `catch` that ignores the error has one comment line that says why ignoring
+  it is right. Why: a reader cannot tell a chosen silence from a forgotten one.
 - **Core is divided by subject, with no controllers.** Autopilot is a command-line tool with a local web page. A
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.
 - **The web API is a minimal API** (`Endpoints.cs`, ADR 0019). Why: no controller classes; `Endpoints.cs` lists the routes by calling one static `*Routes` class per subject (`TaskRoutes`, `KnowledgeRoutes`, `RunRoutes` and so on), and keeps the pool routes.
+- **The look lives in `app.css`: no static inline styles in `wwwroot/js`, no colours outside token definitions.** A
+  script gives an element a class; it sets `style:` only for a computed value (a progress width, `--depth`, a drag
+  offset, `flex:${n}`). A colour in `app.css` is a custom property in the `:root`, auto-dark and explicit-dark blocks,
+  and rules use `var(--...)`. Why: a constant style or colour in a script or a rule skips the tokens, so one theme or one
+  value changes and the other copies stay behind. The convention test `StyleConventionTests` fails on a new one; its
+  two lists (with a reason per entry) only shrink.
 - **Time comes from `TimeProvider`.** Code that needs the time takes the one its class has, or `TimeProvider.System`
   (`GetUtcNow`, `GetLocalNow` for local time), and tests pass `TestClock.At(...)`. Where a time is compared with a file
   time stamp, the real clock stays. Why: tests never wait or assert elapsed time ([docs/TESTING.md](docs/TESTING.md)).
@@ -205,7 +222,8 @@ git config commit.template .gitmessage
 
 A push to `main` publishes nothing. Once a day `release.yml` runs the full test suite on `main` on Windows, Ubuntu and
 macOS, and only when all three are green it publishes the tested commit to NuGet.org as the next patch version, with a
-GitHub release; with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
+GitHub release (the one exception: a release marked "not tested on macOS" when GitHub gave macOS no machine two days in a
+row, [ADR 0294](docs/adr/0294-a-release-may-go-out-without-macos-when-github-gives-no-machine-two-days-in-a-row.md)); with no new commit since the last release nothing is published (ADR 0266). "Run workflow" on `main`
 starts the same run by hand. A minor or major version is a tag `vX.Y.0` pushed by hand; it runs the same tests first.
 Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
@@ -264,7 +282,7 @@ only tests. Results are on the Actions tab (jobs `test (...)`; the TRX files are
 
 A run of `main` or of a version tag that neither published nor had nothing new to publish opens one issue labelled
 `bug`, `urgent` and one of `tests-red` (a test job failed; with the failing test names per system),
-`release-cancelled` (a job was cancelled or timed out) or `publish-failed` (the tests passed, publishing failed), with
+`release-cancelled` (a job was cancelled, timed out, got no runner or lost it) or `publish-failed` (the tests passed, publishing failed), with
 the run link and the commit. Later runs with the same result comment on it; when a merged pull request that references
 the issue did not help, it is closed and a new one is opened. A later good run on `main` closes it. The GitHub intake
 imports the issue like any other bug, so it becomes a task; the `urgent` label does not move that task to the front of

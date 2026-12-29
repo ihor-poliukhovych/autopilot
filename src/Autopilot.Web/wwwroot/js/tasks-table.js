@@ -5,12 +5,12 @@ import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen,
 import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
 
 /**
- * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
+ * The Tasks page list as one table: columns Task, Triage, Autopilot steps, Labels and Last.
  * Groups are rows with a chevron, a task count and a progress bar; their tasks sit indented under them.
  * With a task open the same rows show as a narrow list beside the shared panel (CSS hides the wide columns).
  */
 
-/** The columns of the wide list (task 646): Labels only when the Columns menu turned them on. */
+/** The columns of the wide list: Labels only when the Columns menu turned them on. */
 export const COLUMNS = ['Task', 'Triage', 'Autopilot steps', 'Labels', 'Updated'];
 const SORT_KEYS = ['task', 'triage', 'steps', null, 'updated'];
 const columnsOf = showLabels => COLUMNS.map((text, i) => ({ text, i, sortKey: SORT_KEYS[i] })).filter(c => showLabels || c.i !== 3);
@@ -72,7 +72,7 @@ function metaOf(item, node) {
 }
 
 /**
- * The Triage cell of a row as three things (#639): one status chip, one grey reason sentence and one action.
+ * The Triage cell of a row as three things: one status chip, one grey reason sentence and one action.
  * `action` is 'run' (never triaged), 'again' (triage failed or the verdict is out of date) or null. No new data:
  * it reads the triage of the item and the last triage job.
  */
@@ -99,7 +99,7 @@ export function triageCellView(item, job) {
   return { chip, cls: pill.cls, reason, action, mark, title: failed && job.message ? job.message : (reason || null) };
 }
 
-/** The tooltip of the amber dot: why a task waits (task 646 moves "parked · depends on" out of the row). */
+/** The tooltip of the amber dot: why a task waits ("parked · depends on" is kept out of the row). */
 export function waitReason(node) {
   const deps = (node && node.dependsOn) || [];
   const list = deps.map(d => `#${d}`).join(', ');
@@ -108,7 +108,7 @@ export function waitReason(node) {
 }
 
 /**
- * The progress bar of a group row. It fills the Autopilot steps cell, as wide as the step dots of a task row (task 838);
+ * The progress bar of a group row. It fills the Autopilot steps cell, as wide as the step dots of a task row;
  * "26 of 29 done" is its tooltip and aria-valuetext, not text beside it.
  */
 function groupSum(c) {
@@ -132,11 +132,11 @@ function ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle }) 
   twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} Ungrouped`);
   const attrs = {
     role: 'row', tabindex: '0', 'aria-expanded': String(open), title: UNGROUPED_TIP, 'data-part': 'ungrouped',
-    style: 'border-top:1px dashed var(--line)', onclick: onToggle,
+    onclick: onToggle,
     // A key on the chevron is the button's own click; only a key on the row folds from here.
     onkeydown: ev => { if (ev.target && ev.target !== ev.currentTarget) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle(); } },
   };
-  const name = cls => h('span', { class: `${cls} muted`, style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, 'Ungrouped');
+  const name = cls => h('span', { class: `${cls} muted` }, 'Ungrouped');
   if (narrow) {
     return h('div', { class: `cg tt-item cg-ungrouped${open ? '' : ' closed'}`, ...attrs },
       twist, name('cg-name'), h('span', { class: 'cg-sum' }, text));
@@ -153,7 +153,7 @@ function ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle }) 
 }
 
 /**
- * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
+ * Draws the table into `box`. Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
  * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
  * a checkbox column exists only while `selectMode` is on. `opts`: cards, jobs, expanded, onSelect(id), onMove(id, parentId),
  * check(node), nodes, narrow (the compact tree of cards beside the panel), selectMode, showLabels.
@@ -235,7 +235,7 @@ export function renderTable(box, rows, opts) {
     const gc = isGroup ? node.counts : null;
     const group = isGroup ? { open, done: gc.done, total: gc.done + gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
     if (narrow) {
-      // The compact list (task 646): groups are nodes, their children hang off a guide line in a container one level deeper.
+      // The compact list: groups are nodes, their children hang off a guide line in a container one level deeper.
       const parent = kids[depth] || box;
       const common = { id, title, onclick, onkeydown, attrs: { draggable: onMove ? 'true' : null } };
       if (isGroup) {
@@ -275,7 +275,7 @@ export function renderTable(box, rows, opts) {
         h('div', { class: 'tt-title' }, chevronEl(id, group), h('span', { class: 'tt-id' }, `#${id}`),
           h('span', { class: 'tt-ttl', title: meta ? `${title}\n${meta}` : title }, title),
           isGroup ? h('span', { class: 'tt-count' }, `· ${total} ${total === 1 ? 'task' : 'tasks'}`) : null, needChipEl(group))),
-      // Only the pill: a row has no button (#860). An old verdict says so in the tooltip; Triage again is in the task's ⋯ and the Select bar.
+      // Only the pill: a row has no button. An old verdict says so in the tooltip; Triage again is in the task's ⋯ and the Select bar.
       h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri pill ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip || 'Unknown')) : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
       showLabels ? h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : null,

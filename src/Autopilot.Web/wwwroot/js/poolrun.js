@@ -11,7 +11,7 @@ export const PERSON_PAUSE_REASON = 'Paused by a person';
 
 /**
  * A pause a person asked for: "Pause pool" ("Paused by a person") and "Pause now" ("Paused by a person, running tasks
- * stopped") alike (#858: matching only the first left "Run pool" after "Pause now", and the server refused it).
+ * stopped") alike (matching only the first left "Run pool" after "Pause now", and the server refused it).
  */
 export const isPersonPause = pause => !!pause && !pause.retryAt
   && (pause.stopsRunning === true || String(pause.reason ?? '').startsWith(PERSON_PAUSE_REASON));

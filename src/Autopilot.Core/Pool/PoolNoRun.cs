@@ -1,6 +1,6 @@
 namespace Autopilot.Core.Pool;
 
-/// <summary>The one line that says no pool run is alive while tasks wait in the pool (task 1034).</summary>
+/// <summary>The one line that says no pool run is alive while tasks wait in the pool.</summary>
 public static class PoolNoRun
 {
     /// <summary>"No pool run is alive; 1 task waits in the pool since 23:11." Null when nothing waits.</summary>

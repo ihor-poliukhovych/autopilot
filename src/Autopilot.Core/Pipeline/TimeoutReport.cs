@@ -91,6 +91,7 @@ public static class TimeoutReport
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // The report is advice; a log that cannot be read leaves the calls found so far.
         }
 
         return calls;

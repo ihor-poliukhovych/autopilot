@@ -7,7 +7,7 @@ using Workspace = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// Task 697: the scheduled jobs of the workspace that start an older Autopilot than the one installed, and the scheduled runs that
+/// The scheduled jobs of the workspace that start an older Autopilot than the one installed, and the scheduled runs that
 /// failed before they could record a run. Used by <c>doctor</c> (the lines) and <c>update</c> (the same fixes after an install).
 /// </summary>
 internal static class ScheduledProgramChecks
@@ -99,6 +99,31 @@ internal static class ScheduledProgramChecks
         return lines;
     }
 
+    /// <summary>Issue 1012: a warning for each stored schedule (night, or a prompt schedule that is on) that the scheduler has no job for.</summary>
+    internal static async Task<IReadOnlyList<CheckResult>> MissingLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
+    {
+        var lines = new List<CheckResult>();
+        try
+        {
+            var scheduler = BackendCommands.SchedulerFor(context);
+            foreach (var project in new ProjectRegistry(workspace).List())
+            {
+                foreach (var missing in await MissingSchedules.FindAsync(workspace, project.Key, scheduler, ct).ConfigureAwait(false))
+                {
+                    lines.Add(new CheckResult(CheckStatus.Warn, "schedule not installed",
+                        $"{missing.Description} is stored in the workspace but {scheduler.Description} has no job '{missing.JobName}' for it (project {project.Key})",
+                        $"Run '{MissingSchedules.ReinstallCommand(project.Key)}' to install it again."));
+                }
+            }
+        }
+        catch (WorkspaceException)
+        {
+            // A workspace this build cannot open has its own doctor line.
+        }
+
+        return lines;
+    }
+
     /// <summary>The doctor lines: one failed line per job that starts another build or cannot start, one per failure marker, or one OK line.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> DoctorLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
     {
@@ -115,6 +140,7 @@ internal static class ScheduledProgramChecks
         }
 
         lines.AddRange(await HealthLinesAsync(workspace, context, ct).ConfigureAwait(false));
+        lines.AddRange(await MissingLinesAsync(workspace, context, ct).ConfigureAwait(false));
         try
         {
             foreach (var project in new ProjectRegistry(workspace).List())
@@ -180,7 +206,7 @@ internal static class ScheduledProgramChecks
 
 public static partial class DoctorCommand
 {
-    /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them (task 697).</summary>
+    /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> WithScheduleChecksAsync(IReadOnlyList<CheckResult> results, Workspace? workspace, CliContext context, CancellationToken ct)
     {
         if (workspace is null)

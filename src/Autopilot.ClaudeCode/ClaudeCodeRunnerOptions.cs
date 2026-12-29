@@ -79,6 +79,12 @@ public sealed record ClaudeCodeRunnerOptions
     /// <summary>Takes one line about a problem that does not change a run's result. Null: nothing is written.</summary>
     public Action<string>? Log { get; init; }
 
+    /// <summary>
+    /// Reads the output of <c>claude --version</c> for an executable, so the start of a run can say that a Claude Code older
+    /// than 2.1.295 does not block a call when the policy hook fails (ADR 0299). Null: the version is not read.
+    /// </summary>
+    public Func<string, CancellationToken, Task<string?>>? ReadVersion { get; init; }
+
     /// <summary>Optional <c>--max-turns</c> limit. Null means no limit beyond the hook's tool call limit.</summary>
     public int? MaxTurns { get; init; }
 }

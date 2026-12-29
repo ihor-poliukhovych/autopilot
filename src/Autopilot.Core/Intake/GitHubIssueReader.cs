@@ -36,7 +36,21 @@ public interface IGitHubIssueReader
     async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
         [.. (await ListUnlabelledAsync(repository, labels, ct).ConfigureAwait(false))
             .Select(n => new GitHubIssue(n, $"Issue #{n}", string.Empty, [], string.Empty, null))];
+
+    /// <summary>
+    /// <see cref="ListUnlabelledIssuesAsync"/> and whether the list is whole. A reader that stopped at its limit says so, and the
+    /// intake then removes no card for being absent from it (ADR 0297).
+    /// </summary>
+    async Task<UnlabelledRead> ReadUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+        new(await ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false), true);
+
+    /// <summary>One issue as it is on GitHub now (Import, ADR 0297). A reader that cannot read one issue throws <see cref="IntakeReadException"/>.</summary>
+    Task<GitHubIssue> GetIssueAsync(string repository, int number, CancellationToken ct) =>
+        throw new IntakeReadException("This reader cannot read a single issue.");
 }
+
+/// <summary>The open issues without a configured label; <see cref="Complete"/> is false when the reader's limit was reached.</summary>
+public sealed record UnlabelledRead(IReadOnlyList<GitHubIssue> Issues, bool Complete);
 
 /// <summary>The reading failed for a reason a person can act on (gh missing or not signed in, the repository is private or gone).</summary>
 public class IntakeReadException(string message) : Exception(message);
@@ -88,10 +102,28 @@ public sealed class GhCliIssueReader(string? ghPath = null, TimeSpan? timeout = 
     public async Task<IReadOnlyList<int>> ListUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
         [.. (await ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false)).Select(i => i.Number)];
 
-    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+        (await ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false)).Issues;
+
+    public async Task<UnlabelledRead> ReadUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
         Guard(repository, labels);
         var args = new[] { "issue", "list", "--repo", repository, "--state", "open", "--limit", Limit.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", "number,title,body,labels,url,author" };
+        var all = Parse(await RunAsync(repository, args, ct).ConfigureAwait(false));
+        return new UnlabelledRead(Unlabelled(all, labels), all.Count < Limit);
+    }
+
+    public async Task<GitHubIssue> GetIssueAsync(string repository, int number, CancellationToken ct)
+    {
+        Guard(repository, []);
+        var args = new[] { "issue", "view", number.ToString(System.Globalization.CultureInfo.InvariantCulture), "--repo", repository, "--json", "number,title,body,labels,url,author" };
+        var json = await RunAsync(repository, args, ct).ConfigureAwait(false);
+        return Parse("[" + json + "]").FirstOrDefault(i => i.Number == number)
+            ?? throw new IntakeReadException($"gh gave no issue #{number} of {repository}.");
+    }
+
+    private async Task<string> RunAsync(string repository, string[] args, CancellationToken ct)
+    {
         ProcessResult result;
         try
         {
@@ -115,7 +147,7 @@ public sealed class GhCliIssueReader(string? ghPath = null, TimeSpan? timeout = 
                 : $"gh could not read the issues of {repository}: {FirstLine(result.StandardError, result.StandardOutput)}");
         }
 
-        return Unlabelled(Parse(result.StandardOutput), labels);
+        return result.StandardOutput;
     }
 
     internal static IReadOnlyList<GitHubIssue> Unlabelled(IEnumerable<GitHubIssue> issues, IReadOnlyList<string> labels) =>
@@ -188,10 +220,7 @@ public sealed class PublicRestIssueReader(HttpMessageHandler? handler = null) : 
     public async Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
         GhCliIssueReader.Guard(repository, labels);
-        using var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        client.Timeout = TimeSpan.FromSeconds(60);
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("autopilot-intake", "1"));
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        using var client = NewClient();
         var found = new SortedDictionary<int, GitHubIssue>();
         foreach (var label in labels)
         {
@@ -207,19 +236,43 @@ public sealed class PublicRestIssueReader(HttpMessageHandler? handler = null) : 
     public async Task<IReadOnlyList<int>> ListUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
         [.. (await ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false)).Select(i => i.Number)];
 
-    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+        (await ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false)).Issues;
+
+    public async Task<UnlabelledRead> ReadUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
         GhCliIssueReader.Guard(repository, labels);
-        using var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        using var client = NewClient();
+        var (issues, rawCount) = await ReadPageAsync(client, $"https://api.github.com/repos/{repository}/issues?state=open&per_page={PageSize}", repository, ct).ConfigureAwait(false);
+        return new UnlabelledRead(GhCliIssueReader.Unlabelled(issues, labels), rawCount < PageSize);
+    }
+
+    public async Task<GitHubIssue> GetIssueAsync(string repository, int number, CancellationToken ct)
+    {
+        GhCliIssueReader.Guard(repository, []);
+        using var client = NewClient();
+        var (issues, _) = await ReadPageAsync(client, $"https://api.github.com/repos/{repository}/issues/{number}", repository, ct).ConfigureAwait(false);
+        return issues.FirstOrDefault(i => i.Number == number)
+            ?? throw new IntakeReadException($"GitHub gave no issue #{number} of {repository} (a pull request is not an issue).");
+    }
+
+    private const int PageSize = 100;
+
+    private HttpClient NewClient()
+    {
+        var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         client.Timeout = TimeSpan.FromSeconds(60);
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("autopilot-intake", "1"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        return GhCliIssueReader.Unlabelled(await ReadAsync(client, repository, string.Empty, ct).ConfigureAwait(false), labels);
+        return client;
     }
 
-    private static async Task<List<GitHubIssue>> ReadAsync(HttpClient client, string repository, string query, CancellationToken ct)
+    private static async Task<List<GitHubIssue>> ReadAsync(HttpClient client, string repository, string query, CancellationToken ct) =>
+        (await ReadPageAsync(client, $"https://api.github.com/repos/{repository}/issues?state=open&per_page={PageSize}{query}", repository, ct).ConfigureAwait(false)).Issues;
+
+    /// <summary>One answer: the issues in it (pull requests left out) and how many items it held. An object answer is one issue.</summary>
+    private static async Task<(List<GitHubIssue> Issues, int RawCount)> ReadPageAsync(HttpClient client, string url, string repository, CancellationToken ct)
     {
-        var url = $"https://api.github.com/repos/{repository}/issues?state=open&per_page=100{query}";
         using var response = await client.GetAsync(url, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -227,8 +280,9 @@ public sealed class PublicRestIssueReader(HttpMessageHandler? handler = null) : 
         }
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        var items = document.RootElement.ValueKind == JsonValueKind.Array ? document.RootElement.EnumerateArray().ToList() : [document.RootElement];
         var issues = new List<GitHubIssue>();
-        foreach (var item in document.RootElement.EnumerateArray())
+        foreach (var item in items)
         {
             if (item.TryGetProperty("pull_request", out _))
             {
@@ -238,7 +292,7 @@ public sealed class PublicRestIssueReader(HttpMessageHandler? handler = null) : 
             issues.AddRange(GhCliIssueReader.Parse("[" + item.GetRawText().Replace("\"html_url\"", "\"url\"").Replace("\"user\"", "\"author\"") + "]"));
         }
 
-        return issues;
+        return (issues, items.Count);
     }
 }
 
@@ -269,15 +323,30 @@ public sealed class DefaultIssueReader(IGitHubIssueReader? primary = null, IGitH
         }
     }
 
-    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    public async Task<IReadOnlyList<GitHubIssue>> ListUnlabelledIssuesAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+        (await ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false)).Issues;
+
+    public async Task<UnlabelledRead> ReadUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
     {
         try
         {
-            return await (primary ?? new GhCliIssueReader()).ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false);
+            return await (primary ?? new GhCliIssueReader()).ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false);
         }
         catch (GhUnavailableException)
         {
-            return await (fallback ?? new PublicRestIssueReader()).ListUnlabelledIssuesAsync(repository, labels, ct).ConfigureAwait(false);
+            return await (fallback ?? new PublicRestIssueReader()).ReadUnlabelledAsync(repository, labels, ct).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<GitHubIssue> GetIssueAsync(string repository, int number, CancellationToken ct)
+    {
+        try
+        {
+            return await (primary ?? new GhCliIssueReader()).GetIssueAsync(repository, number, ct).ConfigureAwait(false);
+        }
+        catch (GhUnavailableException)
+        {
+            return await (fallback ?? new PublicRestIssueReader()).GetIssueAsync(repository, number, ct).ConfigureAwait(false);
         }
     }
 }

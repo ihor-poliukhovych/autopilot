@@ -15,7 +15,19 @@ internal static class PathWalk
     public const int MaxEntriesPerCall = 100_000;
     private const int MaxPathLength = 32_768;
 
+    /// <summary>
+    /// The most wall-clock time judging the paths of one call may take. The caps above count steps, not time, so on a slow network
+    /// disk one call could still reach the hook's time limit (ADR 0299). Kept well under the hook's 120 s.
+    /// </summary>
+    public static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(30);
+
     private const string Limit = "the call's paths have more parts or links than can be checked (rule: path-limit)";
+
+    /// <summary>
+    /// The reason to deny a call whose paths took too long to check. The agent can act on it: the call was not run, so it can
+    /// retry with a path inside the worktree that is not behind links or a slow disk.
+    /// </summary>
+    public const string TooSlow = "checking the call's paths took too long, so the call was blocked and not run; retry it with a path inside the worktree that has no links in it, or with fewer paths (rule: path-time-limit)";
 
     /// <summary>The reason to deny a path that names a network share.</summary>
     public const string Network = "a path that starts with '//', '\\\\' or '\\??\\' can name a network share, which agents cannot reach (rule: network-path)";
@@ -27,6 +39,13 @@ internal static class PathWalk
     internal sealed class Call(IReadOnlyList<string> ownShares) : IDisposable
     {
         public IReadOnlyList<string> OwnShares { get; } = ownShares;
+
+        public System.Diagnostics.Stopwatch Clock { get; } = System.Diagnostics.Stopwatch.StartNew();
+
+        /// <summary>Replaces <see cref="MaxTime"/> for this call; for tests.</summary>
+        public TimeSpan? TimeLimit { get; set; }
+
+        public bool OutOfTime => Clock.Elapsed > (TimeLimit ?? MaxTime);
 
         public int Steps { get; set; }
 
@@ -54,7 +73,20 @@ internal static class PathWalk
     }
 
     /// <summary>One entry of a folder walk; false when the call has walked as many as it may.</summary>
-    public static bool Entry() => _current is null || ++_current.Entries <= MaxEntriesPerCall;
+    public static bool Entry()
+    {
+        if (_current is null)
+        {
+            return true;
+        }
+
+        if (_current.OutOfTime)
+        {
+            throw new PathDeniedException(TooSlow);
+        }
+
+        return ++_current.Entries <= MaxEntriesPerCall;
+    }
 
     /// <summary>True for a path that starts with two separators and is not in a folder of the run that does too.</summary>
     public static bool IsForeignShare(string path)
@@ -90,6 +122,11 @@ internal static class PathWalk
             if (++steps > MaxStepsPerCall || (_current is not null && ++_current.Steps > MaxStepsPerCall) || current.Length > MaxPathLength)
             {
                 throw new PathDeniedException(Limit);
+            }
+
+            if (_current is { OutOfTime: true })
+            {
+                throw new PathDeniedException(TooSlow);
             }
 
             if (part == ".")

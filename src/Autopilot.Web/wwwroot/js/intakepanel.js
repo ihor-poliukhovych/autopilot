@@ -1,4 +1,4 @@
-// The "GitHub issues" block of a project's Settings (task 625): on/off, repository, labels, how often, the last check.
+// The "GitHub issues" block of a project's Settings: on/off, repository, labels, how often, the last check.
 // Open issues with the labels become tasks in the Inbox; GitHub is only read.
 import { get, put, post } from './api.js';
 import { h, clear, toast, busy, badge } from './dom.js';

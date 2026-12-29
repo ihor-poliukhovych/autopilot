@@ -6,7 +6,7 @@ using Autopilot.Core.PullRequests;
 
 namespace Autopilot.Web;
 
-/// <summary>The publisher card's note (task 1134): the local-publisher warning, the drafts a saved remote publisher could publish, and the local ones.</summary>
+/// <summary>The publisher card's note: the local-publisher warning, the drafts a saved remote publisher could publish, and the local ones.</summary>
 public sealed record PublisherStatus(string? Warning, int PublishableDrafts, int LocalDrafts);
 
 /// <summary>
@@ -16,7 +16,7 @@ public sealed record PublisherStatus(string? Warning, int PublishableDrafts, int
 public sealed class GitHubPublisherOperations(GhProcessRun? run = null)
 {
     /// <summary>
-    /// Task 1134: what the publisher card says about drafts. <c>Warning</c> is set when the GitHub intake is on, the remote is GitHub and the
+    /// What the publisher card says about drafts. <c>Warning</c> is set when the GitHub intake is on, the remote is GitHub and the
     /// publisher is local; <c>WaitingDrafts</c> counts the local drafts a remote publisher could publish (the card then offers the click).
     /// Reads only.
     /// </summary>

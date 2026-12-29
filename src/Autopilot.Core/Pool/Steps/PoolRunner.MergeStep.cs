@@ -36,7 +36,7 @@ public sealed partial class PoolRunner
                     mergeStep = _options.AgentRuns?.Begin(c.Id, AgentRunRoles.Merge);
                 }, () =>
                 {
-                    // The check of the merge result is a step of its own, so the merge shows as done first (#488).
+                    // The check of the merge result is a step of its own, so the merge shows as done first.
                     mergeStep?.End(true, null);
                     mergeStep = _options.AgentRuns?.Begin(c.Id, AgentRunRoles.Recheck);
                 }).ConfigureAwait(false)
@@ -57,6 +57,12 @@ public sealed partial class PoolRunner
         }
 
         mergeStep?.End(merged is not { Merged: false }, merged is { Merged: false } ? merged.Message : null);
+        if (merged?.SwitchNotes is { Count: > 0 } switchNotes)
+        {
+            // ADR 0291: what a new run prints at its start is written to the events when the running pool switches.
+            c.Record(PoolRunEvent.IntegrationSwitch, c.Id, string.Join(" ", switchNotes));
+        }
+
         if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
             && (c.ConflictRequeues++ == 0 || CountRetry(c)))
         {

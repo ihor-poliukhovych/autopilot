@@ -1,4 +1,4 @@
-// The project checklist (task 321), the "Setup" section of the project's Settings until no item is open (the Inbox is for
+// The project checklist, the "Setup" section of the project's Settings until no item is open (the Inbox is for
 // work that waits on a person). While items are open the Settings tab carries a dot (markSetupTab).
 // GET /projects/{key}/checklist derives "done" from state that already exists; "Skip" and "Bring back" are stored per project.
 import { get, post } from './api.js';
@@ -47,7 +47,7 @@ export async function projectChecklist(key, {
     });
   };
 
-  // Task 881: point the Style rule item at a code style document the repository already has. The form opens under the row.
+  // Point the Style rule item at a code style document the repository already has. The form opens under the row.
   const documentForm = (item, toggle) => {
     const input = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-part': 'checklist-style-path' });
     const error = h('div', { class: 'onb-error', role: 'alert', id: `onb-doc-error-${item.id}`, 'data-part': 'checklist-style-error' });

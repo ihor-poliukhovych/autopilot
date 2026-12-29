@@ -143,6 +143,19 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             ? moved
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
 
+    /// <summary>The version check is a courtesy: whatever it throws is no answer and never fails the run.</summary>
+    private static async Task<string?> ReadVersionSafeAsync(Func<string, CancellationToken, Task<string?>> readVersion, string executable, CancellationToken ct)
+    {
+        try
+        {
+            return await readVersion(executable, ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static void DeleteMcpConfig(AgentRunRequest request)
     {
         try
@@ -183,6 +196,13 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             return ClaudeResultParser.Failure(
                 $"Claude Code was not found (\"{Options.ClaudeExecutable}\"). Install it or set the full path of claude (claude.exe on Windows).",
                 clock.Elapsed);
+        }
+
+        if (Options.ReadVersion is { } readVersion
+            && Autopilot.Core.Evals.TestedClaudeCode.LacksOnFailure(await ReadVersionSafeAsync(readVersion, executable, ct).ConfigureAwait(false)))
+        {
+            // ADR 0299 says the run log; Options.Log is the error output of the command (context.Error), not the run log.
+            Options.Log?.Invoke($"warning: {Autopilot.Core.Evals.TestedClaudeCode.HookFailureWarning}. Update Claude Code (claude update).");
         }
 
         ClaudeRunFiles files = ClaudeRunFileWriter.Write(request, Options);

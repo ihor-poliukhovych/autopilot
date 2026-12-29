@@ -29,7 +29,7 @@ public sealed partial class AutopilotPipeline
                 && !File.Exists(Path.Combine(run.Worktree, SpecSection.MockupPath(id).Replace('/', Path.DirectorySeparatorChar))))
             {
                 // The Spec names this task's mockup, but the branch of this attempt does not hold it (a clean start from the base
-                // drops the first commit of an earlier attempt, task 664): take it back from the earlier branches, else draw it again.
+                // drops the first commit of an earlier attempt): take it back from the earlier branches, else draw it again.
                 if (await RestoreMockupAsync(run, ct).ConfigureAwait(false))
                 {
                     return null;
@@ -52,7 +52,7 @@ public sealed partial class AutopilotPipeline
             p.Write($"{id}: spec");
             var prompt = SpecPrompt.Build(run.Item, plan.IsUi, path, run.Context);
             SpecContent spec;
-            // The agent is rerun at most once, and only when its Write of the mockup was refused (task 1208).
+            // The agent is rerun at most once, and only when its Write of the mockup was refused.
             for (var attempt = 0; ; attempt++)
             {
                 var result = await p.RunAgentAsync(id, AgentRole.Spec, run.Worktree, prompt, writable, ct, Runs.AgentRunRoles.Spec,

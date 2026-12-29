@@ -77,7 +77,7 @@ public sealed partial class TaskPullRequestMatcher(AutopilotConfig naming, IRead
 
     private static bool HasSegment(string branch, string id) => branch.Split('/').Any(part =>
         part == id
-        // "80-slug" is task 80; "8-1-0" is a version, not task 8.
+        // "80-slug" names the number 80; "8-1-0" is a version, not the number 8.
         || (part.Length > id.Length + 1 && part.StartsWith(id, StringComparison.Ordinal) && part[id.Length] is '-' or '_' && char.IsLetter(part[id.Length + 1])));
 
     [GeneratedRegex("^#[0-9]+ ")]

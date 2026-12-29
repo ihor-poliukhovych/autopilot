@@ -3,7 +3,7 @@ namespace Autopilot.Core.Facts;
 /// <summary>
 /// The result of each check of the merge gate of a run, in <c>gate-checks.txt</c> of the run folder: one line per report,
 /// "Check=running" when the check starts, then "Check=passed" or "Check=failed rule,rule" when it ends, the last one of a check
-/// wins. The pipeline page reads it while the gate runs (#488, #582): a check shows as running only between its two lines. The checks are the rule families of docs/GATE.md (ADR 0158).
+/// wins. The pipeline page reads it while the gate runs : a check shows as running only between its two lines. The checks are the rule families of docs/GATE.md (ADR 0158).
 /// </summary>
 public static class GateCheckLog
 {
@@ -91,7 +91,7 @@ public static class GateCheckLog
 
     /// <summary>
     /// The checks that started and have no result yet, by the last line of each. Null when the file holds no start line (a file of an
-    /// older build, or none): the page then takes the first check with no result as the one that runs, as it did before #582.
+    /// older build, or none): the page then takes the first check with no result as the one that runs.
     /// </summary>
     public static IReadOnlySet<string>? ReadRunning(string runFolder)
     {
@@ -131,7 +131,7 @@ public static class GateCheckLog
     private static void Try(Action action)
     {
         try { action(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* The file is only for display; a failed write or read never stops the gate. */ }
     }
 }
 

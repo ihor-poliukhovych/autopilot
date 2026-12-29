@@ -36,6 +36,25 @@ public sealed class ClaudeAccountEnvironmentTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("work-sign-in")]
+    public async Task The_account_check_starts_claude_with_auto_memory_off(string? configFolder)
+    {
+        var (shell, arguments) = OperatingSystem.IsWindows()
+            ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), new[] { "/c", "set" })
+            : ("/bin/sh", new[] { "-c", "env" });
+
+        var result = await ClaudeAuth.RunClaudeAsync(shell, arguments, TimeSpan.FromMinutes(1), default, configFolder);
+
+        var lines = result.StandardOutput.ReplaceLineEndings("\n").Split('\n');
+        Assert.Contains("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", lines);
+        if (configFolder is not null)
+        {
+            Assert.Contains($"CLAUDE_CONFIG_DIR={configFolder}", lines);
+        }
+    }
+
+    [Theory]
     [InlineData("CLAUDE_CONFIG_DIR")]
     [InlineData("CLAUDE_SECURESTORAGE_CONFIG_DIR")]
     [InlineData("USER")]
@@ -73,6 +92,94 @@ public sealed class ClaudeAccountEnvironmentTests
         var at = probe.IndexOf("--setting-sources");
         Assert.True(at >= 0, "the real call has no --setting-sources");
         Assert.Equal(string.Empty, probe[at + 1]);
+    }
+}
+
+/// <summary>The version check starts claude like an agent run and keeps only a successful answer.</summary>
+[Collection(Autopilot.TestSupport.ProcessStateCollection.Name)]
+public sealed class ClaudeVersionProbeTests
+{
+    private static (string Shell, string[] Env) EnvCommand() => OperatingSystem.IsWindows()
+        ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/c", "set"])
+        : ("/bin/sh", ["-c", "env"]);
+
+    [Fact]
+    public async Task The_version_check_starts_claude_with_the_allowed_variables_only_and_auto_memory_off()
+    {
+        string[] names = ["AUTOPILOT_PROBE_SECRET", "ANTHROPIC_MODEL", "PROBE_NOT_ALLOWED", "PROBE_PASSED"];
+        var before = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        foreach (var name in names)
+        {
+            Environment.SetEnvironmentVariable(name, "probe-value");
+        }
+
+        Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "0");
+        try
+        {
+            var (shell, args) = EnvCommand();
+
+            var output = await new ClaudeVersionProbe(["PROBE_PASSED"], args).ReadAsync(shell, null, default);
+
+            var lines = output!.ReplaceLineEndings("\n").Split('\n');
+            Assert.Contains("PROBE_PASSED=probe-value", lines);
+            Assert.Contains("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", lines);
+            Assert.DoesNotContain(lines, l => l.StartsWith("AUTOPILOT_PROBE_SECRET=", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, l => l.StartsWith("ANTHROPIC_MODEL=", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, l => l.StartsWith("PROBE_NOT_ALLOWED=", StringComparison.Ordinal));
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+            {
+                Environment.SetEnvironmentVariable(names[i], before[i]);
+            }
+
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_AUTO_MEMORY", null);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_or_cancelled_version_check_is_asked_again_and_only_an_answer_is_kept()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // The counting script is a POSIX shell script; the environment test above runs everywhere.
+        }
+
+        var log = Path.Combine(Path.GetTempPath(), "version-probe-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Fails on its first start, answers from the second one on, and counts every start.
+            string script = $"echo x >> '{log}'; if [ \"$(wc -l < '{log}')\" -ge 2 ]; then echo 2.1.400; else exit 1; fi";
+            var probe = new ClaudeVersionProbe(null, ["-c", script]);
+            using var cancelled = new CancellationTokenSource();
+            await cancelled.CancelAsync();
+
+            Assert.Null(await probe.ReadAsync("/bin/sh", null, cancelled.Token));
+            Assert.Null(await probe.ReadAsync("/bin/sh", null, default));
+            Assert.Contains("2.1.400", await probe.ReadAsync("/bin/sh", null, default));
+            Assert.Contains("2.1.400", await probe.ReadAsync("/bin/sh", null, default));
+
+            // The cancelled call started nothing, the failed one and the answered one did, the last answer came from the cache.
+            Assert.Equal(2, File.ReadAllLines(log).Length);
+        }
+        finally
+        {
+            File.Delete(log);
+        }
+    }
+
+    [Fact]
+    public async Task An_unexpected_exception_is_no_answer_and_is_not_kept()
+    {
+        var probe = new ClaudeVersionProbe(null, ["-c", "echo 2.1.400"]);
+
+        Assert.Null(await probe.ReadAsync("bad\0name", null, default));
+        Assert.Null(await probe.ReadAsync("no-such-claude-" + Guid.NewGuid().ToString("N"), null, default));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Contains("2.1.400", await probe.ReadAsync("/bin/sh", null, default));
+        }
     }
 }
 

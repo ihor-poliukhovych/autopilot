@@ -29,7 +29,7 @@ public enum DraftPublishStatus
 public sealed record DraftPublishOutcome(string TaskId, DraftPublishStatus Status, string Message, string? Url = null);
 
 /// <summary>
-/// Publishes drafts the local publisher made before the owner chose a remote publisher (task 1134, ADR 0229): pushes the task
+/// Publishes drafts the local publisher made before the owner chose a remote publisher (ADR 0229): pushes the task
 /// branch and opens one pull request with the current publisher. A draft is local when its last run published, the gate passed,
 /// and no pull request address is stored. Running it again changes nothing, because the address is stored on the run.
 /// </summary>

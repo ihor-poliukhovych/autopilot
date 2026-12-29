@@ -16,6 +16,17 @@ public static partial class TestedClaudeCode
     /// <summary>The newest tested version.</summary>
     public const string Newest = "2.1.332";
 
+    /// <summary>The first Claude Code version with the hook field <c>onFailure</c> (ADR 0299).</summary>
+    public const string OnFailureSince = "2.1.295";
+
+    /// <summary>The doctor and run-start text for a version without <c>onFailure</c>.</summary>
+    public const string HookFailureWarning =
+        $"a failed or timed-out policy hook does not block the tool call with Claude Code older than {OnFailureSince}; the call goes on through the normal permission flow";
+
+    /// <summary>True when the version text names a version older than <see cref="OnFailureSince"/>. Unknown text is false.</summary>
+    public static bool LacksOnFailure(string? versionText) =>
+        ParseVersion(versionText) is { } version && version < Version.Parse(OnFailureSince);
+
     /// <summary>Where an installed version stands against the tested range.</summary>
     public enum Position
     {

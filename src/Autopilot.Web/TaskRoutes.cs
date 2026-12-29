@@ -77,7 +77,7 @@ internal static class TaskRoutes
     {
         var scope = p.Get(key);
         var poolState = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
-        // A running slot a dead pool left behind is not running (#575, ADR 0202).
+        // A running slot a dead pool left behind is not running (ADR 0202).
         var slot = TaskOperations.PoolAlive(scope, poolState)
             ? poolState.Slots().FirstOrDefault(s => s.WorkItemId == id && s.State == "running") : null;
         var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
@@ -86,7 +86,7 @@ internal static class TaskRoutes
         var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
             ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
             : null;
-        // The draft pull request of the task's last run and its status on the tracker (#495): read before the card, so a merge a
+        // The draft pull request of the task's last run and its status on the tracker: read before the card, so a merge a
         // person made there is recorded and the card reads it. A tracker that cannot be read leaves the status unknown.
         var lastRun = scope.Runs.List(id, 1).FirstOrDefault();
         string? draftStatus = null;
@@ -96,6 +96,7 @@ internal static class TaskRoutes
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // An unreadable tracker leaves the status unknown; the page still opens.
         }
 
         // The card's dots lay over the chips; a tracker that cannot be read leaves the chips as they are.
@@ -106,6 +107,7 @@ internal static class TaskRoutes
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Without the card the chips keep their stored state, as the comment above says.
         }
 
         // A local task that the deployed check labelled shows its Verify chips with the commit and time (ADR 0169); other tasks are unchanged.

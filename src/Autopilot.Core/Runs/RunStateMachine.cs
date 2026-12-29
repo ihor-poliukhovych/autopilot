@@ -2,7 +2,7 @@ namespace Autopilot.Core.Runs;
 
 /// <summary>
 /// The state of one run of a task (ADR 0202): the steps of the pool and the ways an attempt ends.
-/// The names of the first slice (task 576, issue 429) stay.
+/// The names of the first slice stay, because stored runs and other code already use them.
 /// </summary>
 public enum RunState
 {

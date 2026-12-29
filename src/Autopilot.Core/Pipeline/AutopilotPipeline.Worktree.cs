@@ -31,6 +31,7 @@ public sealed partial class AutopilotPipeline
     {
         var id = run.Id;
         DeleteIfExists(Path.Combine(runFolder, RebuildOriginFileName));
+        DeleteIfExists(Path.Combine(runFolder, RebuildDroppedRedFileName));
         if (saved is { RedTestUnfinished: true })
         {
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
@@ -167,7 +168,7 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>
     /// ADR 0086. When the kept branch's diff against its merge base with the base touches files outside the task's paths,
-    /// the base is not merged into it (the old code of the 13-file attempt kept conflicting, task 685). The branch is
+    /// the base is not merged into it (the old code of the 13-file attempt kept conflicting). The branch is
     /// rebuilt: a worktree from the base commit with only the changes to allowed files taken over from the kept branch.
     /// Null when nothing is outside the paths, the paths are unknown, or the rebuild could not be done (the normal merge then runs).
     /// </summary>
@@ -183,12 +184,20 @@ public sealed partial class AutopilotPipeline
         }
 
         var changes = await _git.GetChangesAsync(mergeBase, start, ct).ConfigureAwait(false);
-        // The mockup the Spec step committed for this task is the harness's own file and is always kept (task 856). It is
+        // The mockup the Spec step committed for this task is the harness's own file and is always kept. It is
         // compared as an exact path, never as a glob, so another task's mockup is still dropped.
         var ownMockup = Spec.SpecSection.MockupPath(id);
+        // The red-test step wrote these files itself: they are kept even outside the task's paths, or the green step would find them removed.
+        var red = await RedTestSnapshot.LoadAsync(runFolder, ct).ConfigureAwait(false);
+        var redPaths = red is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : red.Paths.Select(Autopilot.Core.Paths.GlobMatcher.Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var currentPaths = changes.Select(c => Autopilot.Core.Paths.GlobMatcher.Normalize(c.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool Allowed(string path) =>
             Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed)
-            || string.Equals(Autopilot.Core.Paths.GlobMatcher.Normalize(path), ownMockup, StringComparison.OrdinalIgnoreCase);
+            || string.Equals(Autopilot.Core.Paths.GlobMatcher.Normalize(path), ownMockup, StringComparison.OrdinalIgnoreCase)
+            // A rename's old path is not a file of the red step even when the name matches: it stays dropped.
+            || (redPaths.Contains(Autopilot.Core.Paths.GlobMatcher.Normalize(path)) && currentPaths.Contains(Autopilot.Core.Paths.GlobMatcher.Normalize(path)));
         var dropped = changes
             .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
             .Where(p => !Allowed(p)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -244,6 +253,22 @@ public sealed partial class AutopilotPipeline
 
         // The guard before the review (ADR 0240) needs the old merge base and the kept head to know what the task's own diff touched.
         await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildOriginFileName), $"{mergeBase}\n{start}\n", ct).ConfigureAwait(false);
+        // A red file that the kept branch still had and the rebuilt one lacks is recorded, so the green step can say so. A file the
+        // kept branch itself deleted or renamed is not: that was the implementer.
+        var lostRed = new List<string>();
+        foreach (var path in redPaths.Where(p => !File.Exists(Path.Combine(worktree, p))).Order(StringComparer.Ordinal))
+        {
+            if ((await GitClient.RunAsync(worktree, ["cat-file", "-e", $"{start}:{path}"], ct).ConfigureAwait(false)).Succeeded)
+            {
+                lostRed.Add(path);
+            }
+        }
+
+        if (lostRed.Count > 0)
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildDroppedRedFileName), string.Join('\n', lostRed) + "\n", ct).ConfigureAwait(false);
+        }
+
         var list = string.Join(", ", dropped);
         Write($"{id}: {kept} changed files outside the task's paths, so {_config.BaseBranch} is not merged into it: {branch} is rebuilt from {_config.BaseBranch} with only the changes to allowed files. Dropped: {list}. {kept} keeps the earlier work unchanged");
         if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
@@ -389,7 +414,7 @@ public sealed partial class AutopilotPipeline
         var writable = _config.WritablePaths;
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : CommitId.Short(approvedHead, 12) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
     /// <summary>

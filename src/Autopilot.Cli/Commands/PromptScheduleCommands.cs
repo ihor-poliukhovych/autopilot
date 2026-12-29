@@ -11,7 +11,7 @@ namespace Autopilot.Cli.Commands;
 
 /// <summary>
 /// <c>schedule add / list / show &lt;id&gt; / run &lt;id&gt; / remove &lt;id&gt;</c>: prompts that Autopilot runs as headless agents in the
-/// project's repository folder (task 585). <c>schedule show</c> and <c>remove</c> without an id are the pool's night schedule.
+/// project's repository folder. <c>schedule show</c> and <c>remove</c> without an id are the pool's night schedule.
 /// </summary>
 internal static class PromptScheduleCommands
 {
@@ -362,7 +362,7 @@ internal static class PromptScheduleCommands
             }
             catch (Exception ex) when (isScheduled && ex is not OperationCanceledException)
             {
-                // Task 697: the run cannot even open the workspace (it is newer than this build). No run can be recorded, so leave a file.
+                // The run cannot even open the workspace (it is newer than this build). No run can be recorded, so leave a file.
                 ScheduleFailureMarkers.Write(Autopilot.Core.Workspace.Workspace.ResolveRoot(parse.GetValue(options.Workspace)),
                     parse.GetValue(options.Project) ?? string.Empty, scheduleId, new ScheduleFailure(TimeProvider.System.GetUtcNow(), AppVersion.Current().Display, ex.Message));
                 throw;

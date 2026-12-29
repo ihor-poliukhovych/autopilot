@@ -23,7 +23,7 @@ public sealed class PoolRunOptions
     /// <summary>The project's risk paths, read when a question is looked at. A task that touches one never gets the default option applied. Null: none.</summary>
     public Func<IReadOnlyList<string>>? RiskPaths { get; init; }
 
-    /// <summary>triage.autoRetriageMax: how many times in 24 hours the pool triages a task again because its text changed (task 907). Null: the default.</summary>
+    /// <summary>triage.autoRetriageMax: how many times in 24 hours the pool triages a task again because its text changed. Null: the default.</summary>
     public Func<int>? StaleRetriageMax { get; init; }
 
     /// <summary>
@@ -35,20 +35,20 @@ public sealed class PoolRunOptions
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
-    /// The release this run covers, fixed when the options are built (task 804): a release name, or "none" for the tasks
+    /// The release this run covers, fixed when the options are built: a release name, or "none" for the tasks
     /// without a release. Only queued tasks of that release start; the others stay in the pool. Null or empty: no scope,
     /// every queued task is taken (a project without releases).
     /// </summary>
     public string? Release { get; init; }
 
-    /// <summary>What started this run when it was not a person or the schedule, e.g. "auto-start after task 7 was queued" (ADR 0204). Recorded as an <see cref="PoolRunEvent.AutoStart"/> event.</summary>
+    /// <summary>What started this run when it was not a person or the schedule, e.g. "auto-start after a task was queued" (ADR 0204). Recorded as an <see cref="PoolRunEvent.AutoStart"/> event.</summary>
     public string? StartedBy { get; init; }
 
     /// <summary>The name of the release a task belongs to (<see cref="Config.ReleaseCatalog.ReleaseOf"/>), or null when it has none. Used with <see cref="Release"/>.</summary>
     public Func<string, CancellationToken, Task<string?>>? ReleaseOf { get; init; }
 
     /// <summary>
-    /// The id of the project's "Set up build and test" task while its setup warning is on (task 644), read again before each
+    /// The id of the project's "Set up build and test" task while its setup warning is on, read again before each
     /// task starts. While it is set, every other task is refused. Null when there is no warning.
     /// </summary>
     public Func<string?>? SetupTask { get; init; }
@@ -75,7 +75,7 @@ public sealed class PoolRunOptions
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>
-    /// Waits before a free try again (task 745): a helper run that gave no answer, a held file or git lock. Null waits on
+    /// Waits before a free try again:a helper run that gave no answer, a held file or git lock. Null waits on
     /// <see cref="Clock"/>. A test gives its own, so it never waits on a sleep.
     /// </summary>
     public Func<TimeSpan, CancellationToken, Task>? Wait { get; init; }
@@ -162,7 +162,7 @@ public sealed class PoolRunOptions
     public Func<string, Models.ResolvedRole?>? ResolveModels { get; init; }
 
     /// <summary>
-    /// Closes the tasks whose work reached the base branch since the last look (task 623). Called when a run starts and
+    /// Closes the tasks whose work reached the base branch since the last look. Called when a run starts and
     /// after each merge, so a promotion pull request that was merged is noticed. Null checks nothing; a failure is ignored.
     /// </summary>
     public Func<CancellationToken, Task>? ReleaseCheck { get; init; }
@@ -174,13 +174,19 @@ public sealed class PoolRunOptions
     public Func<string, CancellationToken, Task>? ConflictCheck { get; init; }
 
     /// <summary>
-    /// Closes queued published tasks whose pull request is merged and takes them out of the pool (task 1159). Gets the task
+    /// Closes queued published tasks whose pull request is merged and takes them out of the pool. Gets the task
     /// ids to look at and whether only tasks with auto-merge on count. Called on the loop turn (auto-merge only, every
     /// <see cref="MergedCheckInterval"/>) and for a task right before it would start. Null checks nothing; a failure is ignored.
     /// </summary>
     public Func<IReadOnlyCollection<string>, bool, CancellationToken, Task<IReadOnlyList<string>>>? MergedCheck { get; init; }
 
-    /// <summary>Task 1160: like <see cref="MergedCheck"/> for tasks that run now. It closes the merged ones and returns their ids; the pool stops their runs.</summary>
+    /// <summary>
+    /// Called for a task right before it would start. True when its CI rework is out of date (a person pushed a fix) and the
+    /// task was taken out of the queue; no run starts. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<string, CancellationToken, Task<bool>>? CiReworkCheck { get; init; }
+
+    /// <summary>Like <see cref="MergedCheck"/> for tasks that run now. It closes the merged ones and returns their ids; the pool stops their runs.</summary>
     public Func<IReadOnlyCollection<string>, CancellationToken, Task<IReadOnlyList<string>>>? RunningMergedCheck { get; init; }
 
     /// <summary>
