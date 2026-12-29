@@ -4,8 +4,8 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// How much of its budget one task has used (task 748): its work runs since the budget started, and the hours it was
-/// active since the first of them (task 817). Only the work runs (implement, retry, research) count against
+/// How much of its budget one task has used: its work runs since the budget started, and the hours it was
+/// active since the first of them. Only the work runs (implement, retry, research) count against
 /// <see cref="MaxRuns"/>; triage and master runs do not, so a task is not punished for its questions.
 /// </summary>
 public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? FirstRun, int? MaxHours, DateTimeOffset Now)
@@ -315,7 +315,7 @@ public sealed record BudgetEndResult(string Outcome, string Message, PoolDecisio
 }
 
 /// <summary>
-/// The final outcome of a task whose budget is used up (task 748), without a person. The master chooses once from
+/// The final outcome of a task whose budget is used up, without a person. The master chooses once from
 /// <see cref="BudgetOutcomes"/>; <see cref="BudgetEndGuard"/> checks the answer; the work branch is cleaned up
 /// (<see cref="RunLeftovers"/>, through <see cref="IPoolTasks.ReleaseLeftoversAsync"/>); and the outcome is a
 /// <see cref="DecisionKinds.BudgetEnd"/> decision a person can undo, which gives the task a fresh budget. A task whose

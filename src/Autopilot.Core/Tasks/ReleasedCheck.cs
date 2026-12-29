@@ -35,7 +35,12 @@ public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, str
 /// each. It runs Autopilot's own code: no agent run, no model cost. <c>schedule tick</c> and <c>pool integration merge</c> call it,
 /// and so does <c>task close-merged</c> through the same <see cref="MergedTaskCloser"/>.
 /// </summary>
-public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToken, Task<FetchResult>> fetch, string stampFile, TimeProvider? clock = null)
+/// <param name="fetchBranch">
+/// Fetches one more branch. With it, the branch of each release that open tasks were built from is fetched after the base
+/// branch (ADR 0298); the branches of other releases are not.
+/// </param>
+public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToken, Task<FetchResult>> fetch, string stampFile, TimeProvider? clock = null,
+    Func<string, CancellationToken, Task<FetchResult>>? fetchBranch = null)
 {
     /// <summary>
     /// The least time between two fetches of the base branch: five minutes, less a little, so a tick that comes every five
@@ -61,6 +66,15 @@ public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToke
             {
                 // No remote or no network: the local base branch is still checked.
                 note = result.Message;
+            }
+
+            if (fetchBranch is not null)
+            {
+                foreach (var branch in closer.OpenReleaseBranches())
+                {
+                    // A release branch that cannot be fetched is skipped: its local copy is still checked.
+                    await fetchBranch(branch, ct).ConfigureAwait(false);
+                }
             }
         }
 

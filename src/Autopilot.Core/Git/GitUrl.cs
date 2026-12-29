@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Core.Git;
 
 /// <summary>
-/// Reads the text of step 1 of the add-project wizard: a folder or a git URL (task 645). Only https and ssh URLs are
+/// Reads the text of step 1 of the add-project wizard: a folder or a git URL. Only https and ssh URLs are
 /// accepted, and an https URL may not carry a password or token (it would be stored in the clone's settings).
 /// </summary>
 public static partial class GitUrl

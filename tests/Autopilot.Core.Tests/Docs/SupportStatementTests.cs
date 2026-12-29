@@ -22,6 +22,14 @@ public sealed class SupportStatementTests
         Assert.Contains("Supported on Windows and macOS.", readme, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_readme_says_what_a_release_without_macos_tests_is_called()
+    {
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
+
+        Assert.Contains("\"not tested on macOS\"", readme, StringComparison.Ordinal);
+    }
+
     private static string RepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

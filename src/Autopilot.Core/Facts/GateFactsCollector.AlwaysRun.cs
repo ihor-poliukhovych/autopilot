@@ -20,7 +20,7 @@ public sealed partial class GateFactsCollector
         const string stage = "gate-head always-run";
         if (AlwaysRunSkipReason(entries.Count) is { } skipReason)
         {
-            // One line in gate-progress.txt, so a log shows that the stage did not run and why (task 1188).
+            // One line in gate-progress.txt, so a log shows that the stage did not run and why.
             GateProgress.Current?.Note($"{stage} stage skipped: {skipReason}");
             return null;
         }

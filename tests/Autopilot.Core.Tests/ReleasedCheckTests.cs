@@ -87,14 +87,93 @@ public sealed class ReleasedCheckTests : IDisposable
         return task;
     }
 
-    private ReleasedCheck Check() => new(
-        new MergedTaskCloser(_tasks, _runs, new PoolStateStore(_workspace, "shop"), new PoolService(_workspace, "shop"), _git, "main"),
+    private readonly List<string> _fetchedBranches = [];
+
+    private ReleasedCheck Check(Core.Config.AutopilotConfig? config = null) => new(
+        new MergedTaskCloser(_tasks, _runs, new PoolStateStore(_workspace, "shop"), new PoolService(_workspace, "shop"), _git, "main",
+            releaseBranch: config is null ? null : MergedTaskCloser.ReleaseBranchLookup(config, _repo)),
         _ =>
         {
             _fetches++;
             return System.Threading.Tasks.Task.FromResult(_fetchResult);
         },
-        Path.Combine(_temp, "stamp"), _clock);
+        Path.Combine(_temp, "stamp"), _clock,
+        (branch, _) =>
+        {
+            _fetchedBranches.Add(branch);
+            return System.Threading.Tasks.Task.FromResult(_fetchResult);
+        });
+
+    private static Core.Config.AutopilotConfig WithReleases(params string[] names) => new()
+    {
+        Releases = new Core.Config.ReleasesConfig
+        {
+            Items = [.. names.Select(n => new Core.Config.ReleaseConfig { Name = n, Branch = $"release/{n}" })],
+        },
+    };
+
+    // A task labelled release:<name>; its branch is merged into release/<name> when merge is true.
+    private LocalTask ReleaseTask(string release, bool merge)
+    {
+        var task = Task($"in {release}", merge: false);
+        _tasks.ChangeLabels(task.Number, [$"release:{release}"], null);
+        if (!Directory.Exists(Path.Combine(_repo, ".git", "refs", "heads", "release")) || !File.Exists(Path.Combine(_repo, ".git", "refs", "heads", "release", release)))
+        {
+            Git("branch", $"release/{release}", "main");
+        }
+
+        if (merge)
+        {
+            Git("checkout", "-q", $"release/{release}");
+            Git("merge", "-q", "--no-ff", "-m", $"chore: merge task {task.Number}", $"autopilot/{task.Number}");
+            Git("checkout", "-q", "main");
+        }
+
+        return task;
+    }
+
+    [Fact]
+    public async Task A_release_task_merged_into_its_release_branch_is_released_there_once()
+    {
+        var task = ReleaseTask("1.0", merge: true);
+        var check = Check(WithReleases("1.0"));
+
+        var result = await check.RunAsync(force: false);
+
+        Assert.Equal([task.Number], result.Closed.Select(t => t.Number));
+        Assert.True(_tasks.Get(task.Number)!.Closed);
+        var released = Assert.Single(TaskEventLog.For(_workspace, "shop").OfTask(task.Number), e => e.Event == TaskEventNames.Released);
+        Assert.Equal("release/1.0", released.BaseBranch);
+        Assert.Contains(_tasks.Show(task.Number)!.History, h => h.Kind == "released" && h.Summary.StartsWith("Released in release/1.0", StringComparison.Ordinal));
+
+        // The release reaches the base later: nothing new is recorded.
+        Git("merge", "-q", "--no-ff", "-m", "chore: release 1.0", "release/1.0");
+        var again = await check.RunAsync(force: true);
+        Assert.Empty(again.Closed);
+        Assert.Single(TaskEventLog.For(_workspace, "shop").OfTask(task.Number), e => e.Event == TaskEventNames.Released);
+    }
+
+    [Fact]
+    public async Task A_release_task_in_the_base_but_not_its_release_branch_is_still_released_in_the_base()
+    {
+        var task = ReleaseTask("1.0", merge: false);
+        Git("merge", "-q", "--no-ff", "-m", "chore: merge", $"autopilot/{task.Number}");
+
+        var result = await Check(WithReleases("1.0")).RunAsync(force: false);
+
+        Assert.Equal([task.Number], result.Closed.Select(t => t.Number));
+        Assert.Equal("main", Assert.Single(TaskEventLog.For(_workspace, "shop").OfTask(task.Number), e => e.Event == TaskEventNames.Released).BaseBranch);
+    }
+
+    [Fact]
+    public async Task Only_the_branches_of_releases_that_open_tasks_were_built_from_are_fetched()
+    {
+        ReleaseTask("1.0", merge: false);
+
+        await Check(WithReleases("1.0", "2.0")).RunAsync(force: true);
+
+        Assert.Equal(["release/1.0"], _fetchedBranches);
+    }
 
     [Fact]
     public async Task A_released_task_is_closed_and_its_released_event_is_written_before_closed()

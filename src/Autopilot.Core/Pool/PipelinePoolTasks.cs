@@ -110,7 +110,13 @@ public sealed class PipelinePoolTasks(
             decidedAt = EarlierAnswers.PersonDecidedAt(detail.Comments, detail.History);
         }
 
-        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
+        // The shared reader gives the id the pool waits under; an id it cannot resolve stays as written (the pool then reports it).
+        var dependencyStore = copies ?? tasks;
+        var dependencySource = DependencyIds.SourceOf(items);
+        var dependencies = PoolTaskHints.DependenciesFrom(dependencyLabels)
+            .Select(label => dependencyStore is null ? label : DependencyIds.Resolve(dependencySource, dependencyStore, label) ?? label)
+            .Distinct(StringComparer.Ordinal).ToList();
+        return new PoolTaskInfo(item.Title, item.Body, paths, dependencies, current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
@@ -278,6 +284,7 @@ public sealed class PipelinePoolTasks(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // A ref that cannot be read counts as "not in main": the task then goes through the normal check.
             }
         }
 
@@ -443,7 +450,7 @@ public sealed class PipelinePoolTasks(
         }
 
         // The expected files only order the subtasks: a Paths: line would also limit what each one may change (ADR 0061).
-        // Task 821: a Paths line in a subtask text is rewritten as real globs, so the gate can match the files it allows.
+        // A Paths line in a subtask text is rewritten as real globs, so the gate can match the files it allows.
         var order = SplitOrder.Dependencies(subtasks);
         var ids = new List<string>();
         for (var i = 0; i < subtasks.Count; i++)
@@ -628,7 +635,7 @@ public sealed class PipelinePoolTasks(
 
     public async Task<bool> ApprovedAssertionHoldAsync(string workItemId, CancellationToken ct)
     {
-        // Only the head the gate held (a person approved) or was cut off on (task 1199) is taken back to the gate: the text is
+        // Only the head the gate held (a person approved) or was cut off on is taken back to the gate: the text is
         // the same, the review approved, and the branch still points at it.
         if (await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is not { Review.Verdict: ReviewVerdict.Approve } checkpoint
             || checkpoint.GatedHead is not null || checkpoint.MergeWaiting is not null

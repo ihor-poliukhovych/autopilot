@@ -35,6 +35,7 @@ public static class ReleasedDetailsReader
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
         {
+            // The evidence file is optional detail; without it the details are simply left out.
         }
 
         var (remaining, stopReason, notRun) = await ReadUnfinishedReviewAsync(ProjectPaths.RunFolder(projectRoot, workItemId, dataFolder), ct).ConfigureAwait(false);
@@ -48,6 +49,7 @@ public static class ReleasedDetailsReader
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // The file list is optional detail; a commit git cannot diff just has no list.
             }
         }
 

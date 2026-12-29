@@ -13,7 +13,7 @@ public sealed record PipelineCostRow(
     bool UsageKnown = true, string? Tokens = null, long? ContextTokens = null, string? Context = null, int? Slice = null);
 
 /// <summary>
-/// The token total of one slice of a slice plan (task 629). <see cref="Tokens"/> reads "unknown" when no step of the slice
+/// The token total of one slice of a slice plan. <see cref="Tokens"/> reads "unknown" when no step of the slice
 /// reported usage and says so when some did not; <see cref="Context"/> is the largest context a step reported, else "unknown".
 /// </summary>
 public sealed record PipelineSliceCost(
@@ -40,10 +40,10 @@ public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, Pipel
     IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null, int Regressions = 0,
     IReadOnlyList<PipelineSlowStep>? SlowSteps = null);
 
-/// <summary>A gate step that took over twice the median of the project's earlier runs (task 1189): the step, its time, the median and the machine at that moment.</summary>
+/// <summary>A gate step that took over twice the median of the project's earlier runs: the step, its time, the median and the machine at that moment.</summary>
 public sealed record PipelineSlowStep(string Step, string Time, string Median, string Machine, string At);
 
-/// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
+/// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030).</summary>
 public static class PipelineRunView
 {
     public const string CostNote = "API-price equivalent from the agent CLI, not a bill (the project runs on a subscription).";

@@ -20,7 +20,7 @@ internal static partial class LocalMcpFile
     };
 
     /// <summary>Interpreters whose first plain argument is the script they run.</summary>
-    private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "node", "nodejs", "python", "python3", "py", "ruby", "php", "perl" };
+    internal static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "node", "nodejs", "python", "python3", "py", "ruby", "php", "perl" };
 
     /// <summary>After one of these, what follows is not a script file.</summary>
     private static readonly HashSet<string> NoScript = new(StringComparer.Ordinal) { "-m", "-c", "-e", "-p", "--eval", "--print" };
@@ -133,12 +133,15 @@ internal static partial class LocalMcpFile
         if (LocalShell.IsUncheckedLauncher(program, args))
         {
             var how = LocalShell.IsNpmExec(program, args)
-                ? "; for npm exec, name the package, give only options such as -y before --, and the package's options after it, as in: npm exec pkg -- --port 1 (--package is not accepted)"
+                ? "; for npm exec, name the package, give only options such as -y before --, and the package's options after it, as in: npm exec pkg -- --port 1 (--package=pkg and --package pkg are accepted before --, only for a plain registry name such as pkg, @scope/pkg or pkg@1.2.3, not a path, URL, git or file value; -p is not accepted; with --package the command after it must be there and be a plain program name such as pkg-server, not a path or URL, not an interpreter, a shell or another launcher such as node, sh or npx, and not a shell word such as exec)"
                 : string.Empty;
             throw new Problem("starts a launcher that would look in the agent's worktree and cannot be checked; write the program itself with the full path of what it runs" + how);
         }
 
-        var resolved = args.Select((x, i) => Argument(x, folder, i)).ToList();
+        // The image exception is judged on the command as written, before it becomes a full path.
+        var written = command.GetString()!;
+        var image = IsFull(written) || written.IndexOfAny(['/', '\\', ':']) < 0 ? LocalShell.ContainerImageIndex(written, args) : -1;
+        var resolved = args.Select((x, i) => i == image ? Image(x, folder, i) : Argument(x, folder, i)).ToList();
         RequireFullScript(program, resolved, folder);
         if (LocalShell.RunsTheWorktree(program, resolved))
         {
@@ -186,6 +189,23 @@ internal static partial class LocalMcpFile
             .Where(Path.IsPathFullyQualified)
             .SelectMany(folder => extensions.Select(e => Path.Combine(folder, command + e)))
             .FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>
+    /// The argument in the image position after <c>docker run</c> or <c>podman run</c> (ADR 0305). One with a transport prefix leaves the
+    /// server out. A registry image reference that names no file or folder next to the file is kept as written; anything else is judged
+    /// as any argument.
+    /// </summary>
+    private static string Image(string value, string folder, int index)
+    {
+        var text = value.StartsWith("${", StringComparison.Ordinal) ? McpEnvironment.Expand(value, Environment.GetEnvironmentVariable) : value;
+        if (LocalShell.HasImageTransport(text))
+        {
+            throw new Problem($"has an image (argument number {index + 1}) with a transport prefix such as docker-archive: or dir:; name an image of a registry");
+        }
+
+        var path = Combine(folder, value);
+        return LocalShell.IsRegistryImage(value) && !File.Exists(path) && !Directory.Exists(path) ? value : Argument(value, folder, index);
     }
 
     private static string Argument(string argument, string folder, int index)

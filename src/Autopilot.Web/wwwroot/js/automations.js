@@ -1,4 +1,4 @@
-// The Automations tab (task 585): a project's prompts that run on a schedule. Table on the left, detail panel on the right.
+// The Automations tab: a project's prompts that run on a schedule. Table on the left, detail panel on the right.
 // The look is the shared base (look-base.md, D-088): Pool-style header, .panel list with the sort-head column row, .bt buttons.
 import { get, post, put as putApi, del } from './api.js';
 import { h, clear, put, toast, ask, emptyState, liveIndicator } from './dom.js';
@@ -22,7 +22,7 @@ export async function render({ view, key }) {
   let importList = [];
   let ticks = new Set();
   let draft = null; // a template's fields for the form of a new schedule
-  let filter = 'all'; // the head's segmented filter (#859): all, on, off or look
+  let filter = 'all'; // the head's segmented filter: all, on, off or look
 
   const useTemplate = key => { draft = templateFill(key); open(NEW); };
   const templateButtons = () => h('div', { class: 'auto-templates', role: 'group', 'aria-label': 'Start from a template' },
@@ -58,7 +58,7 @@ export async function render({ view, key }) {
   function draw() {
     const count = chips(list);
     const counts = { all: list.schedules.length, on: count.on, off: count.off, look: count.needsLook };
-    // The counts are a filter (#859): a click shows only those rows. "Need a look" is red while it has rows.
+    // The counts are a filter: a click shows only those rows. "Need a look" is red while it has rows.
     const seg = segmented({
       label: 'Show automations', attrs: { 'data-part': 'auto-filter' },
       items: FILTERS.map(([value, text]) => ({ value, label: text, count: counts[value], hot: value === 'look' && counts.look > 0, on: value === filter })),

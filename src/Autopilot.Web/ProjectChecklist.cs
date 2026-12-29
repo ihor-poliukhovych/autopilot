@@ -213,6 +213,7 @@ public static class ProjectChecklist
         }
         catch (System.Text.Json.JsonException)
         {
+            // Broken settings count as no skipped item, as the summary says.
         }
 
         return [];
@@ -322,7 +323,7 @@ public static class ProjectChecklist
             return (false, $"Build and test do not pass yet (task #{task}). Run \"autopilot doctor\" after it is merged.");
         }
 
-        // Task 968: the item is green only when the last saved doctor run had no failed checks.
+        // The item is green only when the last saved doctor run had no failed checks.
         return DoctorLastRun.Load(scope.Workspace, scope.Project.Key) switch
         {
             null => (false, "Doctor has not run yet. Run \"autopilot doctor\" for this project."),

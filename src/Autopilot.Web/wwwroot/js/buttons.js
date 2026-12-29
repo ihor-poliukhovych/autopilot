@@ -1,7 +1,7 @@
 import { h, svgIcon } from './dom.js';
 
 /**
- * The one button system (task 646, frame 0). Builders for the .bt family in app.css; the markup is plain buttons,
+ * The one button system. Builders for the .bt family in app.css; the markup is plain buttons,
  * so a page may also write the classes by hand. A 14px icon sits on the left; icon-only buttons need a title.
  */
 

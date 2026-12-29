@@ -85,6 +85,7 @@ internal sealed partial record NodeProject(
             }
             catch (JsonException)
             {
+                // A broken lerna.json adds no workspaces; the other workspace sources still count.
             }
         }
 

@@ -12,7 +12,23 @@ public static partial class DoctorCommand
 {
     /// <summary>The late checks: the home folder (ADR 0129) and the stayHuman list in Autopilot mode (ADR 0214).</summary>
     private static IEnumerable<CheckResult> HomeAndStayHumanChecks(AutopilotConfig? config, DoctorOptions options) =>
-        new[] { HomeFolderCheck(config, options.HomeFolder), KnowledgeFolderCheck(config), StayHumanCheck(config, options.AutopilotMode) }.OfType<CheckResult>();
+        new[] { HomeFolderCheck(config, options.HomeFolder), KnowledgeFolderCheck(config), StayHumanCheck(config, options.AutopilotMode), UsageStopCheck(config) }.OfType<CheckResult>();
+
+    /// <summary>
+    /// WARN for every loaded config (the value is 80 unless set): no usage source is connected, so the usage stop of
+    /// <c>pool.budget.stopAtUsagePercent</c> is not active. Null only when there is no config.
+    /// </summary>
+    public static CheckResult? UsageStopCheck(AutopilotConfig? config)
+    {
+        if (config is null)
+        {
+            return null;
+        }
+
+        return new CheckResult(CheckStatus.Warn, "pool.budget.stopAtUsagePercent",
+            $"pool.budget.stopAtUsagePercent is {config.Pool.Budget.StopAtUsagePercent}, but the usage stop is not active: Claude Code gives Autopilot no usage percentage, so no usage source is connected and nothing stops the pool at that value",
+            "Use pool.budget.maxAgentRuns to cap the pool; at the subscription limit the pool still pauses until the reset.");
+    }
 
     /// <summary>
     /// WARN when the project's <c>kb.folder</c> (ADR 0274) is set but missing or cannot be read, so agents run without it.

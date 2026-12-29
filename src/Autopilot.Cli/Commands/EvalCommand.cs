@@ -114,6 +114,8 @@ public static class EvalCommand
         var runs = runsValue ?? set.DefaultRuns;
         var output = EvalReport.CreateOutputFolder(project, TimeProvider.System.GetLocalNow());
         await context.Out.WriteLineAsync($"Running {cases.Count} case(s), {runs} run(s) each. Every run uses the Claude subscription's usage limits.").ConfigureAwait(false);
+        // An eval has no workspace, so its sessions are not recorded: every runner it makes remembers the ids it was given.
+        var tracked = new System.Collections.Concurrent.ConcurrentBag<EvalSessionCleanup>();
         var runner = new EvalRunner(new EvalRunnerOptions
         {
             ProjectRoot = project,
@@ -122,7 +124,16 @@ public static class EvalCommand
             Keep = keep,
             ToolVersion = ToolVersion(),
             Log = context.Out,
-            CreatePipeline = (root, worktreeRoot, token) => ProjectServices.CreatePipelineAsync(root, context with { WorktreeRoot = worktreeRoot }, token),
+            CreatePipeline = (root, worktreeRoot, token) => ProjectServices.CreatePipelineAsync(root, context with
+            {
+                WorktreeRoot = worktreeRoot,
+                RunnerFactory = () =>
+                {
+                    var made = new EvalSessionCleanup(ProjectServices.CreateBareRunner(context, config));
+                    tracked.Add(made);
+                    return made;
+                },
+            }, token),
         });
 
         EvalResult result;
@@ -134,6 +145,15 @@ public static class EvalCommand
         {
             await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
             return ExitCodes.Failure;
+        }
+        finally
+        {
+            // Also when a case fails, the eval stops on an error or it is cancelled.
+            string configFolder = EvalSessionCleanup.ConfigFolder(context);
+            foreach (var made in tracked)
+            {
+                made.DeleteAll(configFolder, context.Error.WriteLine);
+            }
         }
 
         await EvalReport.WriteAsync(result, output, ct, baseline).ConfigureAwait(false);

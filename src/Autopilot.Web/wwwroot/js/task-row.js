@@ -2,7 +2,7 @@ import { h, append } from './dom.js';
 import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
 
 /**
- * The compact list of Tasks and Pipeline (task 646, frames 5 and 6): a tree of small cards.
+ * The compact list of Tasks and Pipeline: a tree of small cards.
  * A group is a node (chevron, #id, name, bar, "26/29"); its children hang off a thin guide line with an elbow.
  * A card is #id (and a "needs you" tag) with the age on line 1, the bold title up to two lines, the shared step dots
  * (about 150px, not a column) and the next action as a pill on the right. The selected card has a blue bar on the left.
@@ -57,7 +57,7 @@ export function nextPill(card, running = null, item = null, waitsFor = null) {
   const problem = dots.some(d => d.state === 'problem' && !isTriageQuestion(card, d));
   const question = dots.some(d => isTriageQuestion(card, d));
   const status = card && card.status;
-  // A closed task says in words how it ended ("Done · merged", "Closed", ...), never a pending step (#439).
+  // A closed task says in words how it ended ("Done · merged", "Closed", ...), never a pending step.
   if (item && item.state === 'closed' && status && status.text) return { text: status.text, tone: 'mu' };
   if (card && card.actionDue) {
     const label = card.actionLabel ? (ACTION_TEXT[card.actionLabel] || card.actionLabel) : 'Needs you';
@@ -118,7 +118,7 @@ export function groupNode(o) {
   },
     chevronEl(id, group),
     h('span', { class: 'cg-name' }, h('span', { class: 'cc-n' }, `#${id}`), ' ', title, needChipEl(group)),
-    // Task 838: the bar is as wide as the step dots of a card; "1 of 3 done" is its tooltip and aria-valuetext, not text.
+    // The bar is as wide as the step dots of a card; "1 of 3 done" is its tooltip and aria-valuetext, not text.
     h('span', { class: 'cg-sum', 'data-part': 'group-sum' },
       h('span', { class: 'tt-prog', role: 'progressbar', title: `${group.done} of ${group.total} done`, 'aria-valuetext': `${group.done} of ${group.total} done`,
         'aria-valuemin': '0', 'aria-valuemax': String(group.total), 'aria-valuenow': String(group.done) },

@@ -2,7 +2,7 @@ import { get, post } from './api.js';
 import { h, toast, ask } from './dom.js';
 
 /**
- * "Close tasks that are already merged" (task 623): a toolbar button that shows only when some open tasks already have their work
+ * "Close tasks that are already merged": a toolbar button that shows only when some open tasks already have their work
  * in main. It asks first (the dialog names how many and what is never touched), closes them, then reloads the list.
  */
 // The list repaints often and the check runs git for every task with a run: the answer is kept for a minute.
@@ -18,7 +18,7 @@ const lookup = (key, path, fresh = false) => {
 
 export function closeMergedButton(key, reload) {
   const path = `/projects/${encodeURIComponent(key)}/tasks`;
-  // A text button (#860): the toolbar keeps "+ New task" as its one outlined button.
+  // A text button: the toolbar keeps "+ New task" as its one outlined button.
   const button = h('button', { type: 'button', class: 'bt g tb-btn', 'data-action': 'close-merged', hidden: true }, 'Close tasks that are already merged');
   const count = n => `${n} task${n === 1 ? '' : 's'}`;
   button.onclick = async () => {

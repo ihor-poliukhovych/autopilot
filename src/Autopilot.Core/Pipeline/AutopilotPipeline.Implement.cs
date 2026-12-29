@@ -249,7 +249,7 @@ public sealed partial class AutopilotPipeline
         else if (approvedHold is not null)
         {
             Write($"{id}: " + (approvedHold.AssertionHold is null ? "the gate was cut off" : "the held assertion changes were approved")
-                + $": back to the gate on the same head {Short((approvedHold.AssertionHold ?? approvedHold.GateStartedHead)!)}, on the existing branch {branch}");
+                + $": back to the gate on the same head {CommitId.Short((approvedHold.AssertionHold ?? approvedHold.GateStartedHead)!, 12)}, on the existing branch {branch}");
             await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
             created = new CreatedWorktree(null, approvedHold);
         }
@@ -283,7 +283,7 @@ public sealed partial class AutopilotPipeline
 
         DeleteIfExists(Path.Combine(runFolder, "REJECTED.md"));
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
-        var retry = delta is null ? created.Retry : created.Retry! with { ApprovedHead = Short(delta.Record.GatedHead) };
+        var retry = delta is null ? created.Retry : created.Retry! with { ApprovedHead = CommitId.Short(delta.Record.GatedHead, 12) };
         saved = created.Saved;
         // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
         var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
@@ -330,7 +330,7 @@ public sealed partial class AutopilotPipeline
         run.Branch = branch;
         // An approved head is on its old branch, which may lack the commits the base got while it was held. The gate compares
         // with a commit the branch contains (the merge base), so tests other tasks added meanwhile are not "removed"; the
-        // catch-up step then merges the current head (task 1186).
+        // catch-up step then merges the current head.
         run.BaseCommit = approvedHold is not null
             ? await _git.MergeBaseAsync(baseCommit, branch, ct).ConfigureAwait(false) ?? baseCommit
             : baseCommit;
@@ -341,7 +341,7 @@ public sealed partial class AutopilotPipeline
         run.Delta = delta;
         if (delta is not null)
         {
-            Write($"{id}: delta attempt on the gated head {Short(delta.Record.GatedHead)}: {delta.Reason.Sentence}. The earlier approval stays, the reviewer reads only the new part");
+            Write($"{id}: delta attempt on the gated head {CommitId.Short(delta.Record.GatedHead, 12)}: {delta.Reason.Sentence}. The earlier approval stays, the reviewer reads only the new part");
         }
 
         var keepWorktree = false;
@@ -407,7 +407,7 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private async Task<RunCheckpoint?> ApprovedHoldOnBranchAsync(string id, WorkItem item, string branch, CancellationToken ct)
     {
-        // A held head waits for a person's approval; a head whose gate was cut off (task 1199) needs none: its review approved it already.
+        // A held head waits for a person's approval; a head whose gate was cut off needs none: its review approved it already.
         if (await RunCheckpoint.LoadAsync(ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder), ct).ConfigureAwait(false)
                 is not { Review.Verdict: ReviewVerdict.Approve } stored
             || stored.TextHash != TriageStore.TextHash(item)

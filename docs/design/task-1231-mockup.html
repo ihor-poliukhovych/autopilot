@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1231: Wizard and Knowledge pages split into modules by region (no visual change)</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark [data-theme="dark"]). */
+:root {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --gutter: 10px; --left-col: 340px; --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-lg: 15px; --fs-xl: 20px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px;
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+}
+[data-theme="dark"] {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 var(--sans); background: #8a8886; color: #201f1e; }
+.doc { max-width: 1400px; margin: 0 auto; padding: 24px; }
+.doc > h1 { font-size: 22px; margin: 0 0 6px; color: #fff; }
+.doc > p.lead { color: #fff; margin: 0 0 18px; max-width: 900px; }
+.frame { background: var(--page); color: var(--text); border-radius: var(--radius-panel); padding: var(--sp-16); margin-bottom: 24px; font-size: var(--fs-body); }
+.frame > h2 { margin: 0 0 var(--sp-8); font-size: var(--fs-lg); }
+.frame > .note { color: var(--muted); margin: 0 0 var(--sp-12); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.phones { display: flex; gap: 24px; flex-wrap: wrap; }
+.phone { width: 375px; flex: none; }
+
+/* app.css classes used by the two pages (unchanged) */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); padding: var(--sp-12); }
+.stack > * + * { margin-top: var(--sp-8); }
+.muted { color: var(--muted); } .small { font-size: var(--fs-sm); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--sp-8) var(--sp-12); margin-bottom: var(--gutter); }
+.bar .stats { display: flex; gap: var(--sp-16); flex-wrap: wrap; align-items: center; }
+.hot { color: var(--amber-text); }
+.kb-pending-btn { background: none; border: 0; color: var(--link); font: inherit; padding: 0; cursor: pointer; }
+.kb-actions { display: flex; gap: var(--sp-8); flex-wrap: wrap; }
+.bt { display: inline-flex; align-items: center; gap: var(--sp-6); height: var(--h-control); padding: 0 var(--sp-12); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); font-weight: 600; }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); }
+.bt.dz { border-color: var(--red); color: var(--red); background: transparent; }
+.bt.i { width: var(--h-control); justify-content: center; padding: 0; }
+.bt:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+button.primary { height: var(--h-control); padding: 0 var(--sp-12); border-radius: var(--radius-control); border: 1px solid var(--blue); background: var(--blue); color: var(--surface); font: inherit; font-weight: 600; }
+button.plain { height: var(--h-control); padding: 0 var(--sp-12); border-radius: var(--radius-control); border: 1px solid var(--line); background: var(--raised); color: var(--text); font: inherit; }
+button.link { background: none; border: 0; padding: 0; color: var(--link); font: inherit; text-decoration: underline; }
+.app-layout { display: grid; grid-template-columns: var(--left-col) 1fr; gap: var(--gutter); }
+.kb-nav { display: flex; justify-content: space-between; width: 100%; padding: var(--sp-8); background: none; border: 0; border-radius: var(--radius-control); color: var(--text); font: inherit; text-align: left; }
+.kb-nav[aria-pressed="true"] { background: var(--sel); }
+.kb-nav-count { background: var(--amber-soft); color: var(--amber-text); border-radius: var(--radius-pill); padding: 0 var(--sp-6); font-weight: 700; }
+.tree-row { padding: var(--sp-4) var(--sp-8); }
+.tree-group { font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: var(--sp-8) var(--sp-8) var(--sp-4); }
+input.search { width: 100%; height: var(--h-control); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--text); padding: 0 var(--sp-8); font: inherit; }
+.prop { border-bottom: 1px solid var(--line-soft); padding: var(--sp-8) 0; display: flex; gap: var(--sp-8); align-items: flex-start; }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
+.banner { border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--sp-8) var(--sp-12); background: var(--raised); }
+.banner.warn { background: var(--amber-soft); border-color: var(--amber); }
+.badge { display: inline-block; padding: 0 var(--sp-6); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; }
+.badge.ok { background: var(--green-soft); color: var(--green); } .badge.info { background: var(--blue-soft); color: var(--link); }
+.review-result { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-12); flex-wrap: wrap; background: var(--surface); border: 1px solid var(--green); border-left-width: 4px; border-radius: var(--radius-panel); padding: var(--sp-8) var(--sp-12); margin-bottom: var(--gutter); }
+.purpose { color: var(--muted); }
+.wizard h1 { font-size: var(--fs-xl); margin: 0 0 var(--sp-4); }
+.wizard h2 { font-size: var(--fs-lg); margin: 0; }
+.wizard .card + .card { margin-top: var(--gutter); }
+
+/* Region outlines: drawing only, not part of the product. Each names the module that will draw it. */
+.rg { position: relative; outline: 2px dashed var(--violet); outline-offset: 3px; margin: 14px 0 10px; }
+.rg > .tag { position: absolute; top: -15px; right: 0; background: var(--violet); color: var(--surface); font: 600 11px/16px var(--mono); padding: 0 6px; border-radius: 3px; z-index: 1; }
+.rg.stay { outline-color: var(--faint); }
+.rg.stay > .tag { background: var(--faint); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: var(--sp-12); color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 6px; border: 2px dashed var(--violet); vertical-align: middle; }
+.legend span.stay::before { border-color: var(--faint); }
+table.map { border-collapse: collapse; width: 100%; background: var(--surface); }
+table.map th, table.map td { border: 1px solid var(--line); padding: var(--sp-6) var(--sp-8); text-align: left; vertical-align: top; }
+table.map th { background: var(--raised); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+code { font-family: var(--mono); font-size: 12px; }
+
+@media (max-width: 900px) { .row2 { grid-template-columns: 1fr; } }
+.phone .app-layout { grid-template-columns: 1fr; }
+.phone .bt, .phone button.primary, .phone button.plain { height: var(--h-touch); }
+.phone .kb-nav { min-height: var(--h-touch); }
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Task 1231: the Wizard and Knowledge pages, split into modules by region</h1>
+<p class="lead">Nothing on screen changes: the markup, the classes, the <code>data-part</code> names, the texts and the requests stay as they are. The violet dashed outlines are only in this drawing. They show which new module draws each region. Grey outlines mark regions that stay in the page file because a test reads their lines there.</p>
+
+<!-- ============ KNOWLEDGE, desktop, light ============ -->
+<section class="frame" data-theme="light">
+  <h2>Knowledge page: light, desktop</h2>
+  <p class="note">The page has the same pixels as today. <code>render</code> in <code>knowledge.js</code> loads the tree, then places the bar, the left column and the right pane.</p>
+  <div class="legend"><span>a new module draws it</span><span class="stay">stays in knowledge.js (a test reads the line there)</span></div>
+
+  <div class="rg"><span class="tag">knowledge-bar.js · createKbBar()</span>
+    <div class="bar kb-bar" data-part="kb-top">
+      <div class="stats"><span data-part="kb-count"><b>57</b> entries</span><span class="hot"><b>3</b> proposals wait for you</span><button class="kb-pending-btn" aria-expanded="false">2 changes pending in PR #175 ▾</button></div>
+      <div class="kb-actions"><button class="bt g">Analyze the repository…</button><button class="bt g">Add skill</button><button class="bt">＋ New entry</button></div>
+    </div>
+  </div>
+
+  <div class="app-layout kb-layout">
+    <div class="rg stay"><span class="tag">knowledge.js · left column</span>
+      <section class="card kb-tree-card">
+        <input class="search" placeholder="Search the knowledge base" aria-label="Search">
+        <button class="kb-nav" aria-pressed="false"><span class="kb-nav-label">Project skill</span></button>
+        <button class="kb-nav" aria-pressed="true"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></button>
+        <button class="kb-nav" aria-pressed="false"><span class="kb-nav-label">Ask a question</span></button>
+        <div class="rg"><span class="tag">knowledge-groups.js · buildGroups(), folderInfo()</span>
+          <div class="tree-group">System</div>
+          <div class="tree-row">Pipeline</div>
+          <div class="tree-group">Knowledge folder</div>
+          <div class="tree-row muted small">Folder <code>/data/notes</code></div>
+          <div class="tree-group">Decisions</div>
+          <div class="tree-row">0012 Sample decision <span class="badge ok">accepted</span></div>
+          <div class="tree-group">Rules</div>
+          <div class="tree-row">Sample rule</div>
+        </div>
+      </section>
+    </div>
+    <div class="rg stay"><span class="tag">knowledge.js · renderProposals(...) · createDecisionPanel(...)</span>
+      <div class="card">
+        <div class="prop"><span class="dot" style="background:var(--blue)"></span><div style="flex:1"><b>Change "Sample rule"</b><div class="muted small">docs/knowledge/sample.md · from #12 · 2 days · +3 −1</div></div><button class="bt">Reject</button><button class="bt p">Accept</button></div>
+        <div class="prop"><span class="dot" style="background:var(--green)"></span><div style="flex:1"><b>New entry "Sample note"</b><div class="muted small">docs/knowledge/note.md · from #14 · 1 day · 12 lines</div></div><button class="bt">Reject</button><button class="bt p">Accept</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rg"><span class="tag">knowledge-entry.js · showEntry(): reader + Edit, Delete, Mark reviewed</span>
+    <div class="card">
+      <div style="display:flex;gap:8px;align-items:center"><h3 style="margin:0;font-size:var(--fs-lg)">Sample rule</h3><button class="bt i" aria-label="Edit this entry">✎</button><span style="flex:1"></span><button class="bt dz">Delete</button></div>
+      <p class="muted small">rule · updated Dec 20 · reviewed Dec 1</p>
+      <p>The same reader as today, shown when an entry is open (it replaces the proposals pane).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ KNOWLEDGE, desktop, dark ============ -->
+<section class="frame" data-theme="dark">
+  <h2>Knowledge page: dark, desktop (the same regions)</h2>
+  <div class="rg"><span class="tag">knowledge-bar.js</span>
+    <div class="bar kb-bar"><div class="stats"><span><b>57</b> entries</span><span class="hot"><b>3</b> proposals wait for you</span></div><div class="kb-actions"><button class="bt g">Add skill</button><button class="bt">＋ New entry</button></div></div>
+  </div>
+  <div class="app-layout">
+    <div class="rg stay"><span class="tag">knowledge.js</span><section class="card"><button class="kb-nav" aria-pressed="true"><span>Proposals to review</span><span class="kb-nav-count">3</span></button><div class="rg"><span class="tag">knowledge-groups.js</span><div class="tree-group">Rules</div><div class="tree-row">Sample rule</div></div></section></div>
+    <div class="rg"><span class="tag">knowledge-entry.js</span><div class="card"><b>Sample rule</b> <button class="bt i" aria-label="Edit this entry">✎</button> <button class="bt dz">Delete</button><p class="muted small">rule · updated Dec 20</p></div></div>
+  </div>
+</section>
+
+<!-- ============ WIZARD, desktop, light + dark ============ -->
+<div class="row2">
+<section class="frame" data-theme="light">
+  <h2>Wizard: review step, light</h2>
+  <p class="note">Most of the wizard stays in <code>wizard.js</code>: tests read its lines there, and the button guard allows the old classes <code>primary</code> and <code>link</code> only in <code>wizard.js</code>.</p>
+  <div class="wizard">
+    <div class="rg stay"><span class="tag">wizard.js · drawReview()</span>
+      <h1>Review the project</h1>
+      <p class="muted">Everything below was found in the folder. Change anything that is wrong, then create the project once the checks pass.</p>
+      <div class="review-result" role="status"><div><b>All checks passed. </b>The project can be added.</div><button class="primary" type="button">Add this project</button></div>
+      <section class="card stack"><h2>Project</h2><div class="purpose">The repository, the branch the agent starts from, and the name of the project.</div></section>
+      <section class="card stack"><h2>Repository assets</h2><div class="purpose">repoAssetsBlock(draft, { folder: draft.repositoryFolder }) stays on this line.</div></section>
+    </div>
+    <div class="rg"><span class="tag">wizard-restart.js · chooseAnotherButton(), analyzeAgainButton(), earlierNote()</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="plain" type="button">Choose another folder (start again)</button><button class="plain" type="button">Analyze again</button></div>
+      <p style="margin:8px 0 0"><span class="badge info">From earlier</span> <span class="muted">These results were saved when you were here before.</span></p>
+    </div>
+  </div>
+</section>
+<section class="frame" data-theme="dark">
+  <h2>Wizard: summary step, dark</h2>
+  <div class="wizard">
+    <div class="rg stay"><span class="tag">wizard.js · drawSummary()</span>
+      <section class="card stack"><h2>Summary</h2><div class="purpose">Every required check runs once more on the whole setup.</div>
+        <div class="rg"><span class="tag">wizard-summary.js · summaryList(), identityConfirm()</span>
+          <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0"><dt class="muted">Folder</dt><dd style="margin:0">/home/dev/sample-app</dd><dt class="muted">Base branch</dt><dd style="margin:0">main</dd><dt class="muted">Merging</dt><dd style="margin:0">Always by a person</dd></dl>
+          <div class="banner warn" style="margin-top:8px"><b>Confirm who the agent commits as.</b><div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap"><button class="bt p">Use the repository's git author: Sample Dev &lt;dev@example.com&gt;</button><button class="bt g">Keep the placeholder</button></div></div>
+        </div>
+        <div style="display:flex;gap:8px"><button class="plain">Back</button><button class="plain">Run the checks again</button><button class="primary" disabled>Add this project</button></div>
+      </section>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ============ 375px ============ -->
+<section class="frame" data-theme="light">
+  <h2>375px phone width: the same as today</h2>
+  <p class="note">Knowledge keeps its two screens (the list, then the entry with ‹ Back). The wizard stacks its cards. The controls stay 44px high from the touch rule in app.css.</p>
+  <div class="phones">
+    <div class="phone">
+      <div class="rg"><span class="tag">knowledge-bar.js</span><div class="bar kb-bar"><div class="stats"><span><b>57</b> entries</span><span class="hot"><b>3</b> wait</span></div><div class="kb-actions"><button class="bt">＋ New entry</button></div></div></div>
+      <div class="rg stay"><span class="tag">knowledge.js</span><section class="card"><button class="kb-nav" aria-pressed="false"><span>Proposals to review</span><span class="kb-nav-count">3</span></button><div class="tree-group">Rules</div><div class="tree-row">Sample rule</div></section></div>
+    </div>
+    <div class="phone" data-theme="dark" style="background:var(--page);color:var(--text);padding:8px;border-radius:8px">
+      <div class="wizard">
+        <div class="rg stay"><span class="tag">wizard.js · drawFolder()</span>
+          <h1>Add a project</h1>
+          <section class="card stack"><h2>Step 1: the repository folder or git URL</h2><input class="search" aria-label="Repository folder or git URL" value="/home/dev/sample-app" style="height:44px"><button class="primary" type="button" style="height:44px">Analyze the folder</button><span class="muted small">Agent CLI sign-in: <span class="badge ok">signed in</span></span></section>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ map ============ -->
+<section class="frame" data-theme="light">
+  <h2>Region-to-module map</h2>
+  <table class="map">
+    <tr><th>Region</th><th>Module (new, in wwwroot/js)</th><th>Takes as arguments</th><th>Stays in the page file because</th></tr>
+    <tr><td>Knowledge bar: counts, pending list, check the pull request again</td><td><code>knowledge-bar.js</code></td><td>key, phone(), the action buttons, onCheck</td><td></td></tr>
+    <tr><td>Knowledge tree groups: workspace and folder info, Decisions group, the stale map</td><td><code>knowledge-groups.js</code></td><td>tree, entries, today</td><td></td></tr>
+    <tr><td>Knowledge reader with Edit, Delete, Mark reviewed</td><td><code>knowledge-entry.js</code></td><td>key, the pane, announce, page, loadTree, select</td><td></td></tr>
+    <tr><td>Proposals pane, decision panel</td><td>none</td><td></td><td><code>renderProposals</code>, <code>createDecisionPanel</code> are read in knowledge.js</td></tr>
+    <tr><td>Wizard: restart buttons, "From earlier" note</td><td><code>wizard-restart.js</code></td><td>ask, drafts, folder, onReset, onAnalyze</td><td></td></tr>
+    <tr><td>Wizard: summary list, identity confirm</td><td><code>wizard-summary.js</code></td><td>draft, analysis, persist, draw, the identityKept state</td><td></td></tr>
+    <tr><td>Wizard: account sign-in reading</td><td><code>wizard-account.js</code></td><td>cachedAccount, show</td><td>showAccount stays: its <code>signInButton('primary sm', …)</code> is an old class</td></tr>
+    <tr><td>Wizard folder, review, step, fact step, summary</td><td>none</td><td></td><td>WizardPageTests reads their lines; the old-class guard allows <code>primary</code>/<code>link</code> only in wizard.js</td></tr>
+  </table>
+</section>
+</div>
+</body>
+</html>

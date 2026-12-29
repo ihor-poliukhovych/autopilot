@@ -72,13 +72,13 @@ public sealed record RunCheckpoint(string TextHash)
     public string? AssertionHold { get; init; }
 
     /// <summary>
-    /// The head a gate started on (task 1199). A pool that dies inside the gate leaves it; the run after it goes back to the gate on
+    /// The head a gate started on. A pool that dies inside the gate leaves it; the run after it goes back to the gate on
     /// this head, without the implementer and the reviewer, when the branch still ends there and the review of it approved.
     /// </summary>
     public string? GateStartedHead { get; init; }
 
     /// <summary>
-    /// How many times a run went back to the gate alone on <see cref="GateStartedHead"/> after a cut-off (task 1199). The first
+    /// How many times a run went back to the gate alone on <see cref="GateStartedHead"/> after a cut-off. The first
     /// resume is free; a second cut-off on the same head falls back to a normal attempt, which uses the task's budget, so a gate
     /// that keeps killing the pool cannot loop for ever.
     /// </summary>

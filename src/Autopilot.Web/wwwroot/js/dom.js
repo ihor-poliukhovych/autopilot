@@ -65,7 +65,7 @@ export function toast(message, bad = false) {
 }
 
 /**
- * A toast with one Undo button (task 674). Call it only after the action's request has succeeded; a failed action keeps
+ * A toast with one Undo button. Call it only after the action's request has succeeded; a failed action keeps
  * the red `toast(e.message, true)`. `undo` is an async function that sends the way-back request; while it runs the button
  * is disabled and reads "Undoing…", and a second press does nothing. On success the toast becomes a plain toast with
  * `done` and `after()` (the view's reload) runs; on failure a red "Could not undo: <message>" shows. The toast removes
@@ -158,7 +158,7 @@ export function emptyState(text, action, title, { icon = true } = {}) {
   const button = action && (action.href
     ? h('a', { class: 'btn primary', href: action.href }, action.label)
     : h('button', { type: 'button', class: 'primary', onclick: action.onclick }, action.label));
-  // icon: false drops the "+" circle, which looks like a button but does nothing (#859).
+  // icon: false drops the "+" circle, which looks like a button but does nothing.
   return h('div', { class: 'empty' }, icon ? h('div', { class: 'icon', 'aria-hidden': 'true' }, '+') : null, title ? h('h2', {}, title) : null, h('p', {}, text), button);
 }
 
@@ -197,7 +197,7 @@ export function liveIndicator({ every = 10, onRefresh, giveUpAfter = 60 } = {}) 
   const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
     h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
     button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
-  // Task 662: in the header box "every N s" is the tooltip, and the bar fills in the time of this page's interval.
+  // In the header box "every N s" is the tooltip, and the bar fills in the time of this page's interval.
   el.title = `Updated every ${every} s`;
   if (el.style && typeof el.style.setProperty === 'function') el.style.setProperty('--live-every', `${every}s`);
   let busy = null;
@@ -231,6 +231,7 @@ export function liveIndicator({ every = 10, onRefresh, giveUpAfter = 60 } = {}) 
   el.refresh = run;
   el.start = () => {
     if (timer) return;
+    // A failed background read is ignored: the next tick reads again, and the caller's own refresh shows errors.
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
@@ -238,7 +239,7 @@ export function liveIndicator({ every = 10, onRefresh, giveUpAfter = 60 } = {}) 
   return el;
 }
 
-// Task 654: the one place the live indicator lives, in the header between the pool state and the Autopilot switch.
+// The one place the live indicator lives, in the header between the pool state and the Autopilot switch.
 // A page mounts its indicator here (one at a time); the router clears the slot and stops the old one on every page change.
 const LIVE_SLOT = 'header-live';
 let mounted = null;

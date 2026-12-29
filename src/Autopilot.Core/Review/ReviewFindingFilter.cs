@@ -21,7 +21,7 @@ public sealed record ReviewFinding(FindingSeverity Severity, string File, int Li
 public sealed record FilteredFindings(IReadOnlyList<string> Blocking, IReadOnlyList<string> Minor, IReadOnlyList<DroppedFinding> Dropped);
 
 /// <summary>
-/// Keeps noise out of review findings (task 203). The rules run in code, so they hold whatever the model says:
+/// Keeps noise out of review findings. The rules run in code, so they hold whatever the model says:
 /// a finding without evidence, a style-only finding and a speculative one are dropped; repeats are merged;
 /// at most <see cref="MaxBlockingPerRound"/> blocker or major findings survive a round; minors are collected apart.
 /// The filter never changes a verdict: the gate decides on the verdict, and the dropped findings stay visible.

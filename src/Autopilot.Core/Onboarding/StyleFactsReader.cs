@@ -26,6 +26,7 @@ public static class StyleFactsReader
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                // One unreadable source gives no facts; the other readers still run.
             }
         }
 

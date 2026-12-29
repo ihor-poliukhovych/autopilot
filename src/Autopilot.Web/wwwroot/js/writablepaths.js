@@ -1,4 +1,4 @@
-// Which files an agent may write: the writable paths as the wizard and the New task form show them (task 595).
+// Which files an agent may write: the writable paths as the wizard and the New task form show them.
 // Pure functions, no imports, so they run anywhere (the wizard, the New task form and Node tests).
 
 /** Root files a new project usually has and a first task often names. */

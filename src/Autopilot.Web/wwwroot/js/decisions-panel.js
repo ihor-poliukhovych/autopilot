@@ -10,7 +10,7 @@ import {
 const api = key => `/projects/${encodeURIComponent(key)}/decisions`;
 
 /**
- * The decision records inside the Knowledge page (task 832): the architecture decision records (markdown files in
+ * The decision records inside the Knowledge page: the architecture decision records (markdown files in
  * docs/adr) are the "Decisions" group of the knowledge tree, and this panel draws the right pane for them: the reader with
  * Edit, Supersede and Delete, the editor and the New decision form. It uses the /decisions endpoints. Every change goes to
  * the kb/updates branch and its one draft pull request (ADR 0030); a project without a remote keeps uncommitted files.

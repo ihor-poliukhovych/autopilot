@@ -40,14 +40,14 @@ public sealed partial class AutopilotPipeline
             }
             else if (read.Files.Count == 0)
             {
-                Write($"{item.Id}: reviewer not needed: nothing of this task changed since the gated head {Short(delta.Record.GatedHead)}");
+                Write($"{item.Id}: reviewer not needed: nothing of this task changed since the gated head {CommitId.Short(delta.Record.GatedHead, 12)}");
                 return delta.Record.Approved[^1].Review;
             }
             else
             {
-                Write($"{item.Id}: reviewer (only the part since the gated head {Short(delta.Record.GatedHead)}: {string.Join(", ", read.Files)})");
+                Write($"{item.Id}: reviewer (only the part since the gated head {CommitId.Short(delta.Record.GatedHead, 12)}: {string.Join(", ", read.Files)})");
                 var part = await _git.GetDiffAsync(delta.Record.GatedHead, head, read.Files, ct).ConfigureAwait(false);
-                prompt = PromptLibrary.DeltaReviewerPrompt(item, triage, part, Short(delta.Record.GatedHead), delta.Reason, read.Files, context, depth);
+                prompt = PromptLibrary.DeltaReviewerPrompt(item, triage, part, CommitId.Short(delta.Record.GatedHead, 12), delta.Reason, read.Files, context, depth);
             }
         }
 
@@ -62,7 +62,7 @@ public sealed partial class AutopilotPipeline
             if (previousHead is not null && previousHead != reviewedHead && await _git.TryGetCommitAsync(previousHead, ct).ConfigureAwait(false) is not null)
             {
                 diff = await _git.GetDiffAsync(previousHead, reviewedHead, ct).ConfigureAwait(false);
-                fixSince = Short(previousHead);
+                fixSince = CommitId.Short(previousHead, 12);
             }
             else
             {

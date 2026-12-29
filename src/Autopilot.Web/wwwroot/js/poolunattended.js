@@ -10,7 +10,7 @@ const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['
 /**
  * The part of the Pool page for unattended runs: the settings panel (agents at once, the unattended switch, the
  * budget, the integration branch, the scheduled run). The parked, answered and master-decision tables are gone from
- * the Pool page (#613): their actions are in the Inbox and on the Needs you page. The fields are a draft that
+ * the Pool page: their actions are in the Inbox and on the Needs you page. The fields are a draft that
  * Save in the dialog sends (`collect()`); `reload` is only for the schedule block, whose "Review and schedule" and
  * "Cancel the run" act at once (they are not part of Save) and redraw the page behind the dialog.
  */
@@ -18,7 +18,7 @@ export async function render({ key, reload, onChange = () => {}, onSubmit = () =
   const holder = h('div', { class: 'stack' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
   const s = status.settings;
-  // The dialog edits this draft (#618); nothing is sent until Save. `collect()` says what Save would send.
+  // The dialog edits this draft; nothing is sent until Save. `collect()` says what Save would send.
   const draft = initialDraft(s);
   const stage = patch => { Object.assign(draft, patch); onChange(); };
   paint(holder, key, status, schedule, reload, draft, stage, onSubmit);
@@ -147,7 +147,7 @@ function settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit)
       setting('set-unattended', 'Run without a person', defaultHint('unattended') ?? `Questions about ${s.alwaysAsk.join(', ')} always wait for you.`, toggle('set-unattended', s.unattended, v => ({ unattended: v })), isChanged('unattended')),
       setting('set-master', 'Pool master', 'Answers questions when running without a person.', toggle('set-master', s.masterEnabled, v => ({ masterEnabled: v }))),
       setting('set-max-runs', 'Most agent runs per day', defaultHint('maxAgentRuns') ?? 'Empty means no limit.', maxRuns, isChanged('maxAgentRuns')),
-      setting('set-stop-at', 'Stop at usage limit', defaultHint('stopAtUsagePercent', '%') ?? 'Pauses at this share of the limit.',
+      setting('set-stop-at', 'Stop at usage limit', 'Not active: no usage source is connected, so this stops nothing. ' + (defaultHint('stopAtUsagePercent', '%') ?? ''),
         stopAt, isChanged('stopAtUsagePercent')),
       setting('set-integration', 'Integration branch', integrationHint, toggle('set-integration', s.integrationEnabled, v => ({ integrationEnabled: v }))),
       sched.row),

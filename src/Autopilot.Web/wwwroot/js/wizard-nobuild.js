@@ -1,4 +1,4 @@
-// The choice 'Add without a passing build and test' (task 644). It is offered under a failed check result, off by default.
+// The choice 'Add without a passing build and test'. It is offered under a failed check result, off by default.
 // A project added this way gets a warning on its Pool page and the first task 'Set up build and test'; the pool starts
 // no other task of it until that task is merged or the warning is turned off. The server decides; this only asks.
 import { h } from './dom.js';

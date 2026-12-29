@@ -2,7 +2,7 @@ namespace Autopilot.Core.Workspace;
 
 /// <summary>
 /// Where the sign-ins that the UI adds keep their Claude Code config folder, and the one place a config folder is ever
-/// deleted (task 850, ADR 0074). A folder is deleted only when it lies inside the sign-ins root of the workspace; the
+/// deleted (ADR 0074). A folder is deleted only when it lies inside the sign-ins root of the workspace; the
 /// default folder, the folder of this process and any folder a person gave by hand (<c>autopilot sign-in add</c>) are never deleted.
 /// </summary>
 public sealed class ClaudeSignInFolders(Workspace workspace, Func<string?>? processConfigFolder = null)

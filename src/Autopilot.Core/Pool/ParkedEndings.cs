@@ -57,7 +57,7 @@ public static class ParkedEndings
 
     /// <summary>
     /// Same, for the id the pool and the approval store know the task by: on a tracker project that is the tracker id the run was
-    /// made with (#891), not the task number.
+    /// made with, not the task number.
     /// </summary>
     public static void ApproveAssertionChanges(LocalTaskService tasks, PoolStateStore state, PoolService pool, Gate.AssertionApprovalStore approvals, int number, string id, string author, DateTimeOffset now)
     {

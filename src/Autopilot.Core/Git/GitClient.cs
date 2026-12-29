@@ -84,12 +84,17 @@ public sealed class GitClient
             name = "repo";
         }
 
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "autopilot",
-            "worktrees",
-            $"{name}-{hash}");
+        return Path.Combine(WorktreesFolder(), $"{name}-{hash}");
     }
+
+    /// <summary>
+    /// The folder that holds the worktrees of every repository. DoNotVerify: on Linux the plain call returns an empty string
+    /// when ~/.local/share does not exist yet, and the worktree root would become a relative path.
+    /// </summary>
+    public static string WorktreesFolder() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        "autopilot",
+        "worktrees");
 
     public async Task<string> GetRepositoryRootAsync(CancellationToken ct = default)
     {
@@ -594,9 +599,11 @@ public sealed class GitClient
             }
             catch (IOException)
             {
+                // Best-effort cleanup: a folder that stays locked is cleared by the next run or by hand.
             }
             catch (UnauthorizedAccessException)
             {
+                // Same as a locked folder: cleanup is best effort.
             }
         }
     }
@@ -1280,6 +1287,7 @@ public sealed class GitClient
         }
         catch (DirectoryNotFoundException)
         {
+            // Already gone: the folder is deleted, which is what was asked for.
         }
 
         return Task.CompletedTask;
@@ -1324,12 +1332,11 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 
     /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
     public string? Note => UsesOrigin
-        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({CommitId.Short(Branch.Commit, 12)}) is used"
         : StaleLocal
-            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            ? $"the local {Branch.Name} ({CommitId.Short(Branch.Commit, 12)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
             : null;
 
-    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>

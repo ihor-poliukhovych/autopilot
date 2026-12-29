@@ -10,8 +10,23 @@ namespace Autopilot.Core.PullRequests;
 /// turned on GitHub auto-merge, otherwise false. <see cref="Reason"/> says why in one sentence and never holds a secret value in full.
 /// <see cref="JudgedCommit"/> is the commit the decision was made for (ADR 0289); null for a decision stored before it existed.
 /// <see cref="SwitchOffFailed"/>: auto-merge should be off and could not be switched off; the reason says why.
+/// <see cref="Unconfirmed"/>: <c>gh</c> did not answer the call that turns it on, so whether it is on is not known.
+/// <see cref="DecidedAt"/>: when a publish stored the decision; null for a decision stored before (ADR 0306).
+/// <see cref="FailedPullRequests"/>: the numbers (comma separated) of the pull requests whose switch-off failed; null when no
+/// switch-off failed or the record is older. <see cref="PullRequest"/>: the number of the pull request the decision was made for;
+/// null for a record stored before it existed, which is then bound to the commit alone. <see cref="PublishStartedAt"/>: when a
+/// publish of the task started that has not stored its decision (ADR 0311); null when none did or the record is older.
 /// </summary>
-public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false);
+public sealed record AutoMergeDecision(bool On, string Reason, string? JudgedCommit = null, bool SwitchOffFailed = false,
+    bool Unconfirmed = false, DateTimeOffset? DecidedAt = null, string? FailedPullRequests = null, string? PullRequest = null, DateTimeOffset? PublishStartedAt = null)
+{
+    /// <summary>The number at the end of a pull request address (<c>.../pull/7</c> gives <c>7</c>); null when there is none.</summary>
+    public static string? NumberOf(string? url)
+    {
+        var last = url?.Trim().TrimEnd('/').Split('/').LastOrDefault();
+        return last is { Length: > 0 } && last.All(char.IsAsciiDigit) ? last : null;
+    }
+}
 
 /// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
 public sealed record AutoMergeOptions(
@@ -56,16 +71,25 @@ public static class AutoMergeRules
         return [.. paths.Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>The warning rule of a security task a person answered or commented on (ADR 0307): a person reviews its pull request.</summary>
+    public const string AnsweredSecurityRule = "security.answered-hold";
+
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson);
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson, answeredSecurity);
 
     /// <summary>The same decision plus ADR 0246: only a change rated low shipping risk is merged without a person; a missing, medium or high rating names itself in the reason.</summary>
-    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson);
+    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson, answeredSecurity);
 
-    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson)
+    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson, string? answeredSecurity)
     {
+        // ADR 0307: a held security task waits for a person's review, never auto-merged.
+        if (!string.IsNullOrWhiteSpace(answeredSecurity))
+        {
+            return $"not auto-merged, a person reviews the pull request: {answeredSecurity}";
+        }
+
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
         if (!string.IsNullOrWhiteSpace(contradictsPerson))
         {
@@ -203,32 +227,33 @@ public sealed class ChangeRatingStore(string folder)
 }
 
 /// <summary>The auto-merge decision of each task, kept in <c>auto-merge.json</c> in the project folder of the workspace (ADR 0235).</summary>
-public sealed class AutoMergeStore(string folder)
+public sealed class AutoMergeStore(string folder, TimeSpan? lockWait = null)
 {
     public const string FileName = "auto-merge.json";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static readonly Lock Gate = new();
 
+    /// <summary>The lock file, held around each read-modify-write: a second process (the intake) writes this file too.</summary>
+    public const string LockFileName = "auto-merge.json.lock";
+
     private string PathOfFile => Path.Combine(folder, FileName);
 
     public void Set(string taskId, AutoMergeDecision decision)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        // The wait for the lock file is outside the lock of this process: readers go on meanwhile.
+        using var _ = LockFile();
         lock (Gate)
         {
-            var data = Read();
-            data[taskId] = decision;
-            Directory.CreateDirectory(folder);
-            var temp = PathOfFile + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
-            File.Move(temp, PathOfFile, overwrite: true);
+            Write(taskId, decision);
         }
     }
 
     /// <summary>Stores <paramref name="next"/> only while the task's decision is still <paramref name="expected"/>.</summary>
     public bool Replace(string taskId, AutoMergeDecision expected, AutoMergeDecision next)
     {
+        using var _ = LockFile();
         lock (Gate)
         {
             if (Read().GetValueOrDefault(taskId) != expected)
@@ -236,8 +261,47 @@ public sealed class AutoMergeStore(string folder)
                 return false;
             }
 
-            Set(taskId, next);
+            Write(taskId, next);
             return true;
+        }
+    }
+
+    private void Write(string taskId, AutoMergeDecision decision)
+    {
+        var data = Read();
+        data[taskId] = decision;
+        // A name of its own per writer: two processes never share a temporary file.
+        var temp = $"{PathOfFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+            File.Move(temp, PathOfFile, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+        }
+    }
+
+    /// <summary>Takes the lock of all writers, in any process; waits a few seconds for the holder, then throws.</summary>
+    private FileStream LockFile()
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, LockFileName);
+        var until = TimeProvider.System.GetUtcNow() + (lockWait ?? TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (TimeProvider.System.GetUtcNow() < until)
+            {
+                Thread.Sleep(20);
+            }
         }
     }
 

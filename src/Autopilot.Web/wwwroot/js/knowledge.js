@@ -1,23 +1,24 @@
-import { get, del, post, put } from './api.js';
-import { h, clear, toast, emptyState, ask, svgIcon, badge } from './dom.js';
+import { get, post } from './api.js';
+import { h, clear, toast, emptyState, ask, badge } from './dom.js';
 import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
-import { changedThisWeek, flattenEntries, groupByKind, renderKbTree, staleSince, isoDay, KIND_ORDER, kindLabel } from './knowledge-tree.js';
-import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
+import { flattenEntries, renderKbTree } from './knowledge-tree.js';
+import { savedText, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
-import { renderEntry } from './knowledge-reader.js';
-import { renderEditor, isEditable, toBody } from './knowledge-editor.js';
+import { renderEditor } from './knowledge-editor.js';
 import { createSearch } from './knowledge-search.js';
 import { analysisAction } from './knowledge-analysis.js';
 import { renderAsk, askIcon, createAskMemory } from './knowledge-ask.js';
 import { createDecisionPanel } from './decisions-panel.js';
-import { fileOfPath, recordPath, statusText, statusTone, STATUS_FILTERS } from './decisions-model.js';
+import { fileOfPath, recordPath, statusText, statusTone } from './decisions-model.js';
 import { renderSkill, SKILL_ROUTE } from './knowledge-skill.js';
+import { createBar } from './knowledge-bar.js';
+import { buildGroups, workspaceInfo, folderInfo, staleEntries, statusRow } from './knowledge-groups.js';
+import { paintEntry } from './knowledge-entry.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
 const api = key => `/projects/${encodeURIComponent(key)}/kb`;
-const PENCIL = 'M11 2.5 13.5 5 6 12.5H3.5V10z';
 
 /** Address of an entry on the Knowledge page; the whole path is one encoded part. */
 export const entryHref = (key, path) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(path)}`;
@@ -83,33 +84,19 @@ export async function render(ctx) {
   const treeBox = h('div', { 'data-part': 'kb-tree' });
 
   // The bar: counts on the left (entries, proposals that wait, changes pending in the pull request), actions on the right.
-  const count = h('span', { 'data-part': 'kb-count' });
-  const waiting = h('span', { class: 'hot', 'data-part': 'kb-waiting' });
-  waiting.hidden = true;
-  const pendingList = h('div', { class: 'kb-pending-list', id: 'kb-pending-list', 'data-part': 'kb-pending-box' });
-  pendingList.hidden = true;
-  // The list: the files, then a row that asks the pull request host again (reads never do). The row is built once, so
-  // the button keeps the focus while the files above it are redrawn. aria-disabled, not disabled, for the same reason.
-  const pendingFiles = h('div', {});
-  const checkBtn = btn({ label: 'Check the pull request again', attrs: { 'data-part': 'kb-pending-refresh' }, onclick: () => checkPending() });
-  const checkedLine = h('span', { class: 'kb-pending-checked', 'data-part': 'kb-pending-checked', style: 'font-size: var(--fs-sm); color: var(--muted)' });
-  pendingList.append(pendingFiles, h('div', { class: 'kb-pending-act', style: 'display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-top: var(--sp-8)' }, checkBtn, checkedLine));
-  let checking = false;
-  const pendingBtn = h('button', { type: 'button', class: 'kb-pending-btn', 'data-part': 'kb-pending-btn', 'aria-expanded': 'false', 'aria-controls': 'kb-pending-list',
-    onclick: () => { pendingList.hidden = !pendingList.hidden; pendingBtn.setAttribute('aria-expanded', String(!pendingList.hidden)); } });
-  pendingBtn.hidden = true;
+  const proposalsCount = h('span', { class: 'kb-nav-count', 'data-part': 'kb-proposals-count' });
+  const bar = createBar({ base: api(key), page, phone, announce, proposalsCount, applyTree, paintTree, paintRight, focusProposals: () => proposalsBtn.focus() });
   const analysis = analysisAction({ key, onProposals: () => select(null, { open: true }) });
-  // #859: creating is a real second choice, not the next step: "+ New entry" outlined, "Add skill" quiet.
+  // Creating is a real second choice, not the next step: "+ New entry" outlined, "Add skill" quiet.
   const skillBtn = btn({ label: 'Add skill', kind: 'text', attrs: { 'data-part': 'kb-add-skill' }, onclick: () => startNew({ kind: 'skill', folder: 'skills' }) });
   const newBtn = btn({ label: 'New entry', icon: 'plus', attrs: { 'data-part': 'kb-new' }, onclick: () => startNew() });
   top.append(
     h('div', { class: 'bar kb-bar' },
-      h('div', { class: 'stats' }, count, waiting, pendingBtn),
+      h('div', { class: 'stats' }, bar.count, bar.waiting, bar.pendingBtn),
       h('div', { class: 'kb-actions' }, analysis.button, skillBtn, newBtn)),
-    analysis.status, pendingList);
+    analysis.status, bar.pendingList);
 
   // The left column: search, the proposals row (this page's inbox), then the list; search results replace the list.
-  const proposalsCount = h('span', { class: 'kb-nav-count', 'data-part': 'kb-proposals-count' });
   const proposalsBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) },
     h('span', { class: 'kb-nav-label' }, 'Proposals to review'), proposalsCount);
   // The Ask row sits right under the proposals row, hides with it while the search box has text.
@@ -122,64 +109,17 @@ export async function render(ctx) {
   const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; projectSkillBtn.hidden = on; proposalsBtn.hidden = on; askBtn.hidden = on; } });
   left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, projectSkillBtn, proposalsBtn, askBtn, treeBox));
 
-  // The number of proposals that wait: the bar, the proposals row.
-  function showWaiting(n) {
-    proposalsCount.textContent = n ? String(n) : '';
-    proposalsCount.hidden = !n;
-    waiting.hidden = !n;
-    clear(waiting);
-    if (n) waiting.append(h('b', {}, String(n)), ` ${n === 1 ? 'proposal waits' : 'proposals wait'} for you`);
-  }
-
-  // Path -> staleSince result for the entries under docs/knowledge that were not reviewed for a long time.
-  function staleEntries() {
-    const today = new Date();
-    const out = new Map();
-    for (const e of page.entries) {
-      const s = isEditable(e.path) ? staleSince(e, today) : null;
-      if (s) out.set(e.path, s);
-    }
-    return out;
-  }
-
-  // The line next to the check button: when git was read, or that the host was just asked.
-  function checkedText() {
-    if (page.checked) return 'Checked just now';
-    const at = page.viewAt ? new Date(page.viewAt) : null;
-    if (!at || Number.isNaN(at.getTime())) return '';
-    const two = n => String(n).padStart(2, '0');
-    const read = `Read from git at ${two(at.getHours())}:${two(at.getMinutes())}.`;
-    return phone() ? read : `${read} Merged or closed pull requests show after a save or a check.`;
-  }
-
   // Until the first tree answer: a line in the bar and skeleton rows in place of the list.
   function paintLoading() {
-    count.className = 'muted';
-    count.textContent = 'Loading the knowledge base…';
-    showWaiting(0);
+    bar.paintLoading();
     treeBox.setAttribute('aria-busy', 'true');
     clear(treeBox).append(...[1, 2, 3].map(() => h('div', { class: 'skeleton' })));
   }
 
   function paintTree() {
     if (page.loading) return;
-    count.className = '';
     treeBox.removeAttribute('aria-busy');
-    clear(count).append(h('b', {}, String(page.entries.length)), ` ${page.entries.length === 1 ? 'entry' : 'entries'}`);
-    const files = page.pending?.files?.length || 0;
-    pendingBtn.hidden = !files;
-    pendingBtn.textContent = files ? `${files} ${files === 1 ? 'change' : 'changes'} ${pendingLabel(page.pending).replace(/^Pending/, 'pending')} ▾` : '';
-    // On a phone the toggle keeps a touch-sized hit area and the check button fills the list.
-    pendingBtn.style.cssText = files && phone() ? 'display: inline-flex; align-items: center; min-height: var(--h-touch)' : '';
-    checkBtn.style.cssText = phone() ? 'flex: 1 1 100%' : '';
-    checkedLine.textContent = checkedText();
-    clear(pendingFiles);
-    const note = pendingNote(page.pending);
-    if (note) pendingFiles.append(note);
-    else {
-      pendingList.hidden = true;
-      pendingBtn.setAttribute('aria-expanded', 'false');
-    }
+    bar.paint();
     const system = page.groups.some(g => g.kind === 'system');
     proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode === 'read'));
     projectSkillBtn.setAttribute('aria-pressed', String(page.mode === 'skill'));
@@ -192,9 +132,9 @@ export async function render(ctx) {
     }
     const decisionGroup = page.groups.some(g => g.kind === 'adr');
     renderKbTree(treeBox, {
-      groups: displayGroups(), selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries(),
+      groups: displayGroups(), selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries(page.entries),
       groupActions: decisionGroup ? { adr: newDecisionBtn } : {},
-      groupExtras: { ...(decisionGroup ? { adr: statusRow() } : {}), ...(page.workspace ? { workspace: workspaceInfo(page.workspace) } : {}), ...(page.folder ? { folder: folderInfo(page.folder) } : {}) },
+      groupExtras: { ...(decisionGroup ? { adr: statusRow(page.status, value => { page.status = value; paintTree(); }) } : {}), ...(page.workspace ? { workspace: workspaceInfo(page.workspace) } : {}), ...(page.folder ? { folder: folderInfo(page.folder) } : {}) },
       rowBadge: path => {
         const r = decisionOf(path);
         return r ? badge(statusText(r), statusTone(r.statusKind)) : null;
@@ -202,28 +142,7 @@ export async function render(ctx) {
     });
   }
 
-  // ----- the Workspace group (task 923): what the home folder is, where it is and its content hash -----
-  function workspaceInfo(ws) {
-    return h('div', { class: 'kb-ws-info', 'data-part': 'kb-ws-info' },
-      h('p', { class: 'muted small' }, 'Shared by every project unless it sets "home": false. Agents only read it.'),
-      h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Folder '), h('code', { 'data-part': 'kb-ws-folder' }, ws.folder)),
-      ws.hash ? h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Content hash '), h('code', { 'data-part': 'kb-ws-hash' }, ws.hash)) : null,
-      ws.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-ws-warning' }, ws.warning) : null);
-  }
-
-  // ----- the Knowledge folder group (task 1197): the folder a person set in Settings; agents only read it -----
-  function folderInfo(f) {
-    return h('div', { class: 'kb-ws-info', 'data-part': 'kb-folder-info' },
-      h('p', { class: 'muted small' }, 'Your folder, set in Settings › Context and skills. Agents only read it; empty files are not given to them.'),
-      h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Folder '), h('code', { 'data-part': 'kb-folder-path' }, f.path)),
-      f.hash ? h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Content hash '), h('code', { 'data-part': 'kb-folder-hash' }, f.hash)) : null,
-      f.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-folder-warning' }, folderWarning(f)) : null);
-  }
-  // The warning of the server, with what to do next when the folder is not there.
-  const folderWarning = f => (f.exists ? f.warning : `${f.warning} Runs go on without it. Plug in the drive or change the path in Settings › Context and skills.`);
-  const filesOf = nodes => nodes.flatMap(n => (n.type === 'folder' ? filesOf(n.children || []) : [n]));
-
-  // ----- the Decisions group (task 832): the same records the old Decisions tab listed, with its actions -----
+  // ----- the Decisions group: the same records the old Decisions tab listed, with its actions -----
   const decisionOf = path => { const f = fileOfPath(path); return f ? decisions.state.items.find(r => r.file === f) ?? null : null; };
   // The tree groups, with the status chip of the Decisions group applied to its rows.
   function displayGroups() {
@@ -231,14 +150,6 @@ export async function render(ctx) {
     return page.groups.map(g => g.kind !== 'adr' ? g : { ...g, entries: g.entries.filter(e => decisionOf(e.path)?.statusKind === page.status) });
   }
   const newDecisionBtn = btn({ label: 'New decision', icon: 'plus', attrs: { 'data-part': 'dec-new' }, onclick: () => startNewDecision() });
-  // The chip row under the Decisions row: shown only while the group is open (the tree draws it then).
-  function statusRow() {
-    return h('div', { class: 'dec-chips', role: 'group', 'aria-label': 'Filter decisions by status', 'data-part': 'dec-status' },
-      STATUS_FILTERS.map(([value, label]) => h('button', {
-        type: 'button', class: 'dec-chip' + (page.status === value ? ' on' : ''), 'data-part': 'dec-chip', 'data-status': value, 'aria-pressed': String(page.status === value),
-        onclick: () => { page.status = value; paintTree(); },
-      }, value ? label : 'All')));
-  }
   const decisions = createDecisionPanel({
     key, pane, announce,
     onOpen: file => select(recordPath(file)),
@@ -260,14 +171,6 @@ export async function render(ctx) {
     showEntry();
   }
 
-  // The Decisions group is always there once the project has entries, so "New decision" has a place before the first record.
-  function withDecisions(groups) {
-    if (!page.entries.length || groups.some(g => g.kind === 'adr')) return groups;
-    const at = groups.findIndex(g => KIND_ORDER.indexOf(g.kind) > KIND_ORDER.indexOf('adr') || KIND_ORDER.indexOf(g.kind) < 0);
-    const empty = { kind: 'adr', label: kindLabel('adr'), entries: [] };
-    return at < 0 ? [...groups, empty] : [...groups.slice(0, at), empty, ...groups.slice(at)];
-  }
-
   // One tree answer: the entries, what is pending and how many proposals wait (the proposals view also reports the
   // number after each decision).
   function applyTree(tree) {
@@ -277,23 +180,10 @@ export async function render(ctx) {
     page.viewAt = tree.viewAt || null;
     page.skill = tree.projectSkill || null;
     page.checked = false;
-    // The System group comes first: generated pages, read only, never counted as entries.
-    const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
-    // The Workspace group sits next to it: the entries of the home folder, which are edited in place.
     page.workspace = tree.workspace || null;
-    const workspace = (page.workspace?.entries || []).map(e => ({ path: e.path, title: e.title, kind: e.kind || 'note', tags: e.tags || [] }));
-    // The Knowledge folder group follows Workspace: drawn whenever the server sends it (even with no files or a warning), never without the setting.
     page.folder = tree.folder || null;
-    const folderFiles = page.folder ? filesOf(page.folder.nodes || []).map(n => ({ path: n.path, title: n.empty ? n.name : (n.title || n.name), kind: 'folder' })) : [];
-    const recent = changedThisWeek(page.entries, new Date());
-    page.groups = [
-      ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
-      ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
-      ...(page.workspace && (workspace.length || page.workspace.warning) ? [{ kind: 'workspace', label: 'Workspace', entries: workspace }] : []),
-      ...(page.folder ? [{ kind: 'folder', label: 'Knowledge folder', entries: folderFiles, nodes: page.folder.nodes || [], count: page.folder.count ?? folderFiles.length }] : []),
-      ...withDecisions(groupByKind(page.entries)),
-    ];
-    if (typeof tree.proposals === 'number') showWaiting(tree.proposals);
+    page.groups = buildGroups(tree, page);
+    if (typeof tree.proposals === 'number') bar.showWaiting(tree.proposals);
   }
 
   async function loadTree() {
@@ -306,34 +196,6 @@ export async function render(ctx) {
     await decisions.load();
     page.loading = false;
     paintTree();
-  }
-
-  // "Check the pull request again": the one read that asks the pull request host.
-  async function checkPending() {
-    if (checking) return;
-    checking = true;
-    const number = page.pending?.number;
-    checkBtn.setAttribute('aria-disabled', 'true');
-    checkBtn.setAttribute('aria-busy', 'true');
-    clear(checkBtn).append(h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Checking the pull request…');
-    try {
-      applyTree(await get(`${api(key)}/tree?refresh=true`));
-      page.checked = true;
-      paintTree();
-      if (!page.pending) {
-        // The open entry loses its "A change waits" bar too; an editor is left alone.
-        if (page.mode === 'read' && page.selected) await paintRight();
-        announce.textContent = `${number ? `PR #${number}` : 'The pull request'} is merged or closed; nothing is pending`;
-        proposalsBtn.focus();
-      }
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      checking = false;
-      checkBtn.removeAttribute('aria-disabled');
-      checkBtn.removeAttribute('aria-busy');
-      checkBtn.textContent = 'Check the pull request again';
-    }
   }
 
   // Only the newest pick may draw the right pane: a slow answer for an older pick is dropped.
@@ -366,97 +228,10 @@ export async function render(ctx) {
       clear(pane);
       announce.textContent = 'Knowledge proposals';
       const titles = new Map(page.entries.map(e => [e.path, e.title]));
-      await renderProposals({ view: pane, key, titles, changed: loadTree, onCount: n => { if (n !== null) showWaiting(n); }, onDirty: dirty => { page.dirty = dirty; } });
+      await renderProposals({ view: pane, key, titles, changed: loadTree, onCount: n => { if (n !== null) bar.showWaiting(n); }, onDirty: dirty => { page.dirty = dirty; } });
       return;
     }
-    let entry;
-    try {
-      entry = await get(`${api(key)}/entry?path=${encodeURIComponent(page.selected)}`);
-    } catch (e) {
-      if (mine !== drawn) return;
-      clear(pane).append(h('div', { class: 'card kb-pane' }, emptyState(e.message, null, 'Cannot open this entry'),
-        h('p', { class: 'kb-pane-act' }, btn({ label: 'Show the proposals', onclick: () => select(null, { open: true }) }))));
-      announce.textContent = 'Cannot open this entry';
-      return;
-    }
-    if (mine !== drawn) return;
-    if (page.mode === 'edit' && !entry.generated && isEditable(entry.path)) {
-      clear(pane).append(editor(entry));
-      announce.textContent = `Editing ${entry.title || entry.path}`;
-      return;
-    }
-    page.mode = 'read';
-    const known = new Set(page.entries.map(x => x.path));
-    // Edit is a pencil next to the title (D-087 rule 4); Delete is the red outline button and always asks.
-    const editable = isEditable(entry.path);
-    // An entry of the person's knowledge folder is only read: the pencil stays, disabled, and says why.
-    const fromFolder = !!entry.folder;
-    const edit = entry.generated ? null : h('button', {
-      type: 'button', class: 'bt i', 'data-part': 'kb-edit', disabled: !editable,
-      title: fromFolder ? 'Autopilot only reads this folder. Edit the file in your own editor, then reload the page.' : editable ? 'Edit this entry' : 'Files outside docs/knowledge are read only here',
-      'aria-label': fromFolder ? 'Edit (not available)' : 'Edit this entry',
-      onclick: () => { page.mode = 'edit'; paintRight(); },
-    }, svgIcon(PENCIL, 14, 16));
-    // Only entries under docs/knowledge can be deleted here; decision records have their own reader (decisions-panel.js).
-    const remove = !entry.generated && editable
-      ? btn({ label: 'Delete', kind: 'danger', attrs: { 'data-part': 'kb-delete' }, onclick: ev => removeEntry(entry, ev.currentTarget) })
-      : null;
-    const pending = pendingPaths(page.pending).has(entry.path) ? { label: pendingLabel(page.pending), url: page.pending?.url || null } : null;
-    // Only entries this page can save get the not-reviewed bar.
-    const stale = !entry.generated && !entry.home && editable ? staleSince(entry) : null;
-    clear(pane).append(renderEntry({ entry, key, known, pending, stale, onMarkReviewed: () => markReviewed(entry), onOpen: path => select(path), actions: [edit, remove].filter(Boolean) }));
-    announce.textContent = `Opened ${entry.title || entry.path}`;
-  }
-
-  // Saves the entry as it is with `reviewed` set to today, through the same PUT as the editor. True when it worked.
-  async function markReviewed(entry) {
-    const values = {
-      path: entry.path, title: entry.title || '', kind: entry.kind, tags: (entry.tags || []).join(', '), status: entry.status || '',
-      updated: entry.updated || '', reviewed: isoDay(), sources: (entry.sources || []).join(', '), always: !!entry.always,
-      roles: (entry.roles || []).join(', '), markdown: entry.markdown ?? '',
-    };
-    let saved;
-    try {
-      saved = await put(`${api(key)}/entry`, toBody(values, entry.version));
-    } catch (e) {
-      announce.textContent = `Mark reviewed failed: ${e.message}`;
-      toast(`Mark reviewed failed: ${e.message}`, true);
-      return false;
-    }
-    toast(savedText(`Saved ${saved?.path || entry.path}.`, saved?.update));
-    await loadTree();
-    await select(entry.path, { force: true });
-    announce.textContent = `Marked ${entry.path} reviewed`;
-    return true;
-  }
-
-  // Asks first and names the entry and the entries that link to it; a failed DELETE leaves the entry open.
-  async function removeEntry(entry, button) {
-    const links = entry.linkedFrom || [];
-    const body = [
-      h('p', {}, 'Delete ', h('strong', {}, entry.title || entry.path), ' (', h('code', {}, entry.path), ')? The file is removed from the working copy; nothing is committed.'),
-      links.length
-        ? h('div', { class: 'kb-delete-links', 'data-part': 'kb-delete-links' },
-          h('p', {}, links.length === 1 ? 'One entry links to it and its link will break:' : `${links.length} entries link to it and their links will break:`),
-          h('ul', {}, links.map(l => h('li', {}, l.title || l.path, l.title ? h('span', { class: 'muted small' }, ` ${l.path}`) : null))))
-        : h('p', { class: 'muted small', 'data-part': 'kb-delete-links' }, 'No other entry links to it.'),
-    ];
-    const ok = await ask({ title: 'Delete this entry?', body, confirm: 'Delete', danger: true });
-    if (!ok) return;
-    if (button) button.disabled = true;
-    let deleted = null;
-    try {
-      deleted = await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
-    } catch (e) {
-      if (button) button.disabled = false;
-      announce.textContent = `Delete failed: ${e.message}`;
-      toast(e.message, true);
-      return;
-    }
-    toast(savedText(`Deleted ${entry.path}.`, deleted?.update));
-    await loadTree();
-    await select(null, { force: true });
-    announce.textContent = `Deleted ${entry.path}`;
+    await paintEntry({ pane, key, base: api(key), page, announce, current: () => mine === drawn, editor, select, loadTree, paintRight });
   }
 
   function editor(entry) {

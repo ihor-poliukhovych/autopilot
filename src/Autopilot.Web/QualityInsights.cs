@@ -7,7 +7,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web;
 
-/// <summary>Gathers the stored facts of a project for the quality metrics of the Insights panel (task 678).</summary>
+/// <summary>Gathers the stored facts of a project for the quality metrics of the Insights panel.</summary>
 public static class QualityInsights
 {
     /// <summary>A task is near the gate cap from this share of a limit.</summary>
@@ -66,7 +66,7 @@ public static class QualityInsights
         return QualityMetrics.Build(new QualityInput(tasks, waits, decisions, now));
     }
 
-    /// <summary>Collects the facts of the funnel by week (task 1069) with the same release selection as <see cref="For"/>.</summary>
+    /// <summary>Collects the facts of the funnel by week with the same release selection as <see cref="For"/>.</summary>
     public static async Task<QualityFunnel> FunnelForAsync(ProjectScope scope, DateTimeOffset now, int weeks, Func<string, bool>? inRelease, CancellationToken ct = default)
     {
         var counts = inRelease ?? (_ => true);

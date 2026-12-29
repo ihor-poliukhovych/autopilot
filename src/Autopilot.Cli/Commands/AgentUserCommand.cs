@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Autopilot.Core.AgentUser;
+using Autopilot.Core.Git;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Cli.Commands;
@@ -50,5 +51,5 @@ public static class AgentUserCommand
     }
 
     private static string DefaultWorktrees() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "autopilot", "worktrees");
+        GitClient.WorktreesFolder();
 }

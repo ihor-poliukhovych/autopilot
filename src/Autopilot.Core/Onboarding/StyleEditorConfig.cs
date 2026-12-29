@@ -53,8 +53,8 @@ public static class StyleEditorConfig
         var path = Path.Combine(repoRoot, ".editorconfig");
         string? text = null;
         try { if (File.Exists(path)) text = File.ReadAllText(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException) { /* An unreadable .editorconfig gives the same 'unknown' facts as a missing one. */ }
+        catch (UnauthorizedAccessException) { /* Same as above. */ }
         return Parse(text);
     }
 }

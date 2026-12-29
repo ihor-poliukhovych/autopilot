@@ -38,7 +38,7 @@ const sectionFor = id => (id === SETUP.id ? SETUP : sectionById(id));
  * The Settings page: a left list of sections, one section on screen at a time. The body of a section is built
  * from the same STEPS components as the setup wizard (setupform.js), and only when the section is opened, so
  * nothing is read or checked for sections nobody looks at. Save is per section (settingsmodel.js).
- * No Save shows before something changed (#859): then one bar under the section names the changes, with a quiet
+ * No Save shows before something changed: then one bar under the section names the changes, with a quiet
  * Discard and one blue Save, and each changed field gets a blue border. The project name is one of those changes.
  */
 export async function render({ view, key, rest = [], refreshState, onChecklist = () => {} }) {
@@ -98,7 +98,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
   // The display name shown in the switcher and on the home cards; the key (folder names) never changes.
   const nameInput = h('input', { type: 'text', class: 'set-name-input', id: 'project-display-name', maxlength: '80', autocomplete: 'off', value: draft.displayName ?? '' });
   const nameResult = h('div', { 'aria-live': 'polite' });
-  // The name has no Save of its own (#859): a change shows in the bar under the section, and its Save renames.
+  // The name has no Save of its own: a change shows in the bar under the section, and its Save renames.
   const nameChanged = () => nameInput.value.trim() !== (original.displayName ?? '').trim();
   async function saveName(result) {
     clear(nameResult);
@@ -247,7 +247,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       h('ul', {}, ...changes.map(c => h('li', { 'data-changed': c.path }, h('b', {}, c.label), `: ${c.old} → ${c.new}`)))));
   }
 
-  let publisherBox = null; // the publisher card of the open Tasks section, re-read after a save (task 1134)
+  let publisherBox = null; // the publisher card of the open Tasks section, re-read after a save
 
   async function saveSection(id, result) {
     clear(result);
@@ -402,7 +402,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
   /** A step of the wizard as a card; its Check button runs only when pressed. */
   function stepCard(def, sectionId) {
     const results = h('div', { 'aria-live': 'polite' });
-    // Quiet helpers (#859): they must not look like Save.
+    // Quiet helpers: they must not look like Save.
     const checkBtn = h('button', { type: 'button', class: 'bt g', 'data-action': 'check' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
     const detectBtn = rulesOf(sectionId).some(r => r.detectable)
@@ -593,7 +593,7 @@ function kbFolderCard(draft, key) {
     if (problem) {
       input.setAttribute('aria-invalid', 'true');
       input.setAttribute('aria-describedby', 'kb-folder-problem');
-      clear(status).append(h('p', { class: 'small', id: 'kb-folder-problem', 'data-part': 'kb-folder-problem', style: 'color: var(--red)' }, problem));
+      clear(status).append(h('p', { class: 'small folder-problem', id: 'kb-folder-problem', 'data-part': 'kb-folder-problem' }, problem));
     } else {
       input.removeAttribute('aria-invalid');
       input.setAttribute('aria-describedby', 'kb-folder-hint');
@@ -640,7 +640,7 @@ async function contextEditor(view, key, draft) {
   const select = h('select', { 'aria-label': 'Context file' }, [h('option', { value: '' }, files.length ? 'Choose a file' : 'No context files yet'), ...files.map(f => h('option', { value: f }, f))]);
   const newPath = h('input', { type: 'text', class: 'mono', placeholder: 'docs/agent-rules.md', 'aria-label': 'New file path' });
   const editor = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'File text' });
-  // Like the rest of the page, Save shows only once the text changed (#859).
+  // Like the rest of the page, Save shows only once the text changed.
   const save = h('button', { class: 'bt p', type: 'button', hidden: true }, 'Save document');
   let current = null;
 

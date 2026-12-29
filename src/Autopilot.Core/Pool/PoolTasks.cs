@@ -47,6 +47,9 @@ public sealed record IntegrationResult(bool Merged, string Message)
 
     /// <summary>Set when the merge itself worked but the remote copy of the branch was not updated or has moved (ADR 0124); null otherwise.</summary>
     public string? RemoteWarning { get; init; }
+
+    /// <summary>Set on the merge that created a new integration branch in a running pool (ADR 0291): the branch, and what was carried or put back. Null otherwise.</summary>
+    public IReadOnlyList<string>? SwitchNotes { get; init; }
 }
 
 /// <summary>What the stored triage of a task says.</summary>
@@ -150,7 +153,7 @@ public interface IPoolTasks
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
     /// <summary>
-    /// Task 861: the result of a task whose work the active integration branch already holds, whatever put it back in the
+    /// The result of a task whose work the active integration branch already holds, whatever put it back in the
     /// queue. The pool then runs no agent and the re-check never puts such a task back. Needs no run checkpoint.
     /// <see cref="Pipeline.ImplementResult.Message"/> says where it is merged. Null when the task is not on the branch.
     /// </summary>
@@ -205,16 +208,16 @@ public interface IPoolTasks
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 
     /// <summary>
-    /// Task 748: creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
+    /// Creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
     /// source cannot (a tracker's tasks): the task is then left to a person.
     /// </summary>
     Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>?>(null);
 
-    /// <summary>Task 748: replaces the title and text of a task. False when the source cannot write the task.</summary>
+    /// <summary>Replaces the title and text of a task. False when the source cannot write the task.</summary>
     Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) => Task.FromResult(false);
 
-    /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
+    /// <summary>Closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
     Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>Closes a task whose work is already in the base branch: the evidence goes into a comment first. False when it cannot be closed here.</summary>
@@ -233,7 +236,7 @@ public static partial class PoolTaskHints
 {
     /// <summary>
     /// Glob patterns from a line such as <c>Paths: src/Billing/**, tests/Billing.Tests/**</c>. Empty when there is none.
-    /// Task 821: a part may carry a note in parentheses, such as <c>src/X (a.cs, b.cs)</c>. Commas inside the note do not
+    /// A part may carry a note in parentheses, such as <c>src/X (a.cs, b.cs)</c>. Commas inside the note do not
     /// split the line, and <see cref="GlobsFrom"/> reads each part as real globs, so no pattern holds a space or a parenthesis.
     /// </summary>
     public static IReadOnlyList<string> PathsFrom(string body)
@@ -347,10 +350,10 @@ public static class PathOverlap
     /// <summary>The first pair of patterns (one of each set) that can match the same file, or null when the sets are disjoint.</summary>
     public static (string First, string Second)? Find(IReadOnlyList<string> first, IReadOnlyList<string> second)
     {
-        foreach (var a in first)
+        foreach (var a in first.Where(p => !IsExclusion(p)))
         {
             var left = Prefix(a);
-            foreach (var b in second)
+            foreach (var b in second.Where(p => !IsExclusion(p)))
             {
                 var right = Prefix(b);
                 if (!StartsWith(left, right) && !StartsWith(right, left))
@@ -455,6 +458,9 @@ public static class PathOverlap
         string.Equals(Clean(pair.First), Clean(pair.Second), StringComparison.OrdinalIgnoreCase)
             ? $"both change {Clean(pair.First)}"
             : $"{Clean(pair.First)} and {Clean(pair.Second)} cover the same files";
+
+    // An entry with "!" names what the task leaves out, never a file it writes.
+    private static bool IsExclusion(string pattern) => pattern.TrimStart().StartsWith('!');
 
     private static string Clean(string pattern) => pattern.Trim().Replace('\\', '/').TrimStart('/');
 

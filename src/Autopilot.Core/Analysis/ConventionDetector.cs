@@ -231,6 +231,7 @@ public static class ConventionDetector
         }
         catch (JsonException)
         {
+            // An unreadable package.json has no script to report; the caller then finds no command.
         }
 
         return null;

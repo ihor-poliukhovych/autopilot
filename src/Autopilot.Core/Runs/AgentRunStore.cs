@@ -58,7 +58,7 @@ public static class AgentRunRoles
 }
 
 /// <summary>
-/// The verdict stored on a reviewer step (#495), in its outcome column; its details say how many blocking findings it gave ("2 findings").
+/// The verdict stored on a reviewer step, in its outcome column; its details say how many blocking findings it gave ("2 findings").
 /// A reviewer step stored before these words has no outcome.
 /// </summary>
 public static class ReviewerOutcomes
@@ -184,7 +184,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         }
     }
 
-    // An implementer step that ended without success is the automation event task-run-failed (task 585, ADR 0110).
+    // An implementer step that ended without success is the automation event task-run-failed (ADR 0110).
     private void RecordFailure(long id, DateTimeOffset at, string? error)
     {
         using var connection = Open();
@@ -432,6 +432,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 
@@ -444,6 +445,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 
@@ -457,6 +459,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 
@@ -469,6 +472,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 
@@ -485,6 +489,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 
@@ -501,6 +506,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The log is a record, not a gate: a failed write never stops the run.
         }
     }
 

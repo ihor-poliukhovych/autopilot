@@ -3,7 +3,7 @@ import { post } from './api.js';
 import { btn } from './buttons.js';
 
 /**
- * The final PR link in the branch row of Settings in effect: a link to it while it is open, null otherwise (#858). Opening the draft is not here:
+ * The final PR link in the branch row of Settings in effect: a link to it while it is open, null otherwise. Opening the draft is not here:
  * it is the blue step of the "ready for you" state line, or an item of the header's ⋯ menu (openFinalPr).
  */
 export function finalPrControl(key, i) {
@@ -12,8 +12,8 @@ export function finalPrControl(key, i) {
 }
 
 /**
- * The button that opens the final PR of a release branch (task 804): offered when the branch has merges and no PR yet, else null.
- * It stands in the action row under the tiles (task 1257); the link of an open PR is finalPrControl.
+ * The button that opens the final PR of a release branch: offered when the branch has merges and no PR yet, else null.
+ * It stands in the action row under the tiles; the link of an open PR is finalPrControl.
  */
 export function releaseFinalPrButton(key, i, reload, release) {
   if (!i || !i.enabled || !i.branch || !(i.merges || []).length || i.finalPrUrl) return null;
@@ -79,7 +79,7 @@ export function groupByDay(merges, now = new Date()) {
 const mergeRow = m => h('li', { class: 'integration-row' }, `#${m.workItemId} (${m.taskBranch}) `, h('span', { class: 'muted' }, ago(m.mergedAt)));
 
 /** The merged-task list: 5 newest when collapsed, every merge grouped by day when expanded. */
-export function mergesList(merges) {
+export function mergesList(merges, now = new Date()) {
   const holder = h('div', { class: 'integration-merges', 'data-part': 'integration-merges' });
   if (!merges.length) return holder;
   const sorted = newestFirst(merges);
@@ -88,7 +88,7 @@ export function mergesList(merges) {
     put(clear(holder),
       h('p', { class: 'muted small', 'data-part': 'integration-count' }, `${sorted.length} ${sorted.length === 1 ? 'task' : 'tasks'} merged`),
       expanded
-        ? h('div', {}, groupByDay(sorted).map(g => h('div', { class: 'integration-day' },
+        ? h('div', {}, groupByDay(sorted, now).map(g => h('div', { class: 'integration-day' },
             h('h3', { class: 'integration-day-heading' }, g.label),
             h('ul', { class: 'integration-list' }, g.merges.map(mergeRow)))))
         : h('ul', { class: 'integration-list' }, sorted.slice(0, COLLAPSED_COUNT).map(mergeRow)),

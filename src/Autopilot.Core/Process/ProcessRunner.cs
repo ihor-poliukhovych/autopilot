@@ -232,7 +232,7 @@ public static class ProcessRunner
 
 /// <summary>
 /// The child processes this process started through <see cref="ProcessRunner"/> and that have not ended. The pool's heartbeat
-/// asks it whether a silent step still has a live process behind it (task 1001).
+/// asks it whether a silent step still has a live process behind it.
 /// </summary>
 public static class ChildProcesses
 {

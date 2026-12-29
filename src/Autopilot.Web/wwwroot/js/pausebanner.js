@@ -5,7 +5,7 @@ import { addSignInButton, signInGuide } from './claudeaccount.js';
 // The banner under the site header while a pool is paused because of the Claude Code account (D-063): the account,
 // the reset time as HH:mm, a countdown, "Resume now" and "Add a sign-in". Hidden otherwise.
 // A usage limit ends at a known time. A sign-in error has no countdown: it waits for a person.
-// The Pool page hides it (#858): its state line already says the pause and holds the one Resume and the one Sign in.
+// The Pool page hides it: its state line already says the pause and holds the one Resume and the one Sign in.
 
 const REFRESH_MS = 15000;
 const two = n => String(n).padStart(2, '0');

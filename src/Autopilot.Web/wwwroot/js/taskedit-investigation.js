@@ -19,7 +19,7 @@ export function investigationPanel({ investigation, projectKey, id, start, onSta
   el.append(h('div', { class: 'te-spec-head' }, h('h3', { class: 'te-spec-title' }, 'Investigation'), ...chips));
 
   if (v.hasReport) {
-    el.append(h('pre', { class: 'te-inv-report', 'data-part': 'te-inv-report', style: 'white-space: pre-wrap' }, v.markdown || ''));
+    el.append(h('pre', { class: 'te-inv-report', 'data-part': 'te-inv-report' }, v.markdown || ''));
   } else {
     el.append(h('p', { class: 'te-empty muted', 'data-part': 'te-inv-empty' }, v.isQuestion
       ? 'Not investigated yet. Autopilot investigates a question after triage; Investigate does it now.'

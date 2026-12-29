@@ -52,7 +52,7 @@ public sealed record ImplementResult(
     /// </summary>
     public string? QuestionReason { get; init; }
 
-    /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it (task 1068).</summary>
+    /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it.</summary>
     public string? HeadCommit { get; init; }
 
     /// <summary>
@@ -67,16 +67,16 @@ public sealed record ImplementResult(
     /// </summary>
     public string? AssertionChangeReason { get; init; }
 
-    /// <summary>How a person approves a change held for its assertions, whichever command ran the task (#891).</summary>
+    /// <summary>How a person approves a change held for its assertions, whichever command ran the task.</summary>
     public static string ApproveHint(string id) =>
         $"To approve: run 'autopilot pool approve-assertions {id}' or use \"Approve these assertion changes\" in the Inbox";
 
     /// <summary>
-    /// The gate's <c>paths.needs-person</c> warning of a published change (ADR 0258): the change touches a path that always needs a
-    /// person, so its pull request waits for a person's review. Null for any other result.
+    /// The warning that holds a published change for a person: <c>paths.needs-person</c> (ADR 0258: it touches a path that always
+    /// needs one) or <c>security.answered-hold</c> (ADR 0307), so its pull request waits for a person's review. Null for any other result.
     /// </summary>
     public GateFinding? NeedsPersonHold =>
-        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId == "paths.needs-person") : null;
+        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId is "paths.needs-person" or PullRequests.AutoMergeRules.AnsweredSecurityRule) : null;
 }
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>

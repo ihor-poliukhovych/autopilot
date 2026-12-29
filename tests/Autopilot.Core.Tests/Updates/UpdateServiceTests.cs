@@ -107,6 +107,7 @@ public sealed class UpdateServiceTests : IDisposable
     private static RunOutcome Healthy(string[] call) => call switch
     {
         ["git", "status", ..] => new RunOutcome(0, string.Empty),
+        ["git", "ls-files", ..] => new RunOutcome(0, string.Empty),
         ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
         ["git", "rev-list", ..] => new RunOutcome(0, "1234\n"),
         ["dotnet", "tool", "list", ..] => new RunOutcome(0, "Package Id   Version   Commands\nautopilot    0.9.0     autopilot\n"),
@@ -847,8 +848,10 @@ public sealed class UpdateServiceTests : IDisposable
         var folder = Path.Combine(UpdatesFolder(workspace), "0.9.0-main.1234");
         Assert.Equal(
             [
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--porcelain", "--untracked-files=no"],
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                ["git", "fetch", "origin", "main"],
+                ["git", "ls-files", "--others", "--exclude-standard"],
                 ["git", "pull", "--ff-only", "origin", "main"],
                 ["git", "tag", "--merged", "HEAD", "--list", "v*"],
                 ["git", "rev-list", "--count", "HEAD"],

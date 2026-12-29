@@ -172,6 +172,77 @@ public sealed class PoolAnswerAheadTests : IDisposable
         Assert.Empty(_state.Parked());
     }
 
+    // The task leaves the queue while the answer is stored; a person's removal is recorded at the given time (null: none).
+    private void LeaveWhileAnswered(Func<DateTimeOffset?> personRemovedAt)
+    {
+        var removed = false;
+        _tasks.Retriage = id =>
+        {
+            bool answered;
+            lock (_tasks.Answers) { answered = _tasks.Answers.Any(a => a.Id == id); }
+            if (id == "4" && answered && !removed)
+            {
+                _pool.Remove("4");
+                if (personRemovedAt() is { } at)
+                {
+                    new PushedHeadStore(_workspace, "demo").MarkRemovedByPerson("4", at);
+                }
+
+                removed = true;
+            }
+
+            return _answered.Contains(id) && !answered
+                ? new PoolTriage(PoolTriageState.NeedsHuman, "Which one? Option 1 (recommended) or option 2.")
+                : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+    }
+
+    [Fact]
+    public async Task A_task_a_person_removed_while_the_master_answered_is_not_queued_again()
+    {
+        LeaveWhileAnswered(() => _clock.GetUtcNow());
+        var (run, gate) = Start("4");
+
+        await WaitAsync(() => HasAnswer("4"));
+        await AheadDoneAsync();
+        gate.SetResult();
+        var result = await run;
+
+        Assert.DoesNotContain(result.Done, d => d.WorkItemId == "4");
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == "4");
+    }
+
+    [Fact]
+    public async Task A_removal_record_older_than_the_answer_does_not_stop_a_lost_task_from_being_queued_again()
+    {
+        LeaveWhileAnswered(() => _clock.GetUtcNow().AddHours(-1));
+        var (run, gate) = Start("4");
+
+        await WaitAsync(() => HasAnswer("4"));
+        await AheadDoneAsync();
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Contains(result.Done, d => d.WorkItemId == "4");
+    }
+
+    [Fact]
+    public async Task After_pool_add_a_task_removed_before_is_queued_again_when_it_is_lost()
+    {
+        var store = new PushedHeadStore(_workspace, "demo");
+        store.MarkRemovedByPerson("4", _clock.GetUtcNow().AddHours(1));
+        store.ClearRemoved("4");
+        LeaveWhileAnswered(() => null);
+        var (run, gate) = Start("4");
+
+        await WaitAsync(() => HasAnswer("4"));
+        await AheadDoneAsync();
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Contains(result.Done, d => d.WorkItemId == "4");
+    }
+
     [Theory]
     [InlineData(ImplementOutcome.NotFound)]
     [InlineData(ImplementOutcome.NotReady)]

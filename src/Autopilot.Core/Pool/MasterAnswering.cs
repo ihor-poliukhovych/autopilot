@@ -6,7 +6,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// Set when the master answers a question of a task outside the pool (#843): the decision is stored with the
+/// Set when the master answers a question of a task outside the pool: the decision is stored with the
 /// <c>OutsidePool</c> flag and the triage verdict as it was, so that Undo restores the question.
 /// </summary>
 /// <param name="PersonTask">The task is labelled <c>person</c>; the last option leaves it to a person.</param>
@@ -23,8 +23,8 @@ internal sealed class MasterAnswering(PoolRunOptions options)
     private readonly PoolRunOptions _options = options;
 
     /// <summary><c>Park</c>: leave the task for a person. <c>Stop</c>: the budget is used up, the task stays queued and the pool stops.</summary>
-    /// <summary><c>HelperDown</c>: the master gave no answer on any try (task 745), so the pool pauses instead of parking.</summary>
-    /// <summary><c>Held</c>: the master's decision limit is reached (task 747), so the task stays queued and waits; the text says until when.</summary>
+    /// <summary><c>HelperDown</c>: the master gave no answer on any try, so the pool pauses instead of parking.</summary>
+    /// <summary><c>Held</c>: the master's decision limit is reached, so the task stays queued and waits; the text says until when.</summary>
     /// <summary><c>Rule</c>: in Autopilot mode, the <see cref="DeferRules"/> category of a park, for the weekly counts.</summary>
     internal sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null, ParkCode? Code = null, string? HelperDown = null, string? Held = null, string? Rule = null);
 
@@ -86,7 +86,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
         // Autopilot mode: security stays with a person by code too, not only by what the master says.
         if (selfAnswer)
         {
-            var labelled = info?.Labels?.Contains(AlreadyDoneClose.SecurityLabel, StringComparer.OrdinalIgnoreCase) == true;
+            var labelled = SecurityTask.IsLabelled(info?.Labels);
             if (labelled || DeferRules.LoosensACheck($"{info?.Title}\n{question}\n{string.Join('\n', options)}"))
             {
                 // ADR 0226: a person answered this task's question and the text is unchanged: the person decided, the task runs.
@@ -105,7 +105,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
             selfCategory = skipped.Category;
         }
 
-        // Task 844: triage asks again what the master decided, worded or ordered differently: carry the decision over by the
+        // Triage asks again what the master decided, worded or ordered differently: carry the decision over by the
         // meaning of its option, with no master run and no place in the decision window.
         if (review?.PersonTask != true && CarryOver(id, question, options) is { } carry)
         {
@@ -124,7 +124,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
             return new AnswerVerdict(null, carry.Decision.Category ?? selfCategory);
         }
 
-        // Task 747: at the decision limit the task is not parked; it stays queued until the window frees a place.
+        // At the decision limit the task is not parked; it stays queued until the window frees a place.
         if (!decisionLimit.TryReserve())
         {
             return new AnswerVerdict(null, null, Held: decisionLimit.WaitText());
@@ -158,7 +158,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
             var asked = new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended, selfAnswer);
             var answer = await master.DecideAsync(asked, ct).ConfigureAwait(false);
 
-            // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.
+            // A master run that gave no answer is asked again after a pause; the task's retries are not touched.
             for (var retry = 0; answer.NoAnswer && !IsInfrastructure(answer.Failure) && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
             {
                 await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
@@ -260,7 +260,7 @@ internal sealed class MasterAnswering(PoolRunOptions options)
         return decision;
     }
 
-    // The earlier decision a new question repeats by the meaning of its options (task 844); the stored ones, else this run's.
+    // The earlier decision a new question repeats by the meaning of its options; the stored ones, else this run's.
     internal TriageRepeat.Carry? CarryOver(string id, string question, IReadOnlyList<string> options)
     {
         if (options.Count == 0)

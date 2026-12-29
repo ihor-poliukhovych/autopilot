@@ -6,7 +6,7 @@ namespace Autopilot.Core.Pipeline;
 public sealed partial class AutopilotPipeline
 {
     /// <summary>
-    /// Runs <c>commands.regenerate</c> in the worktree before the gate (#659): after the implementer's last change, after the
+    /// Runs <c>commands.regenerate</c> in the worktree before the gate: after the implementer's last change, after the
     /// base branch was merged in and after a fix round. Files that changed are committed on their own. The messages of the
     /// commands that failed go to the gate as findings; a project without the setting costs nothing.
     /// </summary>

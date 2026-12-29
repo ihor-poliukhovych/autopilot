@@ -75,6 +75,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             }
             catch (IOException)
             {
+                // The leak is reported below; a session folder that stays behind is only clutter.
             }
 
             throw new EvalAnswerKeyException(

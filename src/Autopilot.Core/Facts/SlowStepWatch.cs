@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Autopilot.Core.Facts;
 
-/// <summary>One gate step that took more than twice the median of the earlier runs of the same project (task 1189).</summary>
+/// <summary>One gate step that took more than twice the median of the earlier runs of the same project.</summary>
 public sealed record SlowStep(string Label, string Step, string Command, double Seconds, double MedianSeconds, int Runs, DateTimeOffset At, string Machine);
 
 /// <summary>

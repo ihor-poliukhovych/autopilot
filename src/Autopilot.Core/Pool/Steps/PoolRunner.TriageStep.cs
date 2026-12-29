@@ -27,7 +27,7 @@ public sealed partial class PoolRunner
         return StepResult.Go(RunState.Triaged);
     }
 
-    // Task 907: triages a task again that the triage step refused because its text changed. Null when the new triage is
+    // Triages a task again that the triage step refused because its text changed. Null when the new triage is
     // agent-ready (the caller runs the task again). A needs-human result is parked as the question it is; when the
     // cap or the agent-run budget says no, the task waits for a person (cap) or stays queued (budget).
     private async Task<Processed?> RetriageStaleAsync(TaskRunContext c, ImplementResult stale, IPoolTasks tasks)
@@ -119,7 +119,7 @@ public sealed partial class PoolRunner
             // ADR 0212: only a changed text or changed labels make a stored triage stale; RetriageAsync notes why it ran.
             triage = await RetriageRecordedAsync(c, tasks).ConfigureAwait(false);
 
-            // Task 745: a triage run that gave no result is asked again after a pause, unless the agent cannot run at all.
+            // A triage run that gave no result is asked again after a pause, unless the agent cannot run at all.
             for (var retry = 0; triage.State == PoolTriageState.Missing && InfrastructureErrors.Classify(triage.Detail) is null
                 && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
             {
@@ -151,7 +151,7 @@ public sealed partial class PoolRunner
 
         if (master is null)
         {
-            // Task 928: no pool master to answer the question. The task goes to "Needs a person" as before, but only
+            // No pool master to answer the question. The task goes to "Needs a person" as before, but only
             // after it was triaged, and no implementer run is reserved for it.
             return new Processed(BucketNeedsHuman, new ImplementResult(c.Id, ImplementOutcome.NotReady, $"Triage marked {c.Id} as needs-human: {triage.Detail}"), null, false);
         }
@@ -260,7 +260,7 @@ public sealed partial class PoolRunner
         return NotReadyPark(c, verdict.Category, stillText, stopped ? ParkCode.MasterStopped : ParkCodes.ForNotReadyText(stillText));
     }
 
-    // Task 844: true when the question repeats an earlier decision by the meaning of its options, so AnswerAsync carries it
+    // True when the question repeats an earlier decision by the meaning of its options, so AnswerAsync carries it
     // over instead of the repeat park.
     private bool CarriesOver(TaskRunContext c, string taskId, PoolTriage again)
     {

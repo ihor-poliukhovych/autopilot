@@ -22,9 +22,10 @@ By default it never marks the pull request ready, approves it, merges it or sets
 
 **Opt-in auto-merge (ADR 0235).** With `publisher.autoMerge: true` (default `false`) the publisher marks the pull request ready
 and runs `gh pr merge --auto --squash --delete-branch` when the change touches no `riskPaths`, the task has no held assertion
-changes, and no pattern of `publisher.leakPatterns` (regular expressions) matches the diff, the pull request body or a commit
+changes, is not held for a person as an answered security task (`security.answered-hold`,
+[ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)), and no pattern of `publisher.leakPatterns` (regular expressions) matches the diff, the pull request body or a commit
 message. GitHub merges it after the required checks pass; a failed check keeps it open, and the repository needs auto-merge
-enabled and required checks. Any other change stays for a person, and the reason (the risk path, the held assertions, the leak
+enabled and required checks. Any other change stays for a person, and the reason (the risk path, the held assertions, the security hold, the leak
 pattern and where it matched, never the matched text) is shown on the Pool page and on the task. The task closes when the pull
 request is merged, as with `closeOnMerge`.
 

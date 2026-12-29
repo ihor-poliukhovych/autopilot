@@ -416,7 +416,7 @@ public sealed class PoolSelfCheck(
         var lastMerge = lastMergeIndex >= 0 ? history[lastMergeIndex].At : (DateTimeOffset?)null;
         var sinceMerge = now - (lastMerge ?? _startedAt);
         facts.Add(lastMerge is null ? $"no merge yet (watching for {Format(sinceMerge)})" : $"last merge {Format(sinceMerge)} ago");
-        // Tasks run or wait only since this run started: the idle time between runs, before it, is not "no merge" (#524).
+        // Tasks run or wait only since this run started: the idle time between runs, before it, is not "no merge".
         var sinceWork = lastMerge is { } merged && merged > _startedAt ? now - merged : now - _startedAt;
         var hasWork = runningIds.Count > 0 || waitingIds.Count > 0;
         if (hasWork && pause is null)
