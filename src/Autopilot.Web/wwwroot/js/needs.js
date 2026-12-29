@@ -66,7 +66,7 @@ export async function triageAndWait(key, id, stopped, onState) {
  * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
  */
 /**
- * `inBar` (the next-step bar of the task panel, #853): no checkbox and no "Open task"; two buttons say what happens after
+ * `inBar` (the next-step bar of the task panel): no checkbox and no "Open task"; two buttons say what happens after
  * the answer: "Save and continue" (blue) triages the task again and goes on, "Only save the answer" just stores it, and
  * "Change the task text instead ✎" asks the panel to open the edit form (data-action="edit-task-text").
  */
@@ -259,7 +259,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           h('a', { class: 'bt', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }
 
-    // A tracker task has no answer path here (task 1062): the options are read-only, numbered in the order triage gave.
+    // A tracker task has no answer path here: the options are read-only, numbered in the order triage gave.
     function trackerCard() {
       const options = item.options || [];
       return h('div', { class: 'stack', 'data-part': 'tracker-card' },

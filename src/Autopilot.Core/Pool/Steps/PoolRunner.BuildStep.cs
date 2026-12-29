@@ -135,7 +135,7 @@ public sealed partial class PoolRunner
 
             case ImplementOutcome.NotReady when master is not null && _options.Tasks is { } tasks:
             {
-                // Task 907: the text changed after the triage. The pool triages it again by itself, within the daily cap
+                // The text changed after the triage. The pool triages it again by itself, within the daily cap
                 // and the agent-run budget, and the task goes on when it is agent-ready.
                 if (StaleTriageText.Is(result.Message))
                 {
@@ -173,7 +173,7 @@ public sealed partial class PoolRunner
 
             case ImplementOutcome.Rejected when c.Unattended && result.PersonReason is { } stands:
                 // ADR 0052: the reviewer's finding is still open and the implementer could not or did not change the
-                // branch. A new attempt would repeat it (task 762 did so three times), so no master run, no retry: a person decides.
+                // branch. A new attempt would repeat it, so no master run, no retry: a person decides.
                 return StepResult.Finish(Parked(c, result, null, stands, ParkCode.FindingStands));
 
             case ImplementOutcome.Failed when c.Unattended && result.BaseRedReason is { } baseRed:
@@ -204,7 +204,7 @@ public sealed partial class PoolRunner
 
                 if (verdict.Kind == FailureKind.Helper)
                 {
-                    // Task 745: the master gave no answer on any try. That says nothing about the task: no failure is
+                    // The master gave no answer on any try. That says nothing about the task: no failure is
                     // counted and no decision recorded; the failed attempt is set aside and the pool pauses (or, past the
                     // cap, parks the task for the re-check).
                     await tasks.PrepareRetryAsync(c.Id, c.Ct).ConfigureAwait(false);

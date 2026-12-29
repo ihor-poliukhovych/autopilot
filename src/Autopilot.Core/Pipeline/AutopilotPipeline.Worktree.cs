@@ -168,7 +168,7 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>
     /// ADR 0086. When the kept branch's diff against its merge base with the base touches files outside the task's paths,
-    /// the base is not merged into it (the old code of the 13-file attempt kept conflicting, task 685). The branch is
+    /// the base is not merged into it (the old code of the 13-file attempt kept conflicting). The branch is
     /// rebuilt: a worktree from the base commit with only the changes to allowed files taken over from the kept branch.
     /// Null when nothing is outside the paths, the paths are unknown, or the rebuild could not be done (the normal merge then runs).
     /// </summary>
@@ -184,7 +184,7 @@ public sealed partial class AutopilotPipeline
         }
 
         var changes = await _git.GetChangesAsync(mergeBase, start, ct).ConfigureAwait(false);
-        // The mockup the Spec step committed for this task is the harness's own file and is always kept (task 856). It is
+        // The mockup the Spec step committed for this task is the harness's own file and is always kept. It is
         // compared as an exact path, never as a glob, so another task's mockup is still dropped.
         var ownMockup = Spec.SpecSection.MockupPath(id);
         // The red-test step wrote these files itself: they are kept even outside the task's paths, or the green step would find them removed.
@@ -414,7 +414,7 @@ public sealed partial class AutopilotPipeline
         var writable = _config.WritablePaths;
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : CommitId.Short(approvedHead, 12) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
     /// <summary>

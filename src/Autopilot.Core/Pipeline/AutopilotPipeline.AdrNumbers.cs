@@ -5,7 +5,7 @@ namespace Autopilot.Core.Pipeline;
 public sealed partial class AutopilotPipeline
 {
     /// <summary>
-    /// Publish-time check of ADR numbers (#658): the records the draft adds get the next free number when the current
+    /// Publish-time check of ADR numbers: the records the draft adds get the next free number when the current
     /// base, or another draft published in this pool run, already has theirs. The renumbering is its own commit on the
     /// task branch. A failure is written to the log and never stops the publish.
     /// </summary>

@@ -17,7 +17,7 @@ public sealed partial class TaskOperations
         TrackerCopies(scope) is { } copies && copies.FindByExternalId(id) is not null;
 
     /// <summary>
-    /// An answer given in the Inbox to a tracker item's question (issue 703): the same local answer <c>autopilot task comment</c> records
+    /// An answer given in the Inbox to a tracker item's question: the same local answer <c>autopilot task comment</c> records
     /// on the copy, then a triage that stores its result in Autopilot only. The tracker is written to only when <paramref name="postToTracker"/>
     /// is set (Azure DevOps), by the existing <c>ado workitem comment</c> command.
     /// </summary>

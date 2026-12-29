@@ -252,9 +252,9 @@ public sealed class PoolUpdateCoordinator(Workspace.Workspace workspace, PoolUpd
                     if (new ProjectRunLock(workspace, options.IsProcessAlive).Holder(pool.Key) is { Owner: PoolRunOwner } holder)
                     {
                         log($"The pool run of project {pool.Key} did not end in time; stopping its recorded process {holder.Pid}.");
-                        // The killed run cannot say why it ended: the next start reads this note (task 1001).
+                        // The killed run cannot say why it ended: the next start reads this note.
                         try { new PoolStateStore(workspace, pool.Key).NoteStop(holder.Pid, "stopped by an update (deploy)", options.Now()); }
-                        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException) { }
+                        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException) { /* The note is a courtesy; the kill below must still happen. */ }
                         options.Killer.Kill(holder.Pid);
                     }
                 }

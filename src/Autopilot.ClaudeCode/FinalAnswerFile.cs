@@ -30,6 +30,7 @@ public static class FinalAnswerFile
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // Recording is best effort: a file that cannot be written or removed must not change the hook's decision.
         }
     }
 

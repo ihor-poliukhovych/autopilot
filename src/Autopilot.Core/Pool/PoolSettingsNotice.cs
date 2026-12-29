@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// Task 1203: a running pool reads the <c>pool</c> settings again before each task, but reads every other setting (the
+/// A running pool reads the <c>pool</c> settings again before each task, but reads every other setting (the
 /// gate included) once, when the run starts. When autopilot.json was written after the run started, a person is told.
 /// </summary>
 public static class PoolSettingsNotice

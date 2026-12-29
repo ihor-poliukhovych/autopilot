@@ -8,7 +8,7 @@ namespace Autopilot.Core.Pool;
 
 /// <summary>
 /// Closes a queued task whose published pull request is already merged, and takes it out of the pool, so no slot starts it
-/// again (task 1159). A task counts as published when its last run passed the gate and has a branch. A merge by GitHub
+/// again. A task counts as published when its last run passed the gate and has a branch. A merge by GitHub
 /// auto-merge is recorded as "Merged by auto-merge (#N)"; a merge by a person goes through the released path of
 /// <see cref="MergedTaskCloser"/> with the merged pull request URL. An open pull request or a failed lookup leaves the task queued.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed class PoolMergedPullRequests(
         LookAsync(ids, autoMergeOnly, includeRunning: false, ct);
 
     /// <summary>
-    /// Task 1160: looks at tasks that run now and closes those whose pull request is merged (history "Merged (#N) while it ran").
+    /// Looks at tasks that run now and closes those whose pull request is merged (history "Merged (#N) while it ran").
     /// The caller stops their runs. A task counts as published when an earlier run passed the gate with a branch; one never
     /// published is not looked up.
     /// </summary>
@@ -97,7 +97,7 @@ public sealed class PoolMergedPullRequests(
 
             pool.Remove(task.Id);
             // No second Remove after the close: the task is closed here, and a put-back that lands once it is closed
-            // (a person reopens and queues it) belongs to the next pass. Removing it here lost that put-back (#820).
+            // (a person reopens and queues it) belongs to the next pass. Removing it here lost that put-back.
             await close([new ReleasedTask(task.Number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url)], ct).ConfigureAwait(false);
             closed.Add(task.Id);
         }

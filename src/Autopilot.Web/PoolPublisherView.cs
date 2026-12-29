@@ -5,7 +5,7 @@ using Autopilot.Core.Runs;
 
 namespace Autopilot.Web;
 
-/// <summary>One draft that was made by the local publisher and waits: where it is, in words (task 1134).</summary>
+/// <summary>One draft that was made by the local publisher and waits: where it is, in words.</summary>
 public sealed record PoolDraftView(string Id, string Title, string Branch, string Text);
 
 /// <summary>The auto-merge decision of one task's pull request: on, or off with the reason (ADR 0235).</summary>
@@ -26,7 +26,7 @@ public sealed record PoolRatingView(string Id, string Title, ChangeRating? Win, 
 }
 
 /// <summary>
-/// Where the drafts of the project go (task 1134, ADR 0229): the publisher type, whether it pushes (so "PRs go to main" is true),
+/// Where the drafts of the project go (ADR 0229): the publisher type, whether it pushes (so "PRs go to main" is true),
 /// and the drafts that are still local branches. <see cref="CanPublish"/> is true when the publisher pushes and a draft waits.
 /// </summary>
 public sealed record PoolPublisherView(string Type, bool Pushes, IReadOnlyList<PoolDraftView> LocalDrafts, bool CanPublish)

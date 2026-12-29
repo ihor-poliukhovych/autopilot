@@ -4,7 +4,7 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.PullRequests;
 
 /// <summary>
-/// The warning of task 1134 (ADR 0147, 0197): the GitHub intake promises the reporter a pull request, and the remote is GitHub, but
+/// The warning for a local publisher (ADR 0147, 0197): the GitHub intake promises the reporter a pull request, and the remote is GitHub, but
 /// <c>modules.publisher.type</c> is <c>local</c>, so every draft stays a local branch and nothing is pushed. Shared by
 /// <c>autopilot doctor</c>, the Settings page and the setup wizard. It never changes a setting (ADR 0147).
 /// </summary>

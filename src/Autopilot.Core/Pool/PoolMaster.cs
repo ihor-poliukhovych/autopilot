@@ -16,7 +16,7 @@ public sealed record MasterQuestion(string WorkItemId, string Title, string Task
 /// the master only suggests, it never has the last word on a category in <c>alwaysAsk</c>.
 /// </summary>
 /// <param name="Failure">The error of the master run when it could not run at all (for example a usage limit); null otherwise.</param>
-/// <param name="NoAnswer">True when the master run failed or gave no structured answer (task 745): the pool asks again after a pause.</param>
+/// <param name="NoAnswer">True when the master run failed or gave no structured answer: the pool asks again after a pause.</param>
 /// <param name="Rule">By-rule questions only: the rule of <see cref="DeferRules"/> the master defers by, or null or <c>none</c>.</param>
 /// <param name="Adr">By-rule questions only: the answer sets an internal contract that the change records in an ADR.</param>
 public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null, bool NoAnswer = false,
@@ -37,7 +37,7 @@ public enum FailureKind
     Budget,
 
     /// <summary>
-    /// The master run itself failed or gave no structured answer (task 745): nothing is known about the failure, so the
+    /// The master run itself failed or gave no structured answer: nothing is known about the failure, so the
     /// task is not blamed. The pool asks again after a pause, and pauses like for infrastructure when every try failed.
     /// </summary>
     Helper,
@@ -65,8 +65,8 @@ public interface IPoolMaster
     Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct) => Task.FromResult(new DoneCheck([]));
 
     /// <summary>
-    /// Chooses the final outcome of a task whose budget is used up, from the closed list of <see cref="BudgetOutcomes"/>
-    /// (task 748). <see cref="BudgetEndGuard"/> checks the answer. A master that cannot do this leaves the task to a person.
+    /// Chooses the final outcome of a task whose budget is used up, from the closed list of <see cref="BudgetOutcomes"/>.
+    /// <see cref="BudgetEndGuard"/> checks the answer. A master that cannot do this leaves the task to a person.
     /// </summary>
     Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct) =>
         Task.FromResult(new BudgetEndAnswer(BudgetOutcomes.Person, "The pool master cannot choose a final outcome."));
@@ -79,7 +79,7 @@ public interface IPoolMaster
         Task.FromResult(new SignalAnswer(SignalOutcomes.Leave, "The pool master cannot decide about task signals."));
 
     /// <summary>
-    /// Reads the open tasks of a group and proposes <c>depends-on</c> links between them (#823). Read only: no worktree, no writes.
+    /// Reads the open tasks of a group and proposes <c>depends-on</c> links between them. Read only: no worktree, no writes.
     /// <see cref="DependencyLinks.Check"/> checks the answer. A master that cannot do this proposes nothing.
     /// </summary>
     Task<LinkProposal> ProposeLinksAsync(IReadOnlyList<LinkPlanTask> tasks, CancellationToken ct) =>
@@ -738,7 +738,7 @@ public sealed class ClaudePoolMaster(
 
         if (result is not { } json)
         {
-            // Task 745: a master that gave no answer says nothing about the task, so the task is not blamed for it.
+            // A master that gave no answer says nothing about the task, so the task is not blamed for it.
             return new FailureVerdict(FailureKind.Helper, string.Empty, string.IsNullOrWhiteSpace(error) ? NoAnswerReason : $"{NoAnswerReason} {error}", null);
         }
 

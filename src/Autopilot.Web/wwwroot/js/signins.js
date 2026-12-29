@@ -3,7 +3,7 @@ import { h, clear, toast, busy, badge, ask, ago } from './dom.js';
 import { btn } from './buttons.js';
 import { addSignInButton, signInGuide } from './claudeaccount.js';
 
-// The Claude Code sign-ins of the workspace (ADR 0074, task 850): one row each with its name, its state (ready, at its
+// The Claude Code sign-ins of the workspace (ADR 0074): one row each with its name, its state (ready, at its
 // limit until HH:mm, signed out) and its last use. "Add a sign-in" makes a new config folder and opens the login there;
 // it never replaces the login that is already there. A sign-in can be signed in again, checked and removed.
 

@@ -102,7 +102,7 @@ internal static class EvalTestProject
         TempRoot = tempRoot,
         Keep = keep,
         ToolVersion = "9.9.9-test",
-        CreatePipeline = (root, worktreeRoot, _) => Task.FromResult(new AutopilotPipeline(new AutopilotPipelineOptions
+        CreatePipeline = (root, worktreeRoot, history, _) => Task.FromResult(Pipeline(history, new AutopilotPipelineOptions
         {
             ProjectRoot = root,
             Config = ConfigLoader.Load(root),
@@ -113,8 +113,13 @@ internal static class EvalTestProject
             Facts = new PassingFacts(),
             WorktreeRoot = worktreeRoot,
             EvaluateGate = Gate,
+            // As the CLI wires a project of task files: they keep no comments.
+            PersonCommented = _ => false,
         })),
     };
+
+    private static AutopilotPipeline Pipeline(EvalHistory? history, AutopilotPipelineOptions options) =>
+        new(history?.ApplyTo(options) ?? options);
 
     public static async Task<EvalCaseSet> LoadCasesAsync(string root) =>
         await EvalCaseLoader.LoadAsync(root, new LocalWorkItemSource(root), CancellationToken.None);

@@ -98,7 +98,7 @@ internal static class PoolUnattendedCommands
 
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
-        // Task 804 (ADR 0102): a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
+        // ADR 0102: a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
         var catalog = new ReleaseCatalog(config.Releases);
         if (!catalog.TryRunScope(releaseScope, out var scope))
         {
@@ -148,7 +148,7 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
         }
 
-        // Task 916 (ADR 0124): the remote copy of the branch, fetched now, so a commit someone pushed there is said at the start.
+        // ADR 0124: the remote copy of the branch, fetched now, so a commit someone pushed there is said at the start.
         if (branch is not null && await integration.RemoteStateAsync(ct, fetch: true).ConfigureAwait(false) is { InSync: false } remote)
         {
             await context.Out.WriteLineAsync("Warning: " + remote.Message).ConfigureAwait(false);
@@ -260,7 +260,7 @@ internal static class PoolUnattendedCommands
                 MachineLoad = new SystemMachineLoad(),
                 ProcessProbe = new SystemProcessProbe(),
                 SignIns = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
-                // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
+                // A project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
                 Release = scope,
@@ -304,24 +304,9 @@ internal static class PoolUnattendedCommands
                             ?? await git.TryGetCommitAsync(config.BaseBranch, token).ConfigureAwait(false);
                         // ADR 0241: a conflicting published branch is first updated in its own branch (no new attempt branch).
                         // ADR 0301: the full merge gate (facts of the gate and its rules) judges the task's own change against the new base.
-                        var autoMergeGuard = IntakeConflictCheck.AutoMergeGuard(target, config, conflictTasks, conflictSource, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync);
-                        var mergeGate = new Autopilot.Core.Pool.PublishedMergeGate(git, config,
-                            context.FactsCollectorFactory?.Invoke(config) ?? ProjectServices.CreateFacts(git, config, worktreeRoot, target.RepoRoot, target.DataFolder, workspace),
-                            new Autopilot.Core.Local.TriageStore(target.RepoRoot, target.DataFolder), items.GetAsync);
-                        var updater = new Autopilot.Core.Pool.PublishedBranchUpdater(git, config, worktreeRoot,
-                            mergeGate.JudgeAsync,
-                            async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
-                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false),
-                            pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key),
-                            confirmClaim: (taskId, claimToken) => new Autopilot.Core.Intake.SourceClaimGuard(conflictTasks, context.TaskSourceClient)
-                                .ConfirmAsync(taskId, null, wait: false, claimToken),
-                            autoMergeOff: (taskId, prBranch, agentRan, offToken) =>
-                                autoMergeGuard.SwitchOffBeforePushAsync(runId, taskId, prBranch, agentRan, clock.GetUtcNow(), offToken));
-                        var requeue = new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
-                            new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
-                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater,
-                            id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
-                            new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key));
+                        var (requeue, autoMergeGuard) = IntakeConflictCheck.CreateRequeue(target, context, config, git, worktreeRoot, conflictTasks, conflictSource,
+                            items.GetAsync, pipeline.ResolvePublishedConflictsAsync,
+                            state, runId, clock, context.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync);
                         // ADR 0289: auto-merge stays bound to the commit it was decided for. The look comes before the requeue,
                         // which can take long or fail, and again after it, as it may have pushed to a published branch.
                         await autoMergeGuard
@@ -448,7 +433,7 @@ internal static class PoolUnattendedCommands
             PoolStateStore.DefaultHostEvents ??= new WindowsHostEventLog();
         }
 
-        // Task 1199: an exception nobody handles ends the process; the pool log keeps its type, message and stack first.
+        // An exception nobody handles ends the process; the pool log keeps its type, message and stack first.
         UnhandledExceptionEventHandler onUnhandled = (_, e) =>
         {
             if (e.ExceptionObject is Exception crash)
@@ -638,7 +623,7 @@ internal static class PoolUnattendedCommands
             var parked = state.Parked();
             var decisions = state.Decisions(10);
             var release = new PoolRunEventStore(workspace, project.Key).LatestRunRelease();
-            // Task 1001: a pool that is not running is told apart from one that runs with nothing to do.
+            // A pool that is not running is told apart from one that runs with nothing to do.
             var isAlive = context.IsProcessAlive ?? ProjectRunLock.IsAlive;
             var runAlive = state.IsRunAlive(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
             var lastBeat = state.LastHeartbeat();
@@ -678,7 +663,7 @@ internal static class PoolUnattendedCommands
                 await context.Out.WriteLineAsync($"Release of the latest run: {release}").ConfigureAwait(false);
             }
 
-            // Task 1157: a waiting task shows how long it has waited, from the idle interval the pool keeps.
+            // A waiting task shows how long it has waited, from the idle interval the pool keeps.
             var idle = state.TaskIdle().ToDictionary(i => i.WorkItemId, i => i.Since, StringComparer.Ordinal);
             // ADR 0270: an urgent task says so in words.
             var urgentIds = new PoolService(workspace, project.Key).List().Where(e => e.Urgent).Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
@@ -885,7 +870,7 @@ internal static class PoolUnattendedCommands
             var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
             var state = new PoolStateStore(workspace, project.Key);
             var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key));
-            // A tracker project's run is made with the tracker id, so that is the id the task is parked and held under (#891).
+            // A tracker project's run is made with the tracker id, so that is the id the task is parked and held under.
             var found = tasks.FindByExternalId(taskId)
                 ?? (Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(taskId, out var parsed) ? tasks.Get(parsed) : null);
             if (found is null)

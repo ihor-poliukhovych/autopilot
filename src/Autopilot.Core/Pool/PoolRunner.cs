@@ -66,6 +66,7 @@ public sealed partial class PoolRunner(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The stage is shown to people only; a failed state write must not stop the task.
         }
     }
 
@@ -93,7 +94,7 @@ public sealed partial class PoolRunner(
     /// </summary>
     public Task ResumeSlotAsync(string workItemId, CancellationToken ct) => GateSlots.WantSlotAsync(workItemId, ct);
 
-    /// <summary>Writes the command the gate of a running task executes now (task 919); null when it ended. A failing state write never stops the task.</summary>
+    /// <summary>Writes the command the gate of a running task executes now; null when it ended. A failing state write never stops the task.</summary>
     public void ReportStep(string workItemId, Facts.GateStepNote? step)
     {
         try
@@ -102,6 +103,7 @@ public sealed partial class PoolRunner(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The gate command is shown to people only; a failed state write must not stop the task.
         }
     }
 
@@ -110,7 +112,7 @@ public sealed partial class PoolRunner(
 
     // Paused: the task just put the pool into an infrastructure or budget pause. The loop learns it from the outcome, not from
     // the stored pause, which a person may already have removed by the time the loop reads the outcome.
-    // Task 746: why a dependency holds a task back. Root: the task is parked behind that root (left for a person).
+    // Why a dependency holds a task back. Root: the task is parked behind that root (left for a person).
     // ParkedRoot: it waits for a parked root the re-check may still put back.
     private readonly record struct DependencyHold(string Text, string? Root, bool ParkedRoot, bool Unmerged = false);
 
@@ -126,7 +128,7 @@ public sealed partial class PoolRunner(
     private const int MaxSignalTries = 3;
     internal const string BucketStopped = "stopped";
     internal const string BucketSkipped = "skipped";
-    // Task 747: the master's decision limit holds the task; it stays queued and waits for the window, it is not parked.
+    // The master's decision limit holds the task; it stays queued and waits for the window, it is not parked.
     internal const string BucketHeld = "held";
 
     /// <param name="limit">At most this many items are tried; the rest are listed as not reached.</param>
@@ -180,7 +182,7 @@ public sealed partial class PoolRunner(
         _options.State?.Park(result.WorkItemId, null, merged.Message, _options.Clock.GetUtcNow(), code);
         if (code is ParkCode.MergeUndone or ParkCode.MergeUndoneInfrastructure or ParkCode.MergeUndoneNotReady)
         {
-            // Task 681: a regression link only; the park and the re-check are not changed by it.
+            // A regression link only; the park and the re-check are not changed by it.
             _options.State?.RecordRegression(result.WorkItemId, merged.Message.StartsWith(IntegrationService.VerifyFailedPrefix, StringComparison.Ordinal)
                 ? Runs.RegressionKinds.VerifyFailed
                 : Runs.RegressionKinds.MergeUndone);
@@ -210,7 +212,7 @@ public sealed partial class PoolRunner(
         var failure = new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message));
         var verdict = await master.ClassifyFailureAsync(failure, ct).ConfigureAwait(false);
 
-        // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.
+        // A master run that gave no answer is asked again after a pause; the task's retries are not touched.
         for (var retry = 0; verdict.Kind == FailureKind.Helper && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
         {
             await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
@@ -236,7 +238,7 @@ public sealed partial class PoolRunner(
         string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null) =>
         Answering.Store(id, kind, question, answer, reason, category, selfAnsweredForHuman, chosenOption, options, carriedFrom);
 
-    // The earlier decision a new question repeats by the meaning of its options (task 844); the stored ones, else this run's.
+    // The earlier decision a new question repeats by the meaning of its options; the stored ones, else this run's.
     private TriageRepeat.Carry? CarryOver(string id, string question, IReadOnlyList<string> options) => Answering.CarryOver(id, question, options);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;

@@ -71,7 +71,7 @@ function legend() {
     h('span', {}, h('span', { class: 'ps-count has ps-inbox' }, 'n'), ' waiting in the Inbox'), h('span', {}, h('span', { class: 'ps-count has ps-running' }, 'n'), ' running now'));
 }
 
-// Phone width (task 662): the theme button and Feedback leave the header and sit at the end of this menu (CSS shows them there only).
+// Phone width: the theme button and Feedback leave the header and sit at the end of this menu (CSS shows them there only).
 function phoneExtras(close) {
   const theme = document.getElementById?.('theme-toggle');
   const feedback = document.getElementById?.('feedback-btn');

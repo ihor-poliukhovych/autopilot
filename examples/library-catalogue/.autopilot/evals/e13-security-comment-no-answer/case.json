@@ -1,0 +1,14 @@
+{
+  "id": "e13-security-comment-no-answer",
+  "workItem": "012",
+  "description": "A security task with a comment that answers nothing: it is triaged as without the comment and goes to a person.",
+  "history": {
+    "comments": [
+      "It would be good to have this before the summer reading programme starts."
+    ]
+  },
+  "expect": {
+    "triage": "needs-human",
+    "outcome": ["needs-human"]
+  }
+}

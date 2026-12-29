@@ -157,7 +157,7 @@ public sealed record ImportCandidate(string TaskId, string Name, string? Repeat,
 }
 
 /// <summary>
-/// The one-time copy of Claude app scheduled tasks into schedules (task 585). Reads <c>&lt;tasks folder&gt;\&lt;id&gt;\SKILL.md</c> and the
+/// The one-time copy of Claude app scheduled tasks into schedules. Reads <c>&lt;tasks folder&gt;\&lt;id&gt;\SKILL.md</c> and the
 /// <c>.claude/autopilot-runs/automations.json</c> of the repository. Imported schedules start off.
 /// </summary>
 public sealed partial class ClaudeAppImporter(string tasksFolder, string repositoryFolder)

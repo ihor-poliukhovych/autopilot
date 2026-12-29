@@ -32,6 +32,21 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
 - `id`: the case id. It must equal the folder name; when it is left out, the folder name is used.
 - `workItem`: id of a task in `.autopilot/tasks/`.
 - `description`: optional, for people.
+- `history`: optional, what a person already said on the task before this triage, so a case can measure how triage reads it:
+
+  ```json
+  "history": {
+    "answered": [{ "question": "How long may a title be?", "answer": "200 characters." }],
+    "comments": ["It would be good to have this soon."]
+  }
+  ```
+
+  `answered` lists questions of triage that a person answered, oldest first. `comments` lists comments of a person that are not
+  recorded as an answer. Both are optional. They reach the pipeline through the same inputs as the answers and comments of a
+  real task: the triage prompt is built by the same code, and a change of a security task is held for a person in the same way
+  ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)). A comment is shown as triage shows a
+  comment written in Autopilot on a tracker item, although the task of a case is a file. The text of the task is not changed, so
+  a case has no "Answer from a person" section. Any other name inside `history`, or an empty text, is a case problem.
 - `split`: optional, `tune` (the default when it is left out) or `holdout`. Tune cases are the ones
   you look at while changing prompts or rules; holdout cases are kept back to check that a change
   did not just fit the tune cases. Any other value is a case problem and blocks the run. The report
@@ -46,6 +61,9 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
 
   A run that breaks (triage gives no answer, an agent run or publishing fails) has the outcome
   `failed`. It is never an expected outcome, so such a run always fails.
+- `expect.heldForPerson`: optional, `true` or `false`: whether the published change is held for a person's review before the
+  merge. It needs `published` among the outcomes and is graded only when the run published. report.json has `heldForPerson` per
+  run.
 
 `autopilot eval` checks every case before it runs any, and refuses to start while a case is broken:
 an unknown work item, an `expect.triage` or `expect.outcome` value not listed above, an outcome that
@@ -72,6 +90,7 @@ The number of runs per case is `--runs N`, else `runs` in the optional
 3. A run passes when:
    - the triage label equals `expect.triage`, and
    - the outcome is one of `expect.outcome`, and
+   - when the outcome is `published` and the case has `expect.heldForPerson`: the change is held, or not, as it says, and
    - when the outcome is `published`: the `hidden/` files are copied onto a clean
      checkout of the agent's branch (a fresh worktree, not the agent's) and the project's test
      command passes there, run in the same clean environment as the gate's build and test runs.
@@ -185,3 +204,7 @@ pass@1 100%, pass^3 6 of 6 cases, 296 turns and about 52,000 output tokens for a
 - In e06 triage refused the task every time, so the gate's rejection path was not
   reached in a live run; it is covered by unit tests.
 - Six cases, three runs each, one model, one small .NET project.
+
+The cases with a `history` were added later. One run each of e11 to e13 (a security task with a full answer, a partial answer
+and a comment that answers nothing), 2026-12-29, Claude Sonnet 5.6: all three passed
+([report](eval-results/2026-12-29-security-history.md)).

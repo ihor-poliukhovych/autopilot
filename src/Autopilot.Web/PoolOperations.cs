@@ -80,7 +80,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
     public int RunNow(ProjectScope scope, int? limit, bool resume = false, string? release = null) =>
         Start(scope, limit, resume, null, release: RunScope(scope, release));
 
-    // Task 804: checked before anything starts, so a wrong name starts nothing. Without one, `pool run` takes the current release.
+    // Checked before anything starts, so a wrong name starts nothing. Without one, `pool run` takes the current release.
     private static string? RunScope(ProjectScope scope, string? release)
     {
         string? chosen = null;
@@ -93,7 +93,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// Confirm of the group summary (task 269): adds the open descendant tasks of the group that are not in the pool yet and
+    /// Confirm of the group summary: adds the open descendant tasks of the group that are not in the pool yet and
     /// starts the pool with the same checks as <see cref="RunNow"/> (idle, pause). Every check runs before the first add, so a
     /// refused run leaves the pool as it was.
     /// </summary>
@@ -113,7 +113,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
                 : "Every open task in this group is labelled person: only a person can do them. Nothing was started.");
         }
 
-        // Autopilot mode: the run first lets the master propose and add depends-on links between these tasks (#823).
+        // Autopilot mode: the run first lets the master propose and add depends-on links between these tasks.
         var link = scope.LocalTasks is not null && open.Count > 1 && new PoolStateStore(scope.Workspace, scope.Project.Key).AutopilotMode() == true ? open : null;
         // A run of a named release has the release's own integration branch, so it gets no group branch.
         var named = chosen is not null && chosen != Autopilot.Core.Config.ReleaseCatalog.None;
@@ -134,7 +134,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// "Propose links" of the group summary (#823): starts one read-only planner run over the open tasks of the group in the
+    /// "Propose links" of the group summary: starts one read-only planner run over the open tasks of the group in the
     /// background and returns the token the result is read under. Changes no task.
     /// </summary>
     public object StartLinkPlan(ProjectScope scope, int groupId)
@@ -242,7 +242,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// What a pool run of one task group would do (task 269, read only): the leaf tasks below it (every depth), how many are
+    /// What a pool run of one task group would do (read only): the leaf tasks below it (every depth), how many are
     /// open and done, how many of the open ones the pool would add, the agent runs that takes, the integration branch the
     /// run would use and the pool settings in effect. Changes nothing: no pool entry, no run, no branch.
     /// </summary>

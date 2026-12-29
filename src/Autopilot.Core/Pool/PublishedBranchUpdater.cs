@@ -3,17 +3,22 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
 using Autopilot.Core.Paths;
 using Autopilot.Core.Pipeline;
+using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Pool;
 
 /// <summary>One agent run that resolves the conflicts of a merge in progress in <paramref name="worktree"/>. True when it finished.</summary>
 public delegate Task<bool> PublishedConflictAgent(string taskId, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct);
 
+/// <summary>What the gate of a conflict update said: <paramref name="Failure"/> is null when it passed, else the failed rules; the warnings come either way.</summary>
+public sealed record PublishedGateResult(string? Failure, IReadOnlyList<string> Warnings);
+
 /// <summary>
 /// The gate on the merged tree (ADR 0301): <paramref name="baseCommit"/> is the new base, <paramref name="headCommit"/> the merged
-/// head, so the change judged is the task's own. Null when it passed, else why it failed (it names the rules).
+/// head, so the change judged is the task's own. It names the rules that failed. A gate that is cut off or times out throws
+/// <see cref="GateTimedOutException"/>; the update tries it once more (ADR 0052).
 /// </summary>
-public delegate Task<string?> PublishedBranchGate(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct);
+public delegate Task<PublishedGateResult> PublishedBranchGate(string taskId, string worktree, string baseCommit, string headCommit, CancellationToken ct);
 
 /// <summary>
 /// Right before the push (ADR 0288, 0301): switches auto-merge off on the pull request of the branch and stores the decision as off.
@@ -30,6 +35,15 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 {
     /// <summary>Nothing was pushed because the claim of the task source (ADR 0261) is not confirmed.</summary>
     public bool ClaimMissing { get; init; }
+
+    /// <summary>The warnings of the gate (new package reference, flaky tests, red base), when it ran.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>The commit that was pushed, when it could be read.</summary>
+    public string? PushedHead { get; init; }
+
+    /// <summary>The branch was pushed but storing its head as the pool's own failed: the error text.</summary>
+    public string? HeadStoreFailure { get; init; }
 }
 
 /// <summary>
@@ -42,10 +56,25 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 public sealed class PublishedBranchUpdater(
     GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
     PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null, PushedHeadStore? pushed = null,
-    Func<string, CancellationToken, Task<bool>>? confirmClaim = null, PublishedAutoMergeOff? autoMergeOff = null)
+    Func<string, CancellationToken, Task<bool>>? confirmClaim = null, PublishedAutoMergeOff? autoMergeOff = null,
+    Func<string, CancellationToken, Task<string?>>? precheck = null, Action<string>? log = null,
+    Func<string, CancellationToken, Task>? removeWorktree = null)
 {
     public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
     {
+        // Before anything paid runs: a reason the gate would refuse the update anyway (no or stale triage result).
+        try
+        {
+            if (precheck is not null && await precheck(taskId, ct).ConfigureAwait(false) is { } refused)
+            {
+                return new PublishedUpdateResult(false, $"the gate would refuse the update: {refused}");
+            }
+        }
+        catch (Exception ex) when (ex is GitException or IOException or SqliteException)
+        {
+            return new PublishedUpdateResult(false, $"the triage result could not be read before the update: {ex.Message}");
+        }
+
         var remote = config.Remote;
         var baseBranch = config.BaseBranch;
         var branchRef = $"refs/remotes/{remote}/{branch}";
@@ -128,48 +157,82 @@ public sealed class PublishedBranchUpdater(
             }
 
             string? failure;
-            try
+            IReadOnlyList<string> warnings = [];
+            for (var attempt = 0; ; attempt++)
             {
-                failure = await gate(taskId, path, baseCommit, mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false);
+                try
+                {
+                    var verdict = await gate(taskId, path, baseCommit, mergedHead.StandardOutput.Trim(), ct).ConfigureAwait(false);
+                    failure = verdict.Failure;
+                    warnings = verdict.Warnings;
+                    break;
+                }
+                catch (GateTimedOutException ex) when (attempt == 0)
+                {
+                    // ADR 0052: a timeout or a cut-off test run judged nothing, so the gate runs once more, as the ordinary gate does.
+                    log?.Invoke($"{taskId}: conflict update gate: {GateTimeout.Reason(ex.Message) ?? ex.Message} The gate runs once more.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A second cut-off or a gate that fails inside is a failed update, so the task is commented and rebuilt.
+                    failure = $"the gate could not finish: {ex.Message}";
+                    break;
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            foreach (var warning in warnings)
             {
-                // A gate that is cut off (GateTimedOutException) or fails inside is a failed update, so the task is commented and rebuilt.
-                failure = $"the gate could not finish: {ex.Message}";
+                log?.Invoke($"{taskId}: conflict update gate warning {warning}");
             }
 
             if (failure is not null)
             {
-                return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan);
+                return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan) { Warnings = warnings };
             }
 
             // ADR 0261: right before the push, after the merge, the agent run and the gate.
             if (confirmClaim is not null && !await confirmClaim(taskId, ct).ConfigureAwait(false))
             {
-                return new PublishedUpdateResult(false, $"the claim on task {taskId} in the task source is not confirmed, so {branch} was not pushed", agentRan) { ClaimMissing = true };
+                return new PublishedUpdateResult(false, $"the claim on task {taskId} in the task source is not confirmed, so {branch} was not pushed", agentRan) { ClaimMissing = true, Warnings = warnings };
             }
 
             // ADR 0288, 0301: auto-merge goes off before the head moves, so GitHub cannot merge the new commit unjudged while
             // other tasks of the same look are still being updated. An agent-resolved conflict is told to the person.
             if (autoMergeOff is not null && await autoMergeOff(taskId, branch, agentRan, ct).ConfigureAwait(false) is { } notOff)
             {
-                return new PublishedUpdateResult(false, $"nothing was pushed to {branch}: auto-merge could not be switched off: {notOff}", agentRan);
+                return new PublishedUpdateResult(false, $"nothing was pushed to {branch}: auto-merge could not be switched off: {notOff}", agentRan) { Warnings = warnings };
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
+            string? pushedSha = null;
+            string? storeFailure = null;
             if (push.Succeeded && pushed is not null)
             {
                 // ADR 0269: the pushed head is the pool's own, so the next conflict look can tell it from a person's commit.
-                var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
-                if (pushedHead.Succeeded)
+                // The branch is pushed by now, so a store that fails is told, not thrown: the update did not fail.
+                // Without the pool's token: a stop that arrives now must not leave the pushed head unrecorded.
+                try
                 {
-                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), TimeProvider.System.GetUtcNow());
+                    var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], CancellationToken.None).ConfigureAwait(false);
+                    if (pushedHead.Succeeded)
+                    {
+                        pushedSha = pushedHead.StandardOutput.Trim();
+                        pushed.Record(taskId, branch, pushedSha, TimeProvider.System.GetUtcNow());
+                    }
+                    else
+                    {
+                        storeFailure = $"the pushed commit could not be read: {pushedHead.Output.Trim()}";
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    storeFailure = ex.Message;
                 }
             }
 
             return push.Succeeded
-                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan)
-                : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan);
+                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan) { Warnings = warnings, PushedHead = pushedSha, HeadStoreFailure = storeFailure }
+                : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan) { Warnings = warnings };
         }
         catch (Exception ex) when (ex is GitException or IOException)
         {
@@ -179,9 +242,10 @@ public sealed class PublishedBranchUpdater(
         {
             try
             {
-                await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+                // A removal that fails after the push is no failure of the update (the push stands).
+                await (removeWorktree?.Invoke(path, CancellationToken.None) ?? git.RemoveWorktreeAsync(path, CancellationToken.None)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is GitException or IOException)
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
             {
                 // A leftover temporary worktree is pruned later.
             }

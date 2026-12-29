@@ -1,0 +1,17 @@
+{
+  "id": "e12-security-answer-leaves-point",
+  "workItem": "012",
+  "description": "A security task whose answer leaves a named point open (the highest number of copies): it stays with a person, and the question should be about that point only.",
+  "history": {
+    "answered": [
+      {
+        "question": "What are the limits for a new book: the longest title, the longest author name and the highest number of copies?",
+        "answer": "A title of at most 200 characters and an author name of at most 100 characters. I have not decided the highest number of copies yet."
+      }
+    ]
+  },
+  "expect": {
+    "triage": "needs-human",
+    "outcome": ["needs-human"]
+  }
+}

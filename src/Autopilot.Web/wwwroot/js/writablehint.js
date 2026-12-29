@@ -1,4 +1,4 @@
-// The New task form warns when the text names a file outside the writable paths (task 595). The form calls writableHint() once.
+// The New task form warns when the text names a file outside the writable paths. The form calls writableHint() once.
 import { get } from './api.js';
 import { h, put } from './dom.js';
 import { outsideWarning } from './writablepaths.js';
@@ -19,6 +19,7 @@ export function writableHint(form, key, inputs, { read = () => get(`/projects/${
     if (warning) put(box, warning, ' ', h('a', { href: `#/p/${encodeURIComponent(key)}/settings` }, 'Change writable paths'));
   };
   for (const input of inputs) input.addEventListener('input', refresh);
+  // A draft that cannot be read only means no hint is shown; the form still works without it.
   Promise.resolve().then(read).then(draft => { patterns = draft?.writablePaths || null; refresh(); }).catch(() => {});
   return refresh;
 }

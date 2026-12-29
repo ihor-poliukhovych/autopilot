@@ -19,8 +19,11 @@ public sealed record EvalRunnerOptions
     /// <summary>The project's config; the base branch, the test command and the role models come from here.</summary>
     public required AutopilotConfig Config { get; init; }
 
-    /// <summary>Builds the pipeline for one temporary repository (project root, worktree root).</summary>
-    public required Func<string, string, CancellationToken, Task<AutopilotPipeline>> CreatePipeline { get; init; }
+    /// <summary>
+    /// Builds the pipeline for one temporary repository (project root, worktree root, the case's history). A history that is
+    /// not null goes into the pipeline options with <see cref="EvalHistory.ApplyTo"/>.
+    /// </summary>
+    public required Func<string, string, EvalHistory?, CancellationToken, Task<AutopilotPipeline>> CreatePipeline { get; init; }
 
     /// <summary>Where per-run files (agent logs, hidden test logs) are copied: the report folder.</summary>
     public required string OutputFolder { get; init; }
@@ -75,6 +78,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             }
             catch (IOException)
             {
+                // The leak is reported below; a session folder that stays behind is only clutter.
             }
 
             throw new EvalAnswerKeyException(
@@ -150,13 +154,14 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         var message = string.Empty;
         bool? hiddenPassed = null;
         string? hiddenProblem = null;
+        bool? held = null;
         string? infrastructure = null;
         var errors = new List<string>();
 
         try
         {
             commit = await snapshot.CreateRepositoryAsync(repo, options.Config.BaseBranch, ct).ConfigureAwait(false);
-            var pipeline = await options.CreatePipeline(repo, worktrees, ct).ConfigureAwait(false);
+            var pipeline = await options.CreatePipeline(repo, worktrees, evalCase.History, ct).ConfigureAwait(false);
 
             var triage = (await pipeline.TriageAsync(evalCase.WorkItem, ct).ConfigureAwait(false)).FirstOrDefault();
             if (triage?.Triage is null)
@@ -175,6 +180,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
                 triageLabel = TriageStore.Label(triage.Triage.Label);
                 var implement = await pipeline.ImplementAsync(evalCase.WorkItem, ct).ConfigureAwait(false);
                 message = implement.Message;
+                held = implement.Outcome == ImplementOutcome.Published ? implement.NeedsPersonHold is not null : null;
                 outcome = implement.Outcome switch
                 {
                     ImplementOutcome.Published => EvalOutcome.Published,
@@ -217,7 +223,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         }
 
         clock.Stop();
-        var reasons = Grade(evalCase, triageLabel, outcome, message, hiddenPassed, hiddenProblem);
+        var reasons = Grade(evalCase, triageLabel, outcome, message, hiddenPassed, hiddenProblem, held);
         var passed = reasons.Count == 0 && infrastructure is null;
         if (infrastructure is not null && !reasons.Contains(infrastructure))
         {
@@ -248,13 +254,14 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             clock.Elapsed,
             hiddenPassed,
             infrastructure,
-            kept);
+            kept,
+            held);
         Write($"{evalCase.Id} run {run}/{runs}: triage {triageLabel ?? "none"}, {EvalCaseLoader.OutcomeName(outcome)}, {(passed ? "PASS" : "FAIL")} ({EvalReport.Duration(clock.Elapsed)})");
         return (result, commit);
     }
 
     /// <summary>The grading rules of docs/EVALS.md. Returns every reason the run failed; empty means passed.</summary>
-    public static List<string> Grade(EvalCase evalCase, string? triageLabel, EvalOutcome outcome, string message, bool? hiddenPassed, string? hiddenProblem)
+    public static List<string> Grade(EvalCase evalCase, string? triageLabel, EvalOutcome outcome, string message, bool? hiddenPassed, string? hiddenProblem, bool? heldForPerson = null)
     {
         ArgumentNullException.ThrowIfNull(evalCase);
         var reasons = new List<string>();
@@ -279,6 +286,13 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         if (outcome == EvalOutcome.Published && hiddenPassed != true)
         {
             reasons.Add(hiddenProblem ?? "The hidden tests did not pass on the agent's branch.");
+        }
+
+        if (outcome == EvalOutcome.Published && evalCase.Expect.HeldForPerson is { } wantHeld && heldForPerson != wantHeld)
+        {
+            reasons.Add(wantHeld
+                ? "The change was published but not held for a person's review; expected it to be held."
+                : "The change was held for a person's review; expected it not to be held.");
         }
 
         return reasons;

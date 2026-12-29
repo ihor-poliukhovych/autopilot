@@ -22,7 +22,7 @@ public sealed record CloseWithMergeResult(bool Changed, string? MergedPullReques
 public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files, IReadOnlyList<string>? Remaining = null, string? StopReason = null, bool ReviewNotRun = false);
 
 /// <summary>
-/// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
+/// Finds the open tasks whose work already reached the base branch (main) and closes them. A task is done
 /// when its work is in main, not when the pool merges it into the pool branch: the test is that the tip of the task's
 /// branch is an ancestor of <c>&lt;remote&gt;/&lt;base&gt;</c>, the gate passed, and the task is not parked, queued or running.
 /// A draft that still waits for a person is never in the base, so it is never closed.
@@ -242,7 +242,7 @@ public sealed class MergedTaskCloser(
 
     /// <summary>
     /// Closes the given tasks. With <c>intake.github.closeOnMerge</c> on, the GitHub issue of a closed task is then
-    /// commented and closed (task 803); a failure there is logged by the service and never stops the task from closing.
+    /// commented and closed; a failure there is logged by the service and never stops the task from closing.
     /// </summary>
     public async Task<int> CloseAsync(IEnumerable<ReleasedTask> released, CancellationToken ct = default)
     {
@@ -250,7 +250,7 @@ public sealed class MergedTaskCloser(
         foreach (var task in released)
         {
             var by = task.PullRequestUrl is null ? string.Empty : $" by the merged pull request {task.PullRequestUrl}";
-            var commit = task.Sha.Length == 0 ? string.Empty : $" as {Short(task.Sha)}";
+            var commit = task.Sha.Length == 0 ? string.Empty : $" as {CommitId.Short(task.Sha, 9)}";
             var into = task.Into ?? baseBranch;
             tasks.AppendHistory(task.Number, "released", $"Released in {into}{commit}{by}.", task.Branch.Length == 0 ? null : task.Branch);
 
@@ -285,7 +285,7 @@ public sealed class MergedTaskCloser(
     }
 
     /// <summary>
-    /// Closes one task and records its merge when it can be proven (#439): the merged pull request given in
+    /// Closes one task and records its merge when it can be proven: the merged pull request given in
     /// <paramref name="pullRequestUrl"/> (no lookup), else the task's merged pull request (<see cref="TaskPullRequestMatcher"/>). The merge is written the way <see cref="CloseAsync"/> writes it (the <c>released</c> history line and
     /// event, then the close). With no proof, or when the lookup fails, the task still closes, with no merge recorded.
     /// </summary>
@@ -297,7 +297,7 @@ public sealed class MergedTaskCloser(
             return new CloseWithMergeResult(tasks.Close(number, author), null, null);
         }
 
-        // A head already in the local base branch is merged, whatever its pull request says (task 1140).
+        // A head already in the local base branch is merged, whatever its pull request says.
         await DeriveAsync(() => _decisions.RecordMergedIfOnLocalBaseAsync(task.Id, ct)).ConfigureAwait(false);
 
         ReleasedTask? proof = null;
@@ -353,7 +353,7 @@ public sealed class MergedTaskCloser(
         return closed;
     }
 
-    /// <summary>Records the tasks taken out of the integration branch or reverted in it as decisions (task 1068). Best effort.</summary>
+    /// <summary>Records the tasks taken out of the integration branch or reverted in it as decisions. Best effort.</summary>
     public async Task ScanIntegrationAsync(CancellationToken ct = default)
     {
         if (integration?.Invoke() is not { } current)
@@ -445,5 +445,4 @@ public sealed class MergedTaskCloser(
             : await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is not null ? baseBranch : null;
     }
 
-    private static string Short(string sha) => sha.Length > 9 ? sha[..9] : sha;
 }

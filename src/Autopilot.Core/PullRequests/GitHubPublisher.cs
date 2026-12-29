@@ -9,6 +9,8 @@ using Autopilot.Core.Intake;
 using Autopilot.Core.Local;
 using Autopilot.Core.Process;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.PullRequests;
 
 /// <summary>The push or the pull request failed. The message is ours and never carries a token.</summary>
@@ -220,28 +222,27 @@ public sealed partial class GitHubPublisher : IPublisher
         var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch", "--match-head-commit", judged], ct).ConfigureAwait(false);
         if (merge.Succeeded)
         {
-            return new AutoMergeDecision(true, $"auto-merge on for commit {Short(judged)}: no risk path, no held assertion changes, shipping risk rated low, leak check clean; GitHub merges it when its checks pass", judged);
+            return new AutoMergeDecision(true, $"auto-merge on for commit {CommitId.Short(judged, 12)}: no risk path, no held assertion changes, shipping risk rated low, leak check clean; GitHub merges it when its checks pass", judged);
         }
 
         if (merge.TimedOut)
         {
             // GitHub may have accepted the call: store "on" with the judged commit so the guard still watches the pull request.
             // The guard switches it off when its head is not the judged one, and stores off when none has auto-merge on after a while.
-            return new AutoMergeDecision(true, $"auto-merge may be on for commit {Short(judged)}: gh pr merge did not answer in time, so the guard watches the pull request", judged, Unconfirmed: true);
+            return new AutoMergeDecision(true, $"auto-merge may be on for commit {CommitId.Short(judged, 12)}: gh pr merge did not answer in time, so the guard watches the pull request", judged, Unconfirmed: true);
         }
 
         var failure = GhFailure("pr merge", merge);
         // What GitHub answers when the expected head is not the head; other errors may mention a head too.
         var moved = (merge.StandardError + " " + merge.StandardOutput).Contains("Head branch was modified", StringComparison.OrdinalIgnoreCase);
         return new AutoMergeDecision(false, moved
-            ? $"not auto-merged: the head of the pull request moved away from the judged commit {Short(judged)}; the change is judged again at its next publish. {failure}"
+            ? $"not auto-merged: the head of the pull request moved away from the judged commit {CommitId.Short(judged, 12)}; the change is judged again at its next publish. {failure}"
             : $"not auto-merged: {failure}", judged);
     }
 
-    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 
     /// <summary>
-    /// Publishes a draft that was made earlier by the local publisher (task 1134): pushes the branch and opens one pull request from the
+    /// Publishes a draft that was made earlier by the local publisher: pushes the branch and opens one pull request from the
     /// stored <c>PULL_REQUEST.md</c> text. A branch that already has a pull request is left as it is (nothing is edited). The caller
     /// has checked that the gate passed; <paramref name="title"/> is already fitted to the repository's title rule.
     /// </summary>

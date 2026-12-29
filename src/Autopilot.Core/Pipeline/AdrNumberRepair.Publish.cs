@@ -7,7 +7,7 @@ namespace Autopilot.Core.Pipeline;
 
 /// <summary>
 /// The ADR numbers that drafts published in this process hold, per repository, so two drafts of one pool run that
-/// both took a number that is still free on the base branch do not publish it twice (#658).
+/// both took a number that is still free on the base branch do not publish it twice.
 /// </summary>
 public static class AdrNumberReservations
 {
@@ -40,7 +40,7 @@ public static class AdrNumberReservations
 public static partial class AdrNumberRepair
 {
     /// <summary>
-    /// Publish-time check (#658): the records the branch added under <paramref name="adrPath"/> (not in the merge base
+    /// Publish-time check: the records the branch added under <paramref name="adrPath"/> (not in the merge base
     /// with <paramref name="baseRevision"/>) whose number is taken on the base, or held by another draft of this pool
     /// run (<paramref name="reserved"/>), move to the next free number and are committed on their own as
     /// <c>docs(adr): renumber NNNN to MMMM</c>. File name, heading, index row and the references in the files the

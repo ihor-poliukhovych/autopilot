@@ -6,7 +6,7 @@ namespace Autopilot.Web;
 public sealed record KbAskBody(string? Question);
 
 /// <summary>
-/// POST /api/projects/{key}/kb/ask: one read-only agent run answers one question from the knowledge base (task 728). The answer
+/// POST /api/projects/{key}/kb/ask: one read-only agent run answers one question from the knowledge base. The answer
 /// exists only in this response. Nothing is stored: no proposal, no file in the repository or the workspace, no history. The run's
 /// own files go to a folder in the system temp folder that is deleted afterwards.
 /// </summary>

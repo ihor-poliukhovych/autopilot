@@ -38,6 +38,7 @@ public static class ReviewedHead
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // A file that stays is overwritten by the next round; a stale commit only narrows the next read, never wrongly approves.
         }
     }
 
@@ -50,6 +51,7 @@ public static class ReviewedHead
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // Ignored on purpose: the next round then reads the whole change (see the summary above).
         }
     }
 }

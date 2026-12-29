@@ -120,6 +120,7 @@ public sealed partial class PoolRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The run record is a report; a failed write must not stop the task it describes.
         }
     }
 
@@ -151,6 +152,7 @@ public sealed partial class PoolRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The run record is a report; a failed write must not change how the task ends.
         }
     }
 

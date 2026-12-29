@@ -5,7 +5,7 @@ import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 
 const sentence = text => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (text.endsWith('.') ? '' : '.') : null);
 
-/** A span of time in steps, no "ago": "just now" under a minute, "5 min", "3 h", "5 days" (task 1257). Never "8356 min". */
+/** A span of time in steps, no "ago": "just now" under a minute, "5 min", "3 h", "5 days". Never "8356 min". */
 function span(ms) {
   const m = Math.floor(Math.max(0, ms) / 60000);
   if (m < 1) return { now: true, text: 'just now' };
@@ -29,7 +29,7 @@ export function inText(ms) {
 }
 
 /**
- * The row "Last self-check" of Settings in effect (task 1257): { text, tone: 'quiet' | 'warn', verdict, next } or null while
+ * The row "Last self-check" of Settings in effect: { text, tone: 'quiet' | 'warn', verdict, next } or null while
  * Autopilot mode is off. next: the end of text that says when the next check comes (the page greys it), when it says so. stripped: the problem or warning is drawn as the strip at the top of the card, which carries the reason, so the
  * row only says the verdict. runStart: when the pool run started (a Date) or null. An old check right after a run started is
  * normal (the first check comes after one interval): quiet. Amber only when the run has lived longer than two intervals without one.
@@ -39,7 +39,7 @@ export function selfCheckRow(status, { now = new Date(), stripped = false, runSt
   if (!sc) return null;
   const verdict = sc.last?.verdict ?? 'none';
   const quiet = text => ({ text, tone: 'quiet', verdict });
-  // No run and an empty queue: nothing is expected to run, so an old verdict is not repeated and nothing looks down (#524).
+  // No run and an empty queue: nothing is expected to run, so an old verdict is not repeated and nothing looks down.
   if (sc.idle) return quiet('idle, runs again with the next run');
   if (!sc.last) return quiet(`none yet · every ${sc.intervalMinutes} min`);
   const age = ageText(now - new Date(sc.last.at));
@@ -61,13 +61,13 @@ export function selfCheckRow(status, { now = new Date(), stripped = false, runSt
   return { text: `${age}, ${reason}${tail}`, next: tail, tone: sc.last.verdict === 'warning' ? 'warn' : 'quiet', verdict };
 }
 
-/** The text of the Pool card's link to the task signals in the Inbox (#830); null when there is none. */
+/** The text of the Pool card's link to the task signals in the Inbox; null when there is none. */
 export function signalLinkText(status) {
   const n = status?.inboxSignals ?? 0;
   return n > 0 ? `${n} ${n === 1 ? 'signal' : 'signals'} in the Inbox` : null;
 }
 
-/** True when the latest check says nothing about now: the server calls it stale, or it is older than two intervals (#493). */
+/** True when the latest check says nothing about now: the server calls it stale, or it is older than two intervals. */
 export function outdated(sc, now = new Date()) {
   return !!sc.stale || now - new Date(sc.last.at) > 2 * sc.intervalMinutes * 60000;
 }

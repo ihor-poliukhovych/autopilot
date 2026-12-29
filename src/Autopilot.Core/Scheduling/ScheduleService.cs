@@ -572,9 +572,11 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
             }
             catch (IOException)
             {
+                // The temporary XML file is only clutter once the job is created or has failed.
             }
             catch (UnauthorizedAccessException)
             {
+                // Same as above: a leftover temporary file is harmless.
             }
         }
     }

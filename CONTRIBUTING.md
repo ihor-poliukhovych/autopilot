@@ -125,6 +125,13 @@ A change that sets a new rule for the code adds it here, with the reason.
   subject into units with their own names, not into more parts of one partial class. Why: a short file can be
   reviewed, and parallel tasks conflict less. The convention test `SourceFileLengthTests` lists today's longer files;
   the list only shrinks, so remove a file from it in the pull request that divides it, and never add one.
+- **A comment says why.** Write what the code cannot show: the reason, the limit, the trap. Do not repeat what the line
+  does. Why: a reader has the code, but not the thinking behind it.
+- **A task number is never the only explanation.** Do not write `(task 1189)` or `before #582` in a comment; say what
+  the code does and why. A reference to an ADR or a `D-` entry is fine. Why: the task list is not in the repository,
+  so a bare number tells a reader nothing.
+- **No empty `catch` without a reason.** A `catch` that ignores the error has one comment line that says why ignoring
+  it is right. Why: a reader cannot tell a chosen silence from a forgotten one.
 - **Core is divided by subject, with no controllers.** Autopilot is a command-line tool with a local web page. A
   command (`Autopilot.Cli`) or a route (`Autopilot.Web`) calls an operation in Core or Web. Why: both front ends need
   the same logic, and a controller layer would add a third.

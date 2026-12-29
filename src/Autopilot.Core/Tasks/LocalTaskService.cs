@@ -904,7 +904,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         AddHistory(connection, number, kind, summary, null, now, synced: externalId is not null);
         if (labels.Contains("bug", StringComparer.OrdinalIgnoreCase))
         {
-            // Task 681: a bug task that names a task merged in the last 14 days is a regression link for that task.
+            // A bug task that names a task merged in the last 14 days is a regression link for that task.
             new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordBugTaskIn(connection, number, title, body, now);
         }
 
@@ -969,7 +969,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         AddHistory(connection, number, close ? HistoryKind.Closed : HistoryKind.Reopened, (close ? "Closed" : "Reopened") + $" by {author ?? DefaultAuthor()}.", null, now);
         if (!close)
         {
-            // Task 681: a task merged in the last 14 days that is reopened is a regression link.
+            // A task merged in the last 14 days that is reopened is a regression link.
             new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordReopenedIn(connection, number.ToString(CultureInfo.InvariantCulture), now);
         }
 

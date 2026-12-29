@@ -3,7 +3,7 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// The pool master's decision limit (task 747): at most <see cref="PoolMasterConfig.DecisionLimit"/> real decisions in
+/// The pool master's decision limit: at most <see cref="PoolMasterConfig.DecisionLimit"/> real decisions in
 /// any <see cref="PoolMasterConfig.DecisionWindow"/>, a sliding window over the decisions stored in the workspace, so
 /// it holds across runs. At the limit a task is not parked: it stays queued and waits until the oldest decision leaves
 /// the window. Only a decision the master really made counts: a refused ask, a master that could not run or gave no
@@ -157,7 +157,7 @@ public sealed class PoolDecisionLimit
 
     /// <summary>
     /// Puts the tasks an older build parked at its per-run decision limit back into the pool, with the dependents parked
-    /// behind them (task 746 codes). Such a park was never the task's fault, so its failures and reviews stay as they
+    /// behind them (the dependent and root park codes). Such a park was never the task's fault, so its failures and reviews stay as they
     /// were. Returns the ids put back, in the order of the parks.
     /// </summary>
     public static IReadOnlyList<string> ReturnParked(PoolStateStore state, PoolService pool)

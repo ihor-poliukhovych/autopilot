@@ -14,7 +14,7 @@ internal static class AccountRoutes
             return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Endpoints.SummaryWith(o)) };
         });
 
-        // ----- the home page: one card per project in one read (task 1221) -----
+        // ----- the home page: one card per project in one read -----
         api.MapGet("/overview", (OverviewOperations o, CancellationToken ct) => o.GetAsync(ct));
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----

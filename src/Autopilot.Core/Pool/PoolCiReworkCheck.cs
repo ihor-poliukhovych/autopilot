@@ -1,5 +1,7 @@
 using Autopilot.Core.Tasks;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Pool;
 
 /// <summary>
@@ -28,26 +30,55 @@ public sealed class PoolCiReworkCheck(
 
         var open = listing.PullRequests.Where(pr => pr.IsOpen && !pr.FromFork
             && (pr.IsFor(task.Number) || string.Equals(pr.Head, request.Branch, StringComparison.Ordinal))).ToList();
-        if (open.Count != 1 || open[0].HeadSha is not { Length: > 0 } head || string.Equals(head, last, StringComparison.OrdinalIgnoreCase))
+        if (open.Count != 1 || open[0].HeadSha is not { Length: > 0 } head)
         {
             return false;
         }
 
         var pr = open[0];
-        if (pr.FailedChecks.Count > 0)
+        var sameHead = string.Equals(head, last, StringComparison.OrdinalIgnoreCase);
+        string why;
+        if (sameHead)
+        {
+            // The head is the one that was sent back. Without stored check runs (an older request) nothing is known, so nothing changes.
+            if (CiRework.LastChecks(folder) is not { } sent)
+            {
+                return false;
+            }
+
+            var names = sent.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+            var stillFailed = pr.FailedChecks.Where(c => names.Contains(c.Name)).ToList();
+            if (stillFailed.Count > 0)
+            {
+                var known = sent.Select(CiRework.CheckKey).ToHashSet(StringComparer.Ordinal);
+                if (stillFailed.Any(c => !known.Contains(CiRework.CheckKey(c))))
+                {
+                    // A restart failed again: the note is for the new check run.
+                    var (_, again) = await CiRework.BuildAsync(pullRequests, pr with { Head = pr.Head ?? request.Branch }, ct).ConfigureAwait(false);
+                    CiRework.Write(folder, head, again, pr.FailedChecks);
+                }
+
+                return false;
+            }
+
+            why = $"the checks that sent it back ({string.Join(", ", sent.Select(c => c.Name).Distinct())}) are green or running again on {CommitId.Short(head, 12)}";
+        }
+        else if (pr.FailedChecks.Count > 0)
         {
             // The new head is red too: the note is for it, and the run starts with that note.
             var (_, fresh) = await CiRework.BuildAsync(pullRequests, pr with { Head = pr.Head ?? request.Branch }, ct).ConfigureAwait(false);
-            CiRework.Write(folder, head, fresh);
+            CiRework.Write(folder, head, fresh, pr.FailedChecks);
             return false;
+        }
+        else
+        {
+            why = $"the head of the pull request moved from {CommitId.Short(last, 12)} to {CommitId.Short(head, 12)}, so the failed checks are out of date";
         }
 
         CiRework.Clear(folder);
         pool.Remove(taskId);
-        tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Pool,
-            $"CI rework skipped: the head of the pull request moved from {Short(last)} to {Short(head)}, so the failed checks are out of date. The task waits for the pull request.");
+        tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Pool, $"CI rework skipped: {why}. The task waits for the pull request.");
         return true;
     }
 
-    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 }

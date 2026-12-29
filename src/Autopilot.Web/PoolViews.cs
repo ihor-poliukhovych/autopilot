@@ -10,7 +10,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-/// <summary>The read-only summary of a pool run for one task group (task 269).</summary>
+/// <summary>The read-only summary of a pool run for one task group.</summary>
 public sealed record GroupSummaryView(
     int GroupId, string Title, int TaskCount, int OpenCount, int DoneCount, int ToAddCount, int EstimatedAgentRuns,
     string? IntegrationBranch, GroupPoolSettingsView Settings)
@@ -142,7 +142,7 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 /// <param name="Run">The state of the task's current run in the run model (ADR 0202), such as "Approving" or "Stopped"; null when the task has no run row.</param>
-/// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)" (task 919); null when it has no stage.</param>
+/// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)"; null when it has no stage.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null, string? Run = null, bool InGate = false);
 
 /// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
@@ -237,16 +237,16 @@ public sealed record PoolStatusView(
     /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
     public bool PoolAlive { get; init; } = true;
 
-    /// <summary>True when autopilot.json was written after the running pool started (task 1203); the Pool page then shows <see cref="Autopilot.Core.Pool.PoolSettingsNotice.Text"/>.</summary>
+    /// <summary>True when autopilot.json was written after the running pool started; the Pool page then shows <see cref="Autopilot.Core.Pool.PoolSettingsNotice.Text"/>.</summary>
     public bool SettingsChangedAfterStart { get; init; }
 
-    /// <summary>True when the run is alive but its heartbeat is old (task 1206); <see cref="NoRunLine"/> then says so with the last heartbeat time.</summary>
+    /// <summary>True when the run is alive but its heartbeat is old; <see cref="NoRunLine"/> then says so with the last heartbeat time.</summary>
     public bool HeartbeatOld { get; init; }
 
     /// <summary>Tasks a pool that is not alive left behind in its slots (running or interrupted); 0 while the pool is alive.</summary>
     public int LeftOver { get; init; }
 
-    /// <summary>"No pool run is alive; 1 task waits in the pool since 23:11." when no run is alive and tasks wait; otherwise null (task 1034).</summary>
+    /// <summary>"No pool run is alive; 1 task waits in the pool since 23:11." when no run is alive and tasks wait; otherwise null.</summary>
     public string? NoRunLine { get; init; }
 
     /// <summary>Set when the latest run ended because the agent could not run: its reason, the task and whether signing in again may fix it.</summary>
@@ -293,10 +293,10 @@ public sealed record PoolStatusView(
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
 
-    /// <summary>Task 916: what differs between the local integration branch and its remote copy (as last fetched); null when they are equal or there is no remote.</summary>
+    /// <summary>What differs between the local integration branch and its remote copy (as last fetched); null when they are equal or there is no remote.</summary>
     public string? IntegrationRemote { get; init; }
 
-    /// <summary>Task 1134: where the drafts go (the publisher) and the drafts that are still local branches, not pushed.</summary>
+    /// <summary>Where the drafts go (the publisher) and the drafts that are still local branches, not pushed.</summary>
     public PoolPublisherView? Publisher { get; init; }
 
     /// <summary>ADR 0235: the auto-merge decision of each published pull request, by task id, with its reason.</summary>
@@ -305,13 +305,13 @@ public sealed record PoolStatusView(
     /// <summary>ADR 0246: the waiting published pull requests with their win and shipping risk, high win and low risk first.</summary>
     public IReadOnlyList<PoolRatingView> Ratings { get; init; } = [];
 
-    /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
+    /// <summary>Every task that waits (not running, not merged), with whom it waits for, in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
 
     /// <summary>How many waiting tasks are in each group; only <c>You</c> needs a person.</summary>
     public PoolWaitCounts WaitCounts { get; init; } = new(0, 0, 0, 0);
 
-    /// <summary>Percent done and the finish estimate (#525).</summary>
+    /// <summary>Percent done and the finish estimate.</summary>
     public PoolEstimate? Estimate { get; init; }
 }
 

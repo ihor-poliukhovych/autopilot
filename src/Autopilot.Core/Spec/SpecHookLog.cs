@@ -51,6 +51,7 @@ public static partial class SpecHookLog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // The hook log is a diagnostic copy; a file that cannot be read just shows no hook lines.
         }
 
         return null;

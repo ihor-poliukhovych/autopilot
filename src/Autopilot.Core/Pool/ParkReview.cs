@@ -1,3 +1,5 @@
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Pool;
 
 /// <summary>A commit on the base branch, made after the failed run, that changed the file of a failed test.</summary>
@@ -96,7 +98,7 @@ public static class ParkReviewGuard
                     : tests.SelectMany(t => t.LaterCommits).FirstOrDefault(c => c.Hash.StartsWith(commit, StringComparison.OrdinalIgnoreCase));
                 return named is null
                     ? Stay("The master says the base was fixed, but the commit it names is not a newer fix of a failed test.")
-                    : new Outcome(true, $"The base got a fix since the failure ({Short(named.Hash)} {named.Subject}). {reason}");
+                    : new Outcome(true, $"The base got a fix since the failure ({CommitId.Short(named.Hash, 8)} {named.Subject}). {reason}");
 
             case ParkVerdicts.Unstable:
                 return tests.Count > 0 && tests.All(t => !t.ChangedByTask && t.FlakyElsewhere > 0)
@@ -131,7 +133,6 @@ public static class ParkReviewGuard
             && n >= 1 && n <= evidence.ReviewFindings.Count;
     }
 
-    private static string Short(string hash) => hash.Length <= 8 ? hash : hash[..8];
 
     /// <summary>The first 300 characters of a text on one line.</summary>
     public static string OneLine(string text)
@@ -199,7 +200,7 @@ public static class ParkTexts
         $"{MasterStoppedPrefix}{answers} {(answers == 1 ? "time" : "times")} and triage asked again after the answer: {triage} So it {MasterStoppedMarker}: only a person can take the next step.";
 
     /// <summary>
-    /// The park of a dependent whose root was left for a person (task 746). It names the root first, which
+    /// The park of a dependent whose root was left for a person. It names the root first, which
     /// <see cref="ParkCodes.DependencyOf"/> reads back as the link, and the task in between when the root is not the
     /// task's own dependency.
     /// </summary>

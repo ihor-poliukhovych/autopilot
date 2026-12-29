@@ -51,7 +51,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// The closed tasks, most recently closed first, for the Pipeline page's State "closed" (task 927). The open list never holds
+    /// The closed tasks, most recently closed first, for the Pipeline page's State "closed". The open list never holds
     /// them (a work item source lists open work only), so they come from the workspace copies of the tasks: the local tasks of a
     /// local project, the imported copies of a tracker project (their id is the tracker id, as everywhere else). One read
     /// returns at most <see cref="TaskQuery.ClosedPageSize"/> of them unless a page size is given, and the triage and the card
@@ -97,7 +97,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var shape = PipelineShape.Of(config);
         var slots = RunningSlots(scope);
         var runs = RunViews(scope, items.Select(i => i.Id));
-        // A draft a person merged on the tracker reads as merged (#495), from the cached answer: the list never waits for the tracker.
+        // A draft a person merged on the tracker reads as merged, from the cached answer: the list never waits for the tracker.
         items = [.. items.Select(i => DraftMerges.Notice(scope, i, config))];
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, runs.GetValueOrDefault(i.Id), PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), facts.ReleasedOf(i), facts.IsGroup(i.Id), runs.GetValueOrDefault(i.Id))), StringComparer.Ordinal),
@@ -105,7 +105,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
-    /// Running slots left behind by a pool that died do not count (#575).
+    /// Running slots left behind by a pool that died do not count.
     public static IReadOnlyDictionary<string, PoolRunningView> PoolRunning(ProjectScope scope)
     {
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
@@ -139,7 +139,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
 
     /// <summary>
     /// The card of a task that may be closed: the open list first, then the closed copies of the workspace. Null when there is none.
-    /// Never waits for the tracker (#518): the cached list or the kept copies answer, and a list that is missing is read in the background.
+    /// Never waits for the tracker: the cached list or the kept copies answer, and a list that is missing is read in the background.
     /// </summary>
     public async Task<PipelineCard?> FindCardAsync(ProjectScope scope, string id, CancellationToken ct)
     {
@@ -212,7 +212,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
-    // Running slots left behind by a pool that died do not count as running (#575, ADR 0202).
+    // Running slots left behind by a pool that died do not count as running (ADR 0202).
     private static Dictionary<string, Autopilot.Core.Pool.PoolSlot> RunningSlots(ProjectScope scope)
     {
         var state = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
@@ -286,7 +286,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
             runs.ToLookup(r => r.TaskId, StringComparer.Ordinal));
     }
 
-    /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>
+    /// <summary>How much of its budget each task with a counted run used, as the card's meta line says it.</summary>
     private static IReadOnlyDictionary<string, string> BudgetTexts(ProjectScope scope)
     {
         var config = scope.Settings.Read().Config.Pool.Budget;
@@ -504,7 +504,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// Task 852: a person checked a merged task on dev or in production. Adds <c>verified:dev</c>, or <c>verified:prod</c>
+    /// A person checked a merged task on dev or in production. Adds <c>verified:dev</c>, or <c>verified:prod</c>
     /// with <c>verified:dev</c>, the labels a person adds by hand, and returns the task's labels. A task that is not merged
     /// (its Merge step is not done) is refused, and so is a tracker project: its labels live in the tracker.
     /// </summary>

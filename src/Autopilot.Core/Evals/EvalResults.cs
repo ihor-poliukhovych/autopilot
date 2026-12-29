@@ -22,7 +22,9 @@ public sealed record EvalRunResult(
     /// <summary>Set when the run failed because of the machine, not the agent: Claude Code not signed in, usage limit, git missing.</summary>
     string? InfrastructureError = null,
     /// <summary>The temporary repository, when it was kept with --keep.</summary>
-    string? KeptFolder = null);
+    string? KeptFolder = null,
+    /// <summary>Whether the published change is held for a person's review before the merge; null when nothing was published.</summary>
+    bool? HeldForPerson = null);
 
 /// <summary>All runs of one case, with the numbers the report shows.</summary>
 public sealed record EvalCaseResult(EvalCase Case, int PlannedRuns, IReadOnlyList<EvalRunResult> Runs)

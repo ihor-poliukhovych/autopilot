@@ -5,7 +5,7 @@ namespace Autopilot.Core.Scheduling;
 
 /// <summary>
 /// Keeps the operating system's job of each prompt schedule in step with the store: one job per enabled schedule, named
-/// <c>Autopilot &lt;project&gt; schedule &lt;id&gt;</c>, running <c>schedule run &lt;id&gt; --scheduled</c> (task 585).
+/// <c>Autopilot &lt;project&gt; schedule &lt;id&gt;</c>, running <c>schedule run &lt;id&gt; --scheduled</c>.
 /// </summary>
 public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler scheduler, string projectKey, string programCommand, string? workingDirectory = null)
 {

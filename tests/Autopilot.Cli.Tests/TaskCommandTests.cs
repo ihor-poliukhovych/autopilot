@@ -665,6 +665,10 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Equal(0, unknown.Exit);
         Assert.Contains("no task 77", unknown.Err);
         Assert.DoesNotContain("tracker id", unknown.Err);
+
+        var byIssue = await RunAsync("task", "label", "1", "--add", "depends-on:1226", "--project", "demo");
+        Assert.Contains("no task 1226", byIssue.Err);
+        Assert.Contains("Write 'depends-on:2' instead", byIssue.Err);
         Assert.Contains("depends-on:77", Tasks().Get(1)!.Labels);
     }
 

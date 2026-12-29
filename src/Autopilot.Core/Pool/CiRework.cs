@@ -24,11 +24,34 @@ public static class CiRework
     public static string? LastHead(string runFolder) =>
         File.Exists(Path.Combine(runFolder, HeadFileName)) ? File.ReadAllText(Path.Combine(runFolder, HeadFileName)).Trim() : null;
 
-    public static void Write(string runFolder, string head, CiReworkRequest request)
+    public const string ChecksFileName = "ci-sent-back-checks.json";
+
+    /// <summary>Who a check run is: its name and its address (the job or run URL), so a restart is another run of the same name.</summary>
+    public static string CheckKey(TaskPullRequestCheck check) => $"{check.Name}\t{check.Url}";
+
+    /// <summary>The check runs that sent the task back for <see cref="LastHead"/>, or null when none were stored (a request written by an older build, before check runs were stored).</summary>
+    public static IReadOnlyList<TaskPullRequestCheck>? LastChecks(string runFolder)
+    {
+        var path = Path.Combine(runFolder, ChecksFileName);
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<List<TaskPullRequestCheck>>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return null;
+        }
+    }
+
+    public static void Write(string runFolder, string head, CiReworkRequest request, IReadOnlyList<TaskPullRequestCheck>? failed = null)
     {
         Directory.CreateDirectory(runFolder);
         File.WriteAllText(Path.Combine(runFolder, HeadFileName), head);
         File.WriteAllText(Path.Combine(runFolder, RequestFileName), JsonSerializer.Serialize(request));
+        if (failed is not null)
+        {
+            File.WriteAllText(Path.Combine(runFolder, ChecksFileName), JsonSerializer.Serialize(failed));
+        }
     }
 
     /// <summary>The open request of the run folder, or null.</summary>

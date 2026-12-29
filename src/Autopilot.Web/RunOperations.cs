@@ -86,7 +86,7 @@ public sealed class RunOperations(WebUiOptions options)
         var truncated = diff is not null && diff.Length > MaxDiffChars;
         var gateLog = await ReadAsync(Path.Combine(folder, "gate-log.txt"), ct).ConfigureAwait(false);
         var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
-        // A run whose base is not the branch of the task's own release is flagged; the tool changes nothing (task 198).
+        // A run whose base is not the branch of the task's own release is flagged; the tool changes nothing.
         var catalog = ReleaseCatalog.For(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases, scope.Project.RepositoryFolder, scope.Options.RemoteBranches);
         string? warning = null;
         if (catalog.Any && baseText is { Length: > 0 })

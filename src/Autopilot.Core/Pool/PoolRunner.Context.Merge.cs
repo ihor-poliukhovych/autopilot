@@ -140,7 +140,7 @@ public sealed partial class PoolRunner
                     notReached.Add($"{doneId}: {outcome.Message}");
                     break;
                 case BucketHeld:
-                    // Task 747: the task stays in the pool and waits for the master's decision window; nothing is parked
+                    // The task stays in the pool and waits for the master's decision window; nothing is parked
                     // and its dependents keep waiting for it. It starts again in this run once the window frees a place.
                     // Its next start is the same task again, so it is not counted twice against --limit.
                     handled.Remove(doneId);
@@ -198,7 +198,7 @@ public sealed partial class PoolRunner
                             break;
                         default:
                             rejected.Add(outcome.Result!);
-                            // Task 1133: a row in the store is what the Inbox and `pool parked` list; before, a rejected task showed nowhere.
+                            // A row in the store is what the Inbox and `pool parked` list; before, a rejected task showed nowhere.
                             state?.Park(doneId, null, RejectedReason(outcome.Result!), clock.GetUtcNow(), ParkCode.Rejected);
                             failedIds.Add(doneId);
                             forPerson.Add(doneId);

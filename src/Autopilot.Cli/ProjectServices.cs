@@ -27,7 +27,7 @@ public static class ProjectServices
     /// <c>.autopilot/tasks/</c> for this run whatever <c>modules.workItems</c> says, and then drafts stay
     /// local bundles too, so a local task id is never linked to an unrelated remote work item.
     /// </summary>
-    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false, LocalTaskService? trackerCopies = null)
+    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false, bool readTaskRelease = false, LocalTaskService? trackerCopies = null, Func<AutopilotPipelineOptions, AutopilotPipelineOptions>? adjustOptions = null)
     {
         AutopilotConfig config;
         try
@@ -72,7 +72,7 @@ public static class ProjectServices
             await context.Out.WriteLineAsync(DraftDestination(config, localSource, noPublish)).ConfigureAwait(false);
         }
 
-        return new AutopilotPipeline(new AutopilotPipelineOptions
+        var built = new AutopilotPipelineOptions
         {
             ProjectRoot = projectRoot,
             DataFolder = dataFolder,
@@ -119,6 +119,7 @@ public static class ProjectServices
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
+            DependencyTasks = tasks ?? trackerCopies,
             EarlierQuestions = (tasks ?? trackerCopies) is not { } answerTasks ? null
                 : workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(answerTasks, id)
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
@@ -127,7 +128,8 @@ public static class ProjectServices
             // Task files keep no comments. Any other source without a store is not wired: null, and a security task is held.
             PersonCommented = (tasks ?? trackerCopies) is { } commented ? id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id)
                 : workItems is LocalWorkItemSource ? _ => false : null,
-        });
+        };
+        return new AutopilotPipeline(adjustOptions?.Invoke(built) ?? built);
     }
 
     /// <summary>
@@ -434,7 +436,7 @@ public static class ProjectServices
                 ? new Autopilot.Core.Intake.HttpTaskSourceWriteBackConnector(() => Autopilot.Core.Intake.HttpTaskSourceClient.Create(config().Intake.Http))
                 : null;
         var routed = new Autopilot.Core.Sync.SourceRoutedWriteBackConnector(() => gitHub, Connector, TaskSource);
-        // A tracker project's pool id is the tracker's number, the external id of the local copy (#1000); a local project's is the local number.
+        // A tracker project's pool id is the tracker's number, the external id of the local copy; a local project's is the local number.
         var trackerCopies = target.Project is { } tracked && tracked.TaskSource != Autopilot.Core.Workspace.ProjectRegistry.LocalSource && target.Workspace is { } trackedWorkspace
             ? new LocalTaskService(trackedWorkspace, tracked.Key)
             : null;
