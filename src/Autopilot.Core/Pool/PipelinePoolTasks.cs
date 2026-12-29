@@ -110,7 +110,13 @@ public sealed class PipelinePoolTasks(
             decidedAt = EarlierAnswers.PersonDecidedAt(detail.Comments, detail.History);
         }
 
-        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
+        // The shared reader gives the id the pool waits under; an id it cannot resolve stays as written (the pool then reports it).
+        var dependencyStore = copies ?? tasks;
+        var dependencySource = DependencyIds.SourceOf(items);
+        var dependencies = PoolTaskHints.DependenciesFrom(dependencyLabels)
+            .Select(label => dependencyStore is null ? label : DependencyIds.Resolve(dependencySource, dependencyStore, label) ?? label)
+            .Distinct(StringComparer.Ordinal).ToList();
+        return new PoolTaskInfo(item.Title, item.Body, paths, dependencies, current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
