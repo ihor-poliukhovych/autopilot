@@ -63,6 +63,18 @@ public sealed class TableRowGuardTests : IDisposable
         """);
 
     [Theory]
+    [InlineData("tests/T.cs", "(2, 3, 5)", "(2, 3, 6)", "        Assert.Equal(sum, a + b);", "        // prepare the data\n        Seed();\n        Assert.Equal(sum, a + b);")]
+    [InlineData("tests/a.test.js", "[2, 3, 5]", "[2, 3, 6]", "    expect(a + b)", "    // prepare the data\n    seed();\n    expect(a + b)")]
+    public void A_line_that_moves_into_a_comment_or_out_of_it_beside_a_changed_row_keeps_the_warning(string path, string row, string changed, string at, string seeded)
+    {
+        var apart = Changed(path.EndsWith(".cs", StringComparison.Ordinal) ? Cs : Js, (at, seeded));
+        var joined = Changed(apart, ("the data\n", "the data "));
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule, RedTestGuard.ExistingUnreportedRule], Rules(Compare(apart, Changed(joined, (row, changed)), path)));
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule, RedTestGuard.ExistingUnreportedRule], Rules(Compare(joined, Changed(apart, (row, changed)), path)));
+    }
+
+    [Theory]
     [InlineData("s.length > 7;", "s.length > 700;")]
     [InlineData("s.length > 7;", "s.length > 7; // longer")]
     public void Text_after_two_slashes_beside_a_changed_row_keeps_the_warning(string other, string otherChanged)

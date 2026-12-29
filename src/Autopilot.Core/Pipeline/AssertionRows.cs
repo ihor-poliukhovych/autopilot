@@ -29,13 +29,18 @@ internal static partial class AssertionStatements
     public static List<(Owner Owner, Row Row)> Rows(string content, string path) => Table(content, path).Rows;
 
     /// <summary>True when the two versions are equal once the rows of their test methods are taken out, layout aside. A changed comment counts as a change.</summary>
-    public static bool OnlyRowsChanged(string before, string now, string path) =>
-        string.Equals(Table(before, path).Rest(), Table(now, path).Rest(), StringComparison.Ordinal);
+    public static bool OnlyRowsChanged(string before, string now, string path)
+    {
+        var (old, current) = (Table(before, path), Table(now, path));
+        // Both have to be equal: without comments a line that moved into one is seen, and with them the text that only looks like one.
+        return string.Equals(old.Rest(comments: false), current.Rest(comments: false), StringComparison.Ordinal)
+            && string.Equals(old.Rest(comments: true), current.Rest(comments: true), StringComparison.Ordinal);
+    }
 
     private sealed record TableFile(string Text, char[] Mask, bool[] Taken, List<(Owner Owner, Row Row)> Rows)
     {
         // What is left beside the rows. A space stays only between two characters that it can tell apart.
-        public string Rest()
+        public string Rest(bool comments)
         {
             var rest = new StringBuilder();
             var space = false;
@@ -46,8 +51,8 @@ internal static partial class AssertionStatements
                     continue;
                 }
 
-                // Text that the reading took for a comment stays: it can be code after a "//" in a regular expression.
-                if (char.IsWhiteSpace(Mask[i]) && char.IsWhiteSpace(Text[i]))
+                // What the reading took for a comment can be code after a "//" in a regular expression.
+                if (char.IsWhiteSpace(Mask[i]) && (!comments || char.IsWhiteSpace(Text[i])))
                 {
                     space = true;
                     continue;
