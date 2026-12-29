@@ -41,6 +41,23 @@ public sealed class EvalCommandTests
         Assert.False(Directory.Exists(Path.Combine(repo.Root, ".autopilot", "out", "runs")));
     }
 
+    [Fact]
+    public async Task Eval_gives_the_history_of_a_case_to_triage()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/e02-ask/case.json"] = """
+                { "workItem": "002", "history": { "comments": ["Round half up."] }, "expect": { "outcome": ["needs-human"] } }
+                """,
+        });
+        var runner = EvalTestProject.ScriptedRunner();
+
+        var exit = await CliApp.RunAsync(["eval", "--case", "e02-ask", "--runs", "1", "--project", repo.Root], Context(repo, runner));
+
+        Assert.Equal(0, exit);
+        Assert.Contains("- Round half up.", Assert.Single(runner.Requests).Prompt);
+    }
+
     /// <summary>A runner that stores a transcript and a folder for each session id it is given, like claude does.</summary>
     private sealed class SessionWritingRunner(IAgentRunner inner, string slug) : IAgentRunner
     {
