@@ -36,7 +36,7 @@ public sealed partial class PoolRunner
                     mergeStep = _options.AgentRuns?.Begin(c.Id, AgentRunRoles.Merge);
                 }, () =>
                 {
-                    // The check of the merge result is a step of its own, so the merge shows as done first (#488).
+                    // The check of the merge result is a step of its own, so the merge shows as done first.
                     mergeStep?.End(true, null);
                     mergeStep = _options.AgentRuns?.Begin(c.Id, AgentRunRoles.Recheck);
                 }).ConfigureAwait(false)

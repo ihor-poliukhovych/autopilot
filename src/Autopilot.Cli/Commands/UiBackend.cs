@@ -189,7 +189,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     }
 
     /// <summary>
-    /// The status of a draft pull request of the project's Azure DevOps repository (#495): active, completed or abandoned. An address that is
+    /// The status of a draft pull request of the project's Azure DevOps repository: active, completed or abandoned. An address that is
     /// not an Azure DevOps pull request ("…/pullrequest/&lt;id&gt;") is null. Throws when Azure DevOps cannot be read.
     /// </summary>
     public async Task<string?> StatusAsync(AutopilotConfig config, string repositoryFolder, string pullRequestUrl, CancellationToken ct)

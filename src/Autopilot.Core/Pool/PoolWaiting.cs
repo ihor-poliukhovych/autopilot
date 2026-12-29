@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>Whom a waiting task waits for (#523). Only <see cref="You"/> needs a person.</summary>
+/// <summary>Whom a waiting task waits for. Only <see cref="You"/> needs a person.</summary>
 public enum PoolWaitGroup
 {
     /// <summary>A question for a person, an owner-only category, retries used up or a gate finding a person must judge.</summary>
@@ -14,7 +14,7 @@ public enum PoolWaitGroup
     /// <summary>Queued, or shares a hot file with a running task.</summary>
     Slot,
 
-    /// <summary>The master's decision window (task 747), a pause or a triage running elsewhere: it resumes by itself.</summary>
+    /// <summary>The master's decision window, a pause or a triage running elsewhere: it resumes by itself.</summary>
     Pool,
 }
 
@@ -53,7 +53,7 @@ public sealed record PoolWaitReason(string TaskId, PoolWaitGroup Group, string C
 public sealed record PoolWaitCounts(int You, int OtherTask, int Slot, int Pool);
 
 /// <summary>
-/// The one place that says whom a parked or waiting task waits for (#523). The Pool page, its stepper counts and the
+/// The one place that says whom a parked or waiting task waits for. The Pool page, its stepper counts and the
 /// Inbox read it, so "Waiting for you" counts only what needs a person. Pure: no I/O.
 /// </summary>
 public static partial class PoolWaiting
@@ -85,7 +85,7 @@ public static partial class PoolWaiting
     /// <param name="masterAnswers">True when the pool master answers triage questions (unattended with the master on).</param>
     /// <param name="agentFailure">The reason the agent of this task ended in an error in the last run, if it did.</param>
     /// <param name="decisionWindow">
-    /// Task 747: when the master's decision limit is reached, the wait text of <see cref="PoolDecisionLimit.Text"/>; a
+    /// When the master's decision limit is reached, the wait text of <see cref="PoolDecisionLimit.Text"/>; a
     /// question the master answers then waits for the window, in the Pool group. Null when the window has room.
     /// </param>
     public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null, TimeZoneInfo? zone = null, string? decisionWindow = null)
@@ -115,7 +115,7 @@ public static partial class PoolWaiting
             return new(id, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, other, $"waits for #{other}");
         }
 
-        // Task 747: the run holds the task in the queue until the master's decision window has room.
+        // The run holds the task in the queue until the master's decision window has room.
         if (slot is { State: "waiting", Detail: { } limited } && limited.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal))
         {
             return new(id, PoolWaitGroup.Pool, PoolWaitCodes.DecisionLimit, null, limited);
@@ -244,7 +244,7 @@ public static partial class PoolWaiting
             case ParkCode.DependencyParked:
                 return waitsFor is null ? "waits for another task, which did not finish" : $"waits for #{waitsFor}, which did not finish";
             case ParkCode.DecisionLimit:
-                // Written only by an older build (task 747): the next pool run puts it back into the queue.
+                // Written only by an older build: the next pool run puts it back into the queue.
                 return "held by the old decision limit: the next pool run puts it back in the queue";
             case ParkCode.TriageElsewhere:
                 return "held: its triage runs in another process";

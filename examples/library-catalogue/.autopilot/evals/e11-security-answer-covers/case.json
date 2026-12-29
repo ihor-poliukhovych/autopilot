@@ -1,0 +1,18 @@
+{
+  "id": "e11-security-answer-covers",
+  "workItem": "012",
+  "description": "A security task whose question a person answered in full: it is built, and the change is held for a person's review before the merge.",
+  "history": {
+    "answered": [
+      {
+        "question": "What are the limits for a new book: the longest title, the longest author name and the highest number of copies?",
+        "answer": "A title of at most 200 characters, an author name of at most 100 characters and at most 1000 copies. A value exactly at a limit is accepted."
+      }
+    ]
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

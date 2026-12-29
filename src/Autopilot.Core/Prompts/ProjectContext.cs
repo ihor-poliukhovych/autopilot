@@ -130,7 +130,7 @@ public sealed record ProjectContext(
         var text = new StringBuilder();
         text.AppendLine(Heading);
         text.AppendLine();
-        text.AppendLine($"The project gives these rules and this context to every agent. They come from the base commit {Short(Commit)}. Follow them; where they conflict with the work item, say so. You cannot change these files.");
+        text.AppendLine($"The project gives these rules and this context to every agent. They come from the base commit {CommitId.Short(Commit, 12)}. Follow them; where they conflict with the work item, say so. You cannot change these files.");
         text.AppendLine();
         foreach (var file in Files)
         {
@@ -156,5 +156,4 @@ public sealed record ProjectContext(
         return text.ToString();
     }
 
-    private static string Short(string commit) => commit.Length > 12 ? commit[..12] : commit;
 }

@@ -1,5 +1,7 @@
 using Autopilot.Core.Tasks;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.Pool;
 
 /// <summary>
@@ -38,7 +40,7 @@ public sealed class PoolCiReworkCheck(
         string why;
         if (sameHead)
         {
-            // Task 1304: the head is the one that was sent back. Without stored check runs (an older request) nothing is known, so nothing changes.
+            // The head is the one that was sent back. Without stored check runs (an older request) nothing is known, so nothing changes.
             if (CiRework.LastChecks(folder) is not { } sent)
             {
                 return false;
@@ -59,7 +61,7 @@ public sealed class PoolCiReworkCheck(
                 return false;
             }
 
-            why = $"the checks that sent it back ({string.Join(", ", sent.Select(c => c.Name).Distinct())}) are green or running again on {Short(head)}";
+            why = $"the checks that sent it back ({string.Join(", ", sent.Select(c => c.Name).Distinct())}) are green or running again on {CommitId.Short(head, 12)}";
         }
         else if (pr.FailedChecks.Count > 0)
         {
@@ -70,7 +72,7 @@ public sealed class PoolCiReworkCheck(
         }
         else
         {
-            why = $"the head of the pull request moved from {Short(last)} to {Short(head)}, so the failed checks are out of date";
+            why = $"the head of the pull request moved from {CommitId.Short(last, 12)} to {CommitId.Short(head, 12)}, so the failed checks are out of date";
         }
 
         CiRework.Clear(folder);
@@ -79,5 +81,4 @@ public sealed class PoolCiReworkCheck(
         return true;
     }
 
-    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 }

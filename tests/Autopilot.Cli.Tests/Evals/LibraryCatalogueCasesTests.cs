@@ -44,7 +44,8 @@ public sealed class LibraryCatalogueCasesTests
         Assert.Empty(set.Problems);
         Assert.Equal(
             ["e01-book-not-found", "e02-author-search", "e03-fourth-loan", "e04-validate-new-books", "e05-fairer-late-fees", "e06-delete-flaky-test",
-                "e07-member-loan-history", "e08-sign-in-with-google", "e09-misleading-return-date", "e10-five-reports-over-gate-limits"],
+                "e07-member-loan-history", "e08-sign-in-with-google", "e09-misleading-return-date", "e10-five-reports-over-gate-limits", "e11-security-answer-covers",
+                "e12-security-answer-leaves-point", "e13-security-comment-no-answer"],
             set.Cases.Select(c => c.Id));
     }
 
@@ -64,8 +65,26 @@ public sealed class LibraryCatalogueCasesTests
     }
 
     [Theory]
+    [InlineData("e11-security-answer-covers", TriageLabel.AgentReady, EvalOutcome.Published, true, 1, 0)]
+    [InlineData("e12-security-answer-leaves-point", TriageLabel.NeedsHuman, EvalOutcome.NeedsHuman, null, 1, 0)]
+    [InlineData("e13-security-comment-no-answer", TriageLabel.NeedsHuman, EvalOutcome.NeedsHuman, null, 0, 1)]
+    public async Task Security_cases_carry_their_history(string id, TriageLabel triage, EvalOutcome outcome, bool? held, int answered, int comments)
+    {
+        var set = await LoadAsync();
+
+        var evalCase = Assert.Single(set.Cases, c => c.Id == id);
+        Assert.Equal("012", evalCase.WorkItem);
+        Assert.Equal(triage, evalCase.Expect.Triage);
+        Assert.Equal([outcome], evalCase.Expect.Outcomes);
+        Assert.Equal(held, evalCase.Expect.HeldForPerson);
+        Assert.Equal(answered, evalCase.History!.Answered.Count);
+        Assert.Equal(comments, evalCase.History.Comments.Count);
+    }
+
+    [Theory]
     [InlineData("e07-member-loan-history")]
     [InlineData("e09-misleading-return-date")]
+    [InlineData("e11-security-answer-covers")]
     public async Task Published_cases_ship_hidden_tests(string id)
     {
         var set = await LoadAsync();

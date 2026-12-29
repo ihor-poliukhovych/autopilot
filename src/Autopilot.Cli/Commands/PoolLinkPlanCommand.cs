@@ -8,7 +8,7 @@ namespace Autopilot.Cli.Commands;
 
 /// <summary>
 /// <c>pool link-plan</c>: one read-only planner run over the open tasks of a group; it proposes <c>depends-on</c> links and writes
-/// the checked proposal for the page to read (#823). It changes no task. The web page starts it in the background.
+/// the checked proposal for the page to read. It changes no task. The web page starts it in the background.
 /// </summary>
 internal static class PoolLinkPlanCommand
 {

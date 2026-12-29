@@ -124,7 +124,7 @@ public static class EvalCommand
             Keep = keep,
             ToolVersion = ToolVersion(),
             Log = context.Out,
-            CreatePipeline = (root, worktreeRoot, token) => ProjectServices.CreatePipelineAsync(root, context with
+            CreatePipeline = (root, worktreeRoot, history, token) => ProjectServices.CreatePipelineAsync(root, context with
             {
                 WorktreeRoot = worktreeRoot,
                 RunnerFactory = () =>
@@ -133,7 +133,7 @@ public static class EvalCommand
                     tracked.Add(made);
                     return made;
                 },
-            }, token),
+            }, token, adjustOptions: history is null ? null : history.ApplyTo),
         });
 
         EvalResult result;

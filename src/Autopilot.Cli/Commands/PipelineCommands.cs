@@ -329,7 +329,7 @@ public static class PipelineCommands
 
     /// <summary>
     /// A change the gate holds for a person's approval of changed assertions (ADR 0203) is parked whichever command ran it, so the
-    /// Inbox card and <c>pool approve-assertions</c> work (#891). Any other rejection is not parked here.
+    /// Inbox card and <c>pool approve-assertions</c> work. Any other rejection is not parked here.
     /// </summary>
     internal static void ParkHeldAssertions(ProjectTarget target, ImplementResult result)
     {
@@ -513,7 +513,7 @@ public static class PipelineCommands
         return repoRoot is not null && await new GitClient(repoRoot).BranchExistsAsync(branch, ct).ConfigureAwait(false) ? branch : null;
     }
 
-    /// <summary>Task 872: a triage reads the stored integration branch, so it says when that branch is behind its base. Never fails the triage.</summary>
+    /// <summary>A triage reads the stored integration branch, so it says when that branch is behind its base. Never fails the triage.</summary>
     private static async Task WarnIfIntegrationBehindAsync(ProjectTarget target, CliContext context, CancellationToken ct)
     {
         try
@@ -578,7 +578,7 @@ public static class PipelineCommands
                 await WarnIfIntegrationBehindAsync(target, context, ct).ConfigureAwait(false);
             }
 
-            // A run of one task builds on the branch of the task's release (task 198); a task without a release keeps the base branch.
+            // A run of one task builds on the branch of the task's release; a task without a release keeps the base branch.
             // Triage and investigate read that same branch, per task. 'run' builds every task on the base branch, so it reads that.
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,

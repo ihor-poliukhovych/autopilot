@@ -40,7 +40,7 @@ public static class JobKinds
     /// <summary>The read-only investigation of a task that is a question (ADR 0133).</summary>
     public const string Investigate = "investigate";
 
-    /// <summary>The automatic re-triage of stale needs-human items after a new triage prompt version (task 842).</summary>
+    /// <summary>The automatic re-triage of stale needs-human items after a new triage prompt version.</summary>
     public const string RetriageStale = "retriage-stale";
 }
 

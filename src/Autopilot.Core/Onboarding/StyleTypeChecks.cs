@@ -34,7 +34,7 @@ public static class StyleTypeChecks
                     }
                 }
             }
-            catch (JsonException) { }
+            catch (JsonException) { /* A tsconfig that is not plain JSON (comments, say) gives no flags. */ }
         }
 
         return TsFlags
@@ -58,7 +58,7 @@ public static class StyleTypeChecks
                     .LastOrDefault(v => NullableValues.Contains(v));
                 if (value is not null) found.Add((path, value));
             }
-            catch (System.Xml.XmlException) { }
+            catch (System.Xml.XmlException) { /* A project file that is not valid XML sets no Nullable value. */ }
         }
 
         if (found.Count == 0) return StyleFact.UnknownFact(NullableFactName);
@@ -78,8 +78,8 @@ public static class StyleTypeChecks
             foreach (var full in Enumerate(repoRoot, 0))
                 files.Add((Path.GetRelativePath(repoRoot, full).Replace('\\', '/'), TryRead(full)));
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException) { /* The files read so far decide the fact; none gives 'unknown'. */ }
+        catch (UnauthorizedAccessException) { /* Same as above. */ }
         facts.Add(ParseNullable(files));
         return facts;
     }

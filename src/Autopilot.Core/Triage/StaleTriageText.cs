@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Triage;
 
 /// <summary>
-/// The message of the triage step when the text of a work item changed after it was triaged (task 907). The pool reads it
+/// The message of the triage step when the text of a work item changed after it was triaged. The pool reads it
 /// to triage the task again by itself instead of parking it for a person.
 /// </summary>
 public static class StaleTriageText

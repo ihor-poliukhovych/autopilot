@@ -77,7 +77,7 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
             return results;
         }
 
-        // The account Azure DevOps sees (task 968): doctor names it, and does not tell a person to lock themselves out.
+        // The account Azure DevOps sees: doctor names it, and does not tell a person to lock themselves out.
         AdoIdentity? identity = null;
         try
         {
@@ -102,7 +102,7 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
                     ? $"runs, but no item matches yet ({selection}); tag a work item \"{settings.QueryTag}\" (or change \"query\") to give the agent work"
                     : $"runs, but no item matches yet ({selection})"));
 
-            // Task 1037: one sign-in both reads the work items and publishes, so with a separate agent identity @Me means the agent.
+            // One sign-in both reads the work items and publishes, so with a separate agent identity @Me means the agent.
             if (identity is { IsPerson: false } agent && settings.Query.Contains("@Me", StringComparison.OrdinalIgnoreCase))
             {
                 results.Add(new AzureDevOpsCheck(AzureDevOpsCheckStatus.Warn, "Work item query identity",

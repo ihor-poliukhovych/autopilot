@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// Tells a passing lock apart from other errors of a task (task 745): a file or folder another process holds open (a
+/// Tells a passing lock apart from other errors of a task:a file or folder another process holds open (a
 /// Windows sharing or lock violation), or a git lock file that is still there. Such an error is gone after a while, so
 /// the pool tries the same task again after a pause instead of using one of its retries.
 /// </summary>

@@ -19,8 +19,11 @@ public enum EvalOutcome
     Failed,
 }
 
-/// <summary>Expected result. A null <see cref="Triage"/> means any triage label is fine.</summary>
-public sealed record EvalExpectation(TriageLabel? Triage, IReadOnlyList<EvalOutcome> Outcomes);
+/// <summary>
+/// Expected result. A null <see cref="Triage"/> means any triage label is fine; a null <see cref="HeldForPerson"/> means a
+/// published change may be held for a person's review or not.
+/// </summary>
+public sealed record EvalExpectation(TriageLabel? Triage, IReadOnlyList<EvalOutcome> Outcomes, bool? HeldForPerson = null);
 
 /// <summary>One case from <c>.autopilot/evals/&lt;id&gt;/case.json</c>.</summary>
 public sealed record EvalCase(
@@ -31,7 +34,9 @@ public sealed record EvalCase(
     /// <summary>Full path of the case folder.</summary>
     string Folder,
     /// <summary>"tune" (the default) or "holdout".</summary>
-    string Split = EvalCaseLoader.TuneSplit)
+    string Split = EvalCaseLoader.TuneSplit,
+    /// <summary>What a person already said on the task; null when the case has no "history".</summary>
+    EvalHistory? History = null)
 {
     public string HiddenFolder => Path.Combine(Folder, EvalCaseLoader.HiddenFolderName);
 }
@@ -166,6 +171,7 @@ public static class EvalCaseLoader
                 }
             }
 
+            var history = TryGetProperty(root, "history", out var historyValue) ? EvalHistory.Parse(historyValue, problems) : null;
             var expect = ParseExpect(root, problems);
             if (expect is not null && expect.Outcomes.Contains(EvalOutcome.Published))
             {
@@ -178,7 +184,7 @@ public static class EvalCaseLoader
 
             var evalCase = expect is null || string.IsNullOrWhiteSpace(workItem)
                 ? null
-                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder), split);
+                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder), split, history);
             return (evalCase, problems);
         }
     }
@@ -253,7 +259,24 @@ public static class EvalCaseLoader
             problems.Add("\"expect.triage\" is \"agent-ready\", so the outcome cannot be \"needs-human\".");
         }
 
-        return (triageGiven && label is null) || outcomes.Count == 0 ? null : new EvalExpectation(label, outcomes);
+        bool? held = null;
+        if (TryGetProperty(expect, "heldForPerson", out var heldValue))
+        {
+            if (heldValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                problems.Add("\"expect.heldForPerson\" must be true or false.");
+            }
+            else if (!outcomes.Contains(EvalOutcome.Published))
+            {
+                problems.Add("\"expect.heldForPerson\" is about a published change, so \"expect.outcome\" must list \"published\".");
+            }
+            else
+            {
+                held = heldValue.GetBoolean();
+            }
+        }
+
+        return (triageGiven && label is null) || outcomes.Count == 0 ? null : new EvalExpectation(label, outcomes, held);
     }
 
     private static int ReadDefaultRuns(string folder, List<EvalCaseProblem> problems)
@@ -285,7 +308,7 @@ public static class EvalCaseLoader
         return DefaultRuns;
     }
 
-    private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
+    internal static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
     {
         foreach (var property in element.EnumerateObject())
         {

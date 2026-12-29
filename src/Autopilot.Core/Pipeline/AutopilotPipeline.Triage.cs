@@ -185,7 +185,7 @@ public sealed partial class AutopilotPipeline
         {
             foreach (var item in items)
             {
-                Write($"{item.Id}: triage reads {branchWork?.Branch ?? branch} at {Short(branchWork?.Commit ?? baseCommit)}");
+                Write($"{item.Id}: triage reads {branchWork?.Branch ?? branch} at {CommitId.Short(branchWork?.Commit ?? baseCommit, 12)}");
                 results.Add(await TriageOneAsync(item, worktree, branch, baseCommit, context, ct, branchWork).ConfigureAwait(false));
             }
         }

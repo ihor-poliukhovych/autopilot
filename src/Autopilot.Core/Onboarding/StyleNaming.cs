@@ -48,8 +48,8 @@ public static class StyleNaming
     {
         var files = new List<string>();
         try { Collect(repoRoot, 0, files); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException) { /* The files sampled so far are enough; none gives 'unknown' facts. */ }
+        catch (UnauthorizedAccessException) { /* Same as above. */ }
 
         if (files.Count == 0)
             return [StyleFact.UnknownFact(FileNamingFactName), StyleFact.UnknownFact(FolderNamingFactName),

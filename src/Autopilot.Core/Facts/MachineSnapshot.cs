@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 
 /// <summary>
 /// The machine's CPU load, free memory and the other dotnet/testhost processes with the worktree each belongs to, as one text for
-/// a slow-step line (task 1189). Each figure is read on its own and a failed read says "unknown": this never throws.
+/// a slow-step line. Each figure is read on its own and a failed read says "unknown": this never throws.
 /// </summary>
 public static partial class MachineSnapshot
 {
@@ -49,7 +49,7 @@ public static partial class MachineSnapshot
             using (p)
             {
                 try { times[p.Id] = p.TotalProcessorTime.TotalSeconds; }
-                catch (Exception) { }
+                catch (Exception) { /* A process that ended or refuses access has no CPU time to count. */ }
             }
         }
 
@@ -124,7 +124,7 @@ public static partial class MachineSnapshot
             var output = process.StandardOutput.ReadToEndAsync();
             if (!process.WaitForExit(ProcessListLimit))
             {
-                try { process.Kill(true); } catch (Exception) { }
+                try { process.Kill(true); } catch (Exception) { /* It may have ended already; the list stays empty either way. */ }
                 return result;
             }
 
@@ -143,6 +143,7 @@ public static partial class MachineSnapshot
         }
         catch (Exception)
         {
+            // The worktree is only a hint in a diagnostic line; the caller prints "worktree unknown".
         }
 
         return result;

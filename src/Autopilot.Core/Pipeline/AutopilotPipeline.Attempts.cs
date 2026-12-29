@@ -138,15 +138,14 @@ public sealed partial class AutopilotPipeline
             && await _git.IsAncestorAsync(green, red, ct).ConfigureAwait(false)
             && await _git.IsAncestorAsync(red, kept, ct).ConfigureAwait(false))
         {
-            Write($"{id}: starting from the last green commit {Short(green)} of {kept}; a check failed on {Short(red)} after it, and the later commits stay on {kept}");
+            Write($"{id}: starting from the last green commit {CommitId.Short(green, 12)} of {kept}; a check failed on {CommitId.Short(red, 12)} after it, and the later commits stay on {kept}");
             return (green, true);
         }
 
-        Write($"{id}: continuing from {kept} at {Short(keptHead)}: no check failed after the green commit {Short(green)}");
+        Write($"{id}: continuing from {kept} at {CommitId.Short(keptHead, 12)}: no check failed after the green commit {CommitId.Short(green, 12)}");
         return (kept, false);
     }
 
-    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 
     /// <summary>
     /// The delta attempt this run is (ADR 0056), or null for the full flow. It needs all of: a gated record with a reason
@@ -176,7 +175,7 @@ public sealed partial class AutopilotPipeline
         {
             if (reason is not null)
             {
-                Write($"{run.Id}: the gated head {Short(record.GatedHead)} cannot carry a delta attempt (no kept branch holds it, or its review is not an approval), so the task goes the full way");
+                Write($"{run.Id}: the gated head {CommitId.Short(record.GatedHead, 12)} cannot carry a delta attempt (no kept branch holds it, or its review is not an approval), so the task goes the full way");
             }
 
             GatedRecord.Delete(runFolder);

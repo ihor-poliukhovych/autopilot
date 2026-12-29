@@ -4,7 +4,7 @@ using Autopilot.Core.Pool;
 namespace Autopilot.Core.Runs;
 
 /// <summary>
-/// Works out the person's decision on a run from what happened to its change (task 1068), so the agreement rate needs no
+/// Works out the person's decision on a run from what happened to its change, so the agreement rate needs no
 /// command. The test for "a person changed it" is the one the task was decided with: any commit on the task branch after
 /// the gated head the run stored is a person's, whoever the author is. A decision a person recorded is never replaced.
 /// </summary>

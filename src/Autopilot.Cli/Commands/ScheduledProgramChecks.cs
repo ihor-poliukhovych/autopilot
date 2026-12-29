@@ -7,7 +7,7 @@ using Workspace = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// Task 697: the scheduled jobs of the workspace that start an older Autopilot than the one installed, and the scheduled runs that
+/// The scheduled jobs of the workspace that start an older Autopilot than the one installed, and the scheduled runs that
 /// failed before they could record a run. Used by <c>doctor</c> (the lines) and <c>update</c> (the same fixes after an install).
 /// </summary>
 internal static class ScheduledProgramChecks
@@ -206,7 +206,7 @@ internal static class ScheduledProgramChecks
 
 public static partial class DoctorCommand
 {
-    /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them (task 697).</summary>
+    /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> WithScheduleChecksAsync(IReadOnlyList<CheckResult> results, Workspace? workspace, CliContext context, CancellationToken ct)
     {
         if (workspace is null)

@@ -11,7 +11,7 @@ public enum HumanDecision
     Rejected,
 }
 
-/// <summary>Where the recorded <see cref="HumanDecision"/> came from (task 1068).</summary>
+/// <summary>Where the recorded <see cref="HumanDecision"/> came from.</summary>
 public enum DecisionSource
 {
     /// <summary>A person said so: <c>autopilot decide</c>, the Merge button, or a decision recorded before sources existed.</summary>
@@ -37,7 +37,7 @@ public enum DecisionSource
 /// One implement run. <see cref="GateVerdict"/> is "passed" or "rejected", or null when the run never
 /// reached the gate. <see cref="WouldMerge"/> is true when the gate passed: the run is a draft a person
 /// can merge. <see cref="HumanDecision"/> is what the person did later. <see cref="PullRequest"/> is the address of the
-/// draft pull request the run published on the tracker (#495), null when it published only the local bundle.
+/// draft pull request the run published on the tracker, null when it published only the local bundle.
 /// </summary>
 public sealed record RunRecord(
     long Id,
@@ -86,7 +86,7 @@ public sealed record RunRecord(
 /// Counts for trust levels. <see cref="Agreed"/> of <see cref="Decided"/>: how often the person did what the
 /// gate would have done. <see cref="GateTooLenient"/> counts drafts the gate passed and the person rejected;
 /// <see cref="GateTooStrict"/> counts drafts the gate rejected and the person merged anyway.
-/// <see cref="Regressions"/> counts the regression links of the project (task 681); it changes no trust level.
+/// <see cref="Regressions"/> counts the regression links of the project; it changes no trust level.
 /// </summary>
 public sealed record RunStats(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, int Regressions = 0, int AgreedWithChanges = 0, int Derived = 0)
 {
@@ -151,7 +151,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         return Get(Convert.ToInt64(last.ExecuteScalar()))!;
     }
 
-    // The columns pull_request, gated_head and decision_source (#495, task 1068) are added by a numbered migration (ADR 0201).
+    // The columns pull_request, gated_head and decision_source are added by a numbered migration (ADR 0201).
     private SqliteConnection Open() => workspace.Open();
 
     /// <summary>The draft pull request a published run made: its location when that is a web address; a local bundle folder is none.</summary>
@@ -194,7 +194,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
     }
 
     /// <summary>
-    /// Records a decision worked out from what happened to the change (task 1068). It never replaces what a person said
+    /// Records a decision worked out from what happened to the change. It never replaces what a person said
     /// (<c>autopilot decide</c>, the Merge button). A revert may replace an earlier derived merge, as the change was merged first.
     /// Returns false when nothing was written.
     /// </summary>
