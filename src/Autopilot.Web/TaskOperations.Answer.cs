@@ -49,15 +49,22 @@ public sealed partial class TaskOperations
                 if (!TryAddRelatedFollowUp(scope, number, chosenText.Text, followUpTitle!, chosenText.Project))
                 {
                     var followUpBody = $"Follow-up of task #{number}: {chosenText.Text}";
+                    // The answer on this task does not count for the follow-up (ADR 0312).
+                    var source = tasks.Get(number);
                     if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
                     {
                         // ADR 0261: the follow-up is created in the task source, or refused with its address (the answer is already recorded).
+                        if (Autopilot.Core.Tasks.DerivedSecurityLabel.SourceRefusal(source) is { } refusal)
+                        {
+                            throw new Autopilot.Core.Workspace.WorkspaceException(refusal);
+                        }
+
                         await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(
                             followUpTitle!, followUpBody, Autopilot.Core.Intake.SourceTaskCreator.ParentOf(tasks.Get(number)), "Follow-up of an answered task."), ct).ConfigureAwait(false);
                     }
                     else
                     {
-                        tasks.Add(followUpTitle!, followUpBody, [OptionAction.PersonLabel], Author());
+                        tasks.Add(followUpTitle!, followUpBody, Autopilot.Core.Tasks.DerivedSecurityLabel.For(source?.Labels, [OptionAction.PersonLabel]), Author());
                     }
                 }
             }
@@ -153,7 +160,8 @@ public sealed partial class TaskOperations
         }
 
         new LocalTaskService(scope.Workspace, target.Key).Add(
-            title, $"Proposed by task #{number} of project {scope.Project.Key}: {text}", null, Author());
+            title, $"Proposed by task #{number} of project {scope.Project.Key}: {text}",
+            Autopilot.Core.Tasks.DerivedSecurityLabel.For(Local(scope).Get(number)?.Labels, null), Author());
         return true;
     }
 

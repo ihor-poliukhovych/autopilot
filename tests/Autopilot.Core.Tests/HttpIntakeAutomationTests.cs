@@ -647,6 +647,13 @@ public sealed partial class HttpIntakeAutomationTests : IDisposable
         Assert.Null(split);
         Assert.Equal(before, tasks.List().Count);
         Assert.Contains("https://source.test/api/task-source/v1", tasks.Show(parent.Number)!.Comments.Last().Body, StringComparison.Ordinal);
+
+        // A source takes no labels, so no task is made there from a labelled one (ADR 0312).
+        tasks.ChangeLabels(parent.Number, ["security"], null);
+        var bug = await poolTasks.CreateBugAsync(parent.Id, "A defect", "Found while it failed.", default);
+        Assert.StartsWith("(not created: ", bug, StringComparison.Ordinal);
+        Assert.Contains("label security", bug, StringComparison.Ordinal);
+        Assert.Equal(before, tasks.List().Count);
     }
 
     [Fact]

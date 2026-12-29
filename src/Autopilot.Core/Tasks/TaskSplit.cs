@@ -47,6 +47,13 @@ public sealed class TaskSplit(LocalTaskService tasks, PoolService pool)
             return SplitResult.Fail($"Task {originalNumber} is closed and cannot be split.");
         }
 
+        // The proposals come from a model: a labelled task nobody answered is not split (ADR 0312).
+        if (SecurityTask.IsLabelled(original.Labels) && tasks.Show(originalNumber) is { } detail
+            && !PersonAnswers.HasRealAnswer(EarlierAnswers.Questions(detail.History, detail.Comments), []))
+        {
+            return SplitResult.Fail($"Task {originalNumber} has the label security and no answer of a person, so it is not split.");
+        }
+
         var children = new List<LocalTask>();
         foreach (var proposal in proposals)
         {

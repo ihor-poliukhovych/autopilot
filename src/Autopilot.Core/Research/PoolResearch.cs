@@ -52,13 +52,16 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
             if (tasks is not null && int.TryParse(workItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             {
                 // The proposals stay with the feature: in the research task's group, or under the research task when it has none.
-                var group = tasks.Get(number) is { } own ? own.ParentNumber ?? own.Number : (int?)null;
+                var own = tasks.Get(number);
+                var group = own is null ? (int?)null : own.ParentNumber ?? own.Number;
+                // The research task is the source of the proposals, also when they join its group (ADR 0312).
+                var labels = DerivedSecurityLabel.For(own?.Labels, [ResearchLabels.Proposal]);
                 // ADR 0261: with the HTTP task source no task is made only in Autopilot; the proposals stay in the report.
                 var sourceActive = result.Proposals.Count > 0 && Intake.SourceTaskCreator.ActiveFor(tasks) is not null;
                 var created = (sourceActive ? [] : result.Proposals)
                     .Select(p => (group is { } g
-                        ? tasks.AddChild(g, p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")
-                        : tasks.Add(p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")).Number)
+                        ? tasks.AddChild(g, p.Title, ProposalBody(p), labels, "research")
+                        : tasks.Add(p.Title, ProposalBody(p), labels, "research")).Number)
                     .ToList();
                 var text = "Report ready: " + result.ReportPath
                     + (result.UnreadSources.Count > 0 ? $" ({result.UnreadSources.Count} source(s) could not be read, named in the report)" : string.Empty)

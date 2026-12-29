@@ -160,6 +160,13 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, TriageStore.LabelsChangedDetail) { Why = TriageStore.LabelsChangedWhy };
         }
 
+        // ADR 0312: a stored agent-ready verdict does not let a labelled task in when nobody answered, whenever the label came.
+        if (record.Result.Label == TriageLabel.AgentReady && SecurityTask.IsLabelled(item.Labels)
+            && await pipeline.HoldUnansweredSecurityAsync(item, ct).ConfigureAwait(false) is { } held)
+        {
+            return new PoolTriage(PoolTriageState.NeedsHuman, held);
+        }
+
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
@@ -167,6 +174,11 @@ public sealed class PipelinePoolTasks(
             Recommended = record.Result.Recommended,
         };
     }
+
+    public async Task<string?> SecurityHoldAsync(string workItemId, CancellationToken ct) =>
+        await items.GetAsync(workItemId, ct).ConfigureAwait(false) is { } item && SecurityTask.IsLabelled(item.Labels)
+            ? await pipeline.HoldUnansweredSecurityAsync(item, ct).ConfigureAwait(false)
+            : null;
 
     public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
         await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);
@@ -409,16 +421,23 @@ public sealed class PipelinePoolTasks(
         }
     }
 
-    public async Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
+    public async Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct)
     {
         if (tasks is null)
         {
             return "(not created: this project's tasks live in a tracker)";
         }
 
+        // The bug is made from the task that failed (ADR 0312).
+        var source = LocalTaskService.TryParseNumber(sourceId, out var number) ? tasks.Get(number) : null;
         // ADR 0261: with the HTTP task source the bug is raised in the source; a source without that call refuses, and the pool goes on.
         if (Autopilot.Core.Intake.SourceTaskCreator.ActiveFor(tasks) is { } http)
         {
+            if (DerivedSecurityLabel.SourceRefusal(source) is { } refusal)
+            {
+                return "(not created: " + refusal + ")";
+            }
+
             try
             {
                 var made = await Autopilot.Core.Intake.SourceTaskCreator.CreateAsync(http, Autopilot.Core.Intake.SourceTaskCreator.NewTask(title, body, null, "Raised by the pool master."), ct).ConfigureAwait(false);
@@ -430,7 +449,8 @@ public sealed class PipelinePoolTasks(
             }
         }
 
-        var bug = tasks.Add(title, body, ["bug", "from-pool"], "pool master");
+        string[] marks = ["bug", "from-pool"];
+        var bug = tasks.Add(title, body, DerivedSecurityLabel.For(source?.Labels, marks), "pool master");
         return "#" + bug.Id;
     }
 

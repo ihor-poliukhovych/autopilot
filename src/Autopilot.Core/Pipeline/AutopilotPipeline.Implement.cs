@@ -88,6 +88,11 @@ public sealed partial class AutopilotPipeline
             return new ImplementResult(item.Id, ImplementOutcome.Failed, ProjectPaths.InvalidIdMessage(item.Id));
         }
 
+        if (await HoldUnansweredSecurityAsync(item, ct).ConfigureAwait(false) is { } unanswered)
+        {
+            return new ImplementResult(item.Id, ImplementOutcome.NotReady, unanswered);
+        }
+
         // A task whose investigation derived an agent-ready change gets that brief added to the text it implements (ADR 0133).
         item = InvestigationStore.WithBrief(item, await InvestigationStore.LoadAsync(_projectRoot, item.Id, options.DataFolder, ct).ConfigureAwait(false));
         var id = item.Id;

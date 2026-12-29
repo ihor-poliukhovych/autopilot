@@ -156,7 +156,8 @@ public static class ProjectServices
                     $"fix(tests): make the flaky test {test} stable",
                     $"The gate saw `{test}` fail and pass only when it was run again alone in {FlakyTestStore.Threshold} runs (ADR 0161, ADR 0189). "
                     + "Find why it is not stable (a race, a shared file or port, a time limit) and fix the test or the code it runs. Do not skip it.",
-                    ["flaky-test"]).Id);
+                    // A finding of the run of a labelled task (ADR 0312).
+                    DerivedSecurityLabel.For(int.TryParse(taskId, out var source) ? tasks.Get(source)?.Labels : null, ["flaky-test"])).Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

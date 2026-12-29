@@ -82,6 +82,104 @@ public sealed class TaskBudgetTests : IDisposable
 
     private bool InPool(string id) => _pool.List().Any(e => e.WorkItemId == id);
 
+    [Fact]
+    public async Task A_task_that_waits_for_a_person_is_not_put_to_the_master_at_the_end_of_its_budget()
+    {
+        var tasks = new FakeTasks { SecurityHold = "Needs a person: held." };
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Split, "Split it.", Subtasks: [new BudgetSubtask("One", "Text"), new BudgetSubtask("Two", "Text")]);
+        _pool.Add("1");
+
+        var result = await new TaskBudgetEnd(_state, _pool, tasks, _master, () => _config, _clock)
+            .DecideAsync("1", TaskBudget.Of(_state, _config.Budget, "1", _clock.GetUtcNow()), null, _ => true, (_, _) => { }, CancellationToken.None);
+
+        Assert.Equal(BudgetOutcomes.Person, result.Outcome);
+        Assert.Empty(_master.BudgetAsked);
+        Assert.Empty(tasks.Subtasks);
+        Assert.False(InPool("1"));
+        Assert.Contains("Needs a person: held.", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    private Task<BudgetEndResult> EndBudgetAsync(string id) => new TaskBudgetEnd(_state, _pool, _tasks, _master, () => _config, _clock)
+        .DecideAsync(id, TaskBudget.Of(_state, _config.Budget, id, _clock.GetUtcNow()), null, _ => true, (_, _) => { }, CancellationToken.None);
+
+    [Fact]
+    public async Task After_the_answer_of_a_person_a_held_task_is_put_to_the_master_once()
+    {
+        CountRuns("1", 3);
+        _tasks.SecurityHold = "Needs a person: held.";
+        _pool.Add("1");
+        await EndBudgetAsync("1");
+
+        _tasks.SecurityHold = null;
+        _state.Unpark("1");
+        _pool.Add("1");
+        var result = await EndBudgetAsync("1");
+
+        Assert.Single(_master.BudgetAsked);
+        Assert.DoesNotContain("already chose", result.Message, StringComparison.Ordinal);
+        Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.BudgetEnd);
+        Assert.True(TaskBudget.Of(_state, _config.Budget, "1", _clock.GetUtcNow()).UsedUp);
+    }
+
+    [Fact]
+    public async Task A_held_task_that_comes_back_without_an_answer_is_parked_again_and_nothing_piles_up()
+    {
+        CountRuns("1", 3);
+        _tasks.SecurityHold = "Needs a person: held.";
+        _pool.Add("1");
+        await EndBudgetAsync("1");
+        _state.Unpark("1");
+        _pool.Add("1");
+
+        var result = await EndBudgetAsync("1");
+
+        Assert.Contains("Needs a person: held.", result.Message, StringComparison.Ordinal);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Contains("Needs a person: held.", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(ParkCodes.Name(ParkCode.Budget), parked.Code);
+        Assert.False(InPool("1"));
+        Assert.Empty(_master.BudgetAsked);
+        Assert.Empty(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task A_run_of_the_pool_after_the_answer_asks_the_master_about_a_task_it_had_held()
+    {
+        _tasks.SecurityHold = "Needs a person: held.";
+        _pool.Add("1");
+        var implemented = new List<string>();
+        await RunAsync(Failed, implemented);
+        Assert.Empty(_master.BudgetAsked);
+        Assert.Contains("Needs a person: held.", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        var runs = implemented.Count;
+
+        // What 'task answer' does: the task is unparked and back in the pool.
+        _tasks.SecurityHold = null;
+        _state.Unpark("1");
+        _pool.Add("1");
+        await RunAsync(Failed, implemented);
+
+        Assert.Single(_master.BudgetAsked);
+        Assert.Equal(runs, implemented.Count);
+        Assert.DoesNotContain("already chose", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_held_task_the_master_had_no_room_for_does_not_end_the_re_check_of_the_others()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        _tasks.SecurityHold = "Needs a person: held.";
+        foreach (var id in new[] { "1", "2" })
+        {
+            CountRuns(id, 3);
+            _state.Park(id, null, "The master chooses later.", _clock.GetUtcNow(), ParkCode.BudgetPending);
+        }
+
+        await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None);
+
+        Assert.All(_state.Parked(), p => Assert.Equal(ParkCodes.Name(ParkCode.Budget), p.Code));
+    }
+
     // ---------- the acceptance test ----------
 
     [Fact]

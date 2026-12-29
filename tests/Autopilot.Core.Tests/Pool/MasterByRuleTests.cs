@@ -155,6 +155,20 @@ public sealed class MasterByRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_security_task_with_no_answer_of_a_person_is_held_at_the_pool_entry_and_the_master_is_not_asked()
+    {
+        Ask("1", "Which name should the command line option have?");
+        _tasks.Infos["1"] = new PoolTaskInfo("Task 1", "Body", ["src/1/**"], []) { Labels = ["security"] };
+
+        var result = await ArriveAsync();
+
+        Assert.Equal(1, result.Left);
+        Assert.Empty(_asked);
+        Assert.Empty(_tasks.Answers);
+        Assert.Equal(DeferRules.Security, Assert.Single(_state.Review().Deferrals(_clock.GetUtcNow().AddDays(-1))).Category);
+    }
+
+    [Fact]
     public async Task An_internal_contract_with_an_adr_is_answered_and_the_answer_asks_for_the_record()
     {
         Ask("1", "Which name should the command line option have?");

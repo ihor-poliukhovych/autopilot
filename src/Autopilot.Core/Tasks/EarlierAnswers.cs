@@ -80,7 +80,7 @@ public static class EarlierAnswers
         foreach (var earlier in answered.Where(q => !string.IsNullOrWhiteSpace(q.Answer) && (notBefore is null || q.AnsweredAt >= notBefore))
                      .OrderByDescending(q => q.AnsweredAt))
         {
-            if (question.Length > 0 && Normalize(earlier.Question) == question)
+            if (question.Length > 0 && Normalize(Pipeline.UnansweredSecurityTask.ModelText(earlier.Question)) == question)
             {
                 return earlier;
             }

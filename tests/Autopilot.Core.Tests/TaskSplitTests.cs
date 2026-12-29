@@ -36,6 +36,33 @@ public sealed class TaskSplitTests : IDisposable
     ];
 
     [Fact]
+    public void A_labelled_task_nobody_answered_is_not_split()
+    {
+        var original = _tasks.Add("Big task", "Text", ["security"]);
+
+        var result = _split.Split(original.Number, Proposal());
+
+        Assert.False(result.Success);
+        Assert.Contains("no answer of a person", result.Error, StringComparison.Ordinal);
+        Assert.Single(_tasks.List());
+        Assert.Empty(_pool.List());
+    }
+
+    [Fact]
+    public void The_children_of_an_answered_labelled_task_carry_the_label()
+    {
+        var original = _tasks.Add("Big task", "Text", ["security"]);
+        _tasks.AppendHistory(original.Number, LocalTaskService.HistoryKind.Triage, "Triage: needs-human (low risk).", "How many?");
+        TriageAnswer.Record(_tasks, original.Number, "Five.", "ihor");
+
+        var result = _split.Split(original.Number, Proposal());
+
+        Assert.True(result.Success, result.Error);
+        Assert.All(result.Children, c => Assert.Contains("security", c.Labels));
+        Assert.Contains("part", result.Children[0].Labels);
+    }
+
+    [Fact]
     public void Split_creates_linked_children_queued_in_order_and_keeps_the_parent_open()
     {
         var original = _tasks.Add("Big task");

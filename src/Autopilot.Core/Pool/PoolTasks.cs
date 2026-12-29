@@ -98,6 +98,9 @@ public interface IPoolTasks
 {
     Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct);
 
+    /// <summary>Why a task with the label security may not go to an agent (ADR 0312), or null. Asked where no triage comes first.</summary>
+    Task<string?> SecurityHoldAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
     Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
@@ -205,7 +208,7 @@ public interface IPoolTasks
     Task CommentAsync(string workItemId, string comment, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Creates a bug task and returns its id.</summary>
-    Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
+    Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct);
 
     /// <summary>
     /// Creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the

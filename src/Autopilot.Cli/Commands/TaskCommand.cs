@@ -372,6 +372,11 @@ public static class TaskCommand
             if (sourceHttp is not null)
             {
                 // ADR 0261: no task exists only in Autopilot. It is created in the source, or refused with the source's address.
+                if (parentNumber is { } from && DerivedSecurityLabel.SourceRefusal(service.Get(from)) is { } refusal)
+                {
+                    throw new Autopilot.Core.Workspace.WorkspaceException(refusal);
+                }
+
                 var made = await SourceTaskCreator.CreateAsync(sourceHttp,
                     SourceTaskCreator.NewTask(name, text, parentNumber is { } p ? SourceTaskCreator.ParentOf(service.Get(p)) : null, "Created with task add."), ct).ConfigureAwait(false);
                 if (parse.GetValue(label) is { Length: > 0 })

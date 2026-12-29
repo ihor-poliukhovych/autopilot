@@ -409,6 +409,15 @@ reviewer and reserves no run of the task's budget: it merges the base branch and
 passes the approved changes. If the branch moved, the text changed, or the park had another code, the task is
 implemented again as before.
 
+## A task with the label security waits for a person's answer
+
+A task with the label `security` gets no agent work (no implementer, no research) until its history holds a person's answer:
+`autopilot task answer <id> --note "..."` or the Inbox. Until then it is needs-human, also when a stored verdict says
+agent-ready (the label may have come later). A comment or a section "Answer from a person" alone is not an answer.
+A task made from a labelled one (a split, a task under it, a research proposal, a follow-up, a defect or flaky-test task,
+pull request feedback) has the label too and waits for its own answer. A waiting task is not put to the pool master at the
+end of its budget; the master chooses after the answer, and the budget is not made fresh ([ADR 0312](adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
+
 ## A published change that waits for a person's review
 
 Some changes pass the gate and are published, but are not merged into the integration branch: the task is parked with the code

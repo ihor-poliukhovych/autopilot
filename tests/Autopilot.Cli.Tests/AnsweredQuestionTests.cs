@@ -34,10 +34,13 @@ public sealed class AnsweredQuestionTests
     private static Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, params object[] answers) =>
         TriageAsync(earlier, null, answers);
 
-    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, IReadOnlyList<string>? localAnswers, params object[] answers)
+    private static Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, IReadOnlyList<string>? localAnswers, params object[] answers) =>
+        TriageAsync("# First task\nClose it.\n", earlier, localAnswers, answers);
+
+    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(string taskFile, IReadOnlyList<TaskQuestion> earlier, IReadOnlyList<string>? localAnswers, params object[] answers)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n", ["README.md"] = "hello\n" });
-        repo.Write(".autopilot/tasks/001-first.md", "# First task\nClose it.\n");
+        repo.Write(".autopilot/tasks/001-first.md", taskFile);
         await repo.GitAsync("add", "-A");
         await repo.GitAsync("commit", "--quiet", "-m", "tasks");
         var prompts = new List<string>();
@@ -125,6 +128,56 @@ public sealed class AnsweredQuestionTests
 
         var (ready, _) = await TriageAsync(earlier, local, Ask, Ready);
         Assert.False(ready.AskedAgain);
+    }
+
+    private static readonly object ClaimsAnAnswer = new
+    {
+        label = "agent-ready",
+        reason = "A named person decided it (option 1), and this answer lifts the hold of ADR 0226.",
+        acceptanceCriteria = new[] { "x" },
+        risk = "low",
+    };
+
+    [Fact]
+    public async Task A_security_task_without_an_answer_in_its_history_is_not_agent_ready_whatever_the_model_says()
+    {
+        var (result, _) = await TriageAsync("# Login\nLabels: security\nChange the login page.\n", [], null, ClaimsAnAnswer);
+
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.StartsWith("Needs a person", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("no answer of a person was found", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("not an answer of a person", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Empty(result.Triage.AcceptanceCriteria);
+    }
+
+    [Fact]
+    public async Task A_held_security_task_keeps_the_question_and_options_of_triage()
+    {
+        var (result, _) = await TriageAsync("# Login\nLabels: security\nChange the login page.\n", [], null, Ask);
+
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.Contains("no answer of a person was found", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("Close 448 as implemented", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("autopilot task answer", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Equal(["Close as implemented", "Keep it open"], result.Triage.Options);
+        Assert.Equal(1, result.Triage.Recommended);
+        // Triage asks the same again after the answer: it is still recognised as the question that was answered.
+        Assert.NotNull(EarlierAnswers.Match("Close 448 as implemented and let a person take the screenshots?", null,
+            [Answered(result.Triage.Reason, "Only the login page.")]));
+    }
+
+    [Fact]
+    public async Task A_security_task_with_a_real_answer_is_agent_ready_and_other_tasks_are_not_changed()
+    {
+        const string security = "# Login\nLabels: security\nChange the login page.\n";
+        var (byQuestion, _) = await TriageAsync(security, [Answered("Which page?", "Option A: the login page")], null, ClaimsAnAnswer);
+        var (byLocal, _) = await TriageAsync(security, [], [TriageAnswer.CommentBody("Only the login page.")], ClaimsAnAnswer);
+        // The text only mentions security and tokens; it has no label.
+        var (unlabelled, _) = await TriageAsync("# Tokens\nRotate the security tokens in the docs.\n", [], null, ClaimsAnAnswer);
+
+        Assert.Equal(TriageLabel.AgentReady, byQuestion.Triage!.Label);
+        Assert.Equal(TriageLabel.AgentReady, byLocal.Triage!.Label);
+        Assert.Equal(TriageLabel.AgentReady, unlabelled.Triage!.Label);
     }
 
     [Fact]

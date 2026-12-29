@@ -7,6 +7,9 @@ namespace Autopilot.Core.Tasks;
 /// </summary>
 public sealed class LocalTriageRecordingSource(IWorkItemSource inner) : IWorkItemSource
 {
+    /// <summary>The wrapped source.</summary>
+    public IWorkItemSource Inner => inner;
+
     public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => inner.ListOpenAsync(ct);
 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);

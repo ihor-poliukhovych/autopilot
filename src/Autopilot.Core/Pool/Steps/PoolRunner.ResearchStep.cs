@@ -19,6 +19,12 @@ public sealed partial class PoolRunner
             return StepResult.Go(RunState.Triaged);
         }
 
+        // ADR 0312: research is agent work on the task too.
+        if (_options.Tasks is { } tasks && await tasks.SecurityHoldAsync(c.Id, c.Ct).ConfigureAwait(false) is { } held)
+        {
+            return StepResult.Finish(NotReadyPark(c, null, held, ParkCode.AlwaysHuman));
+        }
+
         if (c.Reserve(c.Id, "research") is { } researchBudget)
         {
             return StepResult.Finish(new Processed(BucketStopped, null, researchBudget, true));

@@ -249,6 +249,27 @@ public sealed partial class AutopilotPipeline
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
 
+    /// <summary>
+    /// ADR 0312, for a way to an agent that does not triage first: null when the item may go on, else why it waits. A stored
+    /// verdict that is not needs-human is replaced, so the question is in the history and a person's answer to it counts.
+    /// </summary>
+    internal async Task<string?> HoldUnansweredSecurityAsync(WorkItem item, CancellationToken ct)
+    {
+        if (UnansweredSecurityTask.Check(item, options) is not { } hold)
+        {
+            return null;
+        }
+
+        if (hold.HistoryRead && (await _triageStore.LoadAsync(item.Id, ct).ConfigureAwait(false))?.Label != TriageLabel.NeedsHuman)
+        {
+            var held = new TriageResult(TriageLabel.NeedsHuman, hold.Reason, [], RiskLevel.High);
+            await _triageStore.SaveAsync(item, held, ct).ConfigureAwait(false);
+            await options.WorkItems.RecordTriageAsync(item.Id, held, ct).ConfigureAwait(false);
+        }
+
+        return hold.Reason;
+    }
+
     // For the hold of a security task (ADR 0307): any answer or comment of a person. A failed read is not caught here.
     private bool PersonSpoke(string id) =>
         PersonAnswers.HasRealAnswer(options.EarlierQuestions?.Invoke(id) ?? [], [])
@@ -391,6 +412,13 @@ public sealed partial class AutopilotPipeline
             triage = new TriageResult(TriageLabel.NeedsHuman,
                 $"Needs a person for {needed}: the tool policy blocks that path (a risk path or a protected path), so no agent can change it, even when an answer allowed it. A person must make that change.",
                 [], RiskLevel.High);
+        }
+
+        // ADR 0312: whether a person answered comes from the task history, never from the model.
+        if (UnansweredSecurityTask.Check(item, options) is { } hold)
+        {
+            Write($"{item.Id}: triage said {TriageStore.Label(triage.Label)}, but the security task waits for a person");
+            triage = UnansweredSecurityTask.Apply(triage, hold);
         }
 
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.

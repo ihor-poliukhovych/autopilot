@@ -1067,13 +1067,15 @@ internal static class PoolUnattendedCommands
                 return ExitCodes.Failure;
             }
 
-            if (!PrFeedbackService.TryParsePullRequest(service.Info().FinalPrUrl, out var repository, out var number))
+            var integration = service.Info();
+            if (!PrFeedbackService.TryParsePullRequest(integration.FinalPrUrl, out var repository, out var number))
             {
                 await context.Out.WriteLineAsync("There is no open GitHub final PR to read. Open it with \"pool integration pr\".").ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
-            var report = await new PrFeedbackService(local, context.PrFeedbackGateway ?? new GhCliPrFeedbackGateway()).RunAsync(settings, repository, number, ct).ConfigureAwait(false);
+            IReadOnlyList<string> carried = [.. integration.Merges.Select(m => m.WorkItemId)];
+            var report = await new PrFeedbackService(local, context.PrFeedbackGateway ?? new GhCliPrFeedbackGateway(), carried).RunAsync(settings, repository, number, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(report.Summary).ConfigureAwait(false);
             return ExitCodes.Ok;
         });

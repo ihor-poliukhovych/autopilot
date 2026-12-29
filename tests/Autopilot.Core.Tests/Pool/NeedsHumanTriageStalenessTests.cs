@@ -208,7 +208,7 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
 
         public Task PrepareRetryAsync(string id, CancellationToken ct) => Task.CompletedTask;
 
-        public Task<string> CreateBugAsync(string title, string body, CancellationToken ct) => Task.FromResult("bug");
+        public Task<string> CreateBugAsync(string sourceId, string title, string body, CancellationToken ct) => Task.FromResult("bug");
 
         public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null) =>
             Task.FromResult<IntegrationResult?>(null);

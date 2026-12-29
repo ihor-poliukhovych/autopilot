@@ -56,6 +56,8 @@ task text has not been edited since (the master's own appended answer lines are 
 (the `security` label, a question about loosening a check, a master answer with rule `security`). It writes the history
 line "decided by a person on <date>" and the task goes on. A master answer, an assumption or a decision undone with
 Undo does not count, and a changed text brings the hold back. Secrets and the other stayHuman categories are unchanged.
+Separately from the master, a task labelled `security` gets no agent work until its history holds an answer to a question
+([ADR 0312](../../adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
 
 ## Parked tasks
 
