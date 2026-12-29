@@ -1277,7 +1277,7 @@ a.pool-chip { text-decoration: underline; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
 .pool-pipeline { color: var(--text); font-weight: 400; }
 
-/* Pipeline choice (task 459): one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
+/* Pipeline choice:one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
 .pipeline-choice { display: grid; gap: var(--sp-8); }
 .pipeline-choice select { min-height: var(--h-control); }
 .pipeline-details { display: grid; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
@@ -1672,7 +1672,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .te-last-run { font-size: var(--fs-sm); }
 @media (max-width: 640px) { .te-poolcard button, .te-last-run { min-height: var(--h-touch); display: inline-flex; align-items: center; } }
 
-/* Tasks page head (task 436): the stats strip, which is also the triage filter, with the actions on the right; the search row under it. */
+/* Tasks page head:the stats strip, which is also the triage filter, with the actions on the right; the search row under it. */
 .tasks-head { display: flex; flex-direction: column; gap: var(--sp-8); }
 /* The head spans the list and the panel. */
 .tasks-top { margin: 0 0 12px; }
@@ -1830,7 +1830,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .task-when { color: var(--muted); font-weight: 400; }
 .task-body { font-size: 13.5px; line-height: 1.6; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--raised); overflow-wrap: anywhere; }
 .task-nobody { margin: 0; }
-/* Acceptance tests (task 601): the AT list under the user story and the criteria from triage. Tokens only. */
+/* Acceptance tests:the AT list under the user story and the criteria from triage. Tokens only. */
 .at-block { margin: 0; }
 .at-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--raised); }
 .at-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-8); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-body); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
