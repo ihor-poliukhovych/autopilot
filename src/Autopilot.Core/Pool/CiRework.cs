@@ -80,6 +80,23 @@ public static class CiRework
         return note.Length > NoteLimit ? note[..NoteLimit] + "..." : note;
     }
 
+    /// <summary>The note and the request for a pull request whose head has failed checks: the logs of up to three failed checks are read.</summary>
+    public static async Task<(string Note, CiReworkRequest Request)> BuildAsync(ITaskPullRequestSource source, TaskPullRequest pr, CancellationToken ct)
+    {
+        var failed = pr.FailedChecks;
+        var logs = new List<string>();
+        foreach (var check in failed.Take(3))
+        {
+            if (await source.FailureLogAsync(check, ct).ConfigureAwait(false) is { } log)
+            {
+                logs.Add(log);
+            }
+        }
+
+        var note = Note(pr.Url, failed, logs);
+        return (note, new CiReworkRequest(pr.Head!, $"Fix the failed CI of the pull request in this branch. Do not open another pull request.\n- {note.ReplaceLineEndings("\n- ")}"));
+    }
+
     private static readonly Regex Stamp = new(@"^\s*(?:[^\t]*\t)*\s*\d{4}-\d\d-\d\dT[\d:.]+Z\s?", RegexOptions.Compiled);
 
     /// <summary>The failing tests of a CI log: name and the first two lines of the message.</summary>
