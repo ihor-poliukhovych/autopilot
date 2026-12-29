@@ -1,0 +1,40 @@
+name: Restart macOS
+# When a scheduled run of Release failed only because GitHub gave the macOS job no machine, or lost it, that job is started
+# again: at most twice, and not later than 6 hours after the run began (ADR 0318). A separate workflow, because GitHub can
+# start a job again only after the whole run is over. It runs the script of the default branch, never code of a pull request.
+# Nothing may listen to this workflow, and Release has no `workflow_run` trigger, so the two cannot start each other in a loop.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  restart:
+    name: Start the macOS job again
+    # The script checks all of this again. The limit on attempts stands here too, so it holds whatever the script does.
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt <= 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # the script
+      actions: write # start the job again; no other job of any workflow has this
+      checks: read # the annotation of a job, which says that the machine was missing or lost
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - name: Decide and restart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node .github/ci/restart-macos.js
