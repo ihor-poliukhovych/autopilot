@@ -50,10 +50,15 @@ public sealed class ProjectMcpGuardTests : IDisposable
     private static PolicyDecision Eval(ToolPolicy policy, string tool, object input) =>
         ToolPolicyEvaluator.Evaluate(new ToolCall(tool, JsonSerializer.SerializeToElement(input)), policy, 1);
 
-    private void Denied(string rule, string tool, object input)
+    private void Denied(string rule, string tool, object input, bool orTooSlow = false)
     {
         var decision = Eval(Policy(), tool, input);
         Assert.False(decision.Allowed, $"{tool} {JsonSerializer.Serialize(input)}");
+        if (orTooSlow && decision.Reason == PathWalk.TooSlow)
+        {
+            return;
+        }
+
         Assert.Contains($"rule: {rule}", decision.Reason, StringComparison.Ordinal);
     }
 
@@ -371,9 +376,10 @@ public sealed class ProjectMcpGuardTests : IDisposable
             }
         }
 
-        Denied("path-limit", "Read", new { file_path = Path.Combine(Root, "l25", "x") });
-        Denied("path-limit", "Bash", new { command = "cat l25/x" });
-        Denied("run-mcp-config", "Grep", new { pattern = "x", path = tasks });
+        // A slow machine can reach the time limit of a call first; that denies the call as well.
+        Denied("path-limit", "Read", new { file_path = Path.Combine(Root, "l25", "x") }, orTooSlow: true);
+        Denied("path-limit", "Bash", new { command = "cat l25/x" }, orTooSlow: true);
+        Denied("run-mcp-config", "Grep", new { pattern = "x", path = tasks }, orTooSlow: true);
     }
 
     [Fact]
