@@ -16,4 +16,16 @@ public sealed class HostFailureParserTests
         Assert.Equal(host, HostFailures.IsText(result.Error));
         Assert.Equal(host, result.Error!.Contains("stopped by Windows (console closed or Ctrl+C), not by the task", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void A_claude_exit_137_is_a_kill_from_outside_with_the_machine_state_and_a_timeout_is_not()
+    {
+        var result = ClaudeResultParser.Parse("", "", 137, TimeSpan.Zero, false, new KillDiagnostics(_ => null));
+
+        Assert.True(AgentKill.IsOutside(result.Error));
+        Assert.True(HostFailures.IsText(result.Error));
+        Assert.False(HostFailures.IsText(AgentTimeout.Message(TimeSpan.FromMinutes(5))));
+        Assert.True(HostFailures.IsText(ClaudeResultParser.Parse("", "", 137, TimeSpan.Zero, false).Error));
+        Assert.False(HostFailures.IsText(ClaudeResultParser.Parse("", "", 1, TimeSpan.Zero, false).Error));
+    }
 }

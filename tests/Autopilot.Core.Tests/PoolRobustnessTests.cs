@@ -350,6 +350,58 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Equal(0, _state.Failures("1") + _state.Failures("2"));
     }
 
+    // ---------- an agent killed from outside (task 1300, ADR 0309) ----------
+
+    private static readonly string OutsideKill = AgentKill.Outside("Claude Code", "State of the machine when it ended: free memory 9000 MB of 16000 MB (MemAvailable).");
+
+    [Fact]
+    public async Task An_agent_killed_once_from_outside_is_tried_again_without_a_retry_and_the_other_tasks_go_on()
+    {
+        _config = _config with { Concurrency = 2 };
+        Add("1", "2");
+        var killed = 0;
+
+        var result = await RunAsync(id => Task.FromResult(id == "1" && ++killed == 1
+            ? Result(id, ImplementOutcome.Failed, "The implementer run failed: " + OutsideKill)
+            : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Parked());
+        Assert.Null(_state.CurrentPause());
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task A_second_kill_from_outside_directly_after_the_first_pauses_the_pool_names_the_SIGKILL_and_says_nothing_restarts_it()
+    {
+        Add("2", "3");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, OutsideKill)));
+
+        var pause = _state.CurrentPause()!;
+        Assert.StartsWith(HostFailures.KillPauseReason, pause.Reason, StringComparison.Ordinal);
+        Assert.Contains("SIGKILL", pause.Reason, StringComparison.Ordinal);
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+        Assert.EndsWith(PoolRunner.NothingRestartsText, result.StoppedBecause, StringComparison.Ordinal);
+        Assert.Contains(PoolRunner.NothingRestartsText, File.ReadAllText(result.ReportPath!), StringComparison.Ordinal);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("2"));
+    }
+
+    [Fact]
+    public async Task Two_slots_killed_from_outside_within_a_minute_pause_the_pool_naming_the_SIGKILL()
+    {
+        _config = _config with { Concurrency = 2 };
+        Add("1", "2");
+
+        await Runner(id => Task.FromResult(Result(id, ImplementOutcome.Failed, OutsideKill)), wait: () => WaitAsync(() => _state.CurrentPause() is not null))
+            .RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.StartsWith(HostFailures.KillPauseReason, _state.CurrentPause()!.Reason, StringComparison.Ordinal);
+        Assert.Empty(_state.Parked());
+    }
+
     // ---------- 229: the topic comes from triage and the master, a narrow safety net stays ----------
 
     [Fact]

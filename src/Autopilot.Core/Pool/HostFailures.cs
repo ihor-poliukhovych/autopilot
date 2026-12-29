@@ -14,9 +14,20 @@ public static class HostFailures
     /// <summary>The start of the pool's pause reason when several slots hit a host failure.</summary>
     public const string PauseReason = "Host failure: Windows stopped the child processes";
 
+    /// <summary>The start of the reason when an agent was killed from outside (SIGKILL) and Autopilot did not end it (ADR 0309).</summary>
+    public const string KillPauseReason = "Host failure: an agent was killed from outside (SIGKILL)";
+
+    /// <summary>The reason text that starts every host-failure pause or park, whatever the cause.</summary>
+    public static bool IsReason(string? reason) =>
+        reason is not null && reason.StartsWith("Host failure:", StringComparison.Ordinal);
+
+    /// <summary>The start of the pause or park reason for this failure: it names the SIGKILL when that was the cause.</summary>
+    public static string ReasonStart(string? message) => AgentKill.IsOutside(message) ? KillPauseReason : PauseReason;
+
     // "exit code N" is how GitClient words it, "exited with code N" how the Claude Code parser does.
     private static readonly string[] Words =
     [
+        AgentKill.OutsideMarker,
         .. new[] { DllInitFailed, ControlCExit }.SelectMany(code => new[]
         {
             "exit code " + code.ToString(CultureInfo.InvariantCulture),
