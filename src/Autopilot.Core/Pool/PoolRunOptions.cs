@@ -180,6 +180,12 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<IReadOnlyCollection<string>, bool, CancellationToken, Task<IReadOnlyList<string>>>? MergedCheck { get; init; }
 
+    /// <summary>
+    /// Task 1294: called for a task right before it would start. True when its CI rework is out of date (a person pushed a fix) and the
+    /// task was taken out of the queue; no run starts. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<string, CancellationToken, Task<bool>>? CiReworkCheck { get; init; }
+
     /// <summary>Task 1160: like <see cref="MergedCheck"/> for tasks that run now. It closes the merged ones and returns their ids; the pool stops their runs.</summary>
     public Func<IReadOnlyCollection<string>, CancellationToken, Task<IReadOnlyList<string>>>? RunningMergedCheck { get; init; }
 

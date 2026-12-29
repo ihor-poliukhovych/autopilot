@@ -314,6 +314,15 @@ public sealed partial class PoolRunner
                                 continue;
                             }
 
+                            // Task 1294: a person's fix moved the pull request head, so the red CI that sent the task back is out of date.
+                            if (await CiReworkSkippedAsync(id).ConfigureAwait(false))
+                            {
+                                pending.RemoveAt(i);
+                                handled.Add(id);
+                                handledGone.Add(id);
+                                continue;
+                            }
+
                             pending.RemoveAt(i);
                             handled.Add(id);
                             startedIds[id] = true;

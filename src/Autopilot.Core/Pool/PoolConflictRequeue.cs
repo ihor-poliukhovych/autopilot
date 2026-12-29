@@ -168,20 +168,10 @@ public sealed class PoolConflictRequeue(
 
     private async Task SendBackForCiAsync(string runId, LocalTask task, TaskPullRequest pr, DateTimeOffset now, bool queuedForRebuild, CancellationToken ct)
     {
-        var failed = pr.FailedChecks;
-        var logs = new List<string>();
-        foreach (var check in failed.Take(3))
-        {
-            if (await pullRequests.FailureLogAsync(check, ct).ConfigureAwait(false) is { } log)
-            {
-                logs.Add(log);
-            }
-        }
-
-        var note = CiRework.Note(pr.Url, failed, logs);
+        var (note, request) = await CiRework.BuildAsync(pullRequests, pr, ct).ConfigureAwait(false);
         var folder = runFolder!(task.Id);
         // The head is remembered even for a rebuild, so this commit is not sent back again.
-        CiRework.Write(folder, pr.HeadSha!, new CiReworkRequest(pr.Head!, $"Fix the failed CI of the pull request in this branch. Do not open another pull request.\n- {note.ReplaceLineEndings("\n- ")}"));
+        CiRework.Write(folder, pr.HeadSha!, request);
         if (queuedForRebuild)
         {
             CiRework.Clear(folder);
