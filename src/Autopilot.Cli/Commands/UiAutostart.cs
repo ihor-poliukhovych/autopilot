@@ -60,6 +60,7 @@ public static class UiAutostart
                         ExecStart={string.Join(' ', command.Select(SystemdQuote))}
                         Restart=on-failure
                         RestartSec=5
+                        KillMode=process
 
                         [Install]
                         WantedBy=default.target
@@ -96,6 +97,50 @@ public static class UiAutostart
                     return new AutostartPlan(system, path, content, [["launchctl", "load", "-w", path]], [["launchctl", "unload", path]]);
                 }
         }
+    }
+
+    /// <summary>True when the [Service] section of the unit has <c>KillMode=process</c>, so a stop or restart ends only the main process.</summary>
+    public static bool KeepsChildren(string unitContent)
+    {
+        var inService = false;
+        var keeps = false;
+        foreach (var raw in unitContent.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                inService = line == "[Service]";
+                continue;
+            }
+
+            var eq = line.IndexOf('=', StringComparison.Ordinal);
+            if (inService && eq > 0 && line[..eq].Trim() == "KillMode")
+            {
+                // systemd: the last assignment wins.
+                keeps = line[(eq + 1)..].Trim() == "process";
+            }
+        }
+
+        return keeps;
+    }
+
+    /// <summary>The doctor line about the installed systemd unit; null when there is nothing to say (other systems, no unit file).</summary>
+    public static CheckResult? UnitCheck(AutostartSystem system, string home)
+    {
+        if (system != AutostartSystem.SystemdUser)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(home, ".config", "systemd", "user", Unit);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        return KeepsChildren(File.ReadAllText(path))
+            ? new CheckResult(CheckStatus.Ok, "ui unit", $"{path} keeps the pool and jobs running on a restart")
+            : new CheckResult(CheckStatus.Warn, "ui unit", $"{path} has no KillMode=process, so a restart or stop of the unit also ends the pool and jobs started from the UI", "autopilot ui install");
     }
 
     private static string SystemdQuote(string part) =>
