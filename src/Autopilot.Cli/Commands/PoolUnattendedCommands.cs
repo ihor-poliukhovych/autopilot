@@ -96,7 +96,7 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
+        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers, HooksOff = !string.IsNullOrWhiteSpace(config.Sandbox?.RunAs) };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         // ADR 0102: a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
         var catalog = new ReleaseCatalog(config.Releases);
