@@ -157,8 +157,14 @@ public sealed class InboxSignalTests
 
         public string State { get; set; } = "OPEN";
 
+        /// <summary>Also lists an open #8 of the same branch with auto-merge on.</summary>
+        public bool Second { get; set; }
+
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) => Task.FromResult(new TaskPullRequestListing(
-            [new TaskPullRequest("#1 task 1", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", HeadSha: "bbbbbbbbbbbb2222", AutoMergeOn: AutoMergeOn)], null));
+            [Pull(7, State, AutoMergeOn), .. Second ? new[] { Pull(8, "OPEN", true) } : []], null));
+
+        private static TaskPullRequest Pull(int number, string state, bool autoMerge) =>
+            new("#1 task 1", $"https://github.com/acme/shop/pull/{number}", state, Head: "autopilot/1", HeadSha: "bbbbbbbbbbbb2222", AutoMergeOn: autoMerge);
     }
 
     // A published task is open and no longer in the pool list; a switch-off that failed must still reach a person (ADR 0289).
@@ -217,6 +223,68 @@ public sealed class InboxSignalTests
         Assert.Equal("Task #1: switching auto-merge off failed and the pull request is no longer open, check what was merged", item.GetProperty("title").GetString());
         Assert.Equal("1", item.GetProperty("id").GetString());
         Assert.Contains("merged without anyone deciding", item.GetProperty("signal").GetProperty("facts")[0].GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_report_of_a_merged_pull_request_is_seen_beside_the_failed_switch_off_of_the_next_one()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("task 1");
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(ui.Workspace.ProjectFolder("demo"));
+        store.Set("1", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on", "aaaaaaaaaaaa1111"));
+        var pullRequests = new OnePullRequest();
+        var guard = new PoolAutoMergeGuard(tasks, new Autopilot.Core.Runs.RunStore(ui.Workspace, "demo"), new PoolRunEventStore(ui.Workspace, "demo"), store, pullRequests, "main",
+            (_, _) => Task.FromResult<string?>("permission denied"));
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow.AddMinutes(-10));
+
+        pullRequests.State = "MERGED";
+        pullRequests.Second = true;
+        await guard.RunAsync("run1", DateTimeOffset.UtcNow);
+
+        Assert.Equal([TaskSignalKinds.AutoMergeNotSwitchedOff, TaskSignalKinds.AutoMergeStillOn],
+            (await ItemsAsync(ui)).Select(i => i.GetProperty("signal").GetProperty("kind").GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Two_signals_of_one_task_are_drawn_dismissed_and_focused_apart()
+    {
+        var api = Api
+            .Replace("let signals = [signal('104', 'warning', ['first fact', 'second fact']), signal('98', 'problem', ['a finding is open'])];",
+                """
+                let signals = ['one', 'two'].map((words, i) => ({ ...signal('104', 'warning', [words]), title: `Task #104: ${words}`,
+                  signal: { kind: `kind-${i}`, verdict: 'warning', head: 'abc', facts: [words] } }));
+                """, StringComparison.Ordinal)
+            .Replace("!url.includes(`/signals/${s.id}/`)", "s.signal.kind !== body.kind", StringComparison.Ordinal);
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const drawn = rows();
+            const labels = drawn.map(row => button(row).attrs['aria-label']);
+            api.setFail(true);
+            focused.length = 0;
+            const failing = button(rows()[0]).listeners.click();
+            const busy = rows().map(row => text(button(row)));
+            const untouched = rows()[1] === drawn[1];
+            await failing; await flush();
+            const failed = [...focused];
+            api.setFail(false);
+            focused.length = 0;
+            const first = rows()[0];
+            await button(rows()[1]).listeners.click();
+            await flush();
+            console.log(JSON.stringify({ labels, busy, untouched, failed, left: rows().map(row => button(row).attrs['aria-label']),
+              kept: rows()[0] === first, focused }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        string[] List(string name) => [.. v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!)];
+        Assert.Equal(["Dismiss the signal of #104: one", "Dismiss the signal of #104: two"], List("labels"));
+        Assert.Equal(["Dismissing…", "Dismiss"], List("busy"));
+        Assert.True(v.GetProperty("untouched").GetBoolean());
+        Assert.Equal(["Dismiss the signal of #104: one"], List("failed"));
+        Assert.Equal(["Dismiss the signal of #104"], List("left"));
+        Assert.True(v.GetProperty("kept").GetBoolean());
+        Assert.Equal(["Dismiss the signal of #104"], List("focused"));
     }
 
     [Fact]
