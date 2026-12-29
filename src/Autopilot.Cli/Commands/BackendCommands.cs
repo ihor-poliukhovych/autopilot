@@ -290,7 +290,8 @@ public static class BackendCommands
     {
         try
         {
-            return await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks).ConfigureAwait(false);
+            return await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
+                trackerCopies: ProjectServices.TrackerCopiesOf(target)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {

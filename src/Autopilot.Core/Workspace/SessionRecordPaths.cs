@@ -17,12 +17,14 @@ public static class SessionRecordPaths
     /// <summary>
     /// Deletes the recorded sessions whose run folder lies inside <paramref name="folder"/> (a project's workspace folder being
     /// removed with its data): the transcript and the session folder in each recorded config folder, then the record. A record
-    /// whose session cannot be deleted stays. Never throws.
+    /// whose session cannot be deleted stays, without its run folder (which is going away), so that the next sweep deletes the
+    /// session; its id is in the result. Never throws.
     /// </summary>
-    public static void DeleteInside(string workspaceRoot, string folder)
+    public static IReadOnlyList<string> DeleteInside(string workspaceRoot, string folder)
     {
+        var undeleted = new List<string>();
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        string prefix = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string prefix = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         try
         {
             var records = Path.Combine(workspaceRoot, FolderName);
@@ -33,7 +35,7 @@ public static class SessionRecordPaths
                     if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var guid)
                         || JsonNode.Parse(File.ReadAllText(file)) is not JsonObject record
                         || record[RunFolderProperty]?.GetValue<string>() is not { } runFolder
-                        || !runFolder.StartsWith(prefix, comparison))
+                        || !Path.GetFullPath(runFolder).StartsWith(prefix, comparison))
                     {
                         continue;
                     }
@@ -51,8 +53,15 @@ public static class SessionRecordPaths
                     {
                         File.Delete(file);
                     }
+                    else
+                    {
+                        undeleted.Add(guid.ToString());
+                        record.Remove(RunFolderProperty);
+                        File.WriteAllText(file + ".tmp", record.ToJsonString());
+                        File.Move(file + ".tmp", file, overwrite: true);
+                    }
                 }
-                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException)
                 {
                     // The record stays; a later sweep may still delete the session.
                 }
@@ -62,6 +71,8 @@ public static class SessionRecordPaths
         {
             // Nothing is deleted when the records cannot be listed.
         }
+
+        return undeleted;
     }
 
     private static bool DeleteSession(string configFolder, string id)
@@ -75,9 +86,18 @@ public static class SessionRecordPaths
 
         foreach (var slug in Directory.EnumerateDirectories(projects))
         {
+            // The transcript and the folder are deleted independently: one failing does not skip the other.
             try
             {
                 File.Delete(Path.Combine(slug, id + ".jsonl"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ok = false;
+            }
+
+            try
+            {
                 string session = Path.Combine(slug, id);
                 if (Directory.Exists(session) && (File.GetAttributes(session) & FileAttributes.ReparsePoint) == 0)
                 {

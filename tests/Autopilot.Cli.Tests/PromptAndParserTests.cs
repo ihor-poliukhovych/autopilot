@@ -63,6 +63,84 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void An_answered_security_task_gets_the_open_point_rule_and_a_task_without_an_answer_does_not()
+    {
+        // Issue 1013: a security task with a person's answer got a new question at every triage.
+        var security = new WorkItem("1", "Token check", "Change the sign-in token check.", []);
+        var answered = new[] { new Autopilot.Core.Tasks.TaskQuestion("Which scope?", DateTimeOffset.UnixEpoch, "Only the login page.", DateTimeOffset.UnixEpoch.AddHours(1)) };
+
+        var prompt = PromptLibrary.TriagePrompt(security, earlierAnswers: answered);
+
+        Assert.Contains(PromptLibrary.AnsweredSecurityRule, prompt, StringComparison.Ordinal);
+        Assert.Contains("ask only about that point", prompt, StringComparison.Ordinal);
+        Assert.Contains("the answer is the scope of the item", prompt, StringComparison.Ordinal);
+        Assert.Contains("a person reviews the pull request", prompt, StringComparison.Ordinal);
+        Assert.Contains("before the build", prompt, StringComparison.Ordinal);
+        Assert.Contains("before the merge", prompt, StringComparison.Ordinal);
+        Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(security, localAnswers: [Autopilot.Core.Tasks.TriageAnswer.CommentBody("Only the login page.")]), StringComparison.Ordinal);
+
+        // A comment that is no answer to a triage question does not make the prompt say that a person answered.
+        Assert.DoesNotContain(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(security, localAnswers: ["Raise the priority of this one."]), StringComparison.Ordinal);
+
+        // The label alone makes it a security task, as the pool master reads it.
+        var labelled = new WorkItem("3", "Panel", "Move the button.", ["Security"]);
+        Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(labelled, earlierAnswers: answered), StringComparison.Ordinal);
+
+        Assert.Contains("secrets, payments, personal data", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("a risk path or a protected path", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("takes precedence over the general sentence", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("only for what the answer settled", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("An answer that does not cover the question leads to a question", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+
+        // No answer, or a task that is not about security: the prompt is unchanged.
+        Assert.DoesNotContain("A security task that a person has answered", PromptLibrary.TriagePrompt(security), StringComparison.Ordinal);
+        Assert.DoesNotContain("A security task that a person has answered", PromptLibrary.TriagePrompt(security, earlierAnswers: [answered[0] with { Answer = null, AnsweredAt = null }]), StringComparison.Ordinal);
+        Assert.DoesNotContain("A security task that a person has answered", PromptLibrary.TriagePrompt(new WorkItem("2", "Panel", "Move the button.", []), earlierAnswers: answered), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answered_security_task_is_held_for_a_person_and_never_auto_merged()
+    {
+        var answered = new[] { new Autopilot.Core.Tasks.TaskQuestion("Which scope?", DateTimeOffset.UnixEpoch, "Only the login page.", DateTimeOffset.UnixEpoch.AddHours(1)) };
+        var security = new WorkItem("1", "Token check", "Change the sign-in token check.", []);
+        var hold = Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(security, () => true);
+        Assert.NotNull(hold);
+        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(security, () => false));
+        Assert.Null(Autopilot.Core.Pipeline.NeedsPersonHold.AnsweredSecurity(new WorkItem("2", "Panel", "Move the button.", []), () => true));
+
+        // The helper of the prompt rule: an answered question or a recorded answer, no other comment.
+        Assert.True(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer(answered, []));
+        Assert.True(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer([], [Autopilot.Core.Tasks.TriageAnswer.CommentBody("Yes.")]));
+        Assert.False(Autopilot.Core.Tasks.PersonAnswers.HasRealAnswer([answered[0] with { Answer = null, AnsweredAt = null }], ["Raise the priority of this one."]));
+
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-1280-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var passed = new Autopilot.Core.Gate.GateDecision(Autopilot.Core.Gate.GateOutcome.Passed, []);
+            var decision = await Autopilot.Core.Pipeline.NeedsPersonHold.WriteGateNotesAsync(_ => { }, "1", folder, null, passed, hold, CancellationToken.None);
+
+            var warning = Assert.Single(decision.Warnings);
+            Assert.Equal(Autopilot.Core.PullRequests.AutoMergeRules.AnsweredSecurityRule, warning.RuleId);
+            Assert.Contains("gate hold:", await File.ReadAllTextAsync(Path.Combine(folder, "gate-log.txt")), StringComparison.Ordinal);
+
+            var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
+            var low = new ChangeRating(ChangeRating.Low, "small");
+            var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, string.Empty, string.Empty, low, answeredSecurity: warning.Message);
+            Assert.Contains("a person reviews the pull request", why, StringComparison.Ordinal);
+            Assert.Contains("made agent-ready by a person's answer", Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, string.Empty, string.Empty, answeredSecurity: warning.Message), StringComparison.Ordinal);
+
+            // Without the hold the result is the same as before.
+            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, string.Empty, string.Empty, low));
+            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, string.Empty, string.Empty));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Triage_follows_the_path_that_uses_a_thing_before_it_says_the_thing_does_not_exist()
     {
         // Issue 521: triage said a role-to-scope mapping did not exist; it is a lookup table read at run time.

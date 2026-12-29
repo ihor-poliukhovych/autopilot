@@ -165,7 +165,8 @@ internal static class PoolUnattendedCommands
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
                 c => (taskBase is null ? c : c with { BaseBranch = taskBase }) with { FetchBeforeRun = false },
                 PipelineCommands.TriageLockFor(target, context),
-                w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
+                w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state),
+                trackerCopies: ProjectServices.TrackerCopiesOf(target)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
@@ -182,7 +183,7 @@ internal static class PoolUnattendedCommands
         var triage = new TriageStore(target.RepoRoot, target.DataFolder);
         var items = target.LocalTasks is { } local
             ? new LocalTaskWorkItemSource(local, triage)
-            : ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems;
+            : ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks, adoOptions: context.AzureDevOps).WorkItems;
         var settings = new ProjectSettingsService(target.RepoRoot, target.DataFolder);
         // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
