@@ -138,10 +138,103 @@ public static class UiAutostart
             return null;
         }
 
-        return KeepsChildren(File.ReadAllText(path))
-            ? new CheckResult(CheckStatus.Ok, "ui unit", $"{path} keeps the pool and jobs running on a restart")
-            : new CheckResult(CheckStatus.Warn, "ui unit", $"{path} has no KillMode=process, so a restart or stop of the unit also ends the pool and jobs started from the UI", "autopilot ui install");
+        string text;
+        try
+        {
+            // The drop-in files of autopilot-ui.service.d are applied after the main file, in file name order; the last KillMode wins.
+            text = File.ReadAllText(path);
+            var dropIns = path + ".d";
+            if (Directory.Exists(dropIns))
+            {
+                foreach (var file in Directory.GetFiles(dropIns, "*.conf").Order(StringComparer.Ordinal))
+                {
+                    text += "\n" + File.ReadAllText(file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new CheckResult(CheckStatus.Warn, "ui unit", $"{path} cannot be read ({ex.Message}), so doctor cannot tell whether a restart ends the pool and jobs started from the UI");
+        }
+
+        if (KeepsChildren(text))
+        {
+            return new CheckResult(CheckStatus.Ok, "ui unit", $"{path} keeps the pool and jobs running on a restart");
+        }
+
+        var workspace = WorkspaceOf(text);
+        var fix = workspace is null ? "autopilot ui install" : $"autopilot ui install --workspace {ShellQuote(workspace)}";
+        return new CheckResult(CheckStatus.Warn, "ui unit", $"{path} has no KillMode=process, so a restart or stop of the unit also ends the pool and jobs started from the UI", fix);
     }
+
+    /// <summary>The value of <c>--workspace</c> in the ExecStart line of the unit, so the repair keeps the workspace the unit serves.</summary>
+    internal static string? WorkspaceOf(string unitContent)
+    {
+        foreach (var raw in unitContent.Split('\n'))
+        {
+            var line = raw.Trim();
+            var eq = line.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0 || line[..eq].Trim() != "ExecStart")
+            {
+                continue;
+            }
+
+            var words = SplitWords(line[(eq + 1)..]);
+            var at = words.IndexOf("--workspace");
+            if (at >= 0 && at + 1 < words.Count)
+            {
+                return words[at + 1];
+            }
+        }
+
+        return null;
+    }
+
+    // The inverse of SystemdQuote: words separated by white space, a quoted word may hold spaces and backslash escapes.
+    private static List<string> SplitWords(string text)
+    {
+        var words = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var quoted = false;
+        var started = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quoted && c == '\\' && i + 1 < text.Length)
+            {
+                current.Append(text[++i]);
+            }
+            else if (c == '"')
+            {
+                quoted = !quoted;
+                started = true;
+            }
+            else if (!quoted && char.IsWhiteSpace(c))
+            {
+                if (started)
+                {
+                    words.Add(current.ToString());
+                    current.Clear();
+                    started = false;
+                }
+            }
+            else
+            {
+                current.Append(c);
+                started = true;
+            }
+        }
+
+        if (started)
+        {
+            words.Add(current.ToString());
+        }
+
+        return words;
+    }
+
+    private static string ShellQuote(string value) =>
+        value.Length > 0 && value.All(c => !char.IsWhiteSpace(c) && c != '"' && c != '\'' && c != '\\') ? value : "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private static string SystemdQuote(string part) =>
         part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"' && c != '\\') ? part : "\"" + part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";

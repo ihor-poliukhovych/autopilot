@@ -214,7 +214,13 @@ public static partial class DoctorCommand
             return results;
         }
 
-        var lines = await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false);
+        var lines = (await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false)).ToList();
+        var folders = context.UserFolders ?? (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        if (UiAutostart.UnitCheck(context.AutostartSystem ?? UiAutostart.Current(), folders.Home) is { } unit)
+        {
+            lines.Add(unit);
+        }
+
         foreach (var line in lines)
         {
             await context.Out.WriteLineAsync(Format(line)).ConfigureAwait(false);
