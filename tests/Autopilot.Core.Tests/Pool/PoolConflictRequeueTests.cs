@@ -870,6 +870,57 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
     }
 
+    // Task 1304: a person restarts the failed check on the same commit.
+    [Theory]
+    [InlineData("")]
+    [InlineData("SUCCESS")]
+    public async Task A_restarted_check_that_runs_or_is_green_on_the_same_head_skips_the_rework(string conclusion)
+    {
+        var check = await SentBackForRedAsync();
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", conclusion, "https://github.com/acme/shop/actions/runs/99/job/5");
+
+        Assert.True(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Null(CiRework.Read(RunFolder(_task.Id)));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary.Contains("green or running again", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_restarted_check_that_failed_again_sends_the_task_back_once_more_but_the_same_run_does_not()
+    {
+        var check = await SentBackForRedAsync();
+
+        // The same failed run again: nothing new.
+        _pool.Remove(_task.Id);
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+
+        // A restart on the same head failed: another check run, so the task goes back with a new note.
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", "FAILURE", "https://github.com/acme/shop/actions/runs/99/job/6");
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+
+        // The look before the run keeps the rework: a sent-back check is failed by a new run.
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+        Assert.Contains("job/6", CiRework.LastChecks(RunFolder(_task.Id))!.Single().Url, StringComparison.Ordinal);
+        Assert.Equal(2, _tasks.Show(_task.Number)!.Comments.Count(c => c.Body.Contains("Totals_add_up", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task An_unreadable_pull_request_with_a_restarted_check_changes_nothing()
+    {
+        var check = await SentBackForRedAsync();
+        var stored = CiRework.Read(RunFolder(_task.Id))!;
+        _source.Checks[1] = new TaskPullRequestCheck("test (ubuntu)", string.Empty, "https://github.com/acme/shop/actions/runs/99/job/5");
+        _source.Failure = "gh is not available";
+
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Equal(stored, CiRework.Read(RunFolder(_task.Id)));
+        Assert.Equal("c0ffee1", CiRework.LastHead(RunFolder(_task.Id)));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("SUCCESS")]

@@ -163,7 +163,20 @@ public sealed class PoolConflictRequeue(
             return null;
         }
 
-        return string.Equals(CiRework.LastHead(runFolder(taskId)), sha, StringComparison.OrdinalIgnoreCase) ? null : open[0];
+        var folder = runFolder(taskId);
+        if (!string.Equals(CiRework.LastHead(folder), sha, StringComparison.OrdinalIgnoreCase))
+        {
+            return open[0];
+        }
+
+        // Task 1304: the same head is sent back again only when a check run that was not sent back has failed (a restart that failed again).
+        if (CiRework.LastChecks(folder) is { } sent)
+        {
+            var known = sent.Select(CiRework.CheckKey).ToHashSet(StringComparer.Ordinal);
+            return open[0].FailedChecks.Any(c => !known.Contains(CiRework.CheckKey(c))) ? open[0] : null;
+        }
+
+        return null;
     }
 
     private async Task SendBackForCiAsync(string runId, LocalTask task, TaskPullRequest pr, DateTimeOffset now, bool queuedForRebuild, CancellationToken ct)
@@ -171,7 +184,7 @@ public sealed class PoolConflictRequeue(
         var (note, request) = await CiRework.BuildAsync(pullRequests, pr, ct).ConfigureAwait(false);
         var folder = runFolder!(task.Id);
         // The head is remembered even for a rebuild, so this commit is not sent back again.
-        CiRework.Write(folder, pr.HeadSha!, request);
+        CiRework.Write(folder, pr.HeadSha!, request, pr.FailedChecks);
         if (queuedForRebuild)
         {
             CiRework.Clear(folder);
