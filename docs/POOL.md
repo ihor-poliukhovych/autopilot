@@ -446,7 +446,7 @@ that cannot update (the intake run) queues the rebuild of a conflict that no upd
   (`conflict-updates/<number>.json` in the project folder of the workspace). The main head of the conflict is stored
   after the update ended (pushed, refused or fell back to a rebuild). Until then the next look that can update tries
   again. A look that cannot update leaves the task alone for two hours from the start of the unfinished update, then
-  queues the rebuild, so a task is not stuck when no pool runs.
+  queues the rebuild, so a task is not stuck when no pool runs. When main moved meanwhile, it queues the rebuild at once.
 - **Stop.** A pool that is stopped or cancelled during the update does not count it, so it is tried again any number of
   times. A missing claim of the task source (ADR 0261) is not counted either.
 - **Error.** An update that ends with an error, or a process that was killed, counts. The task comment names the error.

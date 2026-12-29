@@ -26,8 +26,9 @@ agent run, without a limit and without a word to the person.
 - A stop or cancellation, and a missing claim of the task source, take the count back. An error counts and is written to
   the task comment. A killed process cannot say how it ended, so its update stays counted.
 - After two counted tries on one base head the task is commented and rebuilt. A new base head starts the count again.
-- A look that cannot update leaves a task with an unfinished update alone for two hours, then queues the rebuild. When
-  both tries are used up it queues it at once.
+- A look that cannot update leaves a task with an unfinished update on the same base head alone for two hours, then queues
+  the rebuild; an update that waits for a missing claim counts as unfinished too. When both tries are used up, or the base
+  head has moved since, it queues the rebuild at once.
 
 ## Consequences
 
