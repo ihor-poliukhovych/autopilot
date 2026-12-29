@@ -347,7 +347,7 @@ public sealed partial class AutopilotPipeline
             var inHead = await Process.ProcessRunner.RunAsync("git", ["cat-file", "-e", $"HEAD:{file.Replace('\\', '/')}"], worktree, ct: ct).ConfigureAwait(false);
             if (inHead.Succeeded)
             {
-                await Process.ProcessRunner.RunAsync("git", ["checkout", "HEAD", "--", file], worktree, ct: ct).ConfigureAwait(false);
+                await Process.ProcessRunner.RunAsync("git", [.. GitHooks.OffArguments(), "checkout", "HEAD", "--", file], worktree, ct: ct).ConfigureAwait(false);
             }
             else
             {

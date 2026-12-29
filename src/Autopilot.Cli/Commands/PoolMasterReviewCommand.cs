@@ -95,7 +95,7 @@ internal static class PoolMasterReviewCommand
 
         var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false)
             ?? throw new MasterReviewRefusedException($"{target.RepoRoot} is not in a git repository.");
-        var git = new GitClient(repoRoot, config.Identity is { } identity ? new GitIdentity(identity.Name, identity.Email) : null) { StripAgentTrailers = config.StripAgentTrailers, HooksOff = !string.IsNullOrWhiteSpace(config.Sandbox?.RunAs) };
+        var git = new GitClient(repoRoot, config.Identity is { } identity ? new GitIdentity(identity.Name, identity.Email) : null) { StripAgentTrailers = config.StripAgentTrailers, HooksOff = GitHooks.OffFor(config) };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;

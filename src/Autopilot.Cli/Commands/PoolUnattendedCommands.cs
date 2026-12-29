@@ -96,7 +96,7 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers, HooksOff = !string.IsNullOrWhiteSpace(config.Sandbox?.RunAs) };
+        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers, HooksOff = GitHooks.OffFor(config) };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         // ADR 0102: a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
         var catalog = new ReleaseCatalog(config.Releases);
@@ -1090,7 +1090,7 @@ internal static class PoolUnattendedCommands
         var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
         var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false) ?? target.RepoRoot;
         var name = parse.GetValue(release);
-        return IntegrationService.ForRelease(workspace, project.Key, GitClient.ForConfig(repoRoot, config), config, GitClient.DefaultWorktreeRoot(repoRoot), name)
+        return IntegrationService.ForRelease(workspace, project.Key, new GitClient(repoRoot) { HooksOff = GitHooks.OffFor(config) }, config, GitClient.DefaultWorktreeRoot(repoRoot), name)
             ?? throw new UsageException($"--release \"{name}\" is not a defined release and has no integration branch.");
     }
 }

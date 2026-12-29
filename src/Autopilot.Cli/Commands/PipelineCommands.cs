@@ -530,7 +530,7 @@ public static class PipelineCommands
                 return;
             }
 
-            var service = new IntegrationService(workspace, project.Key, GitClient.ForConfig(repoRoot, config), config, GitClient.DefaultWorktreeRoot(repoRoot));
+            var service = new IntegrationService(workspace, project.Key, new GitClient(repoRoot) { HooksOff = GitHooks.OffFor(config) }, config, GitClient.DefaultWorktreeRoot(repoRoot));
             if (await service.StalenessAsync(ct).ConfigureAwait(false) is { } stale)
             {
                 await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
