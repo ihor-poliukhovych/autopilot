@@ -853,7 +853,7 @@ function treeTitles(tree, out = new Map()) {
 
 /**
  * The inline edit form of the Task tab: title, description and labels, Save changes and Cancel. It opens from Edit
- * (data-action="edit-task"). The task-edit page replaces this function; the Task tab only calls it.
+ * (data-action="edit-task"). The Task tab only calls it, so the form can change without the tab.
  */
 export function editTaskForm({ key, task, onSaved, onCancel }) {
   const title = h('input', { type: 'text', value: task.title, maxlength: 300 });

@@ -180,7 +180,7 @@ const prNumber = url => { const m = /(\d+)\/?$/.exec(url || ''); return m ? m[1]
 const item = (action, label, hint = null) => ({ action, label, hint });
 const sortMenu = list => list.filter(Boolean).sort((a, b) => MENU_ORDER.indexOf(a.action) - MENU_ORDER.indexOf(b.action));
 
-// Actions whose server route is built separately: a 404 hides the button for the rest of the session.
+// Actions whose server route may be missing: a 404 hides the button for the rest of the session.
 const missing = new Set();
 /** For the tests: forget which routes answered 404. */
 export const resetMissing = () => missing.clear();
@@ -366,7 +366,7 @@ export function stepReason(model) {
 
 // ---- drawing ----
 
-/** A POST that answers 404 marks its route missing (the server may not build it yet): the button is hidden from then on. */
+/** A POST that answers 404 marks its route missing: the button is hidden from then on. */
 async function optionalPost(name, url, body) {
   try { return await post(url, body); } catch (e) {
     if (e && e.status === 404) { missing.add(name); return null; }

@@ -264,8 +264,8 @@ public static class PipelineLiveSteps
         }
 
         // The slot lags behind a merge that has just ended: it says "merging" while the stored merge and check are done and the pool
-        // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started
-        //. A run that ended before the slot entered "merging" is an earlier merge.
+        // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started.
+        // A run that ended before the slot entered "merging" is an earlier merge.
         // A pool run that began after the last stored step ended is a retry: its steps have stored nothing yet, so its first
         // attempt is a new one, and the chips of the run before stay as the earlier attempt instead of being taken for this run's.
         if (live is not null && slot is { } began && ordered.Count > 0 && ordered.All(r => !r.Running && r.EndedAt is { } e && e < began.Since))
