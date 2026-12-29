@@ -88,6 +88,7 @@ public sealed class PromptAndParserTests
 
         Assert.Contains("secrets, payments, personal data", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
         Assert.Contains("a risk path or a protected path", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
+        Assert.Contains("takes precedence over the general sentence", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
         Assert.Contains("only for what the answer settled", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
         Assert.Contains("An answer that does not cover the question leads to a question", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
 

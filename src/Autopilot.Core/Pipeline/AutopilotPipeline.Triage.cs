@@ -251,7 +251,7 @@ public sealed partial class AutopilotPipeline
     private bool PersonSpoke(string id) =>
         PersonAnswers.HasRealAnswer(options.EarlierQuestions?.Invoke(id) ?? [], [])
         || options.LocalAnswers?.Invoke(id) is { Count: > 0 }
-        || options.PersonCommented?.Invoke(id) == true;
+        || (options.PersonCommented ?? throw new InvalidOperationException("The comments of this task source are not wired.")).Invoke(id);
 
     // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
     private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)

@@ -162,7 +162,7 @@ public sealed record AutopilotPipelineOptions
 
     /// <summary>
     /// Whether a person wrote any comment on the task or on the local copy of a tracker item; the hold of a security task reads it
-    /// (ADR 0307). Null for a task source that keeps no comments.
+    /// (ADR 0307). Null means not wired: the hold then takes it as "could not be read" and holds a security task.
     /// </summary>
     public Func<string, bool>? PersonCommented { get; init; }
 

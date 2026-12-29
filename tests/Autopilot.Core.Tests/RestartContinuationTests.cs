@@ -979,10 +979,19 @@ public sealed class RestartContinuationTests : IDisposable
     {
         var result = await RunGateStepAsync(task, o => readsFail
             ? o with { EarlierQuestions = _ => throw new IOException("locked"), LocalAnswers = _ => throw new IOException("locked") }
-            : o with { EarlierQuestions = _ => [], LocalAnswers = _ => [] });
+            : o with { EarlierQuestions = _ => [], LocalAnswers = _ => [], PersonCommented = _ => false });
 
         Assert.DoesNotContain(result.Decision!.Warnings, w => w.RuleId == SecurityHold);
         Assert.Null(result.NeedsPersonHold);
+    }
+
+    [Fact]
+    public async Task The_gate_step_holds_a_security_task_when_the_answers_are_not_wired()
+    {
+        var result = await RunGateStepAsync(LabelTask, o => o);
+
+        await AssertHeldAsync(result);
+        Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
     }
 
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.

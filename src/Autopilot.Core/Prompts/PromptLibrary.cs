@@ -225,7 +225,7 @@ public static class PromptLibrary
         "Tell two kinds of need apart. What needs a person before the build is a missing decision (`needs-human`, asked about the open point only). " +
         "What needs a person before the merge is the review of the pull request: it never makes the item `needs-human`. " +
         "Autopilot holds such a pull request as a draft for a person and does not auto-merge it.\n\n" +
-        "This section goes before the general sentence that whatever touches authentication, authorization or security is `needs-human`, and only for what the answer settled. " +
+        "This section takes precedence over the general sentence that whatever touches authentication, authorization or security is `needs-human`, and only for what the answer settled. " +
         "The other reasons for `needs-human` still apply: a change that needs a risk path or a protected path, secrets, payments, personal data, and every other reason in your instructions. " +
         "An answer that does not cover the question leads to a question.";
 

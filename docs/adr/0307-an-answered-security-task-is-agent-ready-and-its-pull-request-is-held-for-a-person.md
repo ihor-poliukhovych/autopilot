@@ -25,12 +25,15 @@ stays held for a person before the merge. An answer that does not cover the ques
 - The triage prompt of such a task gets one rule (`PromptLibrary.AnsweredSecurityRule`) only when the history holds a real
   answer of a person to a question of triage (`PersonAnswers.HasRealAnswer`): an answered question, or what `task answer` and
   the Inbox record. The rule asks to name the open point the answer does not cover and to ask only about it. With no such
-  point the item is `agent-ready`, the answer is its scope and the review of the pull request is stated, not asked. It goes
-  before the general sentence about security in `triage.md` only for what the answer settled; every other reason for
+  point the item is `agent-ready`, the answer is its scope and the review of the pull request is stated, not asked. It takes
+  precedence over the general sentence about security in `triage.md` only for what the answer settled; every other reason for
   `needs-human` still applies.
 - The hold reads more widely. A security task is held when a person answered or commented on it (any comment that Autopilot,
   the research step or the pool master did not write), or its text carries "## Answer from a person". When this cannot be
-  read, it is held too. A security task without any of these is not held.
+  read, it is held too; a pipeline that was not given the comments of its task source counts as that. A security task without
+  any of these is not held.
+- Every command that builds a pipeline gives a tracker project the local copies of its items, `pool run` included. Task files
+  of a folder without a workspace keep no comments, so there is nothing to read.
 - In the gate step (`AutopilotPipeline.Steps.cs`, not `src/Autopilot.Core/Gate/**`) a passed decision gets the warning
   `security.answered-hold` (`NeedsPersonHold.AnsweredSecurity`) and a note in `gate-log.txt`. It uses the hold of ADR 0258:
   the pull request is published as configured (a draft by default), auto-merge is refused, the pool parks the task with
@@ -43,6 +46,7 @@ Good: a person's answer ends the question loop, and a held change is never merge
 
 Bad:
 
+- A tracker project run from a folder without a workspace cannot read any comment, so every security task there is held.
 - A comment that answers nothing (for example about priority) holds a security task too.
 - Answers of the pool master are not a person's: a task that only the master answered gets neither the rule nor the hold.
 - An answer written only in the tracker is not seen: Autopilot reads the comments it keeps itself, so such a task gets neither

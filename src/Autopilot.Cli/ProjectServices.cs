@@ -124,9 +124,18 @@ public static class ProjectServices
                 : id => TrackerEarlierQuestionsOf(answerTasks, new TriageStore(projectRoot, dataFolder), id),
             LocalAnswers = (tasks ?? trackerCopies) is { } copies && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(copies, id) : null,
             PersonNotes = tasks is not null && workItems is LocalTaskWorkItemSource ? id => PersonNotesOf(tasks, id) : null,
-            PersonCommented = (tasks ?? trackerCopies) is not { } commented ? null : id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id),
+            // Task files keep no comments. Any other source without a store is not wired: null, and a security task is held.
+            PersonCommented = (tasks ?? trackerCopies) is { } commented ? id => PersonCommentedOn(commented, workItems is LocalTaskWorkItemSource, id)
+                : workItems is LocalWorkItemSource ? _ => false : null,
         });
     }
+
+    /// <summary>
+    /// The local copies of a tracker project's items: they carry the answers and comments a person gave in Autopilot. Null for a
+    /// project with its own tasks and for a folder without a workspace. Every command that builds a pipeline passes it.
+    /// </summary>
+    public static LocalTaskService? TrackerCopiesOf(ProjectTarget target) =>
+        target.LocalTasks is null && target.Project is { } project && target.Workspace is { } workspace ? new LocalTaskService(workspace, project.Key) : null;
 
     /// <summary>
     /// Counts a gate run with flaky passes per test and files one task for a test that reached the threshold, none while an

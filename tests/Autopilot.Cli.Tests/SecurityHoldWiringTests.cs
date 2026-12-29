@@ -2,6 +2,7 @@ using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
@@ -25,6 +26,16 @@ public sealed class SecurityHoldWiringTests : IDisposable
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
     }
 
+    [Fact]
+    public async Task A_security_task_file_of_a_folder_without_a_workspace_is_not_held()
+    {
+        // Task files keep no comments, so there is nothing a person could have said there.
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        repo.Write(".autopilot/tasks/001-hello.md", "# Token check\nAdd hello.txt.\n");
+
+        Assert.Null((await ImplementAsync(repo, null, "001")).NeedsPersonHold);
+    }
+
     [Theory]
     [InlineData("ihor", true)]
     [InlineData("pool master", false)]
@@ -33,10 +44,19 @@ public sealed class SecurityHoldWiringTests : IDisposable
     public async Task A_comment_of_a_person_on_a_local_security_task_holds_its_change(string author, bool held)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
-        ConfigLoader.Save(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" }, WritablePaths = ["**"] }, repo.Root);
         var tasks = new LocalTaskService(new Workspace(_temp.Combine("ws")), "demo");
         var task = tasks.Add("Say hello", "Add hello.txt.", ["security"]);
         tasks.Comment(task.Number, "Only the greeting.", author);
+        var id = task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var result = await ImplementAsync(repo, tasks, id);
+
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+    }
+
+    private static async Task<ImplementResult> ImplementAsync(TestRepo repo, LocalTaskService? tasks, string id)
+    {
+        ConfigLoader.Save(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" }, WritablePaths = ["**"] }, repo.Root);
         var runner = new FakeAgentRunner((request, _) => request.Role switch
         {
             AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "hello.txt exists" }, risk = "low" }),
@@ -51,14 +71,13 @@ public sealed class SecurityHoldWiringTests : IDisposable
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             WorktreeRoot = repo.WorktreeRoot,
         };
-        var id = task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var pipeline = await ProjectServices.CreatePipelineAsync(repo.Root, context, CancellationToken.None, tasks: tasks);
         await pipeline.TriageAsync(id, CancellationToken.None);
 
         var result = await pipeline.ImplementAsync(id, CancellationToken.None);
 
-        Assert.True(result.Outcome == Autopilot.Core.Pipeline.ImplementOutcome.Published, result.Message);
-        Assert.Equal(held, result.NeedsPersonHold is not null);
+        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
+        return result;
 
         static AgentRunResult Write(string folder)
         {

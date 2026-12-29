@@ -415,7 +415,7 @@ Some changes pass the gate and are published, but are not merged into the integr
 `NeedsPersonReview`, no failure or retry is counted and the re-check does not put it back. The park reason starts with the pull
 request link and says why:
 
-- the change touches a path that always needs a person ([ADR 0258](adr/0258-a-needs-person-change-is-held-as-a-draft-not-rejected.md));
+- the change touches a path that always needs a person ([ADR 0258](adr/0258-a-change-to-a-needs-person-path-is-held-as-a-draft-not-rejected.md));
 - the task is about security or authentication and a person answered or commented on it, or that could not be read
   ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)).
 
