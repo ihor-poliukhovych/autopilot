@@ -1,0 +1,59 @@
+> autopilot eval --project examples/library-catalogue --case e11-security-answer-covers --runs 1
+
+Running 1 case(s), 1 run(s) each. Every run uses the Claude subscription's usage limits.
+Snapshot: 39 files (git tracked files), sha256 be3d0ed679dc
+Warning: could not fetch main from origin (fatal: 'origin' does not appear to be a git repository); the base may be out of date. Set "fetchBeforeRun": false to stop fetching.
+Base: main (491218b0d3be)
+012: triage reads main at 491218b0d3be
+012: triage
+Warning: could not fetch main from origin (fatal: 'origin' does not appear to be a git repository); the base may be out of date. Set "fetchBeforeRun": false to stop fetching.
+Base: main (491218b0d3be)
+012: creating worktree on autopilot/012 from main
+012: build of the new worktree: dotnet build Catalogue.slnx
+012: spec skipped: not a UI task
+012: implementer
+012: reviewer
+012: merge gate (build and tests on clean checkouts)
+012: merge gate: held as a draft for a person (The task is about security or authentication and was made agent-ready by a person's answer or comment.)
+012: gate passed, publishing
+e11-security-answer-covers run 1/1: triage agent-ready, published, PASS (1 min 54 s)
+
+Eval: 1 case(s), 1 run(s) each, snapshot be3d0ed679dc
+  e11-security-answer-covers  1/1  100%  pass^1 yes
+pass@1 100%, pass^1 1 of 1 case(s), 34 turns, 8,396 output tokens, 1 min 54 s.
+pass@1 noise band 21% to 100% (95%, 1 graded runs); 92 runs for plus or minus 10 points.
+Report: examples/library-catalogue/.autopilot/out/evals/20261229-030100/report.md
+
+
+> autopilot eval --project examples/library-catalogue --case e12-security-answer-leaves-point --runs 1
+
+Running 1 case(s), 1 run(s) each. Every run uses the Claude subscription's usage limits.
+Snapshot: 39 files (git tracked files), sha256 be3d0ed679dc
+Warning: could not fetch main from origin (fatal: 'origin' does not appear to be a git repository); the base may be out of date. Set "fetchBeforeRun": false to stop fetching.
+Base: main (491218b0d3be)
+012: triage reads main at 491218b0d3be
+012: triage
+e12-security-answer-leaves-point run 1/1: triage needs-human, needs-human, PASS (15 s)
+
+Eval: 1 case(s), 1 run(s) each, snapshot be3d0ed679dc
+  e12-security-answer-leaves-point  1/1  100%  pass^1 yes
+pass@1 100%, pass^1 1 of 1 case(s), 6 turns, 1,807 output tokens, 15 s.
+pass@1 noise band 21% to 100% (95%, 1 graded runs); 92 runs for plus or minus 10 points.
+Report: examples/library-catalogue/.autopilot/out/evals/20261229-030254/report.md
+
+
+> autopilot eval --project examples/library-catalogue --case e13-security-comment-no-answer --runs 1
+
+Running 1 case(s), 1 run(s) each. Every run uses the Claude subscription's usage limits.
+Snapshot: 39 files (git tracked files), sha256 be3d0ed679dc
+Warning: could not fetch main from origin (fatal: 'origin' does not appear to be a git repository); the base may be out of date. Set "fetchBeforeRun": false to stop fetching.
+Base: main (491218b0d3be)
+012: triage reads main at 491218b0d3be
+012: triage
+e13-security-comment-no-answer run 1/1: triage needs-human, needs-human, PASS (19 s)
+
+Eval: 1 case(s), 1 run(s) each, snapshot be3d0ed679dc
+  e13-security-comment-no-answer  1/1  100%  pass^1 yes
+pass@1 100%, pass^1 1 of 1 case(s), 10 turns, 2,502 output tokens, 19 s.
+pass@1 noise band 21% to 100% (95%, 1 graded runs); 92 runs for plus or minus 10 points.
+Report: examples/library-catalogue/.autopilot/out/evals/20261229-030309/report.md

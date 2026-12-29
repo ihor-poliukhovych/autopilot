@@ -1332,12 +1332,11 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 
     /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
     public string? Note => UsesOrigin
-        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({CommitId.Short(Branch.Commit, 12)}) is used"
         : StaleLocal
-            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            ? $"the local {Branch.Name} ({CommitId.Short(Branch.Commit, 12)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
             : null;
 
-    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>

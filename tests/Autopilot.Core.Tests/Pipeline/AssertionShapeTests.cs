@@ -70,6 +70,94 @@ public sealed class AssertionShapeTests : IDisposable
         Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
     }
 
+    private static readonly string Table = Class("""
+            [Theory]
+            [InlineData(1, 2, 3)]
+            [InlineData(2, 3, 5)]
+            public void Adds(int a, int b, int sum)
+            {
+                Assert.Equal(sum, a + b);
+            }
+        """);
+
+    [Fact]
+    public void A_changed_row_of_a_table_test_is_held_with_the_test_and_both_rows()
+    {
+        var check = Check(Table, "[InlineData(2, 3, 5)]", "[InlineData(2, 3, 6)]");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal([new AssertionChange("tests/T.cs", "[InlineData(2, 3, 5)]", "[InlineData(2, 3, 6)]") { Test = "public void Adds(int a, int b, int sum)" }], check.Changes);
+        Assert.Equal(check.Findings, check.Approvable);
+    }
+
+    [Fact]
+    public void A_removed_row_of_a_table_test_is_a_removed_assertion()
+    {
+        var check = Check(Table, "    [InlineData(2, 3, 5)]\n", string.Empty);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(check));
+        Assert.Equal([new AssertionChange("tests/T.cs", "[InlineData(2, 3, 5)]", string.Empty) { Test = "public void Adds(int a, int b, int sum)" }], check.Changes);
+        Assert.Equal(check.Findings, check.Approvable);
+        Assert.Contains("tests/T.cs", check.LostAssertions);
+    }
+
+    [Theory]
+    [InlineData("    [InlineData(2, 3, 5)]\n", "    [InlineData(2, 3, 5)]\n    [InlineData(5, 5, 10)]\n")]
+    [InlineData("    [InlineData(1, 2, 3)]\n    [InlineData(2, 3, 5)]\n", "    [InlineData(2, 3, 5)]\n    [InlineData(1, 2, 3)]\n")]
+    [InlineData("[InlineData(2, 3, 5)]", "[InlineData(\n        2,\n        3,   5 // five\n    )]")]
+    public void An_added_row_and_rows_that_only_moved_or_changed_layout_are_not_held(string from, string to)
+    {
+        var check = Check(Table, from, to);
+
+        Assert.Empty(check.Findings);
+        Assert.Empty(check.Changes);
+    }
+
+    [Fact]
+    public void A_row_in_a_string_is_not_a_row_and_other_row_attributes_are_read_like_inline_data()
+    {
+        var data = Class("""
+                [Test, DataRow("[InlineData(1)]", 2)]
+                public void Rows(string s, int n)
+                {
+                    Assert.AreEqual(n, s.Length);
+                }
+            """);
+        var check = Check(data, "2)]", "3)]");
+
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(check));
+        Assert.Equal("[DataRow(\"[InlineData(1)]\", 2)]", check.Changes.Single().Old);
+
+        var cases = Class("    [TestCase(1, 2)]\n    [TestCase(2, 3)]\n    public void Cases(int a, int b)\n    {\n        Assert.AreEqual(a + 1, b);\n    }");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(Check(cases, "(2, 3)", "(2, 4)")));
+    }
+
+    [Fact]
+    public void A_removed_test_case_row_stays_a_test_method_removed_that_nobody_approves()
+    {
+        var cases = Class("    [TestCase(1, 2)]\n    [TestCase(2, 3)]\n    public void Cases(int a, int b)\n    {\n        Assert.AreEqual(a + 1, b);\n    }");
+        var check = Check(cases, "    [TestCase(2, 3)]\n", string.Empty);
+
+        Assert.Contains(check.Findings, f => f.RuleId == RedTestGuard.ExistingRemovedRule && f.Message.Contains("test method(s) were removed", StringComparison.Ordinal));
+        Assert.Contains(check.Findings, f => !check.Approvable.Contains(f));
+        Assert.Null(RedTestGuard.ApplyApprovals([.. check.Findings], check, "1", null, null, otherwisePassed: true));
+    }
+
+    [Fact]
+    public void The_rows_of_test_each_are_read_like_inline_data()
+    {
+        var before = "describe('add', () => {\n  test.each([\n    [1, 2, 3],\n    [2, 3, 5],\n  ])('adds %i', (a, b, sum) => {\n    expect(a + b).toBe(sum);\n  });\n});\n";
+
+        var changed = Check(before, "[2, 3, 5]", "[2, 3, 6]", "web/add.test.js");
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(changed));
+        Assert.Equal("[2, 3, 5]", changed.Changes.Single().Old);
+        Assert.Equal("[2, 3, 6]", changed.Changes.Single().New);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(Check(before, "    [2, 3, 5],\n", string.Empty, "web/add.test.js")));
+        Assert.Empty(Check(before, "    [2, 3, 5],\n", "    [2, 3, 5],\n    [3, 3, 6],\n", "web/add.test.js").Findings);
+        Assert.Empty(Check(before, "[1, 2, 3],\n    [2, 3, 5],", "[2, 3, 5], [1,2,3],", "web/add.test.js").Findings);
+    }
+
     [Fact]
     public void A_helper_that_asserts_through_another_helper_counts()
     {

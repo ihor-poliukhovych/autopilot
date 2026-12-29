@@ -415,7 +415,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (resolved is not null)
         {
-            Write($"Base: {branch} ({Short(resolved.Commit)})");
+            Write($"Base: {branch} ({CommitId.Short(resolved.Commit, 12)})");
             if (resolution!.UsesOrigin)
             {
                 Write("Note: " + resolution.Note + ".");

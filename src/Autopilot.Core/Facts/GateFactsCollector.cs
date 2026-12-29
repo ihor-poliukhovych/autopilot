@@ -127,7 +127,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             : null;
         if (baseRed is not null)
         {
-            log.AppendLine($"== gate-base ({Short(baseCommit)}): {baseRed.Message}");
+            log.AppendLine($"== gate-base ({CommitId.Short(baseCommit, 12)}): {baseRed.Message}");
         }
 
         // A command that picks its projects from the diff is compared only in the projects both runs tested (ADR 0185).
@@ -280,7 +280,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 File.WriteAllText(target, contents[file.Path]);
             }
 
-            log.AppendLine($"== gate-basetests ({Short(baseCommit)}): {files.Count} new or changed test file(s) from {Short(headCommit)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
+            log.AppendLine($"== gate-basetests ({CommitId.Short(baseCommit, 12)}): {files.Count} new or changed test file(s) from {CommitId.Short(headCommit, 12)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
             {
                 var setup = await Tracked("gate-basetests", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
@@ -516,7 +516,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
             await git.AddDetachedWorktreeAsync(path, baseCommit, ct).ConfigureAwait(false);
             created = true;
-            log.AppendLine($"== gate-base ({Short(baseCommit)}): the branch run failed {names.Count} test(s), so the base runs only these tests, not the full suite: {string.Join(", ", names)}");
+            log.AppendLine($"== gate-base ({CommitId.Short(baseCommit, 12)}): the branch run failed {names.Count} test(s), so the base runs only these tests, not the full suite: {string.Join(", ", names)}");
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
             {
                 var setup = await Tracked("gate-base", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
@@ -618,8 +618,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var running = BaseRuns.GetOrAdd(file, mine.Task);
         if (running != mine.Task)
         {
-            log.AppendLine($"== gate-base ({Short(baseCommit)}): another task is building and testing the same base; waiting for its result");
-            GateProgress.Current?.Note($"gate-base ({Short(baseCommit)}) waiting for another task's build and test of the same base");
+            log.AppendLine($"== gate-base ({CommitId.Short(baseCommit, 12)}): another task is building and testing the same base; waiting for its result");
+            GateProgress.Current?.Note($"gate-base ({CommitId.Short(baseCommit, 12)}) waiting for another task's build and test of the same base");
             // The time spent here is another task's work, not this gate's: it is measured so that it is shown as waiting
             // and left out of the task's hour budget (ADR 0052).
             var waitStarted = Clock.GetUtcNow();
@@ -635,7 +635,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 {
                     waited = Clock.GetUtcNow() - waitStarted;
                     log.AppendLine($"-> waited {WaitText(waited)} for the other task (not this gate's own time)");
-                    GateProgress.Current?.Note($"gate-base ({Short(baseCommit)}) waited {WaitText(waited)} for the other task");
+                    GateProgress.Current?.Note($"gate-base ({CommitId.Short(baseCommit, 12)}) waited {WaitText(waited)} for the other task");
                 }
 
                 shared = shared with { Waited = waited, WaitStarted = waitStarted };
@@ -708,7 +708,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var hit = FromCache(file, tree, testKey, headCommit, log, "gate-head");
         if (hit is not null)
         {
-            GateProgress.Current?.Note($"gate-head ({Short(headCommit)}) reused the cached build and test result of the same head commit; the tests were not run again");
+            GateProgress.Current?.Note($"gate-head ({CommitId.Short(headCommit, 12)}) reused the cached build and test result of the same head commit; the tests were not run again");
         }
 
         return hit is null ? null : hit with { Plan = plan };
@@ -749,7 +749,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
-        log.AppendLine($"== {label} ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
+        log.AppendLine($"== {label} ({CommitId.Short(baseCommit, 12)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
         return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true, FlakyTests: cached.FlakyTests ?? []);
     }
@@ -820,7 +820,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     private static readonly JsonSerializerOptions CacheJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 
     /// <summary>The clock the waiting time is measured with.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;

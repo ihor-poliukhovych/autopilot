@@ -21,12 +21,18 @@ internal static partial class AssertionStatements
     [GeneratedRegex(@"^\s*(?<call>describe|it|test)(?:\.\w+)*\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex SuiteCall();
 
+    // The same, also with a type argument after "each": "test.each<[number, number]>(". Only the rows of a table are read with
+    // it, so that the tests an assertion is listed under stay as they were.
+    [GeneratedRegex(@"^\s*(?<call>describe|it|test)(?:\.\w+)*(?:(?<=\.each)\s*(?<types><.*>))?\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex TypedSuiteCall();
+
     [GeneratedRegex(@"\(\s*(?<quote>['""`])(?<title>.*?)(?<!\\)\k<quote>", RegexOptions.CultureInvariant)]
     private static partial Regex Title();
 
     /// <summary>Every method of the file that stands in no other method, in order.</summary>
-    public static List<Owner> Methods(string content, string path, bool extended = false, bool holes = false) =>
-        [.. Scopes(Read(content, path, extended, holes), path).Select(m => m.Owner)];
+    /// <param name="typed">A table with a type argument is a test too.</param>
+    public static List<Owner> Methods(string content, string path, bool extended = false, bool holes = false, bool typed = false) =>
+        [.. Scopes(Read(content, path, extended, holes), path, typed).Select(m => m.Owner)];
 
     /// <summary>Each assertion of <see cref="Of"/> with the method it stands in; null outside every method.</summary>
     public static List<(Owner? Owner, Assertion Assertion, List<int> Lines)> Owned(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed = null)
@@ -36,7 +42,7 @@ internal static partial class AssertionStatements
             .Select(a => ((Owner?)methods.FirstOrDefault(m => m.From <= a.At && a.At <= m.To).Owner, a.Assertion, a.Lines))];
     }
 
-    private static List<(int From, int To, Owner Owner)> Scopes(List<SourceLine> lines, string path)
+    private static List<(int From, int To, Owner Owner)> Scopes(List<SourceLine> lines, string path, bool typed = false)
     {
         var python = IsPython(path);
         var scopes = new List<Scope>();
@@ -55,11 +61,12 @@ internal static partial class AssertionStatements
                 continue;
             }
 
-            if (IsScript(path) && SuiteCall().Match(lines[i].Code) is { Success: true } call)
+            if (IsScript(path) && (typed ? TypedSuiteCall() : SuiteCall()).Match(lines[i].Code) is { Success: true } call)
             {
                 var signature = Squash(lines[i].Raw);
                 var end = ScopeEnd(lines, i, python, call: true);
-                var (title, at) = SuiteTitle(lines, i, end, call.Value.Contains(".each", StringComparison.Ordinal));
+                var types = call.Groups["types"];
+                var (title, at) = SuiteTitle(lines, i, end, call.Value.Contains(".each", StringComparison.Ordinal), types.Index + types.Length);
                 var label = title is null ? null : at == i ? signature : $"{signature} \u2026 {Squash(lines[at].Raw)}";
                 scopes.Add(new Scope(i, end, title ?? signature, call.Groups["call"].Value == "describe", Label: label));
             }
@@ -125,7 +132,7 @@ internal static partial class AssertionStatements
     }
 
     // The title of a suite or test call and the line it stands on. A table test has it in the parentheses after its table.
-    private static (string? Title, int At) SuiteTitle(List<SourceLine> lines, int at, int end, bool table)
+    private static (string? Title, int At) SuiteTitle(List<SourceLine> lines, int at, int end, bool table, int skip)
     {
         var depth = 0;
         var opened = false;
@@ -133,7 +140,8 @@ internal static partial class AssertionStatements
         {
             var from = 0;
             var code = lines[i].Code;
-            for (var c = 0; table && c < code.Length; c++)
+            // The parentheses of a type argument are not those of the table.
+            for (var c = i == at ? skip : 0; table && c < code.Length; c++)
             {
                 opened |= code[c] == '(';
                 depth += code[c] == '(' ? 1 : code[c] == ')' ? -1 : 0;

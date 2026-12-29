@@ -5,6 +5,8 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Intake;
 using Autopilot.Core.Tasks;
 
+using Autopilot.Core.Git;
+
 namespace Autopilot.Core.PullRequests;
 
 /// <summary>What a review comment asks for.</summary>
@@ -145,7 +147,7 @@ public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbac
             return;
         }
 
-        var externalId = $"{prefix}checks:{Sha(snapshot.HeadCommit)}";
+        var externalId = $"{prefix}checks:{CommitId.Short(snapshot.HeadCommit, 12)}";
         if (tasks.FindByExternalId(externalId) is not null)
         {
             return;
@@ -154,7 +156,7 @@ public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbac
         var names = string.Join(", ", failed.Select(c => Safe(c.Name)).Distinct());
         if (roundsSoFar >= max)
         {
-            lines.Add($"Round limit reached ({roundsSoFar} of {max}): the failed checks {names} on {Sha(snapshot.HeadCommit)} were not turned into a task.");
+            lines.Add($"Round limit reached ({roundsSoFar} of {max}): the failed checks {names} on {CommitId.Short(snapshot.HeadCommit, 12)} were not turned into a task.");
             return;
         }
 
@@ -180,14 +182,14 @@ public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbac
 
         var body = new StringBuilder()
             .Append(Header(repository, number)).Append('\n')
-            .Append("Trigger: the checks ").Append(names).Append(" failed on commit ").Append(Sha(snapshot.HeadCommit)).Append(".\n")
+            .Append("Trigger: the checks ").Append(names).Append(" failed on commit ").Append(CommitId.Short(snapshot.HeadCommit, 12)).Append(".\n")
             .Append(steps.Count == 0 ? string.Empty : "Failing steps: " + string.Join(", ", steps) + ".\n")
             .Append("\nMake the failing checks pass with the smallest change. ").Append(Rules).Append("\n\n")
             .Append(Untrusted).Append("\n\n")
             .Append(logs.Length == 0 ? "(No log could be read.)" : logs.ToString().TrimEnd())
             .ToString();
         var task = Create(externalId, $"Fix failed checks on {repository}#{number} ({names})", body, [FromReviewLabel, CiLabel], repository, number);
-        Log(task, lines, created, roundsSoFar + 1, max, $"failed checks {names} on commit {Sha(snapshot.HeadCommit)}", repository, number);
+        Log(task, lines, created, roundsSoFar + 1, max, $"failed checks {names} on commit {CommitId.Short(snapshot.HeadCommit, 12)}", repository, number);
     }
 
     private LocalTask Create(string externalId, string title, string body, string[] labels, string repository, int number)
@@ -273,7 +275,6 @@ public sealed partial class PrFeedbackService(LocalTaskService tasks, IPrFeedbac
 
     private static string Tail(string log) => log.Length <= MaxLogCharacters ? log : log[^MaxLogCharacters..];
 
-    private static string Sha(string commit) => commit.Length <= 12 ? commit : commit[..12];
 
     /// <summary>A login for a log line or title: only the characters a login has.</summary>
     private static string Safe(string text) => new string(text.Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '[' or ']' or '_' or '.').Take(60).ToArray()) is { Length: > 0 } s ? s : "unknown";

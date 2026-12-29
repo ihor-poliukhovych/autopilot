@@ -249,7 +249,7 @@ public sealed partial class AutopilotPipeline
         else if (approvedHold is not null)
         {
             Write($"{id}: " + (approvedHold.AssertionHold is null ? "the gate was cut off" : "the held assertion changes were approved")
-                + $": back to the gate on the same head {Short((approvedHold.AssertionHold ?? approvedHold.GateStartedHead)!)}, on the existing branch {branch}");
+                + $": back to the gate on the same head {CommitId.Short((approvedHold.AssertionHold ?? approvedHold.GateStartedHead)!, 12)}, on the existing branch {branch}");
             await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
             created = new CreatedWorktree(null, approvedHold);
         }
@@ -283,7 +283,7 @@ public sealed partial class AutopilotPipeline
 
         DeleteIfExists(Path.Combine(runFolder, "REJECTED.md"));
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
-        var retry = delta is null ? created.Retry : created.Retry! with { ApprovedHead = Short(delta.Record.GatedHead) };
+        var retry = delta is null ? created.Retry : created.Retry! with { ApprovedHead = CommitId.Short(delta.Record.GatedHead, 12) };
         saved = created.Saved;
         // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
         var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
@@ -341,7 +341,7 @@ public sealed partial class AutopilotPipeline
         run.Delta = delta;
         if (delta is not null)
         {
-            Write($"{id}: delta attempt on the gated head {Short(delta.Record.GatedHead)}: {delta.Reason.Sentence}. The earlier approval stays, the reviewer reads only the new part");
+            Write($"{id}: delta attempt on the gated head {CommitId.Short(delta.Record.GatedHead, 12)}: {delta.Reason.Sentence}. The earlier approval stays, the reviewer reads only the new part");
         }
 
         var keepWorktree = false;

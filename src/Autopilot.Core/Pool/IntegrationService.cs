@@ -491,7 +491,7 @@ public sealed class IntegrationService(
                 }
 
                 await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
-                return new IntegrationResult(true, $"Merged {BaseBranch} ({behind} commit(s)) into {branch} as {Short(head)}.");
+                return new IntegrationResult(true, $"Merged {BaseBranch} ({behind} commit(s)) into {branch} as {CommitId.Short(head, 12)}.");
             }
             finally
             {
@@ -902,7 +902,7 @@ public sealed class IntegrationService(
             await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
             RecordMerge(branch, workItemId, taskBranch, head);
             var pushed = await PushAfterMergeAsync(branch, remoteBefore, fetchNote, ct).ConfigureAwait(false);
-            return new IntegrationResult(true, $"Merged into {branch} as {Short(head)}." + (pushed is { } p ? " " + p.Text : fetchNote is null ? string.Empty : " " + fetchNote))
+            return new IntegrationResult(true, $"Merged into {branch} as {CommitId.Short(head, 12)}." + (pushed is { } p ? " " + p.Text : fetchNote is null ? string.Empty : " " + fetchNote))
             {
                 RemoteWarning = pushed is { Problem: true } problem ? problem.Text : fetchNote,
             };
@@ -1250,7 +1250,7 @@ public sealed class IntegrationService(
         if (moved is not null)
         {
             return new FinalMergeResult(false,
-                $"The integration branch changed since you reviewed it: you looked at {Short(reviewed)}, it is now at {Short(moved)}. "
+                $"The integration branch changed since you reviewed it: you looked at {CommitId.Short(reviewed, 12)}, it is now at {CommitId.Short(moved, 12)}. "
                 + $"Nothing was merged. Review the new commits again (\"pool integration review{CommandSuffix}\"), then merge.");
         }
 
@@ -1272,7 +1272,7 @@ public sealed class IntegrationService(
             return new FinalMergeResult(false, $"gh pr merge refused or failed: {merge.StandardError.Trim()}");
         }
 
-        return new FinalMergeResult(true, $"Merged the final PR {info.FinalPrUrl} at the reviewed commit {Short(reviewed)}.");
+        return new FinalMergeResult(true, $"Merged the final PR {info.FinalPrUrl} at the reviewed commit {CommitId.Short(reviewed, 12)}.");
     }
 
     private async Task<(string Local, string? Pr)> CurrentHeadsAsync(IntegrationInfo info, Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> run, CancellationToken ct)
@@ -1297,7 +1297,6 @@ public sealed class IntegrationService(
     private Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Runner(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run) =>
         run ?? ((file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), null, token));
 
-    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 
     /// <summary>The pool refuses to merge into the base branch or into main or master, whatever the settings say.</summary>
     private void Guard(string branch)

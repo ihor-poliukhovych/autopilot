@@ -393,7 +393,9 @@ internal static partial class AssertionStatements
         return [.. text[from..to].Split('\n')];
     }
 
-    private static List<SourceLine> Read(string content, string path, bool extended = false, bool holes = false)
+    /// <param name="mask">A copy of the content with LF line ends, or null. Every character of a comment becomes a space there and
+    /// every character of a string or regular expression a quote, so that brackets and names can be read from it in place.</param>
+    private static List<SourceLine> Read(string content, string path, bool extended = false, bool holes = false, char[]? mask = null)
     {
         var python = IsPython(path);
         var script = IsScript(path);
@@ -410,6 +412,15 @@ internal static partial class AssertionStatements
         // The braces of an interpolation hole that is still open at the end of a line.
         var hole = 0;
         var written = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var offset = 0;
+        void Mask(int from, int to, char with)
+        {
+            if (mask is not null && Math.Min(to, mask.Length - offset) > from)
+            {
+                Array.Fill(mask, with, offset + from, Math.Min(to, mask.Length - offset) - from);
+            }
+        }
+
         for (var n = 0; n < written.Length; n++)
         {
             var raw = written[n];
@@ -422,7 +433,9 @@ internal static partial class AssertionStatements
                 {
                     if (hole > 0)
                     {
-                        i = HoleEnd(raw, i, script, python, dollars, ref hole, extended, holes);
+                        var past = HoleEnd(raw, i, script, python, dollars, ref hole, extended, holes);
+                        Mask(i, Math.Min(past, raw.Length), '"');
+                        i = past;
                         continue;
                     }
 
@@ -474,6 +487,7 @@ internal static partial class AssertionStatements
 
                     var closed = end < raw.Length;
                     var stop = closed ? end + until.Length : raw.Length;
+                    Mask(i, Math.Min(stop, raw.Length), comment ? ' ' : '"');
 
                     if (closed)
                     {
@@ -494,6 +508,7 @@ internal static partial class AssertionStatements
                 var two = i + 1 < raw.Length ? raw.Substring(i, 2) : string.Empty;
                 if ((python && c == '#') || (!python && two == "//"))
                 {
+                    Mask(i, raw.Length, ' ');
                     break;
                 }
 
@@ -501,6 +516,7 @@ internal static partial class AssertionStatements
                 {
                     until = "*/";
                     comment = true;
+                    Mask(i, i + 2, ' ');
                     i += 2;
                     continue;
                 }
@@ -508,6 +524,7 @@ internal static partial class AssertionStatements
                 if (script && c == '/' && RegexEnd(raw, i, code) is var regexEnd && regexEnd > i)
                 {
                     code.Append("//");
+                    Mask(i, regexEnd, '"');
                     i = regexEnd;
                     continue;
                 }
@@ -534,6 +551,7 @@ internal static partial class AssertionStatements
                     dollars = extended ? signs : 1;
                     until = mark;
                     code.Append(mark);
+                    Mask(i, i + mark.Length, '"');
                     i += mark.Length;
                     continue;
                 }
@@ -549,6 +567,13 @@ internal static partial class AssertionStatements
             }
 
             result.Add(new SourceLine(raw, code.ToString(), inside, until is not null));
+            // A line break inside a string belongs to the string.
+            if (until is not null && !comment && n + 1 < written.Length)
+            {
+                Mask(raw.Length, raw.Length + 1, '"');
+            }
+
+            offset += raw.Length + 1;
         }
 
         return result;
