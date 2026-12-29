@@ -317,6 +317,10 @@ internal static class PoolUnattendedCommands
                 RunningMergedCheck = target.LocalTasks is { } runningTasks && conflictSource is not null
                     ? (ids, token) => MergedLookup(runningTasks).RunRunningAsync(ids, token)
                     : null,
+                CiReworkCheck = target.LocalTasks is { } reworkTasks && conflictSource is not null
+                    ? (id, token) => new Autopilot.Core.Pool.PoolCiReworkCheck(reworkTasks, new PoolService(workspace, project.Key), conflictSource, config.BaseBranch,
+                        taskId => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, taskId, target.DataFolder)).SkipAsync(id, token)
+                    : null,
                 MergedCheck = target.LocalTasks is { } mergedTasks && conflictSource is not null
                     ? (ids, autoOnly, token) => MergedLookup(mergedTasks).RunAsync(ids, autoOnly, token)
                     : null,

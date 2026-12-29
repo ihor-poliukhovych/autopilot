@@ -898,6 +898,67 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, now));
     }
 
+    // Task 1294: a person's fix moves the head while the task waits for its CI rework.
+    private async Task<PoolCiReworkCheck> SentBackForRedAsync()
+    {
+        RedCheck("c0ffee1");
+        await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow);
+        return new PoolCiReworkCheck(_tasks, _pool, _source, "main", RunFolder);
+    }
+
+    [Fact]
+    public async Task A_moved_head_with_green_or_running_checks_skips_the_rework_and_keeps_the_published_run()
+    {
+        var check = await SentBackForRedAsync();
+        _source.HeadSha = "c0ffee2";
+        _source.Checks.Clear();
+        _source.Checks.Add(new TaskPullRequestCheck("test (ubuntu)", string.Empty));
+
+        Assert.True(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Null(CiRework.Read(RunFolder(_task.Id)));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary.Contains("moved from c0ffee1 to c0ffee2", StringComparison.Ordinal));
+        Assert.Equal("passed", new RunStore(_workspace, "shop").LastRuns()[_task.Id].GateVerdict, ignoreCase: true);
+    }
+
+    [Fact]
+    public async Task A_moved_head_with_failed_checks_writes_the_note_again_for_the_new_head()
+    {
+        var check = await SentBackForRedAsync();
+        _source.Checks[1] = new TaskPullRequestCheck("integration", "FAILURE", "https://github.com/acme/shop/actions/runs/100/job/2");
+        _source.HeadSha = "c0ffee2";
+
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        Assert.Equal("c0ffee2", CiRework.LastHead(RunFolder(_task.Id)));
+        var request = CiRework.Read(RunFolder(_task.Id))!;
+        Assert.Contains("integration", request.Instruction, StringComparison.Ordinal);
+        Assert.DoesNotContain("test (ubuntu)", request.Instruction, StringComparison.Ordinal);
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
+    [Fact]
+    public async Task An_unchanged_head_or_an_unreadable_pull_request_leaves_the_rework_as_it_is()
+    {
+        var check = await SentBackForRedAsync();
+        var stored = CiRework.Read(RunFolder(_task.Id))!;
+
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+        Assert.Equal(stored, CiRework.Read(RunFolder(_task.Id)));
+
+        _source.HeadSha = "c0ffee2";
+        _source.Checks.Clear();
+        _source.Failure = "gh is not available";
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+
+        _source.Failure = null;
+        _source.Listed = [];
+        Assert.False(await check.SkipAsync(_task.Id, CancellationToken.None));
+        Assert.Equal(stored, CiRework.Read(RunFolder(_task.Id)));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("SUCCESS")]
