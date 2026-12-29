@@ -434,7 +434,9 @@ public sealed partial class AutopilotPipeline
     private string? BlockedPathNeeded(TriageResult triage)
     {
         var blocked = BlockedPaths();
+        // An entry that starts with "!" names what the task leaves out, never a path the change needs.
         return (triage.WritePaths ?? []).Concat(triage.TaskPaths ?? [])
+            .Where(path => !path.TrimStart().StartsWith('!'))
             .FirstOrDefault(path => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, blocked));
     }
 
