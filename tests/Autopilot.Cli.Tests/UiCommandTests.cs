@@ -62,11 +62,54 @@ public sealed class UiCommandTests : IDisposable
         var unit = File.ReadAllText(Path.Combine(_temp.Combine("home"), ".config", "systemd", "user", "autopilot-ui.service"));
         Assert.Contains("Restart=on-failure", unit, StringComparison.Ordinal);
         Assert.Contains("ExecStart=", unit, StringComparison.Ordinal);
+        Assert.True(UiAutostart.KeepsChildren(unit));
         Assert.Contains(_system, c => c.SequenceEqual(["systemctl", "--user", "enable", "--now", "autopilot-ui.service"]));
 
         _system.Clear();
         Assert.Equal(0, (await RunAsync(AutostartSystem.SystemdUser, "ui", "uninstall")).Exit);
         Assert.Contains(_system, c => c.Contains("disable"));
+    }
+
+    [Fact]
+    public async Task Install_over_an_old_unit_without_KillMode_repairs_it_and_leaves_one_unit()
+    {
+        var folder = Path.Combine(_temp.Combine("home"), ".config", "systemd", "user");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "autopilot-ui.service");
+        File.WriteAllText(path, "[Unit]\nDescription=Autopilot web UI\n\n[Service]\nExecStart=old\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
+        var home = _temp.Combine("home");
+        Assert.Equal(CheckStatus.Warn, UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!.Status);
+
+        Assert.Equal(0, (await RunAsync(AutostartSystem.SystemdUser, "ui", "install")).Exit);
+
+        Assert.Single(Directory.GetFiles(folder, "autopilot-*.service"));
+        Assert.True(UiAutostart.KeepsChildren(File.ReadAllText(path)));
+        Assert.Contains(_system, c => c.SequenceEqual(["systemctl", "--user", "daemon-reload"]));
+        Assert.Equal(CheckStatus.Ok, UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!.Status);
+    }
+
+    [Fact]
+    public void Doctor_names_a_unit_without_KillMode_process_and_stays_quiet_elsewhere()
+    {
+        var home = _temp.Combine("home");
+        Assert.Null(UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home));
+        var folder = Path.Combine(home, ".config", "systemd", "user");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "autopilot-ui.service");
+        File.WriteAllText(path, "[Service]\nKillMode = control-group\n");
+
+        var warn = UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!;
+        Assert.Equal(CheckStatus.Warn, warn.Status);
+        Assert.Equal("ui unit", warn.Name);
+        Assert.Contains(path, warn.Detail, StringComparison.Ordinal);
+        Assert.Equal("autopilot ui install", warn.Fix);
+        Assert.Null(UiAutostart.UnitCheck(AutostartSystem.WindowsStartup, home));
+        Assert.Null(UiAutostart.UnitCheck(AutostartSystem.Launchd, home));
+
+        File.WriteAllText(path, "[Unit]\nKillMode=process\n[Service]\nKillMode=mixed\n");
+        Assert.False(UiAutostart.KeepsChildren(File.ReadAllText(path)));
+        File.WriteAllText(path, "[Service]\nKillMode = process\n");
+        Assert.Equal(CheckStatus.Ok, UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!.Status);
     }
 
     [Fact]

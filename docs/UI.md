@@ -25,10 +25,16 @@ busy, the next free one is used for that run (and printed and opened); the saved
 
 ```powershell
 autopilot ui install      # Windows: a script in the Startup folder. Linux: a systemd user unit
-                          # (restart on failure). macOS: a launchd agent (kept alive).
+                          # (restart on failure, KillMode=process). macOS: a launchd agent (kept alive).
 autopilot ui status       # the address, whether it runs, whether it starts at sign-in, key setting
 autopilot ui uninstall    # remove it again
 ```
+
+On Linux a restart, an Update or `systemctl --user stop autopilot-ui` ends only the UI process, and a pool or job
+started from the UI keeps working. To stop the unit for good (`systemctl --user disable --now autopilot-ui` or
+`autopilot ui uninstall`), first pause the pool with `autopilot pool pause --now` and press Stop on each running job in
+the UI. A unit installed by an older version lacks `KillMode=process`; `autopilot doctor` warns and `autopilot ui install`
+repairs it.
 
 A UI started this way does not open a browser. The Windows Startup script has no restart on
 failure and no log file; run `autopilot ui` in a terminal to see the request log.
