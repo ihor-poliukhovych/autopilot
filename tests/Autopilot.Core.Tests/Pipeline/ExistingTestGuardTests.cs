@@ -325,7 +325,16 @@ public sealed class ExistingTestGuardTests
     {
         AddCalc(worktree);
         var path = Path.Combine(worktree, OldPath);
-        File.WriteAllText(path, File.ReadAllText(path).Replace(from, to, StringComparison.Ordinal));
+        var text = File.ReadAllText(path);
+        if (text.Contains("\r\n", StringComparison.Ordinal))
+        {
+            // Git for Windows checks the file out with CRLF.
+            (from, to) = (from.ReplaceLineEndings("\r\n"), to.ReplaceLineEndings("\r\n"));
+        }
+
+        // A second attempt can start on the changed file; anything else that does not match would test nothing.
+        Assert.True(text.Contains(from, StringComparison.Ordinal) || (to.Length > 0 && text.Contains(to, StringComparison.Ordinal)), $"not found in {OldPath}: {from}");
+        File.WriteAllText(path, text.Replace(from, to, StringComparison.Ordinal));
     }
 
     private static AssertionApprovalStore NewStore() => new(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]));

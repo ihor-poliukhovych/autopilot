@@ -466,8 +466,12 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
 
     private string StartScriptsFolder => _workspace.ProjectFolder("shop");
 
-    private string WriteStartScript(string setting = "start-pool.sh")
+    // Windows starts only a .cmd, .bat or .exe file.
+    private static readonly string StartScriptName = OperatingSystem.IsWindows() ? "start-pool.cmd" : "start-pool.sh";
+
+    private string WriteStartScript(string? setting = null)
     {
+        setting ??= StartScriptName;
         Directory.CreateDirectory(StartScriptsFolder);
         File.WriteAllText(Path.Combine(StartScriptsFolder, "autopilot.json"), System.Text.Json.JsonSerializer.Serialize(new { pool = new { startCommand = setting } }));
         var path = Path.Combine(StartScriptsFolder, setting.Replace('/', Path.DirectorySeparatorChar));
@@ -721,7 +725,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
     {
         WriteStartScript();
         var link = Path.Combine(StartScriptsFolder, "link.sh");
-        if (!TryLink(link, kind == "to-itself" ? link : Path.Combine(StartScriptsFolder, "start-pool.sh")))
+        if (!TryLink(link, kind == "to-itself" ? link : Path.Combine(StartScriptsFolder, StartScriptName)))
         {
             return;
         }
@@ -748,7 +752,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         try { Directory.CreateSymbolicLink(linked, StartScriptsFolder); }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException) { return; }
 
-        Assert.NotNull(PoolStartScript.Check(linked, OperatingSystem.IsWindows() ? "start-pool.cmd" : "start-pool.sh").Path);
+        Assert.NotNull(PoolStartScript.Check(linked, StartScriptName).Path);
     }
 
     [Theory]
@@ -1372,7 +1376,8 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         var marker = Path.Combine(_temp, "ran");
         File.WriteAllText(script, "#!/bin/sh\nset -e\nexport TEST_DB=s3cr3t-value-7731\necho \"$TEST_DB\"\necho \"$TEST_DB\" >&2\n"
             + "if [ /dev/fd/1 -ef /dev/null ] && [ /dev/fd/2 -ef /dev/null ]; then out=nowhere; else out=somewhere; fi\n"
-            + $"printf '%s %s' \"$out\" \"$PWD\" > '{marker}.tmp'\nmv '{marker}.tmp' '{marker}'\n");
+            + $"if [ . -ef '{Path.Combine(_temp, "repo")}' ]; then at=repo; else at=\"$PWD\"; fi\n" // the same folder: on macOS the temp folder is a link
+            + $"printf '%s %s' \"$out\" \"$at\" > '{marker}.tmp'\nmv '{marker}.tmp' '{marker}'\n");
         var options = new PoolUpdateOptions
         {
             IsProcessAlive = _alive.Contains,
@@ -1390,7 +1395,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
             await Task.Delay(20, safety.Token); // pause-allowed: polls for the file the started script writes
         }
 
-        Assert.Equal("nowhere " + Path.Combine(_temp, "repo"), File.ReadAllText(marker));
+        Assert.Equal("nowhere repo", File.ReadAllText(marker));
         SqliteConnection.ClearAllPools();
         foreach (var file in Directory.EnumerateFiles(_workspace.Root, "*", SearchOption.AllDirectories).Where(f => f != script))
         {
