@@ -67,6 +67,66 @@ public sealed class EvalSnapshot
         return new EvalSnapshot(Path.GetFullPath(stagingFolder), copied, ComputeHash(stagingFolder, copied), source);
     }
 
+    /// <summary>
+    /// Like <see cref="CreateAsync"/>, but the files are the ones of <paramref name="commit"/> in the project's repository, not the
+    /// working folder. The project's own index, branches and files are not touched (a temporary index file is used). Throws
+    /// <see cref="GitException"/> when the commit does not exist.
+    /// </summary>
+    public static async Task<EvalSnapshot> CreateFromCommitAsync(string projectRoot, string stagingFolder, string commit, CancellationToken ct)
+    {
+        var root = Path.GetFullPath(projectRoot);
+        var env = new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["LC_ALL"] = "C" };
+        string hash;
+        try
+        {
+            hash = (await GitAsync(root, env, ct, "rev-parse", "--verify", "--quiet", commit + "^{commit}").ConfigureAwait(false)).Trim();
+        }
+        catch (GitException)
+        {
+            throw new GitException($"The commit \"{commit}\" was not found in the project's repository.");
+        }
+
+        var prefix = await RepositoryPrefixAsync(root, ct).ConfigureAwait(false);
+        var listed = await GitAsync(root, env, ct, "-c", "core.quotepath=false", "ls-tree", "-r", "-z", "--name-only", "--full-tree", hash).ConfigureAwait(false);
+        var wanted = listed.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => p.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(p => p[prefix.Length..])
+            .Where(p => !IsExcluded(p))
+            .ToList();
+
+        var scratch = stagingFolder + ".checkout";
+        var indexFile = stagingFolder + ".index";
+        var indexEnv = new Dictionary<string, string?>(env) { ["GIT_INDEX_FILE"] = indexFile };
+        try
+        {
+            await GitAsync(root, indexEnv, ct, "read-tree", hash).ConfigureAwait(false);
+            await GitAsync(root, indexEnv, ct, "-c", "core.autocrlf=false", "checkout-index", "--all", "--force", "--prefix=" + scratch.Replace('\\', '/') + "/").ConfigureAwait(false);
+            Directory.CreateDirectory(stagingFolder);
+            var copied = new List<string>();
+            foreach (var relative in wanted)
+            {
+                var from = Path.Combine(scratch, prefix, relative);
+                if (!File.Exists(from))
+                {
+                    continue;
+                }
+
+                var to = Path.Combine(stagingFolder, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(from, to, overwrite: true);
+                copied.Add(relative);
+            }
+
+            copied.Sort(StringComparer.Ordinal);
+            return new EvalSnapshot(Path.GetFullPath(stagingFolder), copied, ComputeHash(stagingFolder, copied), "commit " + hash[..12]);
+        }
+        finally
+        {
+            await EvalRunner.DeleteFolderAsync(scratch).ConfigureAwait(false);
+            File.Delete(indexFile);
+        }
+    }
+
     private static readonly string[] OutcomeWords = ["agent-ready", "needs-human", "published", "rejected"];
     private const long MaxScanBytes = 2 * 1024 * 1024;
 

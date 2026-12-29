@@ -48,6 +48,14 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
   comment written in Autopilot on a tracker item, although the task of a case is a file. The text of the task is not changed, so
   a case has no "Answer from a person" section. Any other name inside `history`, or an empty text, is a case problem. A case with the label `security` and no `answered` entry gets no
   implementer ([ADR 0312](adr/0312-a-labelled-security-task-nobody-answered-gets-no-agent-work.md)).
+- `baseCommit`: optional, a commit hash, tag or branch of the project's repository. The case starts from the files of that commit
+  and not from the working folder, so a case made from a real past task has the code as it was before the task. It needs `task`.
+- `task`: the work item as it was before the task started, `{ "title": "...", "body": "..." }`. The pipeline of the case reads this
+  text in place of the live task (its labels and comments too are not read), so it also works for a task that is kept in the
+  workspace and not in git, or that has later text that gives the answer away. A case without `baseCommit` may use it too; without
+  it the live task is read as before. `workItem` is still the id the run uses. A case with `baseCommit` and no `task` is a case problem.
+- `solutionCommit`: optional, only with `baseCommit`: the commit with the accepted solution. See "Hidden tests are checked in both
+  directions" below.
 - `split`: optional, `tune` (the default when it is left out) or `holdout`. Tune cases are the ones
   you look at while changing prompts or rules; holdout cases are kept back to check that a change
   did not just fit the tune cases. Any other value is a case problem and blocks the run. The report
@@ -87,6 +95,14 @@ The number of runs per case is `--runs N`, else `runs` in the optional
    from the same commit. The runner refuses to start when a copied file has a line that names a case
    id together with `agent-ready`, `needs-human`, `published` or `rejected`: keep expected outcomes
    only under `.autopilot/evals/`.
+   A case with `baseCommit` gets a snapshot made the same way from the files of that commit (without `.autopilot/evals/` and
+   `.autopilot/out/`), also checked for the answer key. Its temporary repository is still built from the snapshot only: one commit,
+   no remote, no alternates, so the agent cannot reach later commits of the project.
+
+   **Hidden tests are checked in both directions** before any run starts, for a case with `baseCommit` and a `hidden/` folder: the
+   hidden files are put on the snapshot of the base commit and the test command must **fail** there (tests that already pass prove
+   nothing); when the case names `solutionCommit`, the same files on that commit's snapshot must **pass**. A case that does not do
+   both, or a commit that does not exist, is a case problem: it is printed, no agent runs and `autopilot eval` exits with code 1.
 2. It runs triage and, when triage says `agent-ready`, implement for the case's work item.
 3. A run passes when:
    - the triage label equals `expect.triage`, and
