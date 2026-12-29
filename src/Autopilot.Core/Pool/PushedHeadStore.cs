@@ -6,9 +6,9 @@ namespace Autopilot.Core.Pool;
 /// ADR 0269. The commits the pool pushed to a task branch (the publisher and <see cref="PublishedBranchUpdater"/>), and the tasks a
 /// person took out of the pool. A pull request whose head is not recorded here, or a branch with no record at all, holds a person's commits.
 /// </summary>
-public sealed class PushedHeadStore(Workspace.Workspace workspace, string projectKey)
+public class PushedHeadStore(Workspace.Workspace workspace, string projectKey)
 {
-    public void Record(string workItemId, string branch, string head, DateTimeOffset at)
+    public virtual void Record(string workItemId, string branch, string head, DateTimeOffset at)
     {
         if (string.IsNullOrWhiteSpace(head))
         {

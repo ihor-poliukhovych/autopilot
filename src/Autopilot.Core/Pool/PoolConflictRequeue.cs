@@ -15,7 +15,8 @@ namespace Autopilot.Core.Pool;
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
     ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null,
-    Func<string, string>? runFolder = null, PushedHeadStore? pushed = null)
+    Func<string, string>? runFolder = null, PushedHeadStore? pushed = null,
+    Action<string>? log = null)
 {
     /// <summary>How often an update may start without a result on one base head before the task is rebuilt.</summary>
     public const int MaxUpdateTries = 2;
@@ -154,7 +155,19 @@ public sealed class PoolConflictRequeue(
     /// </summary>
     private async Task<UpdateEnd> UpdateInPlaceAsync(LocalTask task, string url, string branch, string mainHead, DateTimeOffset now, CancellationToken ct)
     {
-        var last = store.Attempt(task.Number) is { } a && string.Equals(a.MainHead, mainHead, StringComparison.OrdinalIgnoreCase) ? a : null;
+        ConflictUpdateAttempt? stored;
+        try
+        {
+            stored = store.Attempt(task.Number);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only this task waits for the next look; the other tasks of this look are still handled.
+            log?.Invoke($"{task.Id}: conflict update: the attempt file of task {task.Number} could not be read, the task is left for the next look: {ex.Message}");
+            return UpdateEnd.Later;
+        }
+
+        var last = stored is { } a && string.Equals(a.MainHead, mainHead, StringComparison.OrdinalIgnoreCase) ? a : null;
         if (last is { Tries: >= MaxUpdateTries })
         {
             tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update was started {last.Tries} times and never got a result. The task is rebuilt.", "autopilot");
@@ -186,8 +199,9 @@ public sealed class PoolConflictRequeue(
             ct.ThrowIfCancellationRequested();
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // Also an OperationCanceledException of something else than the pool (an HTTP timeout): the pool's own token is not cancelled here.
             var next = tries < MaxUpdateTries ? "It is tried again." : "The task is rebuilt.";
             tasks.Comment(task.Number, $"The pull request {url} could not be updated in place: the update ended with an error (attempt {tries} of {MaxUpdateTries}): {ex.Message} {next}", "autopilot");
             return tries < MaxUpdateTries ? UpdateEnd.Later : UpdateEnd.Rebuild;
@@ -208,12 +222,40 @@ public sealed class PoolConflictRequeue(
             return UpdateEnd.Rebuild;
         }
 
+        if (update.HeadStoreFailure is { } storeFailure)
+        {
+            // The branch is pushed. Try once more to store its head as the pool's own, so the next look does not take the commits for a person's.
+            var again = TryStoreHead(task.Id, branch, update.PushedHead);
+            tasks.Comment(task.Number, $"The branch {branch} of the pull request {url} was pushed, but storing its head failed: {storeFailure}."
+                + (again ? " The head was stored on a second try." : " The next look may take the commits for a person's.") + warned, "autopilot");
+            return UpdateEnd.Updated;
+        }
+
         if (warned.Length > 0)
         {
             tasks.Comment(task.Number, $"The pull request {url} was updated in place ({update.Detail}).{warned}", "autopilot");
         }
 
         return UpdateEnd.Updated;
+    }
+
+    private bool TryStoreHead(string taskId, string branch, string? head)
+    {
+        if (pushed is null || string.IsNullOrWhiteSpace(head))
+        {
+            return false;
+        }
+
+        try
+        {
+            pushed.Record(taskId, branch, head, TimeProvider.System.GetUtcNow());
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"{taskId}: conflict update: the pushed head {head} of {branch} could not be stored: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>True when the one open pull request's head is a commit the pool pushed. Anything else (no record, several pull requests, a fork) is a person's.</summary>

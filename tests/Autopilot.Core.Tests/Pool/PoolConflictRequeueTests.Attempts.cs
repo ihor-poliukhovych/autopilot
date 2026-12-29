@@ -117,17 +117,14 @@ public sealed partial class PoolConflictRequeueTests
     {
         var (_, _, mainHead, git) = await ConflictingPoolBranchAsync(codeConflict: true);
         var agent = 0;
-        // A cancellation that is not the look's own stop, as a killed or timed out run leaves it: nothing says how it ended.
-        var requeue = RequeueWith(git, () => null, () => { agent++; throw new OperationCanceledException(); });
-        for (var i = 0; i < 2; i++)
-        {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
-        }
+        var requeue = RequeueWith(git, () => null, () => { agent++; return true; });
+        // Two starts a killed process left without a result (a cancellation that is not the pool's stop is now counted as a failure, task 1309).
+        new ConflictRequeueStore(_workspace, "shop").SetAttempt(_task.Number, new ConflictUpdateAttempt(mainHead, 2, DateTimeOffset.UtcNow));
 
         var next = laterLookCanUpdate ? requeue : _requeue;
         Assert.Equal([_task.Id], await next.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
 
-        Assert.Equal(2, agent);
+        Assert.Equal(0, agent);
         Assert.Contains("started 2 times", Assert.Single(CommentBodies()), StringComparison.Ordinal);
     }
 

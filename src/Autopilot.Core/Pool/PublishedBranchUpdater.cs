@@ -38,6 +38,12 @@ public sealed record PublishedUpdateResult(bool Updated, string Detail, bool Age
 
     /// <summary>The warnings of the gate (new package reference, flaky tests, red base), when it ran.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>The commit that was pushed, when it could be read.</summary>
+    public string? PushedHead { get; init; }
+
+    /// <summary>The branch was pushed but storing its head as the pool's own failed: the error text.</summary>
+    public string? HeadStoreFailure { get; init; }
 }
 
 /// <summary>
@@ -197,18 +203,29 @@ public sealed class PublishedBranchUpdater(
             }
 
             var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
+            string? pushedSha = null;
+            string? storeFailure = null;
             if (push.Succeeded && pushed is not null)
             {
                 // ADR 0269: the pushed head is the pool's own, so the next conflict look can tell it from a person's commit.
-                var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
-                if (pushedHead.Succeeded)
+                // The branch is pushed by now, so a store that fails is told, not thrown: the update did not fail.
+                try
                 {
-                    pushed.Record(taskId, branch, pushedHead.StandardOutput.Trim(), TimeProvider.System.GetUtcNow());
+                    var pushedHead = await GitClient.RunAsync(path, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                    if (pushedHead.Succeeded)
+                    {
+                        pushedSha = pushedHead.StandardOutput.Trim();
+                        pushed.Record(taskId, branch, pushedSha, TimeProvider.System.GetUtcNow());
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    storeFailure = ex.Message;
                 }
             }
 
             return push.Succeeded
-                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan) { Warnings = warnings }
+                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan) { Warnings = warnings, PushedHead = pushedSha, HeadStoreFailure = storeFailure }
                 : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan) { Warnings = warnings };
         }
         catch (Exception ex) when (ex is GitException or IOException)
