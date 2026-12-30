@@ -300,8 +300,9 @@ public sealed partial class AutopilotPipeline
     /// <summary>The files changed in a worktree (modified, added, deleted, renamed from and to, untracked), relative to its root.</summary>
     private static async Task<IReadOnlyList<string>> ChangedFilesAsync(string worktree, CancellationToken ct)
     {
-        var status = await Process.ProcessRunner.RunAsync(
-            "git", ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all"], worktree, ct: ct).ConfigureAwait(false);
+        // GitClient.RunAsync runs with hooks and core.fsmonitor off: no repository program starts here (ADR 0327).
+        var status = await Autopilot.Core.Git.GitClient.RunAsync(
+            worktree, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all"], ct).ConfigureAwait(false);
         if (!status.Succeeded)
         {
             throw new InvalidOperationException($"git status failed in the worktree: {status.Output}");
@@ -344,14 +345,15 @@ public sealed partial class AutopilotPipeline
                 continue;
             }
 
-            var inHead = await Process.ProcessRunner.RunAsync("git", ["cat-file", "-e", $"HEAD:{file.Replace('\\', '/')}"], worktree, ct: ct).ConfigureAwait(false);
+            var inHead = await Autopilot.Core.Git.GitClient.RunAsync(worktree, ["cat-file", "-e", $"HEAD:{file.Replace('\\', '/')}"], ct).ConfigureAwait(false);
             if (inHead.Succeeded)
             {
-                await Process.ProcessRunner.RunAsync("git", ["checkout", "HEAD", "--", file], worktree, ct: ct).ConfigureAwait(false);
+                // post-checkout must not run as the owner, with or without sandbox.runAs.
+                await Autopilot.Core.Git.GitClient.RunAsync(worktree, ["checkout", "HEAD", "--", file], ct).ConfigureAwait(false);
             }
             else
             {
-                await Process.ProcessRunner.RunAsync("git", ["rm", "--cached", "--ignore-unmatch", "-q", "--", file], worktree, ct: ct).ConfigureAwait(false);
+                await Autopilot.Core.Git.GitClient.RunAsync(worktree, ["rm", "--cached", "--ignore-unmatch", "-q", "--", file], ct).ConfigureAwait(false);
                 if (File.Exists(full))
                 {
                     File.Delete(full);

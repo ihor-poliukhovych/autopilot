@@ -104,16 +104,23 @@ public static class GitExecutable
     private static bool IsGit(ProcessStartInfo info) => string.Equals(info.FileName, "git", StringComparison.OrdinalIgnoreCase);
 
     // The home folder as the wrapper picks it.
-    private static string? Home(ProcessStartInfo info)
+    private static string? Home(ProcessStartInfo info) => HomeFolder(name => Value(info, name));
+
+    /// <summary>
+    /// The home folder as git finds it: <c>HOME</c>, then <c>HOMEDRIVE</c> with <c>HOMEPATH</c> (when that folder exists), then
+    /// <c>USERPROFILE</c>. One method for the git wrapper and for the owner's global git files, on every system.
+    /// </summary>
+    public static string? HomeFolder(Func<string, string?> variable)
     {
-        var home = Value(info, "HOME");
+        ArgumentNullException.ThrowIfNull(variable);
+        var home = variable("HOME");
         if (!string.IsNullOrEmpty(home))
         {
             return home;
         }
 
-        var drive = Value(info, "HOMEDRIVE") + Value(info, "HOMEPATH");
-        return drive.Length > 0 && Directory.Exists(drive) ? drive : Value(info, "USERPROFILE");
+        var drive = variable("HOMEDRIVE") + variable("HOMEPATH");
+        return drive.Length > 0 && Directory.Exists(drive) ? drive : variable("USERPROFILE");
     }
 
     private static string Key(ProcessStartInfo info, string name) =>
