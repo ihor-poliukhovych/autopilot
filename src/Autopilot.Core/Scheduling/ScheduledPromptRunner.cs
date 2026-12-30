@@ -361,7 +361,8 @@ public sealed class ScheduledPromptRunner(
             AllowedUrlHosts: allowedUrlHosts,
             WebFetchHosts: schedule.WebFetch ? schedule.WebHosts : null,
             KnowledgeFolder: knowledgeFolder,
-            RunConfigFolders: readOnlyFolders);
+            RunConfigFolders: readOnlyFolders,
+            PassEnvironment: schedule.PassEnvironment.Count == 0 ? null : schedule.PassEnvironment);
     }
 
     /// <summary>

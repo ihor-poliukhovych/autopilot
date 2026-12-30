@@ -29,6 +29,9 @@ public sealed record PromptScheduleBody(
 
     /// <summary>Extra shell commands only this schedule's run may use; null keeps the stored list on a change.</summary>
     public string[]? AllowedCommands { get; init; }
+
+    /// <summary>Names of environment variables only this schedule's agent run gets (ADR 0334); null keeps the stored list on a change, an empty list clears it.</summary>
+    public string[]? PassEnvironment { get; init; }
 }
 
 /// <summary>The Claude app tasks the person ticked in the import checklist.</summary>
@@ -165,6 +168,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? [],
             ExtraWriteFolders = Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? [],
+            PassEnvironment = body.PassEnvironment ?? [],
             Enabled = body.Enabled ?? false,
             Why = body.Why,
             NextStep = body.NextStep,
@@ -203,6 +207,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? current.McpServers,
             ExtraWriteFolders = body.ExtraWriteFolders is null ? current.ExtraWriteFolders : Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? current.AllowedCommands,
+            PassEnvironment = body.PassEnvironment ?? current.PassEnvironment,
         };
         await Jobs(scope).UpdateAsync(changed, ct).ConfigureAwait(false);
         return Get(scope, id);
@@ -498,12 +503,37 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
         // Only an imported schedule that is off can be turned on by mistake while the Claude app task still runs.
         var warning = !schedule.Enabled && schedule.ImportedFrom is { } from && importer.StillOn(from) ? ClaudeAppImporter.WarningFor(from) : null;
-        return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning };
+        var last = runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
+        var hint = last is null ? null : PromptRunRules.EnvironmentHint(schedule.Id, last.Summary, ReadLogStart(last.LogPath));
+        return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning, EnvironmentHint = hint };
+    }
+
+    /// <summary>The first part of a run's log, or null when there is none or it cannot be read.</summary>
+    private static string? ReadLogStart(string? path)
+    {
+        try
+        {
+            if (path is null || !File.Exists(path))
+            {
+                return null;
+            }
+
+            using var reader = new StreamReader(path);
+            var buffer = new char[LogLimit];
+            var read = reader.ReadBlock(buffer, 0, buffer.Length);
+            return new string(buffer, 0, read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private sealed record Entry(PromptSchedule Schedule, IReadOnlyList<PromptRun> Runs, DateTimeOffset? Next)
     {
         public string? Warning { get; init; }
+
+        public string? EnvironmentHint { get; init; }
 
         // A skipped start is not the last run: the run it overlapped may still be going.
         public PromptRun? Last => Runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
@@ -544,6 +574,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 mcpServers = s.McpServers,
                 extraWriteFolders = s.ExtraWriteFolders,
                 allowedCommands = s.AllowedCommands,
+                passEnvironment = s.PassEnvironment,
+                environmentHint = EnvironmentHint,
                 enabled = s.Enabled,
                 importedFrom = s.ImportedFrom,
                 claudeAppWarning = Warning,

@@ -143,6 +143,71 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_schedule_passes_its_named_variables_to_its_own_agent_only_and_stores_names_as_a_json_list()
+    {
+        var store = Store();
+        store.Add(Hello("keyring") with { PassEnvironment = [" DBUS_SESSION_BUS_ADDRESS ", "XDG_RUNTIME_DIR", "xdg_runtime_dir"] });
+        store.Add(Hello("plain"));
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("done")));
+
+        Assert.Equal(["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"], store.Get("keyring")!.PassEnvironment);
+        Assert.Empty(store.Get("plain")!.PassEnvironment);
+        await Runner(store, agent).RunAsync(store.Get("keyring")!, false, default);
+        await Runner(store, agent).RunAsync(store.Get("plain")!, false, default);
+
+        Assert.Equal(["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"], agent.Requests[0].PassEnvironment);
+        Assert.Null(agent.Requests[1].PassEnvironment);
+        Assert.DoesNotContain("DBUS_SESSION_BUS_ADDRESS", Autopilot.Core.Process.ChildEnvironment.AllowedNames, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("XDG_RUNTIME_DIR", Autopilot.Core.Process.ChildEnvironment.AllowedNames, StringComparer.OrdinalIgnoreCase);
+        store.Update(store.Get("keyring")! with { PassEnvironment = [] });
+        Assert.Empty(store.Get("keyring")!.PassEnvironment);
+    }
+
+    [Theory]
+    [InlineData("ANTHROPIC_API_KEY", "ANTHROPIC_")]
+    [InlineData("autopilot_x", "AUTOPILOT_")]
+    [InlineData("TOKEN=secret", "not an environment variable name")]
+    [InlineData("MY VAR", "not an environment variable name")]
+    public void A_refused_variable_name_gives_a_message_and_changes_nothing(string name, string message)
+    {
+        var store = Store();
+        store.Add(Hello() with { PassEnvironment = ["KEEP_ME"] });
+
+        var ex = Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => store.Update(store.Get("hello")! with { PassEnvironment = ["OK_NAME", name] }));
+
+        Assert.Contains(message, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(["KEEP_ME"], store.Get("hello")!.PassEnvironment);
+    }
+
+    [Fact]
+    public void No_command_that_sets_the_list_is_on_any_scheduled_or_default_role_command_list()
+    {
+        var roles = new AutopilotConfig().Roles;
+        var lists = new[]
+        {
+            ScheduledPromptRunner.CliCommands, ScheduledPromptRunner.LabelledCliCommands, ScheduledPromptRunner.CliCommandsFor("demo"),
+            ScheduledPromptRunner.BaseCommands, roles.Triage.AllowedCommands, roles.Implementer.AllowedCommands, roles.Reviewer.AllowedCommands, roles.RedTest.AllowedCommands,
+        };
+
+        foreach (var list in lists)
+        {
+            Assert.DoesNotContain(list, c => c.Contains("pass-env", StringComparison.OrdinalIgnoreCase) || c.Contains("autopilot schedule", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Fact]
+    public void A_run_that_names_the_dbus_failure_gets_a_hint_with_the_schedule_setting()
+    {
+        var hint = PromptRunRules.EnvironmentHint("nightly", "ok", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY");
+
+        Assert.NotNull(hint);
+        Assert.Contains("DBUS_SESSION_BUS_ADDRESS", hint, StringComparison.Ordinal);
+        Assert.Contains("XDG_RUNTIME_DIR", hint, StringComparison.Ordinal);
+        Assert.Contains("pass-env nightly", hint, StringComparison.Ordinal);
+        Assert.Null(PromptRunRules.EnvironmentHint("nightly", "all fine", null));
+    }
+
+    [Fact]
     public async Task Web_tools_are_stored_with_the_schedule_and_only_a_schedule_with_them_gets_them()
     {
         var store = Store();
