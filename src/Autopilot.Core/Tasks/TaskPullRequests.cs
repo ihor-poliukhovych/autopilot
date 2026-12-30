@@ -50,6 +50,12 @@ public interface ITaskPullRequestSource
     /// <summary>The recent pull requests into <paramref name="baseBranch"/> in every state. Never throws for a missing tool or a network failure.</summary>
     Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct);
 
+    /// <summary>
+    /// Like <see cref="ListAsync(string, CancellationToken)"/>; with <paramref name="withChecks"/> false the checks, mergeable state and
+    /// auto-merge request are not read (they are the bulk of the answer), so Checks is empty, Mergeable null and AutoMergeOn false.
+    /// </summary>
+    Task<TaskPullRequestListing> ListAsync(string baseBranch, bool withChecks, CancellationToken ct) => ListAsync(baseBranch, ct);
+
     /// <summary>The log lines of a failed check (failing test names and messages), or null when they cannot be read. Never throws.</summary>
     Task<string?> FailureLogAsync(TaskPullRequestCheck check, CancellationToken ct) => Task.FromResult<string?>(null);
 }
@@ -66,13 +72,18 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run =
         run ?? ((args, ct) => ProcessRunner.RunAsync("gh", args, repositoryFolder, TimeSpan.FromSeconds(60), null, ct));
 
-    public async Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
+    public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) => ListAsync(baseBranch, true, ct);
+
+    public async Task<TaskPullRequestListing> ListAsync(string baseBranch, bool withChecks, CancellationToken ct)
     {
         ProcessResult result;
         try
         {
+            var fields = withChecks
+                ? "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable,headRefOid,statusCheckRollup,autoMergeRequest"
+                : "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,headRefOid";
             result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
-                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable,headRefOid,statusCheckRollup,autoMergeRequest"], ct).ConfigureAwait(false);
+                "--json", fields], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

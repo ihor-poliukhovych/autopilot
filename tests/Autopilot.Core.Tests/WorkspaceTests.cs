@@ -37,6 +37,44 @@ public sealed class WorkspaceTests : IDisposable
     }
 
     [Fact]
+    public void Open_makes_a_new_workspace_private_and_repairs_an_existing_one_outside_windows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Path.Combine(_temp, "ws");
+        NewWorkspace().Open().Dispose();
+        Assert.Equal(PrivateFolder.OwnerOnly, File.GetUnixFileMode(root));
+
+        File.SetUnixFileMode(root, (UnixFileMode)0b111_101_101);
+        NewWorkspace().Open().Dispose();
+        Assert.Equal(PrivateFolder.OwnerOnly, File.GetUnixFileMode(root));
+    }
+
+    [Fact]
+    public void A_failing_chmod_warns_once_and_Open_goes_on()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Path.Combine(_temp, "ws");
+        Directory.CreateDirectory(root);
+        File.SetUnixFileMode(root, (UnixFileMode)0b111_101_101);
+        var warnings = new List<string>();
+        using var hooks = PrivateFolder.UseHooks(warnings.Add, (_, _) => throw new UnauthorizedAccessException("not the owner"));
+
+        NewWorkspace().Open().Dispose();
+        NewWorkspace().Open().Dispose();
+
+        var warning = Assert.Single(warnings);
+        Assert.Contains("not the owner", warning);
+    }
+
+    [Fact]
     public void A_test_workspace_keeps_its_journal_in_memory_and_leaves_no_journal_file()
     {
         using (var connection = NewWorkspace().Open())

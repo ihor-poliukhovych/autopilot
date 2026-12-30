@@ -48,6 +48,28 @@ public sealed class AzureDevOpsPullRequestConnectorTests
           {"file": "src/B.cs", "line": 3, "text": "Check for null."}]}
         """);
 
+    [Fact]
+    public async Task A_secret_in_a_draft_or_a_review_is_refused_before_a_request_and_a_formatted_finding_is_not()
+    {
+        var secret = "ghp_" + new string('c', 36);
+        var fake = new Fake();
+        var connector = new AzureDevOpsPullRequestConnector(fake);
+
+        // The real pull request class and client: the fake handler sees no request at all.
+        var handler = new FakeHandler();
+        var real = new AzureDevOpsPullRequests(Ado.Client(handler), Ado.Settings());
+        await Assert.ThrowsAsync<PublishedTextRefusedException>(() =>
+            new AzureDevOpsPullRequestConnector(real).OpenDraftAsync(new PullRequestDraft("feat/x", "main", "T", $"log {secret}"), CancellationToken.None));
+        await Assert.ThrowsAsync<PublishedTextRefusedException>(() => real.PostThreadAsync(1, $"x {secret}", "k", CancellationToken.None));
+        await Assert.ThrowsAsync<PublishedTextRefusedException>(() => real.PostLineThreadAsync(1, "src/A.cs", 3, "new", $"x {secret}", "k", CancellationToken.None));
+        await Assert.ThrowsAsync<PublishedTextRefusedException>(() => real.UpdateDescriptionAsync(1, $"x {secret}", null, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        var finding = PullRequestReview.Parse(5, """{"summary": "ok", "comments": [{"file": "src/Auth/TokenService.cs", "line": 42, "text": "src/Auth/TokenService.cs:42: some finding, cancellationToken: ct, [REDACTED:token]"}]}""");
+        await connector.PostReviewAsync(finding, CancellationToken.None);
+        Assert.Contains(fake.Calls, c => c.StartsWith("line 5 src/Auth/TokenService.cs:42", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("42", 42)]
     [InlineData(null, null)]

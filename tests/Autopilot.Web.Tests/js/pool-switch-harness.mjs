@@ -43,6 +43,10 @@ globalThis.fetch = async (url, options = {}) => {
   if (options.method === 'GET' && key) {
     server.reads[key]++;
     if (server.hold && key === server.hold.key && path.endsWith('/pool/status')) await server.hold.gate;
+    if (server.insights && path.endsWith('/insights')) {
+      await server.insights.gate;
+      if (server.insights.fail) return { ok: false, status: 500, headers: { get: () => null }, text: async () => 'boom' };
+    }
   }
   return json(answer(key, path));
 };
@@ -142,6 +146,24 @@ if (scenario === 'guard') {
   for (const x of gates) { if (!x.o?.signal?.aborted) x.resolve(); }
   await tick();
   console.log(JSON.stringify({ settled, oldAborted: gates[0].o.signal.aborted }));
+}
+
+if (scenario === 'insights-slow' || scenario === 'insights-left' || scenario === 'insights-fail') {
+  // Task 1333: the page is drawn from the pool, status and tasks; the slow insights are added after the pool-cols block.
+  const errors = [];
+  process.on('unhandledRejection', e => errors.push(String(e)));
+  let open; server.insights = { gate: new Promise(r => { open = r; }), fail: scenario === 'insights-fail' };
+  const a = await show('alpha');
+  const panels = () => a.view.querySelectorAll('[data-part="pool-insights"]').length;
+  const before = { queue: text(part(a.view, 'pool-queue')).includes('Alpha queued task'), slots: text(part(a.view, 'pool-slots')).includes('Alpha running task'), panels: panels() };
+  if (scenario === 'insights-left') cleanup();
+  open();
+  await tick();
+  const panel = part(a.view, 'pool-insights');
+  const kids = panel ? panel.parentNode.children : [];
+  const cols = a.view.querySelector('.pool-cols');
+  console.log(JSON.stringify({ before, after: { panels: panels(), directlyAfterCols: !!panel && !!cols && kids.indexOf(panel) === kids.indexOf(cols) + 1 && kids.at(-1) === panel }, errors }));
+  if (scenario !== 'insights-left') cleanup();
 }
 
 if (scenario === 'header') {

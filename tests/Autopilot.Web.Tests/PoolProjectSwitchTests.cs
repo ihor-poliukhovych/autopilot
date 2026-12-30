@@ -101,6 +101,36 @@ public sealed class PoolProjectSwitchTests
     }
 
     [Fact]
+    public void A_slow_insights_answer_shows_the_queue_and_slots_first_and_the_panel_after_the_columns_when_it_comes()
+    {
+        var r = Run("insights-slow");
+        var before = r.GetProperty("before");
+        Assert.True(before.GetProperty("queue").GetBoolean());
+        Assert.True(before.GetProperty("slots").GetBoolean());
+        Assert.Equal(0, before.GetProperty("panels").GetInt32());
+        Assert.Equal(1, r.GetProperty("after").GetProperty("panels").GetInt32());
+        Assert.True(r.GetProperty("after").GetProperty("directlyAfterCols").GetBoolean());
+        Assert.Empty(r.GetProperty("errors").EnumerateArray());
+    }
+
+    [Fact]
+    public void Leaving_the_page_before_the_insights_arrive_draws_nothing_and_raises_no_error()
+    {
+        var r = Run("insights-left");
+        Assert.Equal(0, r.GetProperty("after").GetProperty("panels").GetInt32());
+        Assert.Empty(r.GetProperty("errors").EnumerateArray());
+    }
+
+    [Fact]
+    public void Failed_insights_leave_the_page_without_the_panel_and_without_an_error()
+    {
+        var r = Run("insights-fail");
+        Assert.True(r.GetProperty("before").GetProperty("queue").GetBoolean());
+        Assert.Equal(0, r.GetProperty("after").GetProperty("panels").GetInt32());
+        Assert.Empty(r.GetProperty("errors").EnumerateArray());
+    }
+
+    [Fact]
     public void The_integration_branch_row_is_plain_text_with_the_merged_tasks_and_the_final_PR_as_a_plain_link()
     {
         var r = Run("header");

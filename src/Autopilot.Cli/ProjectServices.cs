@@ -57,7 +57,7 @@ public static class ProjectServices
             ?? throw new ProjectSetupException($"{projectRoot} is not in a git repository. Run 'git init' and commit your code first.");
 
         var diagnosticsServer = DiagnosticsServerFor(projectRoot, config, dataFolder);
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
+        var git = GitClient.ForConfig(repoRoot, config);
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var localSource = string.Equals(source, LocalSource, StringComparison.OrdinalIgnoreCase);
         if (localSource && !announceDraft && !string.Equals(config.Modules.WorkItems.Type, LocalSource, StringComparison.OrdinalIgnoreCase))
@@ -349,7 +349,12 @@ public static class ProjectServices
     public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null, Autopilot.Core.Intake.GhProcessRun? gitHubRun = null, AzureDevOpsModuleOptions? adoOptions = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var (workItems, publisher) = CreateLocalModules(projectRoot, dataFolder, tasks);
+        var workItems = CreateLocalModules(projectRoot, dataFolder, tasks).WorkItems;
+        IPublisher publisher = new LocalPublisher(projectRoot, dataFolder);
+
+        // The task history wraps the whole chain (local, then GitHub or Azure DevOps), so it sees the final result: a refusal of
+        // the remote (ADR 0325) is shown as a refusal, not as a draft the local publisher wrote first.
+        IPublisher WithHistory(IPublisher chain) => tasks is null ? chain : new TaskHistoryPublisher(chain, tasks);
 
         if (GitHubPublisher.IsSelected(config.Modules.Publisher))
         {
@@ -371,7 +376,7 @@ public static class ProjectServices
         var adoForPublisher = AzureDevOpsModule.IsSelected(config.Modules.Publisher);
         if (!adoForItems && !adoForPublisher)
         {
-            return (workItems, publisher);
+            return (workItems, WithHistory(publisher));
         }
 
         try
@@ -396,7 +401,7 @@ public static class ProjectServices
             throw new ProjectSetupException(ex.Message);
         }
 
-        return (workItems, publisher);
+        return (workItems, WithHistory(publisher));
     }
 
     /// <summary>

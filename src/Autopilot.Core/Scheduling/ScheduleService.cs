@@ -141,6 +141,9 @@ public sealed record ScheduleState(SchedulePlan Plan, bool InstalledInOs)
 
     /// <summary>The next start after now, or null for a one-time run that has passed.</summary>
     public DateTimeOffset? Next { get; init; }
+
+    /// <summary>Why the scheduler could not be asked. When set, <see cref="InstalledInOs"/> is unknown (and false).</summary>
+    public string? OsError { get; init; }
 }
 
 /// <summary>
@@ -391,9 +394,20 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
             return null;
         }
 
-        var inOs = await scheduler.ExistsAsync(stored.Plan.JobName, ct).ConfigureAwait(false)
-            || await scheduler.ExistsAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
-        return new ScheduleState(stored.Plan, inOs) { LastStartedAt = stored.Last, Next = ScheduleRules.NextRun(stored.Plan, _clock.GetUtcNow(), _clock.LocalTimeZone) };
+        var inOs = false;
+        string? osError = null;
+        try
+        {
+            inOs = await scheduler.ExistsAsync(stored.Plan.JobName, ct).ConfigureAwait(false)
+                || await scheduler.ExistsAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            // An unreadable scheduler is "unknown", not a failure: what is stored still answers.
+            osError = ex.Message;
+        }
+
+        return new ScheduleState(stored.Plan, inOs) { LastStartedAt = stored.Last, Next = ScheduleRules.NextRun(stored.Plan, _clock.GetUtcNow(), _clock.LocalTimeZone), OsError = osError };
     }
 
     /// <summary>True when the workspace stores a night schedule of the project (no call to the operating system).</summary>
@@ -417,13 +431,27 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
         return state is not null && ScheduleRules.IsMissed(state.Plan, state.LastStartedAt, _clock.GetUtcNow(), _clock.LocalTimeZone) ? state.Plan : null;
     }
 
+    /// <summary>Set by <see cref="RemoveAsync"/> when the scheduler could not be changed and the job may be left; otherwise null.</summary>
+    public string? RemoveNote { get; private set; }
+
     /// <summary>Removes the job from the scheduler and the plan from the workspace. Returns false when there was neither.</summary>
     public async Task<bool> RemoveAsync(CancellationToken ct)
     {
-        var inOs = await scheduler.RemoveAsync(JobName(projectKey), ct).ConfigureAwait(false);
-        inOs |= await scheduler.RemoveAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
-        await scheduler.RemoveAsync(CatchUpJobName(projectKey), ct).ConfigureAwait(false);
-        await scheduler.RemoveAsync(KeeperJobName(projectKey), ct).ConfigureAwait(false);
+        RemoveNote = null;
+        var inOs = false;
+        try
+        {
+            inOs = await scheduler.RemoveAsync(JobName(projectKey), ct).ConfigureAwait(false);
+            inOs |= await scheduler.RemoveAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
+            await scheduler.RemoveAsync(CatchUpJobName(projectKey), ct).ConfigureAwait(false);
+            await scheduler.RemoveAsync(KeeperJobName(projectKey), ct).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            // The scheduler cannot be read: the stored schedule can still go, the job in the scheduler may be left.
+            RemoveNote = $"The schedule was removed from the settings, but {scheduler.Description} could not be changed, so its line may be left: {ex.Message}";
+        }
+
         using var connection = workspace.Open();
         var stored = Db.Execute(connection, "DELETE FROM schedules WHERE project_key = $k", ("$k", projectKey)) > 0;
         return inOs || stored;
@@ -761,15 +789,71 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
     }
 }
 
+/// <summary>
+/// A lock on one file for the read and the write of the user's crontab. A held lock is waited for; any other I/O error is
+/// reported at once. It creates only its own file, never a folder.
+/// </summary>
+internal sealed class CrontabLock : IDisposable
+{
+    private readonly FileStream _stream;
+
+    private CrontabLock(FileStream stream) => _stream = stream;
+
+    /// <summary>One path for the user, the same for every workspace: a job started by cron does not know AUTOPILOT_WORKSPACE.</summary>
+    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".autopilot-crontab.lock");
+
+    public static async Task<CrontabLock> AcquireAsync(string path, TimeSpan wait, TimeSpan poll, CancellationToken ct)
+    {
+        var deadline = TimeProvider.System.GetUtcNow() + wait;
+        while (true)
+        {
+            try
+            {
+                return new CrontabLock(new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+            }
+            catch (IOException ex) when (IsHeld(ex))
+            {
+                if (TimeProvider.System.GetUtcNow() >= deadline)
+                {
+                    throw new WorkspaceException($"Another Autopilot process is changing the crontab (lock {path} is held). Try again in a moment.");
+                }
+
+                await Task.Delay(poll, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new WorkspaceException($"The crontab lock {path} cannot be taken: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A sharing or lock violation: Windows codes 32 and 33, on Unix the errno of a refused lock (EAGAIN 11 on Linux, 35 on macOS, EBUSY 16).
+    /// A full disk (28), a missing folder and the rest are not "held".
+    /// </summary>
+    internal static bool IsHeld(IOException ex) =>
+        ex is not DirectoryNotFoundException and not FileNotFoundException and not PathTooLongException
+        && (OperatingSystem.IsWindows() ? (ex.HResult & 0xFFFF) is 32 or 33 : ex.HResult is 11 or 16 or 35);
+
+    public void Dispose() => _stream.Dispose();
+}
+
 /// <summary>One line in the user's crontab, marked with a comment so it can be found and replaced.</summary>
-public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader
+public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null, string? lockPath = null, TimeSpan? lockWait = null) : IScheduler, IJobCommandReader
 {
     private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run = run ?? RunCrontabAsync;
 
+    private readonly string _lockPath = lockPath ?? CrontabLock.DefaultPath;
+
+    private readonly TimeSpan _lockWait = lockWait ?? TimeSpan.FromSeconds(30);
+
     public string Description => "the user's crontab";
+
+    private Task<CrontabLock> LockAsync(CancellationToken ct) => CrontabLock.AcquireAsync(_lockPath, _lockWait, TimeSpan.FromMilliseconds(25), ct);
 
     public async Task InstallAsync(ScheduledJob job, CancellationToken ct)
     {
+        using var held = await LockAsync(ct).ConfigureAwait(false);
         var lines = (await ReadAsync(ct).ConfigureAwait(false)).Where(l => !IsOurs(l, job.Name)).ToList();
         var parts = job.AtTime.Split(':');
         var days = job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
@@ -788,6 +872,7 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
 
     public async Task<bool> RemoveAsync(string name, CancellationToken ct)
     {
+        using var held = await LockAsync(ct).ConfigureAwait(false);
         var lines = await ReadAsync(ct).ConfigureAwait(false);
         var kept = lines.Where(l => !IsOurs(l, name)).ToList();
         if (kept.Count == lines.Count)
@@ -828,11 +913,25 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
     private async Task<List<string>> ReadAsync(CancellationToken ct)
     {
         var result = await _run(["-l"], null, ct).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            // Only "no crontab for <user>" is an empty crontab. Any other failure must not end in a write of the rest.
+            if ((result.StandardError + result.StandardOutput).Contains("no crontab for", StringComparison.OrdinalIgnoreCase))
+            {
+                return [];
+            }
 
-        // "no crontab for user" exits with 1 and an empty list; that is not an error.
-        return result.ExitCode == 0
-            ? result.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList()
-            : [];
+            throw new WorkspaceException($"crontab -l failed (exit code {result.ExitCode}), so the crontab was left as it is: {result.StandardError.Trim()}");
+        }
+
+        // Blank lines and comments are kept: they are the user's.
+        var text = result.StandardOutput.ReplaceLineEndings("\n");
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        return (text.EndsWith('\n') ? text[..^1] : text).Split('\n').ToList();
     }
 
     private async Task WriteAsync(List<string> lines, CancellationToken ct)

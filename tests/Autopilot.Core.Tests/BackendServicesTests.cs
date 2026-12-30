@@ -604,6 +604,127 @@ public sealed class BackendServicesTests : IDisposable
         Assert.False(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
     }
 
+    private sealed class FakeCrontab(string text, int? readExit = null, string readError = "", bool slowRead = false)
+    {
+        public string Text { get; private set; } = text;
+
+        public int Writes { get; private set; }
+
+        /// <summary>A scheduler on this crontab. Without a lock path it gets a lock file of its own; <paramref name="defaultLock"/> uses the real default path.</summary>
+        public CronScheduler Scheduler(string? lockPath = null, TimeSpan? wait = null, bool defaultLock = false) => Make(lockPath, wait, defaultLock);
+
+        private CronScheduler Make(string? lockPath, TimeSpan? wait, bool defaultLock)
+        {
+            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "autopilot-tests"));
+            return new(async (args, input, _) =>
+        {
+            if (args[0] == "-l")
+            {
+                var current = Text;
+                if (slowRead)
+                {
+                    await Task.Delay(100); // pause-allowed: keeps the read and the write of two installs overlapping, so only the lock can save both lines
+                }
+
+                return new ProcessResult(readExit ?? 0, readExit is null ? current : string.Empty, readError, current, false, TimeSpan.Zero);
+            }
+
+            lock (this)
+            {
+                Writes++;
+                Text = input!;
+            }
+
+            return Proc(0, string.Empty);
+        }, defaultLock ? null : lockPath ?? Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12] + ".lock"), wait);
+        }
+    }
+
+    [Fact]
+    public async Task Cron_scheduler_writes_nothing_when_the_crontab_cannot_be_read_and_says_why()
+    {
+        var crontab = new FakeCrontab("0 1 * * * backup.sh\n", 1, "crontab: error while loading shared libraries");
+        var scheduler = crontab.Scheduler();
+
+        var install = await Assert.ThrowsAsync<WorkspaceException>(() => scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None));
+        var remove = await Assert.ThrowsAsync<WorkspaceException>(() => scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
+
+        Assert.Contains("shared libraries", install.Message);
+        Assert.Contains("shared libraries", remove.Message);
+        Assert.Equal(0, crontab.Writes);
+    }
+
+    [Fact]
+    public async Task An_unreadable_crontab_is_unknown_in_show_and_does_not_stop_catch_up_or_removal()
+    {
+        var workspace = NewWorkspace();
+        var plan = new ScheduleService(workspace, "demo", new FakeScheduler()).Plan("02:30", null, "autopilot");
+        await new ScheduleService(workspace, "demo", new FakeScheduler()).SetAsync(plan, CancellationToken.None);
+        var service = new ScheduleService(workspace, "demo", new FakeCrontab(string.Empty, 1, "crontab: broken").Scheduler());
+
+        var state = await service.ShowAsync(CancellationToken.None);
+        Assert.Contains("broken", state!.OsError);
+        Assert.False(state.InstalledInOs);
+        Assert.NotNull(service.StoredPlan());
+
+        Assert.True(await service.RemoveAsync(CancellationToken.None));
+        Assert.Contains("may be left", service.RemoveNote);
+        Assert.Null(service.StoredPlan());
+    }
+
+    [Fact]
+    public async Task Cron_scheduler_installs_into_a_user_without_a_crontab_and_keeps_blank_lines_and_comments()
+    {
+        var none = new FakeCrontab(string.Empty, 1, "no crontab for ihor");
+        await none.Scheduler().InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None);
+        Assert.Equal("30 2 * * * autopilot pool run # autopilot-demo\n", none.Text);
+
+        var original = "# mine\n\n0 1 * * * backup.sh\n\n\n# end\n";
+        var crontab = new FakeCrontab(original);
+        var scheduler = crontab.Scheduler();
+        await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None);
+        Assert.Equal(original + "30 2 * * * autopilot pool run # autopilot-demo\n", crontab.Text);
+        await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None);
+        Assert.Equal(original, crontab.Text);
+    }
+
+    [Fact]
+    public async Task Cron_scheduler_two_installs_at_once_with_the_default_lock_keep_both_lines_and_create_no_workspace_folder()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var crontab = new FakeCrontab("0 1 * * * backup.sh\n", slowRead: true);
+        var before = Directory.Exists(Path.Combine(home, ".autopilot"));
+
+        // Two schedulers, as two workspaces would make them: nothing but the default lock is shared.
+        await Task.WhenAll(
+            Task.Run(() => crontab.Scheduler(defaultLock: true).InstallAsync(new ScheduledJob("autopilot-a", "02:30", "autopilot pool run"), CancellationToken.None)),
+            Task.Run(() => crontab.Scheduler(defaultLock: true).InstallAsync(new ScheduledJob("autopilot-b", "03:30", "autopilot pool run"), CancellationToken.None)));
+
+        Assert.Contains("# autopilot-a", crontab.Text);
+        Assert.Contains("# autopilot-b", crontab.Text);
+        Assert.Contains("backup.sh", crontab.Text);
+        Assert.Equal(before, Directory.Exists(Path.Combine(home, ".autopilot")));
+    }
+
+    [Fact]
+    public async Task Cron_scheduler_waits_for_a_held_lock_but_reports_another_io_error_at_once()
+    {
+        Directory.CreateDirectory(_temp);
+        var path = Path.Combine(_temp, "held.lock");
+        var crontab = new FakeCrontab(string.Empty);
+        using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var held = await Assert.ThrowsAsync<WorkspaceException>(() => crontab.Scheduler(path, TimeSpan.FromMilliseconds(200)).InstallAsync(new ScheduledJob("autopilot-a", "02:30", "x"), CancellationToken.None));
+            Assert.Contains("is held", held.Message);
+        }
+
+        var missing = Path.Combine(_temp, "no-such-folder", "x.lock");
+        var other = await Assert.ThrowsAsync<WorkspaceException>(() => crontab.Scheduler(missing, TimeSpan.FromSeconds(20)).InstallAsync(new ScheduledJob("autopilot-a", "02:30", "x"), CancellationToken.None));
+        Assert.DoesNotContain("is held", other.Message);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(missing)));
+        Assert.Equal(0, crontab.Writes);
+    }
+
     // ---------- settings ----------
 
     private ProjectSettingsService Settings(string json = "{ \"futureKey\": { \"a\": 1 }, \"context\": [\"docs/rules.md\"] }")

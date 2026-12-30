@@ -20,10 +20,11 @@ public sealed record EvalRunnerOptions
     public required AutopilotConfig Config { get; init; }
 
     /// <summary>
-    /// Builds the pipeline for one temporary repository (project root, worktree root, the case's history). A history that is
-    /// not null goes into the pipeline options with <see cref="EvalHistory.ApplyTo"/>.
+    /// Builds the pipeline for one temporary repository (project root, worktree root, the case). A history that is not null goes
+    /// into the pipeline options with <see cref="EvalHistory.ApplyTo"/>; a task that is not null replaces the live work item
+    /// with <see cref="EvalTaskOverrideSource"/>.
     /// </summary>
-    public required Func<string, string, EvalHistory?, CancellationToken, Task<AutopilotPipeline>> CreatePipeline { get; init; }
+    public required Func<string, string, EvalCase, CancellationToken, Task<AutopilotPipeline>> CreatePipeline { get; init; }
 
     /// <summary>Where per-run files (agent logs, hidden test logs) are copied: the report folder.</summary>
     public required string OutputFolder { get; init; }
@@ -45,6 +46,13 @@ public sealed record EvalRunnerOptions
 
 /// <summary>The project's copied files contain the answer key of the eval cases.</summary>
 public sealed class EvalAnswerKeyException(string message) : InvalidOperationException(message);
+
+/// <summary>One or more cases cannot be trusted (the commit is missing, the hidden tests do not fail on the base or do not pass on the solution). Nothing was run.</summary>
+public sealed class EvalCaseProblemException(IReadOnlyList<EvalCaseProblem> problems)
+    : InvalidOperationException("Eval cases with problems: " + string.Join(" ", problems.Select(p => $"{p.CaseId}: {p.Message}")))
+{
+    public IReadOnlyList<EvalCaseProblem> Problems { get; } = problems;
+}
 
 /// <summary>
 /// Runs eval cases as <c>docs/EVALS.md</c> describes: every run starts from the same pinned snapshot of
@@ -68,22 +76,19 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         Directory.CreateDirectory(sessionRoot);
         Directory.CreateDirectory(options.OutputFolder);
 
-        var snapshot = await EvalSnapshot.CreateAsync(options.ProjectRoot, Path.Combine(sessionRoot, "snapshot"), ct).ConfigureAwait(false);
-        var leaks = snapshot.FindAnswerKeyLeaks(cases.Select(c => c.Id));
-        if (leaks.Count > 0)
+        EvalSnapshot snapshot;
+        Dictionary<string, EvalSnapshot> commitSnapshots;
+        try
         {
-            try
-            {
-                Directory.Delete(sessionRoot, recursive: true);
-            }
-            catch (IOException)
-            {
-                // The leak is reported below; a session folder that stays behind is only clutter.
-            }
-
-            throw new EvalAnswerKeyException(
-                "The project files the agent would see name eval cases together with expected outcomes: " + string.Join(", ", leaks)
-                + ". Move that text into .autopilot/evals/ (it is left out of the run copy) and run the eval again.");
+            snapshot = await EvalSnapshot.CreateAsync(options.ProjectRoot, Path.Combine(sessionRoot, "snapshot"), ct).ConfigureAwait(false);
+            ThrowOnLeaks(snapshot, "project files", cases);
+            commitSnapshots = await PrepareCommitCasesAsync(cases, sessionRoot, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Also a cancel during the hidden test checks: the session folder must not stay behind.
+            await TryDeleteAsync(sessionRoot).ConfigureAwait(false);
+            throw;
         }
 
         Write($"Snapshot: {snapshot.Files.Count} files ({snapshot.Source}), sha256 {snapshot.Hash[..12]}");
@@ -106,8 +111,14 @@ public sealed class EvalRunner(EvalRunnerOptions options)
                 for (var run = 1; run <= runs; run++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var (result, commit) = await RunOnceAsync(evalCase, run, runs, snapshot, sessionRoot, models, ct).ConfigureAwait(false);
-                    snapshotCommit = commit ?? snapshotCommit;
+                    var caseSnapshot = evalCase.BaseCommit is { } baseCommit ? commitSnapshots[baseCommit] : snapshot;
+                    var (result, commit) = await RunOnceAsync(evalCase, run, runs, caseSnapshot, sessionRoot, models, ct).ConfigureAwait(false);
+                    if (evalCase.BaseCommit is null)
+                    {
+                        // The pair (hash, commit) describes the working-folder snapshot only; base snapshots are listed apart.
+                        snapshotCommit = commit ?? snapshotCommit;
+                    }
+
                     caseRuns.Add(result);
                     if (result.InfrastructureError is not null)
                     {
@@ -137,7 +148,151 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             runs,
             ModelNames(models),
             results,
-            stoppedEarly);
+            stoppedEarly)
+        {
+            BaseSnapshots = [.. commitSnapshots.Select(p => new EvalBaseSnapshot(p.Key, p.Value.Source, p.Value.Hash, p.Value.Files.Count))],
+        };
+    }
+
+    private static void ThrowOnLeaks(EvalSnapshot snapshot, string what, IReadOnlyList<EvalCase> cases)
+    {
+        var leaks = snapshot.FindAnswerKeyLeaks(cases.Select(c => c.Id));
+        if (leaks.Count > 0)
+        {
+            throw new EvalAnswerKeyException(
+                $"The {what} the agent would see name eval cases together with expected outcomes: " + string.Join(", ", leaks)
+                + ". Move that text into .autopilot/evals/ (it is left out of the run copy) and run the eval again.");
+        }
+    }
+
+    /// <summary>
+    /// Makes the snapshot of every base commit the cases name and checks the hidden tests of those cases in both directions:
+    /// they must fail on the base commit and pass on the solution commit, when the case names one. Runs before any agent run.
+    /// </summary>
+    private async Task<Dictionary<string, EvalSnapshot>> PrepareCommitCasesAsync(IReadOnlyList<EvalCase> cases, string sessionRoot, CancellationToken ct)
+    {
+        var snapshots = new Dictionary<string, EvalSnapshot>(StringComparer.Ordinal);
+        var problems = new List<EvalCaseProblem>();
+        foreach (var evalCase in cases.Where(c => c.BaseCommit is not null))
+        {
+            var baseCommit = evalCase.BaseCommit!;
+            if (!snapshots.TryGetValue(baseCommit, out var baseSnapshot))
+            {
+                try
+                {
+                    baseSnapshot = await EvalSnapshot.CreateFromCommitAsync(options.ProjectRoot, Path.Combine(sessionRoot, $"snapshot-commit-{snapshots.Count + 1}"), baseCommit, ct, ConfigLoader.ConfigPath(options.ProjectRoot)).ConfigureAwait(false);
+                }
+                catch (GitException ex)
+                {
+                    problems.Add(new EvalCaseProblem(evalCase.Id, ex.Message));
+                    continue;
+                }
+
+                ThrowOnLeaks(baseSnapshot, $"files of commit {baseCommit}", cases);
+                snapshots[baseCommit] = baseSnapshot;
+                Write($"Snapshot of {baseCommit}: {baseSnapshot.Files.Count} files ({baseSnapshot.Source})");
+            }
+
+            // The snapshot carries today's settings; a context file added after the base commit would stop every run before an agent starts.
+            var missingContext = (options.Config.Context ?? [])
+                .Where(p => ContextPaths.Problem(p) is null)
+                .Select(ContextPaths.Normalize)
+                .Where(entry => !baseSnapshot.Files.Any(f => string.Equals(f, entry, StringComparison.Ordinal) || f.StartsWith(entry.TrimEnd('/') + "/", StringComparison.Ordinal)))
+                .ToList();
+            if (missingContext.Count > 0)
+            {
+                problems.Add(new EvalCaseProblem(evalCase.Id, $"The settings name context files that commit {baseCommit} does not have: {string.Join(", ", missingContext)}. Remove them from \"context\" or choose a later base commit."));
+                continue;
+            }
+
+            if (!HasHiddenFiles(evalCase))
+            {
+                continue;
+            }
+
+            var onBase = await RunHiddenOnSnapshotAsync(evalCase, baseSnapshot, sessionRoot, "base", ct).ConfigureAwait(false);
+            if (onBase.Passed)
+            {
+                problems.Add(new EvalCaseProblem(evalCase.Id, $"The hidden tests already pass on the base commit {baseCommit}, so they prove nothing. Use tests that fail before the task."));
+            }
+            else if (onBase.Problem is not null)
+            {
+                problems.Add(new EvalCaseProblem(evalCase.Id, onBase.Problem));
+            }
+
+            if (evalCase.SolutionCommit is { } solutionCommit)
+            {
+                EvalSnapshot solution;
+                try
+                {
+                    solution = await EvalSnapshot.CreateFromCommitAsync(options.ProjectRoot, Path.Combine(sessionRoot, "snapshot-solution"), solutionCommit, ct).ConfigureAwait(false);
+                }
+                catch (GitException ex)
+                {
+                    problems.Add(new EvalCaseProblem(evalCase.Id, ex.Message));
+                    continue;
+                }
+
+                var onSolution = await RunHiddenOnSnapshotAsync(evalCase, solution, sessionRoot, "solution", ct).ConfigureAwait(false);
+                if (!onSolution.Passed)
+                {
+                    problems.Add(new EvalCaseProblem(evalCase.Id, onSolution.Problem ?? $"The hidden tests fail on the accepted solution {solutionCommit}, so the case cannot be passed."));
+                }
+
+                await TryDeleteAsync(Path.Combine(sessionRoot, "snapshot-solution")).ConfigureAwait(false);
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new EvalCaseProblemException(problems);
+        }
+
+        return snapshots;
+    }
+
+    private static bool HasHiddenFiles(EvalCase evalCase) =>
+        Directory.Exists(evalCase.HiddenFolder) && Directory.EnumerateFiles(evalCase.HiddenFolder, "*", SearchOption.AllDirectories).Any();
+
+    /// <summary>
+    /// Copies the snapshot into a fresh repository, puts the case's hidden files over it and runs the project's test command.
+    /// <c>Problem</c> is set only when the run could not tell a pass from a failure (a time-out).
+    /// </summary>
+    private async Task<(bool Passed, string? Problem)> RunHiddenOnSnapshotAsync(EvalCase evalCase, EvalSnapshot snapshot, string sessionRoot, string label, CancellationToken ct)
+    {
+        var folder = Path.Combine(sessionRoot, $"check-{evalCase.Id}-{label}");
+        try
+        {
+            var repo = Path.Combine(folder, "repo");
+            await snapshot.CreateRepositoryAsync(repo, options.Config.BaseBranch, ct).ConfigureAwait(false);
+            CopyHidden(evalCase.HiddenFolder, repo);
+            var result = await ShellRunner.RunAsync(options.Config.Commands.Test, repo, options.TestTimeout, GateFactsCollector.CommandEnvironment, ct, options.Config.PassEnvironment).ConfigureAwait(false);
+            // Keep the output: a failure on the base can be a missing tool or a renamed solution, not the missing fix.
+            var log = Path.Combine(options.OutputFolder, evalCase.Id, $"hidden-tests-on-{label}.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+            await File.WriteAllTextAsync(log, $"== {options.Config.Commands.Test}\n{result.Output}\n-> {(result.TimedOut ? "timed out" : "exit code " + result.ExitCode.ToString(CultureInfo.InvariantCulture))}\n", ct).ConfigureAwait(false);
+            Write($"{evalCase.Id}: hidden tests on the {label} snapshot: {(result.TimedOut ? "timed out" : result.Succeeded ? "pass" : "fail (exit code " + result.ExitCode.ToString(CultureInfo.InvariantCulture) + ")")}; output in {Path.GetRelativePath(options.OutputFolder, log).Replace('\\', '/')}");
+            return result.TimedOut
+                ? (false, $"The hidden tests timed out after {EvalReport.Duration(options.TestTimeout)} on the {label} snapshot.")
+                : (result.Succeeded, null);
+        }
+        finally
+        {
+            await TryDeleteAsync(folder).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Deletes a folder; a folder that cannot be deleted is left behind and never hides the error that is being reported.</summary>
+    private async Task TryDeleteAsync(string path)
+    {
+        try
+        {
+            await DeleteFolderAsync(path).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Write($"Could not delete {path} ({ex.Message}); delete it by hand.");
+        }
     }
 
     private async Task<(EvalRunResult Result, string? Commit)> RunOnceAsync(
@@ -161,7 +316,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         try
         {
             commit = await snapshot.CreateRepositoryAsync(repo, options.Config.BaseBranch, ct).ConfigureAwait(false);
-            var pipeline = await options.CreatePipeline(repo, worktrees, evalCase.History, ct).ConfigureAwait(false);
+            var pipeline = await options.CreatePipeline(repo, worktrees, evalCase, ct).ConfigureAwait(false);
 
             var triage = (await pipeline.TriageAsync(evalCase.WorkItem, ct).ConfigureAwait(false)).FirstOrDefault();
             if (triage?.Triage is null)

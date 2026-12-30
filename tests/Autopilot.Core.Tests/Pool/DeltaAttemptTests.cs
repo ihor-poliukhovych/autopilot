@@ -140,7 +140,7 @@ public sealed class DeltaAttemptTests : IDisposable
     }
 
     /// <summary>The pipeline as the pool runs it: its base is the integration branch. The first gate lets another task land.</summary>
-    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true, IReadOnlyList<string>? personNotes = null) =>
+    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true, IReadOnlyList<string>? personNotes = null, IPublisher? publisher = null) =>
         new(new AutopilotPipelineOptions
         {
             PersonNotes = personNotes is null ? null : _ => personNotes,
@@ -179,7 +179,7 @@ public sealed class DeltaAttemptTests : IDisposable
 
                 return Implemented();
             }),
-            Publisher = new LocalPublisher(Root),
+            Publisher = publisher ?? new LocalPublisher(Root),
             Git = _git,
             Facts = new Facts(async head =>
             {
@@ -296,6 +296,28 @@ public sealed class DeltaAttemptTests : IDisposable
         Assert.Contains(Shared, note.Detail, StringComparison.Ordinal);
         Assert.Equal(2, TaskBudget.Of(State, new PoolBudgetConfig(), Id, DateTimeOffset.UtcNow).Runs);
         Assert.Equal(0, State.Failures(Id));
+        Assert.Null(await GatedRecord.LoadAsync(RunFolder));
+    }
+
+    private sealed class RefusingPublisher : IPublisher
+    {
+        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) =>
+            Task.FromResult(new PublishResult(false, string.Empty, "The pull request body holds a GitHub token, so nothing was published.", Refused: true));
+    }
+
+    [Fact]
+    public async Task A_refused_pull_request_text_deletes_the_checkpoint_and_the_gated_record_so_no_stored_review_comes_back()
+    {
+        // ADR 0325: the gated record holds the approved review, whose note may quote the secret; a new attempt must write it again.
+        await InitAsync();
+        var pipeline = Pipeline(otherTaskLands: false, publisher: new RefusingPublisher());
+        await pipeline.TriageAsync(Id, CancellationToken.None);
+
+        var result = await pipeline.ImplementAsync(Id, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.NotNull(result.PublishRefusedReason);
+        Assert.Null(await RunCheckpoint.LoadAsync(RunFolder));
         Assert.Null(await GatedRecord.LoadAsync(RunFolder));
     }
 

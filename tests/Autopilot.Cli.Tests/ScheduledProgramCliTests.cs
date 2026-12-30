@@ -40,7 +40,11 @@ public sealed class ScheduledProgramCliTests : IDisposable
 
         public Task<bool> RemoveAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.Remove(name));
 
-        public Task<bool> ExistsAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.ContainsKey(name));
+        /// <summary>When set, reading the scheduler fails with this message, as an unreadable crontab does.</summary>
+        public string? ReadFails { get; set; }
+
+        public Task<bool> ExistsAsync(string name, CancellationToken ct) =>
+            ReadFails is null ? Task.FromResult(Jobs.ContainsKey(name)) : throw new Autopilot.Core.Workspace.WorkspaceException(ReadFails);
 
         public Task<string?> CommandOfAsync(string jobName, CancellationToken ct) => Task.FromResult(Jobs.TryGetValue(jobName, out var job) ? job.Command : null);
     }
@@ -141,6 +145,17 @@ public sealed class ScheduledProgramCliTests : IDisposable
         Assert.StartsWith("newcopy ", _scheduler.Jobs["Autopilot demo schedule hello"].Command);
         Assert.DoesNotContain("Autopilot demo schedule cold", _scheduler.Jobs.Keys);
         Assert.DoesNotContain("schedule not installed", (await RunAsync("doctor", "--skip-build", "--project", "demo")).Out);
+
+        // An unreadable scheduler is unknown, not missing: schedule show says so and succeeds, doctor warns.
+        _scheduler.ReadFails = "crontab -l failed: permission denied";
+        var shown = await RunAsync("schedule", "show", "--project", "demo");
+        Assert.Equal(0, shown.Exit);
+        Assert.Contains("Installed: unknown", shown.Out);
+        Assert.Contains("permission denied", shown.Out);
+        var unknown = await RunAsync("doctor", "--skip-build", "--project", "demo");
+        Assert.Contains("schedule state unknown", unknown.Out);
+        Assert.Contains("permission denied", unknown.Out);
+        Assert.DoesNotContain("schedule not installed", unknown.Out);
     }
 
     [Fact]

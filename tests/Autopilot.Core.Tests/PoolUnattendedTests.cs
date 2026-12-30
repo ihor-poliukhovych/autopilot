@@ -409,6 +409,32 @@ public sealed class PoolUnattendedTests : IDisposable
     private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement, int? limit = null, Func<double?>? usage = null, TimeOnly? until = null) =>
         Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
+    [Fact]
+    public async Task A_run_reports_the_recorded_stop_time_when_given_one_and_none_when_the_lock_refuses_it()
+    {
+        var reported = new List<DateTimeOffset?>();
+        PoolRunner Build(DateTimeOffset? untilAt, ProjectRunLock runLock) =>
+            new(_pool, new RunStore(_workspace, "demo"), runLock, "demo", (id, _) => Task.FromResult(Result(id, ImplementOutcome.Published)),
+                new PoolRunOptions
+                {
+                    Config = () => _config, RiskPaths = () => _riskPaths, Master = _master, Tasks = _tasks, State = _state,
+                    TaskLock = new TaskRunLock(_workspace, _ => false), Clock = _clock,
+                    Until = new TimeOnly(6, 0), UntilAt = untilAt, OnStarted = reported.Add,
+                    PollInterval = TimeSpan.FromMilliseconds(20), Wait = (_, _) => Task.CompletedTask, Jitter = () => 0,
+                });
+        var recorded = _clock.GetUtcNow().AddHours(2);
+
+        await Build(recorded, new ProjectRunLock(_workspace, _ => false)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await Build(null, new ProjectRunLock(_workspace, _ => false)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(recorded, reported[0]);
+        Assert.InRange(reported[1]!.Value, _clock.GetUtcNow(), _clock.GetUtcNow().AddHours(25));
+
+        using var held = new ProjectRunLock(_workspace, _ => true, () => 999, _clock).Acquire("demo", "pool run");
+        await Assert.ThrowsAsync<RunLockHeldException>(() => Build(null, new ProjectRunLock(_workspace, _ => true, () => 1000, _clock)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None));
+        Assert.Equal(2, reported.Count);
+    }
+
     private void Add(params string[] ids)
     {
         foreach (var id in ids)
@@ -1579,6 +1605,35 @@ public sealed class PoolUnattendedTests : IDisposable
         var wait = PoolWaiting.Classify("1", null, parked, null, null, false);
         Assert.Equal(PoolWaitGroup.You, wait.Group);
         Assert.StartsWith("waiting for your review: " + link, wait.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_pull_request_text_parks_the_task_at_once_and_uses_no_retry_and_no_master_run()
+    {
+        // ADR 0325: the publisher refused a secret in the text; another attempt would build the same text.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string reason = "The pull request body holds a GitHub token, so nothing was published. Take the secret out of the task text.";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            // The pipeline builds this result from the publisher's refusal.
+            return Task.FromResult(ImplementResult.PublishFailed(id, new PublishResult(false, string.Empty, reason, Refused: true), "autopilot/" + id, null, new GateDecision(GateOutcome.Passed, [])));
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.PublishRefused), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.True(ParkCodes.Of(ParkCode.PublishRefused).NeedsPerson);
+        Assert.False(ParkCodes.Of(ParkCode.PublishRefused).RecheckPutsBack);
+        Assert.StartsWith("the pull request text holds a secret", PoolWaiting.Classify("1", null, parked, null, null, false).Text, StringComparison.Ordinal);
     }
 
     [Fact]

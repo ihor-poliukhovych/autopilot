@@ -1098,6 +1098,33 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("does nothing today", result.Out, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_pool_run_saves_its_options_and_stop_time_and_a_run_the_lock_refuses_leaves_the_record_alone()
+    {
+        using var repo = await AddProjectAsync();
+        var workspace = new Ws(WorkspacePath);
+        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+        var before = DateTimeOffset.UtcNow;
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--project", "demo", "--unattended", "--until", "06:00", "--limit", "3", "--release", "none");
+
+        Assert.Equal(0, run.Exit);
+        var saved = Autopilot.Core.Updates.PoolRunCommandStore.Load(workspace, "demo")!;
+        Assert.Equal(["--unattended", "--limit", "3", "--until", "06:00", "--release", "none"], saved.Arguments.SkipWhile(a => a != "--unattended").ToList());
+        Assert.NotNull(saved.Deadline);
+        Assert.InRange(saved.Deadline.Value, before, DateTimeOffset.UtcNow.AddHours(25));
+        Assert.Equal("06:00", TimeZoneInfo.ConvertTime(saved.Deadline.Value, TimeZoneInfo.Local).ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture));
+
+        // Another run holds the project: the new one is refused and the record stays as it was.
+        using var held = new ProjectRunLock(workspace, _ => true, () => 999).Acquire("demo", "pool run");
+        var refused = await PoolRunAsync(runner, "pool", "run", "--project", "demo", "--limit", "9");
+        Assert.NotEqual(0, refused.Exit);
+        var after = Autopilot.Core.Updates.PoolRunCommandStore.Load(workspace, "demo")!;
+        Assert.Equal(saved.Arguments, after.Arguments);
+        Assert.Equal(saved.Deadline, after.Deadline);
+        Assert.Equal(saved.Pid, after.Pid);
+    }
+
     private sealed class PassingFacts : IGateFactsCollector
     {
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>

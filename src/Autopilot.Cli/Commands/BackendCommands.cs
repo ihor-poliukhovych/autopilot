@@ -233,7 +233,7 @@ public static class BackendCommands
 
         var limit = new Option<int?>("--limit") { Description = "Try at most this many items; the rest stay in the pool." };
         var extra = PoolUnattendedCommands.RunOptions.Create();
-        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch, extra.Release, extra.LinkTasks, extra.StartedBy };
+        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch, extra.Release, extra.LinkTasks, extra.StartedBy, extra.UntilAt };
         var flags = new ModelFlags();
         flags.AddTo(run);
         run.SetAction(async (parse, ct) =>
@@ -250,7 +250,7 @@ public static class BackendCommands
             var target = NightJobFailureFile.Open(options, parse, resume ? ScheduleFailureMarkers.ResumeJob : ScheduleFailureMarkers.PoolJob, parse.GetValue(extra.Scheduled) || resume);
             target.RequireRegistered();
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
-                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), parse.GetValue(extra.StartedBy), ct).ConfigureAwait(false);
+                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), parse.GetValue(extra.StartedBy), parse.GetValue(extra.UntilAt), ct).ConfigureAwait(false);
         });
         command.Subcommands.Add(run);
         PoolUnattendedCommands.AddTo(command, options, context);
@@ -493,7 +493,7 @@ public static class BackendCommands
             }
 
             await context.Out.WriteLineAsync($"A scheduled run was missed ({missed.When}). Starting it now.").ConfigureAwait(false);
-            var result = await Autopilot.Core.Process.ShellRunner.RunAsync(missed.Command, Environment.CurrentDirectory, null, null, ct, isolateProfile: false).ConfigureAwait(false);
+            var result = await Autopilot.Core.Process.ShellRunner.RunMissedAsync(missed.Command, Environment.CurrentDirectory, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(result.StandardOutput).ConfigureAwait(false);
             return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         });
@@ -517,6 +517,12 @@ public static class BackendCommands
             }
 
             await context.Out.WriteLineAsync(state.Plan.ToString()).ConfigureAwait(false);
+            if (state.OsError is not null)
+            {
+                await context.Out.WriteLineAsync($"Installed: unknown. {state.Plan.SchedulerDescription} could not be read: {state.OsError}").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
             await context.Out.WriteLineAsync(state.InstalledInOs
                 ? "It is installed."
                 : $"It is NOT installed in {state.Plan.SchedulerDescription} any more. Run 'schedule set' again.").ConfigureAwait(false);
@@ -534,8 +540,14 @@ public static class BackendCommands
             }
 
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var removed = await new ScheduleService(workspace, project.Key, SchedulerFor(context)).RemoveAsync(ct).ConfigureAwait(false);
+            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
+            var removed = await service.RemoveAsync(ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(removed ? "Removed the night schedule." : "There was no night schedule.").ConfigureAwait(false);
+            if (service.RemoveNote is { } note)
+            {
+                await context.Error.WriteLineAsync(note).ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(remove);
