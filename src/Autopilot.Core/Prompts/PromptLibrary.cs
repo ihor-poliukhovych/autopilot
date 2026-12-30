@@ -679,14 +679,7 @@ public static class PromptLibrary
         var always = (alwaysRunTests ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Project)).ToList();
         if (always.Count > 0)
         {
-            text.AppendLine("Before you finish, run these cheap checks too. The gate runs them first and stops the round when one fails (they are `gate.alwaysRunTests`); run each and fix what it reports:");
-            foreach (var entry in always)
-            {
-                var filter = string.IsNullOrWhiteSpace(entry.Filter) ? string.Empty : $" --filter \"{entry.Filter.Trim()}\"";
-                text.AppendLine($"- `dotnet test \"{entry.Project.Trim()}\"{filter}`");
-            }
-
-            text.AppendLine();
+            AlwaysRunCommands.Append(text, always, commands);
         }
 
         if (redTests is { Count: > 0 })
