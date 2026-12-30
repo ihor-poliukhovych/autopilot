@@ -76,7 +76,7 @@ public static partial class GlobalGitConfig
         return SecretName().IsMatch(name)
             || key.StartsWith("credential.", StringComparison.OrdinalIgnoreCase)
             || (key.StartsWith("url.", StringComparison.OrdinalIgnoreCase) && key.Contains('@', StringComparison.Ordinal))
-            || (value is not null && UrlWithUser().IsMatch(value));
+            || (value is not null && !key.StartsWith("secrets.", StringComparison.OrdinalIgnoreCase) && UrlWithUser().IsMatch(value));
     }
 
     /// <summary>

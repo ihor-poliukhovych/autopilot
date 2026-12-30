@@ -188,21 +188,44 @@ public sealed class GitClientHooksTests : IDisposable
         Directory.CreateDirectory(home);
         File.WriteAllText(
             Path.Combine(home, ".gitconfig"),
-            "[secrets]\n\tpatterns = AKIA[0-9A-Z]{16}\n\tproviders = git secrets --aws-provider\n\tallowed = EXAMPLE\n"
+            "[secrets]\n\tpatterns = AKIA[0-9A-Z]{16}\n\tproviders = git secrets --aws-provider\n\tallowed = EXAMPLE\n\tpatterns = https?://[^:]+:[^@]+@\n"
             + "[credential]\n\thelper = store\n[http \"https://git.example/\"]\n\textraHeader = Authorization: bearer x\n[tool]\n\tapiToken = abc\n");
         var overrides = new Dictionary<string, string?> { ["HOME"] = home, ["USERPROFILE"] = home, ["XDG_CONFIG_HOME"] = null, ["GIT_CONFIG_GLOBAL"] = null };
         var repo = await RepoAsync();
-        Hook(repo, "pre-commit", $"git config --get-all secrets.patterns > '{Out("patterns.txt")}'\ngit config --list > '{Out("all.txt")}'");
+        Hook(repo, "pre-commit", $"git config --get-all secrets.patterns > '{Out("patterns.txt")}'\ngit config --global --list > '{Out("all.txt")}'");
 
         Assert.NotNull(await new GitClient(repo) { GlobalConfigEnvironment = overrides }.CommitAllAsync(repo, "change"));
 
-        Assert.Contains("AKIA[0-9A-Z]{16}", File.ReadAllText(Out("patterns.txt")), StringComparison.Ordinal);
+        var patterns = File.ReadAllText(Out("patterns.txt"));
+        Assert.Contains("AKIA[0-9A-Z]{16}", patterns, StringComparison.Ordinal);
+        Assert.Contains("https?://[^:]+:[^@]+@", patterns, StringComparison.Ordinal);
         var all = File.ReadAllText(Out("all.txt"));
         Assert.Contains("secrets.providers=git secrets --aws-provider", all, StringComparison.Ordinal);
         Assert.Contains("secrets.allowed=EXAMPLE", all, StringComparison.Ordinal);
         Assert.DoesNotContain("credential.helper", all, StringComparison.Ordinal);
         Assert.DoesNotContain("extraheader", all, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("apitoken", all, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task The_global_files_are_read_from_the_folder_GitExecutable_HomeFolder_picks()
+    {
+        var home = Path.Combine(_root, "picked-home");
+        var profile = Path.Combine(_root, "other-profile");
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(profile);
+        File.WriteAllText(Path.Combine(home, ".gitconfig"), "[secrets]\n\tallowed = FROM_HOME\n");
+        File.WriteAllText(Path.Combine(profile, ".gitconfig"), "[secrets]\n\tallowed = FROM_PROFILE\n");
+        var overrides = new Dictionary<string, string?> { ["HOME"] = home, ["USERPROFILE"] = profile, ["HOMEDRIVE"] = null, ["HOMEPATH"] = null, ["XDG_CONFIG_HOME"] = null, ["GIT_CONFIG_GLOBAL"] = null };
+        Assert.Equal(home, GitExecutable.HomeFolder(name => overrides.GetValueOrDefault(name)));
+        var repo = await RepoAsync();
+        Hook(repo, "pre-commit", $"git config --global --list > '{Out("picked.txt")}'");
+
+        Assert.NotNull(await new GitClient(repo) { GlobalConfigEnvironment = overrides }.CommitAllAsync(repo, "change"));
+
+        var all = File.ReadAllText(Out("picked.txt"));
+        Assert.Contains("secrets.allowed=FROM_HOME", all, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM_PROFILE", all, StringComparison.Ordinal);
     }
 
     [Fact]
