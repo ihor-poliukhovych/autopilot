@@ -162,6 +162,12 @@ public static class UiAutostart
             return new CheckResult(CheckStatus.Ok, "ui unit", $"{path} keeps the pool and jobs running on a restart");
         }
 
+        if (KeepsChildren(File.ReadAllText(path)))
+        {
+            // The unit file is right, so `ui install` would not clear the warning: a drop-in overrides it.
+            return new CheckResult(CheckStatus.Warn, "ui unit", $"{path} has KillMode=process, but a drop-in in {path}.d sets another KillMode, so a restart or stop of the unit also ends the pool and jobs started from the UI", $"remove the KillMode line from the files in {path}.d");
+        }
+
         var workspace = WorkspaceOf(text);
         var fix = workspace is null ? "autopilot ui install" : $"autopilot ui install --workspace {ShellQuote(workspace)}";
         return new CheckResult(CheckStatus.Warn, "ui unit", $"{path} has no KillMode=process, so a restart or stop of the unit also ends the pool and jobs started from the UI", fix);
@@ -233,8 +239,11 @@ public static class UiAutostart
         return words;
     }
 
+    // Single quotes: a POSIX shell takes everything inside literally, so &, ;, $ and backticks cannot break the pasted command.
     private static string ShellQuote(string value) =>
-        value.Length > 0 && value.All(c => !char.IsWhiteSpace(c) && c != '"' && c != '\'' && c != '\\') ? value : "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '-' or '+' or ':' or '=' or '@' or ',')
+            ? value
+            : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
     private static string SystemdQuote(string part) =>
         part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"' && c != '\\') ? part : "\"" + part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";

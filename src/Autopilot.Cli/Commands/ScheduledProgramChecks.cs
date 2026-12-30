@@ -209,16 +209,17 @@ public static partial class DoctorCommand
     /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> WithScheduleChecksAsync(IReadOnlyList<CheckResult> results, Workspace? workspace, CliContext context, CancellationToken ct)
     {
-        if (workspace is null)
-        {
-            return results;
-        }
-
-        var lines = (await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false)).ToList();
+        // The unit belongs to the user, not to a project: it is checked also when doctor has no workspace.
+        var lines = workspace is null ? new List<CheckResult>() : (await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false)).ToList();
         var folders = context.UserFolders ?? (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
         if (UiAutostart.UnitCheck(context.AutostartSystem ?? UiAutostart.Current(), folders.Home) is { } unit)
         {
             lines.Add(unit);
+        }
+
+        if (lines.Count == 0)
+        {
+            return results;
         }
 
         foreach (var line in lines)

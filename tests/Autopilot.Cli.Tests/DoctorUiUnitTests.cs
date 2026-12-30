@@ -22,7 +22,7 @@ public sealed class DoctorUiUnitTests : IDisposable
         File.WriteAllText(UnitFile, content);
     }
 
-    private async Task<(int Exit, string[] Lines)> DoctorAsync(AutostartSystem system, TestRepo repo)
+    private async Task<(int Exit, string[] Lines)> DoctorAsync(AutostartSystem system, TestRepo repo, bool withProject = true)
     {
         var output = new StringWriter();
         var context = new CliContext(TextReader.Null, output, new StringWriter())
@@ -31,7 +31,10 @@ public sealed class DoctorUiUnitTests : IDisposable
             AutostartSystem = system,
             UserFolders = (_temp.Combine("home"), _temp.Combine("appdata")),
         };
-        var exit = await CliApp.RunAsync(["doctor", "--project", "demo", "--skip-build", "--workspace", _temp.Combine("ws")], context);
+        string[] args = withProject
+            ? ["doctor", "--project", "demo", "--skip-build", "--workspace", _temp.Combine("ws")]
+            : ["doctor", "--skip-build", "--workspace", _temp.Combine("ws")];
+        var exit = await CliApp.RunAsync(args, context);
         return (exit, output.ToString().ReplaceLineEndings("\n").Split('\n'));
     }
 
@@ -51,7 +54,25 @@ public sealed class DoctorUiUnitTests : IDisposable
         Assert.StartsWith("WARN", warning, StringComparison.Ordinal);
         Assert.Contains(UnitFile, warning, StringComparison.Ordinal);
         Assert.Contains("KillMode=process", warning, StringComparison.Ordinal);
-        Assert.Contains(warned.Lines, l => l.Trim() == "Fix: autopilot ui install --workspace \"/data/my ws\"");
+        Assert.Contains(warned.Lines, l => l.Trim() == "Fix: autopilot ui install --workspace '/data/my ws'");
+
+        // The repair is shell-safe: &, ; and $ stay inside single quotes.
+        WriteUnit("[Service]\nExecStart=/bin/autopilot ui --no-open --workspace /data/a&b\n");
+        Assert.Contains((await DoctorAsync(AutostartSystem.SystemdUser, repo)).Lines, l => l.Trim() == "Fix: autopilot ui install --workspace '/data/a&b'");
+
+        // doctor without --project still names the old unit.
+        WriteUnit("[Service]\nExecStart=/bin/autopilot ui --no-open\n");
+        var plain = await DoctorAsync(AutostartSystem.SystemdUser, repo, withProject: false);
+        Assert.Contains(plain.Lines, l => l.StartsWith("WARN", StringComparison.Ordinal) && l.Contains("ui unit", StringComparison.Ordinal));
+        Assert.Contains(plain.Lines, l => l.Trim() == "Fix: autopilot ui install");
+
+        // A drop-in that sets another KillMode is named, not the unit file.
+        WriteUnit("[Service]\nExecStart=/bin/autopilot ui\nKillMode=process\n");
+        Directory.CreateDirectory(UnitFile + ".d");
+        File.WriteAllText(Path.Combine(UnitFile + ".d", "x.conf"), "[Service]\nKillMode=control-group\n");
+        var dropIn = Assert.Single((await DoctorAsync(AutostartSystem.SystemdUser, repo)).Lines, l => l.Contains("ui unit", StringComparison.Ordinal));
+        Assert.Contains("drop-in", dropIn, StringComparison.Ordinal);
+        File.Delete(Path.Combine(UnitFile + ".d", "x.conf"));
         Assert.Equal(baseline, warned.Exit);
 
         // Without --workspace in ExecStart the repair is the plain command.
