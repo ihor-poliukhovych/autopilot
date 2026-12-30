@@ -133,7 +133,9 @@ public sealed class CommandContainmentTests
     {
         var msbuild = new ListedProcess("dotnet", 23536, "/usr/share/dotnet/sdk/9.0/MSBuild.dll /nodemode:1 /nodeReuse:true", 24036, null);
         var compiler = new ListedProcess("dotnet", 12564, "\"C:\\Program Files\\dotnet\\dotnet.exe\" \"C:\\Program Files\\dotnet\\sdk\\9.0\\Roslyn\\bincore\\VBCSCompiler.dll\"", null, null);
-        var host = new ListedProcess("testhost", 9188, null, 5932, "worktrees/proj/42");
+        var live = Directory.CreateTempSubdirectory("worktrees-live");
+        var host = new ListedProcess("testhost", 9188, null, 5932, live.FullName);
+        var gone = new ListedProcess("testhost", 9189, null, null, Path.Combine(live.FullName, "removed", "1188"));
         var long1 = new ListedProcess("dotnet", 1, "dotnet " + new string('x', 300), null, null);
 
         Assert.Equal("MSBuild.dll /nodemode:1 /nodeReuse:true", DotnetProcesses.ShortCommand(msbuild));
@@ -143,9 +145,11 @@ public sealed class CommandContainmentTests
         var line = MachineSnapshot.DescribeProcesses([msbuild, compiler, host]);
         Assert.Equal(
             "dotnet 23536 (worktree unknown; MSBuild.dll /nodemode:1 /nodeReuse:true; parent 24036), "
-            + "dotnet 12564 (worktree unknown; VBCSCompiler.dll), testhost 9188 (worktrees/proj/42; testhost; parent 5932)",
+            + "dotnet 12564 (worktree unknown; VBCSCompiler.dll), " + $"testhost 9188 ({live.FullName}; testhost; parent 5932)",
             line);
         Assert.Equal("none", MachineSnapshot.DescribeProcesses([]));
-        Assert.Equal([msbuild, compiler], DotnetProcesses.Orphans([msbuild, compiler, host]));
+        // A process whose worktree folder no longer exists is an orphan too.
+        Assert.Equal([msbuild, compiler, gone], DotnetProcesses.Orphans([msbuild, compiler, host, gone]));
+        live.Delete();
     }
 }

@@ -54,8 +54,9 @@ public static partial class DotnetProcesses
         })];
     }
 
-    /// <summary>The processes that no worktree owns.</summary>
-    public static IReadOnlyList<ListedProcess> Orphans(IEnumerable<ListedProcess> all) => [.. all.Where(p => p.Worktree is null)];
+    /// <summary>The processes that no live worktree owns: none named in the command line, or its folder is gone.</summary>
+    public static IReadOnlyList<ListedProcess> Orphans(IEnumerable<ListedProcess> all) =>
+        [.. all.Where(p => p.Worktree is null || !Directory.Exists(p.Worktree))];
 
     /// <summary>
     /// A command line made short: each path is cut to its file name, so <c>/usr/share/dotnet/sdk/MSBuild.dll /nodemode:1</c>
@@ -198,6 +199,7 @@ public static partial class DotnetProcesses
     [GeneratedRegex(@"""[^""]*""|\S+")]
     private static partial Regex Token();
 
-    [GeneratedRegex(@"worktrees[\\/][^\\/\s""]+[\\/][^\\/\s""]+")]
+    // The whole folder, from the start of the path, so that its existence can be checked.
+    [GeneratedRegex(@"(?<=^|[\s""=])[^\s""=]*worktrees[\\/][^\\/\s""]+[\\/][^\\/\s""]+")]
     private static partial Regex WorktreePath();
 }
