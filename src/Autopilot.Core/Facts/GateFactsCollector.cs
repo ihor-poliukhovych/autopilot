@@ -62,7 +62,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     private Task<ProcessResult> Shell(string command, string workingDirectory, CancellationToken ct) =>
         CommandLauncher.RunShellAsync(new ShellLaunch(command, workingDirectory, CommandTimeout, CommandEnvironment, config.PassEnvironment), ct);
 
-    public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+    private async Task<GateInput> CollectCoreAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
     {
         var changes = await git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
         var log = new StringBuilder();
@@ -254,14 +254,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         var path = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests"));
         var created = false;
+        var reused = false;
         try
         {
-            if (Directory.Exists(path))
-            {
-                await git.RemoveWorktreeAsync(path, ct).ConfigureAwait(false);
-            }
-
-            await git.AddDetachedWorktreeAsync(path, baseCommit, ct).ConfigureAwait(false);
+            (path, reused) = await KeptOrNewBaseWorktreeAsync(workItemId, baseCommit, path, log, ct).ConfigureAwait(false);
             created = true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -273,41 +269,54 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         string? results = null;
         try
         {
-            foreach (var file in files)
+            while (true)
             {
-                var target = Path.GetFullPath(Path.Combine(path, file.Path));
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.WriteAllText(target, contents[file.Path]);
-            }
-
-            log.AppendLine($"== gate-basetests ({CommitId.Short(baseCommit, 12)}): {files.Count} new or changed test file(s) from {CommitId.Short(headCommit, 12)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
-            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
-            {
-                var setup = await Tracked("gate-basetests", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
-                if (!setup.Skipped)
+                foreach (var file in files)
                 {
-                    log.AppendLine($"== gate-basetests setup: {config.Commands.Setup}");
-                    AppendLog(log, setup.Result!);
-                    if (!setup.Ok)
+                    var target = Path.GetFullPath(Path.Combine(path, file.Path));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.WriteAllText(target, contents[file.Path]);
+                }
+
+                log.AppendLine($"== gate-basetests ({CommitId.Short(baseCommit, 12)}): {files.Count} new or changed test file(s) from {CommitId.Short(headCommit, 12)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
+                if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+                {
+                    var setup = await Tracked("gate-basetests", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
+                    if (!setup.Skipped)
                     {
-                        log.AppendLine("== gate-basetests: the setup failed on the base, so the run was not possible");
-                        return null;
+                        log.AppendLine($"== gate-basetests setup: {config.Commands.Setup}");
+                        AppendLog(log, setup.Result!);
+                        if (!setup.Ok)
+                        {
+                            log.AppendLine("== gate-basetests: the setup failed on the base, so the run was not possible");
+                            return null;
+                        }
                     }
                 }
-            }
 
-            log.AppendLine($"== gate-basetests: {config.Commands.Build}");
-            var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
-            AppendLog(log, build);
-            if (build.TimedOut)
-            {
-                log.AppendLine("== gate-basetests: the build timed out on the base, so the run was not possible");
-                return null;
-            }
+                log.AppendLine($"== gate-basetests: {config.Commands.Build}");
+                var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
+                AppendLog(log, build);
+                if (build.TimedOut)
+                {
+                    log.AppendLine("== gate-basetests: the build timed out on the base, so the run was not possible");
+                    return null;
+                }
 
-            if (!build.Succeeded)
-            {
-                return All(BaseTestOutcome.DoesNotBuildOnBase);
+                if (build.Succeeded)
+                {
+                    break;
+                }
+
+                if (!reused)
+                {
+                    return All(BaseTestOutcome.DoesNotBuildOnBase);
+                }
+
+                created = false;
+                reused = false;
+                path = await ReplaceReusedWorktreeAsync(workItemId, baseCommit, path, log, ct).ConfigureAwait(false);
+                created = true;
             }
 
             results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
@@ -865,7 +874,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// </summary>
     private async Task<CheckoutRun> CheckoutCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
         Func<string, TestPlan>? planner, TestPlan? fixedPlan, IReadOnlyList<string>? changedPaths, IReadOnlyList<string>? baseFailed,
-        ProjectOnlyAttempt? attempt)
+        ProjectOnlyAttempt? attempt, BaseKeep? keep = null)
     {
         var workItemId = name;
         var path = Path.Combine(worktreeRoot, InternalName(workItemId, label));
@@ -875,6 +884,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         await git.AddDetachedWorktreeAsync(path, commit, ct).ConfigureAwait(false);
+        var threw = false;
         try
         {
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
@@ -937,6 +947,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             }
 
             ReportHead(label, GateCheckLog.Builds, true);
+
+            // ADR 0329: only the configured build leaves a worktree the new tests may build in; its ignored files are recorded before the tests run.
+            if (keep is not null && only is null)
+            {
+                await RecordIgnoredFilesAsync(keep, path, label, log, ct).ConfigureAwait(false);
+            }
 
             // A fresh results folder that only the harness knows, outside every worktree: only TRX files
             // this run wrote are counted. Console text is never used for counting.
@@ -1029,9 +1045,22 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 DeleteFolder(results);
             }
         }
+        catch
+        {
+            threw = true;
+            throw;
+        }
         finally
         {
-            await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+            if (keep is { Ignored: not null } && !threw && !ct.IsCancellationRequested)
+            {
+                keep.Path = path;
+                keep.Commit = commit;
+            }
+            else
+            {
+                await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+            }
         }
     }
 

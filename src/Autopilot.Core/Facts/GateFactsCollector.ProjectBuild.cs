@@ -98,16 +98,32 @@ public sealed partial class GateFactsCollector
     {
         ArgumentNullException.ThrowIfNull(log);
         var attempt = label == "gate-base" ? new ProjectOnlyAttempt() : null;
-        var run = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, attempt).ConfigureAwait(false);
+        // A base run of the gate keeps its worktree for gate-basetests when it built as configured (ADR 0329).
+        var keep = label == "gate-base" ? new BaseKeep() : null;
+        var run = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, attempt, keep).ConfigureAwait(false);
 
         // A failed setup has nothing to do with what is built.
         if (attempt is not { Used: true } || run.SetupFailed || IsWhollyGood(run))
         {
+            await HoldKeptBaseAsync(name, keep).ConfigureAwait(false);
             return run;
         }
 
         log.AppendLine($"== {label}: the run that built only the test projects was not wholly good, so it does not count: the base is built and tested again as configured");
-        return await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, null).ConfigureAwait(false);
+        run = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, null, keep).ConfigureAwait(false);
+        await HoldKeptBaseAsync(name, keep).ConfigureAwait(false);
+        return run;
+    }
+
+    private async Task HoldKeptBaseAsync(string workItemId, BaseKeep? keep)
+    {
+        if (keep?.Path is null)
+        {
+            return;
+        }
+
+        await DiscardKeptBaseAsync(workItemId, null).ConfigureAwait(false);
+        keptBases[workItemId] = keep;
     }
 
     /// <summary>Every build and test passed, the tests were counted, none failed, and every test project ran at least one.</summary>
