@@ -51,8 +51,73 @@ public sealed class PoolMasterReviewTests : IDisposable
     private PoolMasterReview Review() =>
         new(new PoolRunOptions { Config = () => _config, Master = _master, Tasks = _tasks, State = _state, Clock = _clock, Wait = (_, _) => Task.CompletedTask },
             _ => Task.FromResult<IReadOnlyList<WorkItemListEntry>>([.. _entries]),
-            entries => new MasterReviewScope(entries.Select(e => e.Id).ToHashSet(), new HashSet<string>(), new Dictionary<string, IReadOnlySet<DateTimeOffset>>(), _ => true, _ => false, _ => false),
+            entries => new MasterReviewScope(entries.Select(e => e.Id).ToHashSet(), new HashSet<string>(), new Dictionary<string, IReadOnlySet<DateTimeOffset>>(), _ => true, _ => false, _ => false) { ChangedAfter = (entry, after) => _changedAt?.Invoke(entry, after) },
             _triage);
+
+    private Func<WorkItemListEntry, DateTimeOffset, DateTimeOffset?>? _changedAt;
+
+    // Triage ran again after the master's answer and still says needs-human.
+    private void TriagedAgain(string id)
+    {
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var at = _entries.FindIndex(e => e.Id == id);
+        _entries[at] = _entries[at] with { Triage = _entries[at].Triage! with { TriagedAt = _clock.GetUtcNow() } };
+        _clock.Advance(TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task A_question_the_master_has_never_seen_is_still_reviewed_as_today()
+    {
+        Ask("1217", 20);
+        var result = await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true);
+        Assert.Equal(1, result.Answered);
+        Assert.Single(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task After_a_master_answer_that_triage_still_marks_needs_human_the_arrivals_review_does_not_answer_the_same_task_again()
+    {
+        Ask("1216", 20);
+        var first = await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true);
+        Assert.Equal(1, first.Answered);
+
+        // Task 1216: triage says needs-human again after the answer; the next ticks do not answer.
+        TriagedAgain("1216");
+        for (var tick = 0; tick < 3; tick++)
+        {
+            var again = await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true);
+            Assert.Equal(0, again.Answered);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.Single(_state.Decisions());
+        var note = Assert.Single(_state.Review().Notes());
+        Assert.Equal(MasterReviewOutcomes.LeftToYou, note.Outcome);
+        Assert.Contains("stopped", note.Reason, StringComparison.Ordinal);
+        Assert.Contains("You:", note.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_change_of_the_task_text_or_a_comment_by_a_person_makes_the_question_new_for_the_master_again_and_the_limit_holds()
+    {
+        Ask("1216", 20);
+        Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        TriagedAgain("1216");
+        Assert.Equal(0, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+
+        // A comment by a person (the change hook reports a change after the master's answer).
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        _changedAt = (_, _) => _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        TriagedAgain("1216");
+        Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        TriagedAgain("1216");
+
+        // The limit holds even though the task changes after every answer.
+        Assert.Equal(0,(await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        Assert.Equal(MasterArrival.MaxAnswersPerQuestion, _state.Decisions().Count(d => d.WorkItemId == "1216"));
+    }
 
     [Fact]
     public async Task A_safe_question_is_answered_and_triaged_again_and_an_always_ask_one_stays_with_its_reason()

@@ -70,9 +70,24 @@ in-pool decisions is unchanged.
   "Nothing new, but N open tasks wait for a person (...)".
 - `autopilot pool add` calls `PoolAutoStart.TryStart` and prints that a run started or why none did.
 
+## The master does not answer again a question its own answer did not settle (ADR 0332, task 1340)
+
+On arrival (`MasterArrival.New`), the master's answer starts a new triage, which used to make the question new after every
+answer (task 1216 was answered four times in five minutes). Now, when the master answered a question (an outside-pool
+`answer` decision) and triage, run after it, still says needs-human, the question is left to the person:
+
+- It is new again only when something other than the master changed after the last answer
+  (`MasterReviewScope.ChangedAfter`): the task text (not the master's own answer lines, `Text changed by pool master`), a
+  comment by a person (not `pool master` or `autopilot`), a label change.
+- At most `MasterArrival.MaxAnswersPerQuestion` (3) master answers per question, whatever changes between them.
+- When it stops, `MasterArrival.New` stores a `left-to-you` note that says the master stopped and what the person must do
+  (answer in a comment or change the task, or take it); the Inbox shows it as `masterReview`.
+- A question the master never answered is reviewed as before. A task or a merge the answer waits for is not watched on its own:
+  the `depends-on` label of the task (a changed label) and the open-task rule of `MasterReviewEligibility` cover it.
+
 ## Tests
 
-`PoolMasterReviewTests` (Core: answered and left, decision limit, used-up budget, Undo, one review at a time),
+`PoolMasterReviewTests` (Core: answered and left, decision limit, used-up budget, Undo, one review at a time, the stop after an answer triage did not settle),
 `InboxMasterReviewTests` and `InboxMasterReviewPageTests` (Web), `PoolUnattendedCliTests` (CLI, with a fake agent).
 
 See also [Autopilot mode](autopilot-mode.md).

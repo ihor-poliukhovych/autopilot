@@ -60,6 +60,24 @@ public sealed class InboxMasterReviewTests
     }
 
     [Fact]
+    public async Task The_Inbox_says_that_the_master_stopped_and_what_the_person_must_do()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var task = await AskAsync(ui, tasks, "Fonts", T1);
+        new PoolStateStore(ui.Workspace, "demo").Review().SetNote(task.Id, MasterReviewOutcomes.LeftToYou, MasterArrival.StopText(1, false), T1.AddHours(1));
+
+        var (_, body) = await ui.GetAsync(Inbox);
+
+        var note = Item(body, task.Id).GetProperty("masterReview");
+        Assert.Equal("left-to-you", note.GetProperty("outcome").GetString());
+        var reason = note.GetProperty("reason").GetString();
+        Assert.Contains("stopped", reason, StringComparison.Ordinal);
+        Assert.Contains("You: answer the question in a comment", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Starting_a_review_launches_the_command_returns_the_total_and_a_second_start_is_a_409()
     {
         await using var ui = new UiFixture();
