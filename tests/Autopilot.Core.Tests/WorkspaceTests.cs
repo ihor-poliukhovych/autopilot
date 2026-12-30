@@ -117,7 +117,7 @@ public sealed class WorkspaceTests : IDisposable
             "pool_decisions", "pool_put_back_undo", "pool_task_waits", "pool_task_idle", "pool_task_failures", "pool_master_reviews",
             "pool_master_review_notes", "pool_outside_triage", "pool_integration_release", "pool_slot_stops", "agent_runs",
             "pipeline_runs", "pipeline_run_events", "runs", "prompt_schedules", "prompt_runs",
-            "task_goal_checks", "research_read_folders", "project_aliases",
+            "task_goal_checks", "research_read_folders", "project_aliases", "claude_sign_in_usage",
         ];
         foreach (var table in tables)
         {
@@ -461,7 +461,7 @@ public sealed class WorkspaceTests : IDisposable
     }
 
     // The workspace version of the last release. Refresh it when a release ships a migration (ADR 0232).
-    private const int PreviousReleaseVersion = 43;
+    private const int PreviousReleaseVersion = 48;
 
     private Workspace.Workspace WorkspaceAt(int version, string setting)
     {
@@ -499,6 +499,20 @@ public sealed class WorkspaceTests : IDisposable
         using var read = restored.CreateCommand();
         read.CommandText = "SELECT value FROM workspace_settings WHERE name = 'sample'";
         Assert.Equal("kept", read.ExecuteScalar());
+    }
+
+    [Fact]
+    public void A_database_of_the_previous_release_gets_the_sign_in_usage_table_with_one_row_per_sign_in()
+    {
+        using var connection = WorkspaceAt(48, "kept").Open();
+
+        // Asked, but nothing could be read: every value of a reading may be empty.
+        Exec(connection, "INSERT INTO claude_sign_in_usage (name, checked_at, error) VALUES ('main', '2026-12-30T10:00:00Z', 'no answer')");
+        Assert.Throws<SqliteException>(() => Exec(connection, "INSERT INTO claude_sign_in_usage (name, checked_at) VALUES ('main', '2026-12-30T10:05:00Z')"));
+        Assert.Throws<SqliteException>(() => Exec(connection, "INSERT INTO claude_sign_in_usage (name) VALUES ('second')"));
+
+        Exec(connection, "UPDATE claude_sign_in_usage SET session_percent = 19.5, week_percent = 7, read_at = '2026-12-30T10:05:00Z', error = NULL WHERE name = 'main'");
+        Assert.Equal(1, Count(connection, "SELECT COUNT(*) FROM claude_sign_in_usage WHERE session_percent = 19.5 AND week_percent = 7 AND error IS NULL"));
     }
 
     [Fact]
