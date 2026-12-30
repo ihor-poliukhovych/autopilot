@@ -19,6 +19,8 @@ public sealed class GitHubPublisherTests
 
         public string RemoteUrl { get; set; } = Remote;
 
+        public List<IReadOnlyDictionary<string, string?>?> GitEnvironments { get; } = [];
+
         public string LsRemote { get; set; } = string.Empty;
 
         public bool Ancestor { get; set; } = true;
@@ -49,6 +51,11 @@ public sealed class GitHubPublisherTests
         {
             var list = args.ToArray();
             Calls.Add((file, list));
+            if (file == "git")
+            {
+                GitEnvironments.Add(env);
+            }
+
             var key = string.Join(' ', list.Take(2));
             var bodyAt = Array.IndexOf(list, "--body-file");
             if (bodyAt >= 0)
@@ -471,6 +478,15 @@ public sealed class GitHubPublisherTests
         var push = run.Calls.Single(c => c.File == "git" && c.Args[0] == "push").Args;
         Assert.Equal(["push", "--no-verify", "--porcelain", "origin", "refs/heads/autopilot/42:refs/heads/autopilot/42"], push);
         Assert.DoesNotContain(run.Calls, c => c.Args.Contains("--force") || c.Args.Contains("-f") || c.Args.Contains("--force-with-lease"));
+
+        // Every git call of the publisher runs with hooks and core.fsmonitor off (ADR 0327): --no-verify does not stop reference-transaction.
+        Assert.NotEmpty(run.GitEnvironments);
+        Assert.All(run.GitEnvironments, env =>
+        {
+            var settings = Enumerable.Range(0, int.Parse(env!["GIT_CONFIG_COUNT"]!)).ToDictionary(i => env["GIT_CONFIG_KEY_" + i]!, i => env["GIT_CONFIG_VALUE_" + i]);
+            Assert.Equal("false", settings["core.fsmonitor"]);
+            Assert.True(Directory.Exists(settings["core.hooksPath"]) && !Directory.EnumerateFileSystemEntries(settings["core.hooksPath"]!).Any());
+        });
 
         var create = run.Gh("create");
         Assert.Equal(draft, create.Contains("--draft"));

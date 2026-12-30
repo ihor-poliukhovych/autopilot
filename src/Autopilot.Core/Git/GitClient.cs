@@ -35,6 +35,21 @@ public sealed class GitClient
         Identity = identity ?? GitIdentity.Default;
     }
 
+    /// <summary>
+    /// The client of a project's pipeline: its identity, trailer stripping and hook rules come from the config in this one place
+    /// (hooks off with <c>sandbox.runAs</c>, <see cref="GitHooks.OffFor"/>).
+    /// </summary>
+    public static GitClient ForConfig(string repositoryPath, Config.AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return new GitClient(repositoryPath, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null)
+        {
+            StripAgentTrailers = config.StripAgentTrailers,
+            HooksOff = GitHooks.OffFor(config),
+            PassEnvironment = config.PassEnvironment,
+        };
+    }
+
     /// <summary>Any folder inside the repository; commands run from here.</summary>
     public string RepositoryPath { get; }
 
@@ -42,6 +57,18 @@ public sealed class GitClient
 
     /// <summary>When true, the commits this client makes lose agent trailers (see <see cref="AgentTrailers"/>). Default off.</summary>
     public bool StripAgentTrailers { get; init; }
+
+    /// <summary>
+    /// True with <c>sandbox.runAs</c> (decided in <see cref="GitHooks.OffFor"/>): <c>git commit</c> runs no repository hook either
+    /// (ADR 0327). Every other call of this client runs without hooks in any case.
+    /// </summary>
+    public bool HooksOff { get; init; }
+
+    /// <summary>Variables set only for reading the owner's global git settings (<c>HOME</c>, <c>XDG_CONFIG_HOME</c>); tests use it instead of changing the process.</summary>
+    public IReadOnlyDictionary<string, string?>? GlobalConfigEnvironment { get; init; }
+
+    /// <summary>The project's <c>passEnvironment</c>: variables a hook of a commit may see besides the allow-list.</summary>
+    public IReadOnlyList<string> PassEnvironment { get; init; } = [];
 
     /// <summary>How removing or resetting a worktree folder copes with a lock held by a leftover build server. Tests replace it.</summary>
     public LockedFolderRetry FolderRetry { get; init; } = LockedFolderRetry.Default;
@@ -1016,25 +1043,54 @@ public sealed class GitClient
             return null;
         }
 
-        await RunCheckedAsync(
-            worktreePath,
-            [
-                "-c", "user.name=" + Identity.Name,
-                "-c", "user.email=" + Identity.Email,
-                "-c", "commit.gpgsign=false",
-                // A first line may start with "#784" (the id-conventional style): a commit.cleanup=strip setting would drop it as a comment.
-                "commit", "--quiet", "--no-edit", "--cleanup=whitespace", .. extra, "-m", message,
-            ],
-            ct,
-            new Dictionary<string, string?>
-            {
-                ["GIT_AUTHOR_NAME"] = Identity.Name,
-                ["GIT_AUTHOR_EMAIL"] = Identity.Email,
-                ["GIT_COMMITTER_NAME"] = Identity.Name,
-                ["GIT_COMMITTER_EMAIL"] = Identity.Email,
-            }).ConfigureAwait(false);
+        string[] commit =
+        [
+            "-c", "user.name=" + Identity.Name,
+            "-c", "user.email=" + Identity.Email,
+            "-c", "commit.gpgsign=false",
+            // A first line may start with "#784" (the id-conventional style): a commit.cleanup=strip setting would drop it as a comment.
+            "commit", "--quiet", "--no-edit", "--cleanup=whitespace", .. extra, "-m", message,
+        ];
+        var result = await RunCommitAsync(worktreePath, commit, ct).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            throw new GitException($"git {string.Join(' ', commit)} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+        }
 
         return await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs <c>git commit</c>, the one harness call that starts the repository's hooks (ADR 0327). The hooks run files the agent
+    /// has just changed, so they start from the allow-list of <see cref="ChildEnvironment"/> (plus <see cref="PassEnvironment"/>)
+    /// and a fake profile folder; the owner's global git settings reach them through <c>GIT_CONFIG_GLOBAL</c>. With
+    /// <see cref="HooksOff"/> no hook runs and the call keeps today's environment like every other call.
+    /// </summary>
+    public async Task<ProcessResult> RunCommitAsync(string worktreePath, IReadOnlyList<string> arguments, CancellationToken ct)
+    {
+        var env = BaseEnvironment(new Dictionary<string, string?>
+        {
+            ["GIT_AUTHOR_NAME"] = Identity.Name,
+            ["GIT_AUTHOR_EMAIL"] = Identity.Email,
+            ["GIT_COMMITTER_NAME"] = Identity.Name,
+            ["GIT_COMMITTER_EMAIL"] = Identity.Email,
+        });
+        if (HooksOff)
+        {
+            GitHooks.Configure(env, hooksOff: true);
+            return await ProcessRunner.RunAsync("git", arguments, worktreePath, GitTimeout, env, ct).ConfigureAwait(false);
+        }
+
+        using var global = await GlobalGitConfig.CreateAsync(worktreePath, ct, GlobalConfigEnvironment).ConfigureAwait(false);
+        env["GIT_CONFIG_GLOBAL"] = global.Path;
+        GitHooks.Configure(env, hooksOff: false, inheritCount: false);
+        var startInfo = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = worktreePath };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        return await ProcessRunner.RunAsync(startInfo, GitTimeout, env, ct, cleanEnvironment: true, passEnvironment: [.. PassEnvironment], isolateProfile: true).ConfigureAwait(false);
     }
 
     // The commit checked out in a worktree (git rev-parse HEAD).
@@ -1249,11 +1305,20 @@ public sealed class GitClient
         return result.StandardOutput;
     }
 
+    // Every call but git commit keeps today's environment (LFS, SSH agent, credentials, proxies) and runs with hooks and
+    // core.fsmonitor off, so no repository code starts (ADR 0327).
     private static Task<ProcessResult> RunGitAsync(
         string workingDirectory,
         IReadOnlyList<string> arguments,
         CancellationToken ct,
         IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        var env = BaseEnvironment(environment);
+        GitHooks.Configure(env, hooksOff: true);
+        return ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct);
+    }
+
+    private static Dictionary<string, string?> BaseEnvironment(IReadOnlyDictionary<string, string?>? environment)
     {
         var env = new Dictionary<string, string?>
         {
@@ -1268,7 +1333,7 @@ public sealed class GitClient
             }
         }
 
-        return ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct);
+        return env;
     }
 
     private static Task DeleteDirectory(string path)

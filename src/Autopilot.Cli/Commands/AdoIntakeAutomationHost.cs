@@ -126,7 +126,7 @@ internal static class AdoIntakeAutomationHost
             return [];
         }
 
-        var git = new GitClient(repoRoot, config.Identity is { } identity ? new GitIdentity(identity.Name, identity.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
+        var git = GitClient.ForConfig(repoRoot, config);
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
