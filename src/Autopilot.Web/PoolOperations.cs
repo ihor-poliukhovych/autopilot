@@ -338,7 +338,13 @@ public sealed partial class PoolOperations(WebUiOptions options)
         return new ScheduleView(true, state.InstalledInOs, View(p, p.ToString(), [], ReadPool(scope))) { Next = state.Next, LastStartedAt = state.LastStartedAt, Note = note, Unknown = state.OsError };
     }
 
-    public Task<bool> RemoveScheduleAsync(ProjectScope scope, CancellationToken ct) => scope.Schedule.Create().RemoveAsync(ct);
+    /// <summary>Removes the stored schedule; the note says that the scheduler line may be left when the scheduler could not be changed.</summary>
+    public async Task<(bool Removed, string? Note)> RemoveScheduleAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var service = scope.Schedule.Create();
+        var removed = await service.RemoveAsync(ct).ConfigureAwait(false);
+        return (removed, service.RemoveNote);
+    }
 
     private static SchedulePlanView View(SchedulePlan p, string summary, IReadOnlyList<PoolItemView> items, Autopilot.Core.Config.PoolConfig pool) =>
         new(p.ProjectKey, p.JobName, p.AtTime, p.Limit, p.Command, p.SchedulerDescription, summary, items)
