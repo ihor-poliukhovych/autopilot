@@ -359,6 +359,7 @@ public sealed class Workspace
     [
         new(StoreColumnsMigration.Version, StoreColumnsMigration.Name, string.Empty, StoreColumnsMigration.Apply),
         new(RunModelMigration.Version, RunModelMigration.Name, string.Empty, RunModelMigration.Apply),
+        new(SchedulePassEnvironmentMigration.Version, SchedulePassEnvironmentMigration.Name, string.Empty, SchedulePassEnvironmentMigration.Apply),
     ];
 
     private static List<Step> Migrations() => Scripts.Value;
