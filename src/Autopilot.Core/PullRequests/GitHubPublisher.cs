@@ -619,9 +619,14 @@ public sealed partial class GitHubPublisher : IPublisher
         }
     }
 
-    private Task<ProcessResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
-        _run("git", arguments, _projectRoot, GitTimeout,
-            new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["GCM_INTERACTIVE"] = "never", ["LC_ALL"] = "C" }, ct);
+    // Hooks and core.fsmonitor are off for every git call here, the push and the branch rename included (ADR 0326):
+    // --no-verify does not stop the reference-transaction hook.
+    private Task<ProcessResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct)
+    {
+        var environment = new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["GCM_INTERACTIVE"] = "never", ["LC_ALL"] = "C" };
+        Autopilot.Core.Git.GitHooks.Configure(environment, hooksOff: true);
+        return _run("git", arguments, _projectRoot, GitTimeout, environment, ct);
+    }
 
     private Task<ProcessResult> GhAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
         _run("gh", arguments, _projectRoot, GhTimeout,

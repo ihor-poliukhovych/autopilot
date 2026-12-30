@@ -122,7 +122,7 @@ public static partial class AdrNumberRepair
         await CheckedAsync(worktree, ["add", "--", .. touched], ct).ConfigureAwait(false);
         var message = "docs(adr): renumber " + string.Join(", ", moves.Select(m => $"{m.OldNumber} to {m.NewNumber}"));
         await CheckedAsync(worktree,
-            ["-c", "user.name=" + git.Identity.Name, "-c", "user.email=" + git.Identity.Email, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-edit", "-m", message], ct).ConfigureAwait(false);
+            ["-c", "user.name=" + git.Identity.Name, "-c", "user.email=" + git.Identity.Email, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-edit", "-m", message], ct, git).ConfigureAwait(false);
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);
@@ -228,9 +228,12 @@ public static partial class AdrNumberRepair
         return result.Succeeded ? (trim ? result.StandardOutput.Trim() : result.StandardOutput) : null;
     }
 
-    private static async Task CheckedAsync(string worktree, IReadOnlyList<string> arguments, CancellationToken ct)
+    // With a client the call runs as a hooked one (the commit: its pre-commit and commit-msg hooks check it like any other commit, ADR 0326).
+    private static async Task CheckedAsync(string worktree, IReadOnlyList<string> arguments, CancellationToken ct, GitClient? hooked = null)
     {
-        var result = await GitClient.RunAsync(worktree, arguments, ct).ConfigureAwait(false);
+        var result = hooked is null
+            ? await GitClient.RunAsync(worktree, arguments, ct).ConfigureAwait(false)
+            : await hooked.RunHookedAsync(worktree, arguments, ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
             throw new GitException($"git {arguments[0]} failed while renumbering an ADR: {result.StandardError.Trim()}");

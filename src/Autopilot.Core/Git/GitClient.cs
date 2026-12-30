@@ -43,6 +43,12 @@ public sealed class GitClient
     /// <summary>When true, the commits this client makes lose agent trailers (see <see cref="AgentTrailers"/>). Default off.</summary>
     public bool StripAgentTrailers { get; init; }
 
+    /// <summary>True with <c>sandbox.runAs</c>: no repository hook runs in the calls of <see cref="RunHookedAsync"/> (ADR 0326).</summary>
+    public bool HooksOff { get; init; }
+
+    /// <summary>The project's <c>passEnvironment</c>: variables a hook of a commit may see besides the allow-list.</summary>
+    public IReadOnlyList<string> PassEnvironment { get; init; } = [];
+
     /// <summary>How removing or resetting a worktree folder copes with a lock held by a leftover build server. Tests replace it.</summary>
     public LockedFolderRetry FolderRetry { get; init; } = LockedFolderRetry.Default;
 
@@ -493,7 +499,7 @@ public sealed class GitClient
             for (var attempt = 1; ; attempt++)
             {
                 var result = WorktreeAddIntercept?.Invoke(arguments, attempt)
-                    ?? await RunGitAsync(RepositoryPath, arguments, ct).ConfigureAwait(false);
+                    ?? await RunHookedAsync(RepositoryPath, arguments, ct).ConfigureAwait(false);
                 if (result.Succeeded)
                 {
                     return;
@@ -806,7 +812,7 @@ public sealed class GitClient
     /// </summary>
     public async Task<(string? Head, IReadOnlyList<string> Conflicts)> StartMergeAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
     {
-        var result = await RunGitAsync(worktreePath,
+        var result = await RunHookedAsync(worktreePath,
             ["-c", "user.name=" + Identity.Name, "-c", "user.email=" + Identity.Email, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", message, branch], ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
@@ -861,7 +867,7 @@ public sealed class GitClient
         {
             var full = Path.Combine(worktreePath, file);
             if (File.Exists(full) && File.ReadLines(full).Any(line => line.StartsWith("<<<<<<< ", StringComparison.Ordinal))
-                && !(await RunGitAsync(worktreePath, ["--literal-pathspecs", "checkout", "HEAD", "--", file], ct).ConfigureAwait(false)).Succeeded)
+                && !(await RunHookedAsync(worktreePath, ["--literal-pathspecs", "checkout", "HEAD", "--", file], ct).ConfigureAwait(false)).Succeeded)
             {
                 // The branch does not have the file.
                 File.Delete(full);
@@ -1032,7 +1038,8 @@ public sealed class GitClient
                 ["GIT_AUTHOR_EMAIL"] = Identity.Email,
                 ["GIT_COMMITTER_NAME"] = Identity.Name,
                 ["GIT_COMMITTER_EMAIL"] = Identity.Email,
-            }).ConfigureAwait(false);
+            },
+            hooked: true).ConfigureAwait(false);
 
         return await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false);
     }
@@ -1237,9 +1244,12 @@ public sealed class GitClient
         string workingDirectory,
         IReadOnlyList<string> arguments,
         CancellationToken ct,
-        IReadOnlyDictionary<string, string?>? environment = null)
+        IReadOnlyDictionary<string, string?>? environment = null,
+        bool hooked = false)
     {
-        var result = await RunGitAsync(workingDirectory, arguments, ct, environment).ConfigureAwait(false);
+        var result = hooked
+            ? await RunHookedAsync(workingDirectory, arguments, ct, environment).ConfigureAwait(false)
+            : await RunGitAsync(workingDirectory, arguments, ct, environment).ConfigureAwait(false);
         if (!result.Succeeded)
         {
             throw new GitException(
@@ -1249,11 +1259,19 @@ public sealed class GitClient
         return result.StandardOutput;
     }
 
+    // Every call that is not meant to run a hook runs with hooks and core.fsmonitor off (ADR 0326).
     private static Task<ProcessResult> RunGitAsync(
         string workingDirectory,
         IReadOnlyList<string> arguments,
         CancellationToken ct,
         IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        var env = BaseEnvironment(environment);
+        GitHooks.Configure(env, hooksOff: true);
+        return ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct);
+    }
+
+    private static Dictionary<string, string?> BaseEnvironment(IReadOnlyDictionary<string, string?>? environment)
     {
         var env = new Dictionary<string, string?>
         {
@@ -1268,7 +1286,37 @@ public sealed class GitClient
             }
         }
 
-        return ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct);
+        return env;
+    }
+
+    /// <summary>
+    /// Runs git for a call that may fire a hook of the repository (commit, merge, checkout, worktree add; ADR 0326). The
+    /// hook runs the repository's code, so it starts from the allow-list of <see cref="ChildEnvironment"/> (plus the
+    /// project's <c>passEnvironment</c>) and a fake profile folder, and the owner's global git settings reach it through
+    /// <c>GIT_CONFIG_GLOBAL</c>. With <see cref="HooksOff"/> (<c>sandbox.runAs</c>) no hook runs at all.
+    /// </summary>
+    public async Task<ProcessResult> RunHookedAsync(
+        string workingDirectory,
+        IReadOnlyList<string> arguments,
+        CancellationToken ct = default,
+        IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        var env = BaseEnvironment(environment);
+        if (HooksOff)
+        {
+            GitHooks.Configure(env, hooksOff: true);
+            return await ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct).ConfigureAwait(false);
+        }
+
+        env["GIT_CONFIG_GLOBAL"] = await GlobalGitConfig.PathAsync(ct).ConfigureAwait(false);
+        GitHooks.Configure(env, hooksOff: false, inheritCount: false);
+        var startInfo = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = workingDirectory };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        return await ProcessRunner.RunAsync(startInfo, GitTimeout, env, ct, cleanEnvironment: true, passEnvironment: [.. PassEnvironment], isolateProfile: true).ConfigureAwait(false);
     }
 
     private static Task DeleteDirectory(string path)

@@ -216,6 +216,8 @@ public sealed class GitPusher(Uri organizationUrl) : IGitPusher
             }
         }
 
+        // No hook and no fsmonitor program: the token is in this process's environment (ADR 0326). --no-verify does not stop reference-transaction.
+        Autopilot.Core.Git.GitHooks.Configure(environment, hooksOff: true);
         return ProcessRunner.RunAsync("git", arguments, workingDirectory, PushTimeout, environment, ct);
     }
 }

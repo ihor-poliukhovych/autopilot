@@ -1156,7 +1156,7 @@ public sealed class IntegrationService(
         }
 
         Guard(info.Branch);
-        run ??= (file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), null, token);
+        run ??= (file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), file == "git" ? GitHooks.OffEnvironment() : null, token);
         var push = await run("git", ["push", "--set-upstream", config.Remote, info.Branch], ct).ConfigureAwait(false);
         if (!push.Succeeded)
         {

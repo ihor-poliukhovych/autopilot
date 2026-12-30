@@ -4,7 +4,7 @@ namespace Autopilot.Core.Process;
 /// The environment allow-list for child processes that run agent work: Claude Code itself and the
 /// project's build and test commands. A child starts from an empty environment and gets only the
 /// variables a toolchain needs, so tokens and secrets in the user's environment do not reach code the
-/// agent wrote. Git calls made by the harness itself keep the full environment.
+/// agent wrote. Git calls of the harness that can fire a repository hook (commit, merge, checkout, worktree add) use it too (ADR 0326).
 /// </summary>
 public static class ChildEnvironment
 {
