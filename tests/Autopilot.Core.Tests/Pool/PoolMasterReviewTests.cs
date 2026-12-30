@@ -66,7 +66,16 @@ public sealed class PoolMasterReviewTests : IDisposable
     }
 
     [Fact]
-    public async Task A_question_the_masters_answer_did_not_settle_is_left_to_a_person_until_a_person_changes_it_and_never_answered_past_the_limit()
+    public async Task A_question_the_master_has_never_seen_is_still_reviewed_as_today()
+    {
+        Ask("1217", 20);
+        var result = await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true);
+        Assert.Equal(1, result.Answered);
+        Assert.Single(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task After_a_master_answer_that_triage_still_marks_needs_human_the_arrivals_review_does_not_answer_the_same_task_again()
     {
         Ask("1216", 20);
         var first = await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true);
@@ -86,16 +95,27 @@ public sealed class PoolMasterReviewTests : IDisposable
         Assert.Equal(MasterReviewOutcomes.LeftToYou, note.Outcome);
         Assert.Contains("stopped", note.Reason, StringComparison.Ordinal);
         Assert.Contains("You:", note.Reason, StringComparison.Ordinal);
+    }
 
-        // A comment by a person makes it new again.
+    [Fact]
+    public async Task A_change_of_the_task_text_or_a_comment_by_a_person_makes_the_question_new_for_the_master_again_and_the_limit_holds()
+    {
+        Ask("1216", 20);
+        Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        TriagedAgain("1216");
+        Assert.Equal(0, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+
+        // A comment by a person (the change hook reports a change after the master's answer).
+        _clock.Advance(TimeSpan.FromMinutes(1));
         _changedAt = (_, _) => _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
         TriagedAgain("1216");
         Assert.Equal(1, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
         TriagedAgain("1216");
 
         // The limit holds even though the task changes after every answer.
-        Assert.Equal(0, (await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
+        Assert.Equal(0,(await Review().RunAsync(null, null, null, CancellationToken.None, arrivals: true)).Answered);
         Assert.Equal(MasterArrival.MaxAnswersPerQuestion, _state.Decisions().Count(d => d.WorkItemId == "1216"));
     }
 
