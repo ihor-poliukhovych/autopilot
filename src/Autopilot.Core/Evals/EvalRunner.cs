@@ -193,6 +193,18 @@ public sealed class EvalRunner(EvalRunnerOptions options)
                 Write($"Snapshot of {baseCommit}: {baseSnapshot.Files.Count} files ({baseSnapshot.Source})");
             }
 
+            // The snapshot carries today's settings; a context file added after the base commit would stop every run before an agent starts.
+            var missingContext = (options.Config.Context ?? [])
+                .Where(p => ContextPaths.Problem(p) is null)
+                .Select(ContextPaths.Normalize)
+                .Where(entry => !baseSnapshot.Files.Any(f => string.Equals(f, entry, StringComparison.Ordinal) || f.StartsWith(entry.TrimEnd('/') + "/", StringComparison.Ordinal)))
+                .ToList();
+            if (missingContext.Count > 0)
+            {
+                problems.Add(new EvalCaseProblem(evalCase.Id, $"The settings name context files that commit {baseCommit} does not have: {string.Join(", ", missingContext)}. Remove them from \"context\" or choose a later base commit."));
+                continue;
+            }
+
             if (!HasHiddenFiles(evalCase))
             {
                 continue;

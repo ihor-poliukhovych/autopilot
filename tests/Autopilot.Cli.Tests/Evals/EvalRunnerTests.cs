@@ -321,6 +321,24 @@ public sealed class EvalRunnerTests
     }
 
     [Fact]
+    public async Task A_context_file_the_base_commit_does_not_have_is_a_case_problem_before_any_run()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var (baseCommit, _, _) = await AddHistoryAsync(repo);
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with { BaseCommit = baseCommit, Task = new EvalTaskText("Add numbers", "Calc.Add") };
+        var runner = EvalTestProject.ScriptedRunner();
+
+        // src/Later.txt is added after the base commit; the current settings name it.
+        var ex = await Assert.ThrowsAsync<EvalCaseProblemException>(() => RunCasesAsync(repo, runner, [add], EvalTestProject.Config with { Context = ["src/Later.txt"] }));
+
+        var problem = Assert.Single(ex.Problems);
+        Assert.Equal("e01-add", problem.CaseId);
+        Assert.Contains("src/Later.txt", problem.Message, StringComparison.Ordinal);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
     public async Task Hidden_tests_must_fail_on_the_base_and_pass_on_the_named_solution_commit()
     {
         using var repo = await EvalTestProject.CreateAsync();
