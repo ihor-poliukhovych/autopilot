@@ -21,6 +21,12 @@ public sealed record MasterReviewScope(
     /// <summary>A pool run is alive; it answers the questions of the tasks in the pool.</summary>
     public bool PoolRunAlive { get; init; } = true;
 
+    /// <summary>
+    /// The time of the latest change after the given time that is not the master's own: the task text (other than its answer
+    /// lines), a comment by a person or a label. Null when nothing else changed (ADR 0332).
+    /// </summary>
+    public Func<WorkItemListEntry, DateTimeOffset, DateTimeOffset?> ChangedAfter { get; init; } = static (_, _) => null;
+
     /// <summary>This scope with what Autopilot mode adds, read from the settings and the pool state.</summary>
     public MasterReviewScope ForMode(PoolConfig config, PoolStateStore state, Func<int, bool>? isProcessAlive, DateTimeOffset now) =>
         IntakePoolReview.Active(config, state)
@@ -38,7 +44,31 @@ public sealed record MasterReviewScope(
             dismissals.All(),
             id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is not null,
             entry => AskedAgainBefore(tasks, entry),
-            id => (busy?.Invoke(id) ?? false) || taskLock?.TriageHolder(projectKey, id) is not null || SelfAnsweredAudit.IsRunning(state, id));
+            id => (busy?.Invoke(id) ?? false) || taskLock?.TriageHolder(projectKey, id) is not null || SelfAnsweredAudit.IsRunning(state, id))
+        {
+            ChangedAfter = (entry, after) => ChangeAfter(tasks, entry, after),
+        };
+
+    private static readonly string[] SystemAuthors = [PersonNotes.PoolMasterAuthor, "autopilot"];
+
+    // Something other than the master changed the task after `after`: a comment by a person, a label, the text.
+    private static DateTimeOffset? ChangeAfter(LocalTaskService? tasks, WorkItemListEntry entry, DateTimeOffset after)
+    {
+        if (tasks is null || !LocalTaskService.TryParseNumber(entry.Id, out var number) || tasks.Show(number) is not { } detail)
+        {
+            return null;
+        }
+
+        var times = new List<DateTimeOffset>();
+        times.AddRange(detail.Comments.Where(c => c.CreatedAt > after && !SystemAuthors.Contains(c.Author, StringComparer.OrdinalIgnoreCase)).Select(c => c.CreatedAt));
+        times.AddRange(detail.History
+            .Where(h => h.CreatedAt > after
+                && (h.Kind == LocalTaskService.HistoryKind.Labels
+                    || (h.Kind is LocalTaskService.HistoryKind.Updated or LocalTaskService.HistoryKind.Imported
+                        && !h.Summary.Contains("pool master", StringComparison.OrdinalIgnoreCase))))
+            .Select(h => h.CreatedAt));
+        return times.Count == 0 ? null : times.Max();
+    }
 
     // Triage asks again a question a person answered in the last 7 days (D-069): the person's answer is shown, not the master's.
     private static bool AskedAgainBefore(LocalTaskService? tasks, WorkItemListEntry entry)
@@ -130,8 +160,31 @@ public static class MasterArrival
         var notes = state.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
         var decisions = state.Decisions(1000);
         var limitReset = state.CurrentPause() is { IsUsageLimit: true, RetryAt: { } at } ? at : (DateTimeOffset?)null;
-        return [.. MasterReviewEligibility.Eligible(entries, scope).Where(e => IsNew(e, notes, decisions, now, limitReset))];
+        var fresh = new List<WorkItemListEntry>();
+        foreach (var entry in MasterReviewEligibility.Eligible(entries, scope))
+        {
+            var (isNew, stop) = Judge(entry, notes, decisions, now, limitReset, scope);
+            if (isNew)
+            {
+                fresh.Add(entry);
+            }
+            else if (stop is not null && MasterReviewStore.Live(notes, entry.Id, entry.Triage!.TriagedAt) is not { Outcome: MasterReviewOutcomes.LeftToYou })
+            {
+                // The Inbox says the master stopped and what the person must do (ADR 0332).
+                state.Review().SetNote(entry.Id, MasterReviewOutcomes.LeftToYou, stop, now);
+            }
+        }
+
+        return fresh;
     }
+
+    /// <summary>The most answers the master gives to one question, whatever changes between them (ADR 0332).</summary>
+    public const int MaxAnswersPerQuestion = 3;
+
+    private static string StopText(int answers, bool limit) =>
+        $"The master answered {answers.ToString(CultureInfo.InvariantCulture)} time(s) and stopped: "
+        + (limit ? $"it answers a question at most {MaxAnswersPerQuestion.ToString(CultureInfo.InvariantCulture)} times. " : "triage still says needs-human after its answer. ")
+        + "You: answer the question in a comment, or change the task text, then the master looks again; or take the task yourself.";
 
     /// <summary>
     /// A <c>not-run</c> note is not a review (ADR 0214): after a usage limit the question is looked at again once the
@@ -153,20 +206,46 @@ public static class MasterArrival
         return now - note.At >= RetryAfter;
     }
 
-    private static bool IsNew(WorkItemListEntry entry, IReadOnlyDictionary<string, MasterReviewNote> notes, IReadOnlyList<PoolDecision> decisions, DateTimeOffset now, DateTimeOffset? limitReset)
+    private static (bool New, string? Stop) Judge(WorkItemListEntry entry, IReadOnlyDictionary<string, MasterReviewNote> notes, IReadOnlyList<PoolDecision> decisions,
+        DateTimeOffset now, DateTimeOffset? limitReset, MasterReviewScope scope)
     {
         var person = PersonTasks.HasLabel(entry.Labels);
         // A person task is decided once; a question once per triage (an undone answer too: a person looks at it).
         var since = person ? DateTimeOffset.MinValue : entry.Triage!.TriagedAt;
-        if (decisions.Any(d => d.WorkItemId == entry.Id && d.CreatedAt >= since
-            && (person ? d.Kind == DecisionKinds.PersonTask : d.OutsidePool && d.Kind == DecisionKinds.Answer)))
+        if (person)
         {
-            return false;
+            if (decisions.Any(d => d.WorkItemId == entry.Id && d.Kind == DecisionKinds.PersonTask))
+            {
+                return (false, null);
+            }
+        }
+        else if (decisions.Where(d => d.WorkItemId == entry.Id && d.OutsidePool && d.Kind == DecisionKinds.Answer).ToList() is { Count: > 0 } own)
+        {
+            // The master's own answer starts a new triage; a question that triage still marks needs-human after it is not new
+            // unless something other than the master changed (ADR 0332).
+            var last = own.Max(d => d.CreatedAt);
+            if (own.Count >= MaxAnswersPerQuestion)
+            {
+                return (false, StopText(own.Count, true));
+            }
+
+            if (last >= since)
+            {
+                return (false, null);
+            }
+
+            if (scope.ChangedAfter(entry, last) is not { } changed)
+            {
+                return (false, StopText(own.Count, false));
+            }
+
+            since = changed > since ? changed : since;
         }
 
-        return MasterReviewStore.Live(notes, entry.Id, since) is not { } note
+        var isNew = MasterReviewStore.Live(notes, entry.Id, since) is not { } note
             || (note.Outcome == MasterReviewOutcomes.Held && now - note.At >= RetryAfter)
             || (note.Outcome == MasterReviewOutcomes.NotRun && NotRunMayRetry(note, now, limitReset));
+        return (isNew, null);
     }
 }
 
