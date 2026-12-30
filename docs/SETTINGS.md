@@ -127,7 +127,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.autoStart` | bool | `true` | acts | pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the pool is not paused (ADR 0204). |
 | `pool.budget` | object |  | acts |  |
 | `pool.budget.maxAgentRuns` | number | `null` | acts | Most agent runs (implement attempts and master calls) in 24 hours. |
-| `pool.budget.stopAtUsagePercent` | number | `80` | acts | Not active yet: no usage source is connected, so this stops nothing. |
+| `pool.budget.stopAtUsagePercent` | number | `80` | acts | Not active: the usage readings only choose the Claude sign-in (ADR 0331), so this stops nothing. |
 | `pool.budget.taskHours` | number | `24` | acts | The budget of one task in hours since its first work run. |
 | `pool.budget.taskRuns` | number | `8` | acts | The budget of one task: most work runs (implement, retry and research) since its budget started. |
 | `pool.concurrency` | number | `1` | acts | How many agents work at once, 1 to MaxConcurrency. |
@@ -320,3 +320,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `verify.environments` | list | `[]` | acts | The environments that are verified: "dev", "prod", or both. |
 | `version` | number | `1` | planned | Planned: The file format version. Nothing branches on it yet. |
 | `writablePaths` | list | `["src/**","tests/**"]` | acts | Glob patterns (relative to the project root) the implementer may write to. |
+
+## Workspace setting: the usage limit of a sign-in
+
+`claude.usageLimitPercent` is not a key of `autopilot.json`: it is one setting of the workspace database (default `95`, 1 to 100). A Claude sign-in whose 5-hour or weekly usage is at or above it gets no new run while another sign-in has room, until its reset time. When every sign-in is above it, the sign-ins take turns as before. See docs/POOL.md and ADR 0331.

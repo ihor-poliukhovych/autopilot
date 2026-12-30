@@ -107,6 +107,12 @@ public sealed class PoolRunOptions
     /// </summary>
     public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
 
+    /// <summary>
+    /// Reads the usage of the sign-ins now and then, from the pool loop (ADR 0331). The rotation then chooses by the stored
+    /// readings. Null: no reading, and the sign-ins take turns.
+    /// </summary>
+    public Autopilot.Core.Workspace.ClaudeSignInUsageReader? SignInUsage { get; init; }
+
     /// <summary>Reads the load of the machine before one more agent starts (<c>pool.resources</c>). Null: no check.</summary>
     public IMachineLoad? MachineLoad { get; init; }
 

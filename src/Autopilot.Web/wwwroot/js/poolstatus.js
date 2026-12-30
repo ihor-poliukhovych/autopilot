@@ -715,6 +715,38 @@ export function lastUseOf(row, now) {
   if (!row.lastUse) return 'never used';
   return ageText(now - new Date(row.lastUse).getTime());
 }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const percentOf = n => `${Math.round(n)} %`;
+const resetOf = (at, now) => {
+  const d = new Date(at);
+  const same = new Date(now).toDateString() === d.toDateString();
+  return same ? clockOf(at) : `${MONTHS[d.getMonth()]} ${d.getDate()} ${clockOf(at)}`;
+};
+
+/**
+ * The usage of a sign-in as one line: "5 h 19 % (resets 01:20) · week 7 % (resets Jan 4 21:00)". Null without a current
+ * reading (the server sends none for an old one), so an old reading is never shown.
+ */
+export function usageText(row, now = Date.now()) {
+  const u = row?.usage;
+  if (!u) return null;
+  const part = (label, percent, resets) => (percent == null ? null : `${label} ${percentOf(percent)}${resets ? ` (resets ${resetOf(resets, now)})` : ''}`);
+  const parts = [part('5 h', u.sessionPercent, u.sessionResetsAt), part('week', u.weekPercent, u.weekResetsAt)].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/** Why a sign-in gets no new runs while another has room, or null. */
+export function usageWhy(row, now = Date.now()) {
+  const u = row?.usage;
+  if (!u?.blocked) return null;
+  const week = u.blocked === 'week';
+  const percent = week ? u.weekPercent : u.sessionPercent;
+  const resets = week ? u.weekResetsAt : u.sessionResetsAt;
+  return `no new runs: ${week ? 'week' : '5 h'} at ${percentOf(percent)} (limit ${u.limitPercent} %)${resets ? `, until ${resetOf(resets, now)}` : ''}`;
+}
+
+// The usage fields of a line; none at all without a current reading.
+const extras = (row, now) => ({ ...(usageText(row, now) ? { usage: usageText(row, now) } : {}), ...(usageWhy(row, now) ? { why: usageWhy(row, now) } : {}) });
 const outText = row => row.state === 'signed-out' ? 'is signed out'
   : row.state === 'limit' ? (row.until ? `is at its usage limit until ${clockOf(row.until)}` : 'is at its usage limit') : 'is ready';
 
@@ -744,7 +776,7 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
     const base = email ? `Claude Code: ${email}` : 'Claude Code account';
     return { tone: 'quiet', who: row?.lastUse ? `${base} (${lastUseOf(row, now)})` : base, out: [], ready: [], again: [] };
   }
-  const ready = rows.filter(r => r.state === 'ready').map(r => ({ name: r.name, lastUse: lastUseOf(r, now) }));
+  const ready = rows.filter(r => r.state === 'ready').map(r => ({ name: r.name, lastUse: lastUseOf(r, now), ...extras(r, now) }));
   const bad = rows.filter(r => r.state !== 'ready');
   if (!bad.length) return { tone: 'quiet', who: 'Sign-ins:', out: [], ready, again: [] };
   return warn('Sign-ins:', bad.map(r => ({ name: r.name, text: outText(r) })), ready, offer(signedOut(bad)));
@@ -758,7 +790,7 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
 export function signInLines(lineState, account, signIns, now = Date.now()) {
   const rows = Array.isArray(signIns) ? signIns : [];
   const single = rows.length <= 1 && (rows.length === 0 || rows[0].isDefault);
-  if (!single) return rows.map(r => (r.state === 'ready' ? { name: r.name, age: lastUseOf(r, now) } : { warn: `${r.name} ${outText(r)}` }));
+  if (!single) return rows.map(r => (r.state === 'ready' ? { name: r.name, age: lastUseOf(r, now), ...extras(r, now) } : { warn: `${r.name} ${outText(r)}` }));
   const a = poolAccountLine(lineState, account, signIns, now);
   if (a.tone === 'warn') return a.out.length ? a.out.map(x => ({ warn: `${x.name} ${x.text}` })) : [{ warn: a.who.replace(': ', ' is ') }];
   const row = rows[0];

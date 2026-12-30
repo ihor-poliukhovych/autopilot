@@ -603,6 +603,30 @@ public sealed partial class PoolRunner
             }
         }
 
+        // The usage of the claude sign-ins (ADR 0331) is read here, in the loop of the pool and in the background, never in the
+        // path of a run. The reader itself lets one process of the workspace ask per interval; a failure is a log line and nothing else.
+        Task? signInUsageRefresh;
+
+        void RefreshSignInUsage()
+        {
+            if (_options.SignInUsage is not { } reader || signInUsageRefresh is { IsCompleted: false })
+            {
+                return;
+            }
+
+            signInUsageRefresh = Task.Run(async () =>
+            {
+                try
+                {
+                    await reader.RefreshAsync(ct, line => state?.AppendPoolLog(line)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    state?.AppendPoolLog($"The usage of the Claude sign-ins could not be read: {ex.Message}");
+                }
+            }, CancellationToken.None);
+        }
+
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
             if (runEvent == PoolRunEvent.AgentFailed && taskId is not null)

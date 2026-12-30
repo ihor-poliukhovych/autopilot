@@ -218,7 +218,9 @@ export async function render({ view, key, rest = [] }) {
     clear(signInsDd);
     put(signInsDd,
       lines.map(l => l.warn ? h('span', { class: 'fx-line fx-warn' }, l.warn)
-        : h('span', { class: 'fx-line' }, l.name, l.age ? [' ', h('span', { class: 'fx-quiet' }, l.age)] : null)),
+        : h('span', { class: 'fx-line', 'data-part': 'sign-in-usage' }, l.name, l.age ? [' ', h('span', { class: 'fx-quiet' }, l.age)] : null,
+          l.usage ? [' ', h('span', { class: 'fx-quiet' }, l.usage)] : null,
+          l.why ? [' ', h('span', { class: 'fx-warn' }, l.why)] : null)),
       h('a', { class: 'fx-more', href: signInSettingsHref(key), 'data-action': 'open-sign-in-settings' }, 'Open sign-in settings'));
     if (focused) signInsDd.querySelector('a')?.focus();
   }
@@ -231,7 +233,7 @@ export async function render({ view, key, rest = [] }) {
     if (!warn) { if (accountLine.getAttribute('role')) accountLine.removeAttribute('role'); clear(accountLine); return; }
     accountLine.setAttribute('role', 'status');
     const names = list => list.map((n, i) => [i > 0 ? ', ' : null, n]);
-    const readyOf = x => [h('b', {}, x.name), ` (${x.lastUse})`];
+    const readyOf = x => [h('b', {}, x.name), ` (${x.lastUse}${x.usage ? `, ${x.usage}` : ''})`];
     const at = a.who.indexOf(': ');
     const lead = a.who === 'Sign-ins:' ? 'Sign-ins: ' : null;
     const who = lead

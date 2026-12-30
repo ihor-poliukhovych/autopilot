@@ -2,6 +2,7 @@ import { get, post, api } from './api.js';
 import { h, clear, toast, busy, badge, ask, ago } from './dom.js';
 import { btn } from './buttons.js';
 import { addSignInButton, signInGuide } from './claudeaccount.js';
+import { usageText, usageWhy } from './poolstatus.js';
 
 // The Claude Code sign-ins of the workspace (ADR 0074): one row each with its name, its state (ready, at its
 // limit until HH:mm, signed out) and its last use. "Add a sign-in" makes a new config folder and opens the login there;
@@ -31,6 +32,18 @@ export function removeText(row) {
   return row.deletesFolder
     ? `The sign-in "${row.name}" and its login are removed, and its config folder ${row.configFolder} is deleted. The other sign-ins are not touched.`
     : `The sign-in "${row.name}" is removed from the list. Its config folder ${row.configFolder} and the login in it are left as they are. The other sign-ins are not touched.`;
+}
+
+/**
+ * The usage of a row (ADR 0331): "5 h 19 % (resets 01:20) · week 7 % (resets Jan 4 21:00)" and, when the sign-in gets no new runs,
+ * why. Without a current reading it says so; an old reading is never shown. Built from the same words as the Pool page.
+ */
+export function usageSpan(row) {
+  const text = usageText(row);
+  const why = usageWhy(row);
+  return h('span', { class: 'row', 'data-part': 'usage' },
+    h('span', { class: 'muted' }, text ? `usage: ${text}` : 'usage: no current reading, the sign-ins take turns'),
+    why ? h('span', { class: 'badge warn', 'data-part': 'usage-why' }, why) : null);
 }
 
 /** The Settings block with the list of sign-ins and the "Add a sign-in" button. */
@@ -87,7 +100,8 @@ export function signInsBlock({ getJson = get, postJson = post, remove = path => 
     const kind = row.state === 'ready' ? 'ok' : row.state === 'limit' ? 'warn' : 'bad';
     return h('div', { class: 'row', 'data-sign-in': row.name },
       h('b', {}, row.name), row.isDefault ? h('span', { class: 'muted' }, '(the Claude Code login of this computer)') : null,
-      badge(stateText(row), kind), h('span', { class: 'muted', 'data-part': 'last-use' }, `last use: ${lastUseText(row)}`), actions);
+      badge(stateText(row), kind), h('span', { class: 'muted', 'data-part': 'last-use' }, `last use: ${lastUseText(row)}`),
+      usageSpan(row), actions);
   };
 
   function render(rows) {

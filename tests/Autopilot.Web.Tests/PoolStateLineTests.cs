@@ -109,6 +109,19 @@ public sealed class PoolStateLineTests
         Assert.Equal(1, v.GetProperty("ready").GetArrayLength());
     }
 
+    [Fact]
+    public void The_sign_in_lines_show_session_and_week_usage_with_reset_times_and_why_one_gets_no_new_runs_and_nothing_for_a_missing_reading()
+    {
+        const string rows = "[{ name: 'one', state: 'ready', usage: { sessionPercent: 19, sessionResetsAt: '2026-12-23T11:20:00Z', weekPercent: 96, weekResetsAt: '2026-12-28T20:00:00Z', blocked: 'week', limitPercent: 95 } },"
+            + " { name: 'two', state: 'ready' }]";
+        if (PoolPageLookTests.EvalPublic($"m.signInLines('running', null, {rows}, {NowMs})") is not { } v) return;
+
+        var one = v[0];
+        Assert.Matches(@"^5 h 19 % \(resets \d\d:\d\d\) · week 96 % \(resets Dec 28 \d\d:\d\d\)$", one.GetProperty("usage").GetString());
+        Assert.Matches(@"^no new runs: week at 96 % \(limit 95 %\), until Dec 28 \d\d:\d\d$", one.GetProperty("why").GetString());
+        Assert.False(v[1].TryGetProperty("usage", out _) || v[1].TryGetProperty("why", out _));
+    }
+
     [Theory]
     [InlineData("usage-limit", "[\"account-1\"]")]
     [InlineData("signed-out", "[]")]

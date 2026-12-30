@@ -283,6 +283,7 @@ internal static class PoolUnattendedCommands
                 MachineLoad = new SystemMachineLoad(),
                 ProcessProbe = new SystemProcessProbe(),
                 SignIns = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
+                SignInUsage = new Autopilot.Core.Workspace.ClaudeSignInUsageReader(workspace, Autopilot.ClaudeCode.ClaudeUsageProbes.Create("claude")),
                 // A project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
