@@ -123,7 +123,7 @@ public sealed record PoolResourceConfig
 
     public const int DefaultMaxMemoryPercent = 80;
 
-    /// <summary>No new agent starts while the machine's CPU use is above this percent, 1 to 100.</summary>
+    /// <summary>No new agent starts while the machine's CPU use, averaged over the last 45 s, is above this percent, 1 to 100.</summary>
     public int MaxCpuPercent { get; init; } = DefaultMaxCpuPercent;
 
     /// <summary>No new agent starts while the machine's memory use is above this percent, 1 to 100.</summary>

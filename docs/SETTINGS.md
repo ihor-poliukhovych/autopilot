@@ -159,7 +159,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.onFailure.then` | string | `"park"` | planned | What happens after the last retry. Planned: Only "park" exists and it is only checked when the file is read. |
 | `pool.overlap` | string | `"off"` | acts | When a task waits for a running one: Off (default) never, SerialList only when both name a hot file from SerialPaths, Strict whenever their Paths overlap. |
 | `pool.resources` | object |  | acts |  |
-| `pool.resources.maxCpuPercent` | number | `75` | acts | No new agent starts while the machine's CPU use is above this percent, 1 to 100. |
+| `pool.resources.maxCpuPercent` | number | `75` | acts | No new agent starts while the machine's CPU use, averaged over the last 45 s, is above this percent, 1 to 100. |
 | `pool.resources.maxMemoryPercent` | number | `80` | acts | No new agent starts while the machine's memory use is above this percent, 1 to 100. |
 | `pool.retry` | object |  | acts |  |
 | `pool.retry.continue` | bool | `true` | acts | When true (the default) a retry continues from the previous attempt's kept branch, merged with the current base, and its prompt carries the earlier findings. |

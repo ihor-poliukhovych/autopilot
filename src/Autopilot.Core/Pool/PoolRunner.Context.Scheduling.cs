@@ -712,10 +712,32 @@ public sealed partial class PoolRunner
 
             var limits = _options.Config().Resources;
             var load = machine.Read();
-            if (load.CpuPercent is { } cpu && limits.MaxCpuPercent < 100 && cpu > limits.MaxCpuPercent)
+            if (load.CpuPercent is { } reading && limits.MaxCpuPercent < 100)
             {
-                return $"machine busy: CPU is over {limits.MaxCpuPercent}%";
+                // The limit is judged over a short window, so one build spike does not hold a slot for a whole round.
+                var now = clock.GetUtcNow();
+                cpuSamples.Enqueue((now, reading));
+                while (cpuSamples.Count > 0 && now - cpuSamples.Peek().At > PoolWaitDiagnostics.CpuWindow)
+                {
+                    cpuSamples.Dequeue();
+                }
+
+                var average = cpuSamples.Average(s => s.Cpu);
+                if (average > limits.MaxCpuPercent)
+                {
+                    // One pool log line when CPU first holds a task back, none while the state stays the same.
+                    if (!cpuLogged)
+                    {
+                        cpuLogged = true;
+                        var top = _options.ProcessProbe?.TopByCpu(5) ?? [];
+                        state?.AppendPoolLog(PoolWaitDiagnostics.CpuLine(now, heldId, average, limits.MaxCpuPercent, top));
+                    }
+
+                    return $"machine busy: CPU is over {limits.MaxCpuPercent}%";
+                }
             }
+
+            cpuLogged = false;
 
             if (load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent)
             {

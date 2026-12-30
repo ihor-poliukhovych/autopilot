@@ -60,6 +60,9 @@ public sealed class PoolResourceGateTests : IDisposable
     {
         public IReadOnlyList<ProcessUse> Top(int count) =>
             [new("dotnet", 4242, 2048L * 1048576, true), new("chrome", 77, 1024L * 1048576, false)];
+
+        public IReadOnlyList<ProcessUse> TopByCpu(int count) =>
+            [new("dotnet", 4242, 0, true, 80, "1"), new("chrome", 77, 0, false, 5)];
     }
 
     [Fact]
@@ -98,11 +101,58 @@ public sealed class PoolResourceGateTests : IDisposable
         Assert.Equal("machine busy: CPU is over 75%", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
         Assert.DoesNotContain(_state.Slots(), s => s.WorkItemId == "2" && s.State == "running");
 
+        // The busy readings leave the average when the window has passed.
+        _clock.Advance(TimeSpan.FromMinutes(2));
         _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
         await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running"));
         gates["1"].SetResult();
         gates["2"].SetResult();
         Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task A_cpu_wait_writes_one_pool_log_line_with_the_top_processes_and_a_single_spike_does_not_hold()
+    {
+        _config = new PoolConfig { Unattended = true, Concurrency = 3 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        // One spike after a reading under the limit: the average (55) stays under it, so task 3 starts.
+        _load.Readings.Enqueue(new MachineLoadReading(CpuPercent: 10, MemoryPercent: 10));
+        _load.Readings.Enqueue(new MachineLoadReading(CpuPercent: 100, MemoryPercent: 10));
+        _load.Reading = new MachineLoadReading(CpuPercent: 10, MemoryPercent: 10);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 3);
+        release.SetResult();
+        await run;
+        Assert.DoesNotContain(File.Exists(_state.PoolLogPath) ? File.ReadAllLines(_state.PoolLogPath) : [], l => l.Contains("cpu wait", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_sustained_cpu_average_holds_the_task_and_logs_once()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = new MachineLoadReading(CpuPercent: 90, MemoryPercent: 10);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        await Task.Delay(300); // pause-allowed: proves no further log line is written, so there is no event to wait for
+        var lines = File.ReadAllLines(_state.PoolLogPath).Where(l => l.Contains("cpu wait", StringComparison.Ordinal)).ToList();
+        Assert.Single(lines);
+        Assert.Contains("CPU averaged 90% over 45 s, limit 75%", lines[0], StringComparison.Ordinal);
+        Assert.Contains("dotnet (pid 4242, 80% CPU, worktree 1)", lines[0], StringComparison.Ordinal);
+        Assert.Contains("chrome (pid 77, 5% CPU, outside the pool)", lines[0], StringComparison.Ordinal);
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        _load.Reading = new MachineLoadReading(CpuPercent: 10, MemoryPercent: 10);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running"));
+        release.SetResult();
+        await run;
+        var record = System.Text.Json.JsonDocument.Parse(File.ReadAllLines(Path.Combine(_temp, "runs", "2", PoolWaitDiagnostics.WaitFile)).First()).RootElement;
+        Assert.Equal("cpu", record.GetProperty("reason").GetString());
     }
 
     [Fact]
