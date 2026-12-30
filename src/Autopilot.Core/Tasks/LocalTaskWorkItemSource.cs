@@ -89,6 +89,11 @@ public sealed class TaskHistoryPublisher(IPublisher inner, LocalTaskService task
             {
                 tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, $"Draft on branch {result.BranchName ?? request.BranchName}.", result.Location);
             }
+            else if (result.Refused)
+            {
+                // ADR 0325: the task shows that the pull request text was refused, and why (the reason never carries the secret).
+                tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, "Publishing refused: the pull request text holds a secret.", result.Error);
+            }
         }
 
         return result;

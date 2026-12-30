@@ -1608,6 +1608,35 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_pull_request_text_parks_the_task_at_once_and_uses_no_retry_and_no_master_run()
+    {
+        // ADR 0325: the publisher refused a secret in the text; another attempt would build the same text.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string reason = "The pull request body holds a GitHub token, so nothing was published. Take the secret out of the task text.";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            // The pipeline builds this result from the publisher's refusal.
+            return Task.FromResult(ImplementResult.PublishFailed(id, new PublishResult(false, string.Empty, reason, Refused: true), "autopilot/" + id, null, new GateDecision(GateOutcome.Passed, [])));
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.PublishRefused), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.True(ParkCodes.Of(ParkCode.PublishRefused).NeedsPerson);
+        Assert.False(ParkCodes.Of(ParkCode.PublishRefused).RecheckPutsBack);
+        Assert.StartsWith("the pull request text holds a secret", PoolWaiting.Classify("1", null, parked, null, null, false).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_finding_the_implementer_says_it_cannot_fix_parks_the_task_as_a_question_with_its_reason()
     {
         // ADR 0237: the rerun changed nothing and the implementer gave its reason.

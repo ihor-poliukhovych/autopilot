@@ -67,6 +67,21 @@ public sealed record ImplementResult(
     /// </summary>
     public string? AssertionChangeReason { get; init; }
 
+    /// <summary>
+    /// Set on a failed run whose pull request text was refused because it holds a secret (ADR 0325): the reason names the part, never
+    /// the value. A new attempt would meet the same refusal, so the pool parks the task with <c>ParkCode.PublishRefused</c> and uses no retry.
+    /// </summary>
+    public string? PublishRefusedReason { get; init; }
+
+    /// <summary>
+    /// The result of a publish that did not succeed. A refused text (ADR 0325) is not a failure to retry: nothing was pushed and the
+    /// same text would be refused again, so it carries <see cref="PublishRefusedReason"/>.
+    /// </summary>
+    public static ImplementResult PublishFailed(string id, PublishResult published, string? branch, string? runFolder, GateDecision decision) =>
+        published.Refused
+            ? new ImplementResult(id, ImplementOutcome.Failed, $"The gate passed but publishing was refused: {published.Error}", branch, runFolder, decision) { PublishRefusedReason = published.Error }
+            : new ImplementResult(id, ImplementOutcome.Failed, $"The gate passed but publishing failed: {published.Error}", branch, runFolder, decision);
+
     /// <summary>How a person approves a change held for its assertions, whichever command ran the task.</summary>
     public static string ApproveHint(string id) =>
         $"To approve: run 'autopilot pool approve-assertions {id}' or use \"Approve these assertion changes\" in the Inbox";

@@ -32,6 +32,10 @@ public static class AzureDevOpsPullRequestCommand
             var sourceBranch = Strip(parse.GetValue(source))!;
             var targetBranch = Strip(parse.GetValue(target));
             var titleText = parse.GetValue(title)!;
+
+            // ADR 0325: a title or description with a secret is refused before any request is sent, also in a dry run.
+            Autopilot.Core.PullRequests.PublishedText.Ensure("pull request title", titleText);
+            Autopilot.Core.PullRequests.PublishedText.Ensure("pull request description", parse.GetValue(description));
             var plan = $"create a draft pull request \"{titleText}\" from {sourceBranch} into {targetBranch ?? "the default branch"}";
             if (!parse.GetValue(yes))
             {
