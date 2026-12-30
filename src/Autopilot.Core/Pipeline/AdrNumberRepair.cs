@@ -121,8 +121,13 @@ public static partial class AdrNumberRepair
 
         await CheckedAsync(worktree, ["add", "--", .. touched], ct).ConfigureAwait(false);
         var message = "docs(adr): renumber " + string.Join(", ", moves.Select(m => $"{m.OldNumber} to {m.NewNumber}"));
-        await CheckedAsync(worktree,
+        // The commit is a commit like any other: its hooks check it, with the narrow environment (ADR 0327).
+        var commit = await git.RunCommitAsync(worktree,
             ["-c", "user.name=" + git.Identity.Name, "-c", "user.email=" + git.Identity.Email, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-edit", "-m", message], ct).ConfigureAwait(false);
+        if (!commit.Succeeded)
+        {
+            throw new GitException($"git commit failed while renumbering an ADR: {commit.StandardError.Trim()}");
+        }
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);
