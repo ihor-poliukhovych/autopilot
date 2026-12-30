@@ -326,7 +326,7 @@ public sealed partial class PoolRunner
                     day = day.AddDays(1);
                 }
 
-                deadline = new DateTimeOffset(day, clock.LocalTimeZone.GetUtcOffset(day));
+                deadline = _options.UntilAt ?? new DateTimeOffset(day, clock.LocalTimeZone.GetUtcOffset(day));
             }
 
             _options.OnStarted?.Invoke(deadline);

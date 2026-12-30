@@ -89,6 +89,9 @@ public sealed class PoolRunOptions
     /// <summary>No task is started after this local time of day (a night run that stops at six).</summary>
     public TimeOnly? Until { get; init; }
 
+    /// <summary>The absolute stop time of the run this one replaces (a watchdog restart). Used instead of the next <see cref="Until"/> time of day.</summary>
+    public DateTimeOffset? UntilAt { get; init; }
+
     /// <summary>Called once the run holds the project lock, with its absolute stop time (null without <see cref="Until"/>).</summary>
     public Action<DateTimeOffset?>? OnStarted { get; init; }
 

@@ -17,7 +17,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks, Option<string?> StartedBy)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks, Option<string?> StartedBy, Option<string?> UntilAt)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -28,10 +28,11 @@ internal static class PoolUnattendedCommands
             new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
             new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." },
             new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true },
-            new Option<string?>("--started-by") { Description = "What started this run, when not a person or the schedule (an auto-start passes its reason); recorded in the run's timeline.", Hidden = true });
+            new Option<string?>("--started-by") { Description = "What started this run, when not a person or the schedule (an auto-start passes its reason); recorded in the run's timeline.", Hidden = true },
+            new Option<string?>("--until-at") { Description = "The absolute stop time (ISO 8601) of the run this one replaces; it takes the place of the next --until time of day. Passed by the watchdog.", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, string? startedBy, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, string? startedBy, string? untilAt, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -305,6 +306,11 @@ internal static class PoolUnattendedCommands
                 IsProcessAlive = context.IsProcessAlive,
                 Clock = clock,
                 Until = stopAt,
+                UntilAt = stopAt is not null && untilAt is not null
+                    ? (DateTimeOffset.TryParse(untilAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var absolute)
+                        ? absolute
+                        : throw new UsageException($"--until-at \"{untilAt}\" is not a date and time (ISO 8601)."))
+                    : null,
                 OnStarted = RecordCommand,
                 Events = new PoolRunEventStore(workspace, project.Key),
                 History = new PoolRunHistoryStore(workspace),

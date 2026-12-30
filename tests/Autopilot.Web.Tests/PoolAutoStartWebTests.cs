@@ -141,6 +141,8 @@ public sealed class PoolAutoStartWebTests
                 Assert.Equal(until, args[args.IndexOf("--until") + 1]);
                 Assert.Equal("int/x", args[args.IndexOf("--integration-branch") + 1]);
                 Assert.Equal("v2", args[args.IndexOf("--release") + 1]);
+                // The recorded absolute stop time goes with it, so a slow start cannot move it to the next day.
+                Assert.Equal(deadline, DateTimeOffset.Parse(args[args.IndexOf("--until-at") + 1], System.Globalization.CultureInfo.InvariantCulture));
                 Assert.Equal("restarted by watchdog", args[args.IndexOf("--started-by") + 1]);
                 break;
             case "passed":

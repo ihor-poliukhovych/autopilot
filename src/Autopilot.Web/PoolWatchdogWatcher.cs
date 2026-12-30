@@ -90,7 +90,9 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
 
                 // Nobody watches a restarted run: it is always unattended, as the plain restart was.
                 IEnumerable<string> carried = recorded.Arguments.Contains("--unattended") ? recorded.Arguments : [.. recorded.Arguments, "--unattended"];
-                return options.Launcher.Launch(recorded.File, [.. carried, "--started-by", "restarted by watchdog"], recorded.WorkingDirectory);
+                // The recorded absolute stop time goes along: the new process would otherwise pick the next time of day after a slow start.
+                IEnumerable<string> stopAt = recorded.Deadline is { } absolute ? ["--until-at", absolute.ToString("O", System.Globalization.CultureInfo.InvariantCulture)] : [];
+                return options.Launcher.Launch(recorded.File, [.. carried, .. stopAt, "--started-by", "restarted by watchdog"], recorded.WorkingDirectory);
             }
 
             return options.Launcher.Launch(options.Program.File,
