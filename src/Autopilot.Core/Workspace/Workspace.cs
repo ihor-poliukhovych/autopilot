@@ -136,6 +136,7 @@ public sealed class Workspace
     public SqliteConnection Open()
     {
         Directory.CreateDirectory(Root);
+        PrivateFolder.Ensure(Root);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = DatabasePath,
