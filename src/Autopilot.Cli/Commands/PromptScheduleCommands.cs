@@ -336,6 +336,11 @@ internal static class PromptScheduleCommands
         var jobs = new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace), JobDefaults.WorkingDirectory(workspace));
         var removed = await jobs.RemoveScheduleAsync(id, default).ConfigureAwait(false);
         await (removed ? context.Out : context.Error).WriteLineAsync(removed ? $"Removed schedule {id} and its runs." : $"There is no schedule \"{id}\" in project {project.Key}.").ConfigureAwait(false);
+        if (jobs.RemoveNote is { } note)
+        {
+            await context.Error.WriteLineAsync(note).ConfigureAwait(false);
+        }
+
         return removed ? ExitCodes.Ok : ExitCodes.Failure;
     }
 

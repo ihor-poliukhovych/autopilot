@@ -162,7 +162,9 @@ export async function render({ view, key }) {
       // ADR 0225: a night job that could not open the workspace left a failure file newer than the last start; show it as failed with its reason.
       h('td', {}, (p.failures || []).map(f => h('div', { class: 'sub auto-summary pool-failed', role: 'status' },
         h('span', { class: 'chip bad' }, 'failed'), ` ${f.job} ${whenShort(f.at)} (Autopilot ${f.version}): ${firstLine(f.message, 240)}`))),
-      h('td', {}, h('span', { class: 'chip' + (p.installed ? ' ok' : '') }, p.installed ? 'in the scheduler' : 'not installed')));
+      h('td', {}, p.installedState === 'unknown'
+        ? [h('span', { class: 'chip' }, 'unknown'), h('div', { class: 'sub' }, firstLine(p.installedError || '', 240))]
+        : h('span', { class: 'chip' + (p.installed ? ' ok' : '') }, p.installed ? 'in the scheduler' : 'not installed')));
   }
 
   function row(s) {
@@ -300,7 +302,7 @@ export async function render({ view, key }) {
       isNew ? null : btn({ label: 'Delete', kind: 'danger', onclick: async () => {
         const yes = await ask({ title: `Delete ${s.name}?`, body: 'The schedule, its job in the scheduler and its runs are removed.', confirm: 'Delete', danger: true });
         if (!yes) return;
-        await act(() => del(`${base}/${encodeURIComponent(s.id)}`), 'Deleted.');
+        await act(async () => { const r = await del(`${base}/${encodeURIComponent(s.id)}`); if (r && r.note) toast(r.note, true); return r; }, 'Deleted.');
         selected = null; detail = null; draw();
       } }));
 

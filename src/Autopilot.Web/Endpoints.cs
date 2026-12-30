@@ -149,7 +149,10 @@ internal static class Endpoints
             };
         });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
-            new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
+        {
+            var (removed, note) = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false);
+            return new { removed, note };
+        });
     }
 
     internal static Func<ProjectRecord, object> SummaryWith(WebUiOptions o) => p => new
