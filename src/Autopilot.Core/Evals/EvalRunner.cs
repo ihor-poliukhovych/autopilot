@@ -84,9 +84,10 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             ThrowOnLeaks(snapshot, "project files", cases);
             commitSnapshots = await PrepareCommitCasesAsync(cases, sessionRoot, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is EvalAnswerKeyException or EvalCaseProblemException)
+        catch
         {
-            await DeleteFolderAsync(sessionRoot).ConfigureAwait(false);
+            // Also a cancel during the hidden test checks: the session folder must not stay behind.
+            await TryDeleteAsync(sessionRoot).ConfigureAwait(false);
             throw;
         }
 
@@ -112,7 +113,12 @@ public sealed class EvalRunner(EvalRunnerOptions options)
                     ct.ThrowIfCancellationRequested();
                     var caseSnapshot = evalCase.BaseCommit is { } baseCommit ? commitSnapshots[baseCommit] : snapshot;
                     var (result, commit) = await RunOnceAsync(evalCase, run, runs, caseSnapshot, sessionRoot, models, ct).ConfigureAwait(false);
-                    snapshotCommit = commit ?? snapshotCommit;
+                    if (evalCase.BaseCommit is null)
+                    {
+                        // The pair (hash, commit) describes the working-folder snapshot only; base snapshots are listed apart.
+                        snapshotCommit = commit ?? snapshotCommit;
+                    }
+
                     caseRuns.Add(result);
                     if (result.InfrastructureError is not null)
                     {
@@ -142,7 +148,10 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             runs,
             ModelNames(models),
             results,
-            stoppedEarly);
+            stoppedEarly)
+        {
+            BaseSnapshots = [.. commitSnapshots.Select(p => new EvalBaseSnapshot(p.Key, p.Value.Source, p.Value.Hash, p.Value.Files.Count))],
+        };
     }
 
     private static void ThrowOnLeaks(EvalSnapshot snapshot, string what, IReadOnlyList<EvalCase> cases)
@@ -171,7 +180,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             {
                 try
                 {
-                    baseSnapshot = await EvalSnapshot.CreateFromCommitAsync(options.ProjectRoot, Path.Combine(sessionRoot, $"snapshot-commit-{snapshots.Count + 1}"), baseCommit, ct).ConfigureAwait(false);
+                    baseSnapshot = await EvalSnapshot.CreateFromCommitAsync(options.ProjectRoot, Path.Combine(sessionRoot, $"snapshot-commit-{snapshots.Count + 1}"), baseCommit, ct, ConfigLoader.ConfigPath(options.ProjectRoot)).ConfigureAwait(false);
                 }
                 catch (GitException ex)
                 {
@@ -218,7 +227,7 @@ public sealed class EvalRunner(EvalRunnerOptions options)
                     problems.Add(new EvalCaseProblem(evalCase.Id, onSolution.Problem ?? $"The hidden tests fail on the accepted solution {solutionCommit}, so the case cannot be passed."));
                 }
 
-                await DeleteFolderAsync(Path.Combine(sessionRoot, "snapshot-solution")).ConfigureAwait(false);
+                await TryDeleteAsync(Path.Combine(sessionRoot, "snapshot-solution")).ConfigureAwait(false);
             }
         }
 
@@ -246,14 +255,31 @@ public sealed class EvalRunner(EvalRunnerOptions options)
             await snapshot.CreateRepositoryAsync(repo, options.Config.BaseBranch, ct).ConfigureAwait(false);
             CopyHidden(evalCase.HiddenFolder, repo);
             var result = await ShellRunner.RunAsync(options.Config.Commands.Test, repo, options.TestTimeout, GateFactsCollector.CommandEnvironment, ct, options.Config.PassEnvironment).ConfigureAwait(false);
-            Write($"{evalCase.Id}: hidden tests on the {label} snapshot: {(result.TimedOut ? "timed out" : result.Succeeded ? "pass" : "fail")}");
+            // Keep the output: a failure on the base can be a missing tool or a renamed solution, not the missing fix.
+            var log = Path.Combine(options.OutputFolder, evalCase.Id, $"hidden-tests-on-{label}.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+            await File.WriteAllTextAsync(log, $"== {options.Config.Commands.Test}\n{result.Output}\n-> {(result.TimedOut ? "timed out" : "exit code " + result.ExitCode.ToString(CultureInfo.InvariantCulture))}\n", ct).ConfigureAwait(false);
+            Write($"{evalCase.Id}: hidden tests on the {label} snapshot: {(result.TimedOut ? "timed out" : result.Succeeded ? "pass" : "fail (exit code " + result.ExitCode.ToString(CultureInfo.InvariantCulture) + ")")}; output in {Path.GetRelativePath(options.OutputFolder, log).Replace('\\', '/')}");
             return result.TimedOut
                 ? (false, $"The hidden tests timed out after {EvalReport.Duration(options.TestTimeout)} on the {label} snapshot.")
                 : (result.Succeeded, null);
         }
         finally
         {
-            await DeleteFolderAsync(folder).ConfigureAwait(false);
+            await TryDeleteAsync(folder).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Deletes a folder; a folder that cannot be deleted is left behind and never hides the error that is being reported.</summary>
+    private async Task TryDeleteAsync(string path)
+    {
+        try
+        {
+            await DeleteFolderAsync(path).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Write($"Could not delete {path} ({ex.Message}); delete it by hand.");
         }
     }
 

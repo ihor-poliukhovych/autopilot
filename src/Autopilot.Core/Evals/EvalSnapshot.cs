@@ -72,7 +72,7 @@ public sealed class EvalSnapshot
     /// working folder. The project's own index, branches and files are not touched (a temporary index file is used). Throws
     /// <see cref="GitException"/> when the commit does not exist.
     /// </summary>
-    public static async Task<EvalSnapshot> CreateFromCommitAsync(string projectRoot, string stagingFolder, string commit, CancellationToken ct)
+    public static async Task<EvalSnapshot> CreateFromCommitAsync(string projectRoot, string stagingFolder, string commit, CancellationToken ct, string? settingsFile = null)
     {
         var root = Path.GetFullPath(projectRoot);
         var env = new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["LC_ALL"] = "C" };
@@ -115,6 +115,20 @@ public sealed class EvalSnapshot
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 File.Copy(from, to, overwrite: true);
                 copied.Add(relative);
+            }
+
+            if (settingsFile is not null && File.Exists(settingsFile))
+            {
+                // The pipeline reads its settings from the copy it runs on; a commit from before the settings existed, or with
+                // settings that no longer validate, would stop the case. The current settings replace them.
+                const string settingsPath = ".autopilot/autopilot.json";
+                var settingsTo = Path.Combine(stagingFolder, settingsPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(settingsTo)!);
+                File.Copy(settingsFile, settingsTo, overwrite: true);
+                if (!copied.Contains(settingsPath, StringComparer.Ordinal))
+                {
+                    copied.Add(settingsPath);
+                }
             }
 
             copied.Sort(StringComparer.Ordinal);

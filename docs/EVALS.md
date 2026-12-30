@@ -97,12 +97,17 @@ The number of runs per case is `--runs N`, else `runs` in the optional
    only under `.autopilot/evals/`.
    A case with `baseCommit` gets a snapshot made the same way from the files of that commit (without `.autopilot/evals/` and
    `.autopilot/out/`), also checked for the answer key. Its temporary repository is still built from the snapshot only: one commit,
-   no remote, no alternates, so the agent cannot reach later commits of the project.
+   no remote, no alternates, so the agent cannot reach later commits of the project. The project's current
+   `.autopilot/autopilot.json` replaces the one of the base commit, so a commit from before the settings existed still runs. The
+   `task` text is never written back to a tracker: triage of that work item id is stored in the run copy only. The report lists
+   each base snapshot on its own line; the hash and commit of the "Snapshot" line describe the working folder only.
 
    **Hidden tests are checked in both directions** before any run starts, for a case with `baseCommit` and a `hidden/` folder: the
    hidden files are put on the snapshot of the base commit and the test command must **fail** there (tests that already pass prove
    nothing); when the case names `solutionCommit`, the same files on that commit's snapshot must **pass**. A case that does not do
    both, or a commit that does not exist, is a case problem: it is printed, no agent runs and `autopilot eval` exits with code 1.
+   Any failing exit counts as "fails on the base", so a missing tool or a renamed solution also passes that check; the output of
+   both checks is kept in the report folder (`<case>/hidden-tests-on-base.log`, `hidden-tests-on-solution.log`) to look at.
 2. It runs triage and, when triage says `agent-ready`, implement for the case's work item.
 3. A run passes when:
    - the triage label equals `expect.triage`, and

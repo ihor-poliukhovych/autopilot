@@ -5,9 +5,9 @@ namespace Autopilot.Core.Evals;
 /// <summary>
 /// The work items of a run with the one work item of an eval case replaced by the title and body kept in its
 /// <c>case.json</c>. The live task (later text, labels or comments that give the answer away, or no file at all) is never read
-/// for that id. The triage record is stored with the hash of the case.json text, so the implement step finds it current.
+/// for that id. Triage is never written back for that id.
 /// </summary>
-public sealed class EvalTaskOverrideSource(IWorkItemSource inner, string workItemId, EvalTaskText text, TriageStore? triage = null) : IWorkItemSource
+public sealed class EvalTaskOverrideSource(IWorkItemSource inner, string workItemId, EvalTaskText text) : IWorkItemSource
 {
     public async Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct)
     {
@@ -18,15 +18,10 @@ public sealed class EvalTaskOverrideSource(IWorkItemSource inner, string workIte
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) =>
         Is(id) ? Task.FromResult<WorkItem?>(Item()) : inner.GetAsync(id, ct);
 
-    public async Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct)
-    {
-        await inner.RecordTriageAsync(id, result, ct).ConfigureAwait(false);
-        if (triage is not null && Is(id))
-        {
-            // The inner source hashed the live (or base) task text; store the record again for the text of the case.
-            await triage.SaveAsync(Item(), result, ct).ConfigureAwait(false);
-        }
-    }
+    public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) =>
+        // The case's item is not a tracker item: a write would change the live item of that id. The pipeline stores its own triage
+        // record, hashed from the text of the case, before it calls this.
+        Is(id) ? Task.CompletedTask : inner.RecordTriageAsync(id, result, ct);
 
     private bool Is(string id) => string.Equals(id, workItemId, StringComparison.OrdinalIgnoreCase);
 

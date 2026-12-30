@@ -134,7 +134,7 @@ public static class EvalCommand
                     return made;
                 },
             }, token,
-            wrapItems: evalCase.Task is null ? null : items => new EvalTaskOverrideSource(items, evalCase.WorkItem, evalCase.Task, new Autopilot.Core.Local.TriageStore(root)),
+            wrapItems: evalCase.Task is null ? null : items => new EvalTaskOverrideSource(items, evalCase.WorkItem, evalCase.Task),
             adjustOptions: evalCase.History is null ? null : evalCase.History.ApplyTo),
         });
 

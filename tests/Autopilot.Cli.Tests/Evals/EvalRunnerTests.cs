@@ -211,6 +211,12 @@ public sealed class EvalRunnerTests
         Assert.All(laterFileSeen, seen => Assert.False(seen));
         Assert.True(File.Exists(Path.Combine(repo.Root, "src", "Later.txt")));
 
+        // The report names the base snapshot apart and does not pair the working folder's hash with a base commit.
+        Assert.Equal(string.Empty, result.SnapshotCommit);
+        var reported = Assert.Single(result.BaseSnapshots);
+        Assert.Equal(baseCommit, reported.BaseCommit);
+        Assert.Contains(reported.Hash[..12], EvalReport.Markdown(result), StringComparison.Ordinal);
+
         var copy = Path.Combine(run.KeptFolder!, "repo");
         Assert.Single((await Git(copy, "rev-list", "--all")).Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.DoesNotContain(later, await Git(copy, "rev-list", "--all"), StringComparison.Ordinal);
@@ -223,6 +229,13 @@ public sealed class EvalRunnerTests
         Assert.Contains("src/Calc.cs", snapshot.Files);
         Assert.DoesNotContain("src/Later.txt", snapshot.Files);
         Assert.DoesNotContain(snapshot.Files, f => f.StartsWith(".autopilot/evals/", StringComparison.Ordinal));
+
+        // The current settings replace the ones of the base commit (it may predate them or hold ones that no longer validate).
+        var settings = staging.Combine("current-settings.json");
+        File.WriteAllText(settings, "{ \"current\": true }");
+        var withSettings = await EvalSnapshot.CreateFromCommitAsync(repo.Root, staging.Combine("t"), baseCommit, CancellationToken.None, settings);
+        Assert.Contains(".autopilot/autopilot.json", withSettings.Files);
+        Assert.Equal("{ \"current\": true }", File.ReadAllText(Path.Combine(withSettings.Folder, ".autopilot", "autopilot.json")));
     }
 
     [Theory]
@@ -265,6 +278,21 @@ public sealed class EvalRunnerTests
             Assert.Contains("Unique body qx7 from the case file.", prompts[role], StringComparison.Ordinal);
             Assert.DoesNotContain("Add numbers", prompts[role], StringComparison.Ordinal);
             Assert.DoesNotContain("returns a + b", prompts[role], StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class RecordingSource(IWorkItemSource inner) : IWorkItemSource
+    {
+        public List<string> Recorded { get; } = [];
+
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => inner.ListOpenAsync(ct);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct)
+        {
+            Recorded.Add(id);
+            return Task.CompletedTask;
         }
     }
 
@@ -318,7 +346,15 @@ public sealed class EvalRunnerTests
     public async Task The_task_override_replaces_the_live_text_and_leaves_other_items_alone()
     {
         using var repo = await EvalTestProject.CreateAsync();
-        var source = new EvalTaskOverrideSource(new LocalWorkItemSource(repo.Root), "001", new EvalTaskText("Before", "Earlier body."));
+        var inner = new RecordingSource(new LocalWorkItemSource(repo.Root));
+        var source = new EvalTaskOverrideSource(inner, "001", new EvalTaskText("Before", "Earlier body."));
+
+        // Triage of the case's item is never written to the inner (live) source; another item still is.
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["x"], RiskLevel.Low);
+        await source.RecordTriageAsync("001", triage, CancellationToken.None);
+        Assert.Empty(inner.Recorded);
+        await source.RecordTriageAsync("002", triage, CancellationToken.None);
+        Assert.Equal(["002"], inner.Recorded);
 
         var item = await source.GetAsync("001", CancellationToken.None);
 
