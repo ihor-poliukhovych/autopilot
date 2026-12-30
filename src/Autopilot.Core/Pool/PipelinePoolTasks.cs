@@ -663,7 +663,8 @@ public sealed class PipelinePoolTasks(
             || (checkpoint.AssertionHold is null && checkpoint.GateResumes > 0)
             || (checkpoint.AssertionHold ?? checkpoint.GateStartedHead) is not { } held
             || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
-            || checkpoint.TextHash != TriageStore.TextHash(item))
+            || checkpoint.TextHash != TriageStore.TextHash(item)
+            || (checkpoint.AssertionHold is null && pipeline?.HasPersonNotes(item) == true))
         {
             return false;
         }

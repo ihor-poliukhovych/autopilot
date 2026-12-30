@@ -38,6 +38,11 @@ public sealed partial class AutopilotPipeline
             {
                 Write($"{item.Id}: {read.Why}, so the reviewer reads the whole change");
             }
+            else if (read.Files.Count == 0 && item.PersonNotes is { Count: > 0 })
+            {
+                // Nothing changed, but a person's points were not checked by the earlier approval: the reviewer reads the change.
+                Write($"{item.Id}: a person sent this back, so the reviewer reads the whole change");
+            }
             else if (read.Files.Count == 0)
             {
                 Write($"{item.Id}: reviewer not needed: nothing of this task changed since the gated head {CommitId.Short(delta.Record.GatedHead, 12)}");

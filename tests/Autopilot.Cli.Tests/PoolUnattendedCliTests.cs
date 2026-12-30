@@ -612,10 +612,10 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("3 was not parked.", again.Out, StringComparison.Ordinal);
     }
 
-    private static void BuilderRun(Ws ws, string id, DateTimeOffset at, bool? ends)
+    private static void BuilderRun(Ws ws, string id, DateTimeOffset at, bool? ends, string role = Autopilot.Core.Runs.AgentRunRoles.Builder)
     {
         var store = new Autopilot.Core.Runs.AgentRunStore(ws, "demo");
-        var run = store.Start(id, Autopilot.Core.Runs.AgentRunRoles.Builder, 1, 1, null, at);
+        var run = store.Start(id, role, 1, 1, null, at);
         if (ends is { } ok)
         {
             store.Finish(run, at.AddMinutes(5), ok, new Autopilot.Core.TokenUsage(1, 1, 0, 0), null, "m", ok ? null : "usage limit");
@@ -658,6 +658,19 @@ public sealed class PoolUnattendedCliTests : IDisposable
         // A finished run uses it up; a later comment is still new.
         var done = DateTimeOffset.UtcNow.AddHours(5);
         BuilderRun(ws, "1", done, true);
+        Assert.Empty(ProjectServices.PersonNotesOf(tasks, "1"));
+    }
+
+    [Fact]
+    public void A_finished_fix_run_of_the_test_first_pipeline_uses_a_comment_up()
+    {
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("fix"); // 1
+        tasks.Comment(1, "Before the run.");
+        Assert.Equal(["Before the run."], ProjectServices.PersonNotesOf(tasks, "1"));
+        BuilderRun(ws, "1", DateTimeOffset.UtcNow.AddHours(1), true, Autopilot.Core.Pipeline.AutopilotPipeline.FixStepId);
+
         Assert.Empty(ProjectServices.PersonNotesOf(tasks, "1"));
     }
 

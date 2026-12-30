@@ -283,7 +283,7 @@ public static class ProjectServices
         // limit never acted on them, so the next run gets them again. The cut-off is that run's start, because the comments
         // it got were written before it.
         var last = new Autopilot.Core.Runs.AgentRunStore(tasks.Workspace, tasks.ProjectKey).ForTask(id)
-            .Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder && r.EndedAt is not null && r.Succeeded == true)
+            .Where(r => (r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder || r.Role == Autopilot.Core.Pipeline.AutopilotPipeline.FixStepId) && r.EndedAt is not null && r.Succeeded == true)
             .Select(r => (DateTimeOffset?)r.StartedAt).DefaultIfEmpty().Max();
         return PersonNotes.After(detail.Comments, last, LocalTaskService.DefaultAuthor());
     }

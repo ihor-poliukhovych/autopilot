@@ -395,6 +395,33 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(head, await GitAsync("rev-parse", Branch));
     }
 
+    // A comment a person wrote after the cut-off gate is unread: the gate is not resumed alone, the change is reworked.
+    [Fact]
+    public async Task A_comment_after_a_cut_off_gate_makes_the_next_run_a_rework()
+    {
+        await InitAsync();
+        IReadOnlyList<string> notes = [];
+        var pipeline = await PipelineAsync(r =>
+        {
+            Edit(r.WorkingDirectory);
+            return Implemented();
+        }, facts: new CutOffOnceFacts(), adjust: o => o with { PersonNotes = _ => notes });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(Root), new TriageStore(Root), null, _git, config, integration);
+        Assert.True(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
+        _requests.Clear();
+        notes = ["Rename the helper."];
+
+        Assert.False(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
+        // The pool keeps the branch of the stopped run as the first attempt before the retry.
+        await _git.KeepBranchAsync(Branch, $"{Branch}-attempt-1", CancellationToken.None);
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains(AgentRole.Implementer, Roles());
+        Assert.Contains(AgentRole.Reviewer, Roles());
+    }
+
     // A gate that keeps killing the pool is resumed alone once; a second cut-off on the same head goes the normal way (budget).
     [Fact]
     public async Task A_gate_cut_off_twice_on_the_same_head_is_not_resumed_alone_a_second_time()
