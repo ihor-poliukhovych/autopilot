@@ -140,9 +140,10 @@ public sealed class DeltaAttemptTests : IDisposable
     }
 
     /// <summary>The pipeline as the pool runs it: its base is the integration branch. The first gate lets another task land.</summary>
-    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true, IPublisher? publisher = null) =>
+    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult>? implement = null, Func<AgentRunRequest, AgentRunResult>? triage = null, bool otherTaskLands = true, IReadOnlyList<string>? personNotes = null, IPublisher? publisher = null) =>
         new(new AutopilotPipelineOptions
         {
+            PersonNotes = personNotes is null ? null : _ => personNotes,
             ProjectRoot = Root,
             Config = _config with { BaseBranch = Integration },
             WorkItems = new LocalWorkItemSource(Root),
@@ -371,15 +372,19 @@ public sealed class DeltaAttemptTests : IDisposable
         Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low", sameScope });
 
     // The change passes the gate and waits; then a person edits the task text and the pool takes the task again.
-    private async Task<(AutopilotPipeline Pipeline, string Gated, int Before)> EditedAfterTheGateAsync(bool sameScope)
+    private async Task<(AutopilotPipeline Pipeline, string Gated, int Before)> EditedAfterTheGateAsync(bool sameScope, bool changeNothing = false, IReadOnlyList<string>? personNotes = null)
     {
         await InitAsync();
         var pipeline = Pipeline(
+            personNotes: personNotes,
             implement: request =>
             {
                 if (request.Prompt.Contains("Do A. Call the file own.txt.", StringComparison.Ordinal))
                 {
-                    Write(request.WorkingDirectory, "src/edit.txt", "edit\n");
+                    if (!changeNothing)
+                    {
+                        Write(request.WorkingDirectory, "src/edit.txt", "edit\n");
+                    }
                 }
                 else
                 {
@@ -479,6 +484,72 @@ public sealed class DeltaAttemptTests : IDisposable
         Assert.Contains("src/own.txt", roles[2].Prompt, StringComparison.Ordinal);
         using var evidence = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(RunFolder, "evidence.json")));
         Assert.False(evidence.RootElement.TryGetProperty("delta", out _));
+    }
+
+    [Fact]
+    public async Task A_finished_draft_sent_back_with_a_comment_is_reworked_on_the_kept_change()
+    {
+        // Task 1323: the kept branch merges with the base without a conflict, so the run took the finished change as final.
+        await InitAsync();
+        var first = Pipeline(otherTaskLands: false);
+        await first.TriageAsync(Id, CancellationToken.None);
+        Assert.Equal(ImplementOutcome.Published, (await first.ImplementAsync(Id, CancellationToken.None)).Outcome);
+        var gated = _gatedHeads[0];
+        await Tasks(first).PrepareRetryAsync(Id, CancellationToken.None);
+        var before = _requests.Count;
+        // A review the pool died in left its head behind; a send-back must not let the reviewer read only the fix since it.
+        await Autopilot.Core.Review.ReviewedHead.WriteAsync(RunFolder, gated);
+
+        var second = Pipeline(
+            implement: request =>
+            {
+                Write(request.WorkingDirectory, "src/rework.txt", "rework\n");
+                return Implemented();
+            },
+            otherTaskLands: false,
+            personNotes: ["Rename the helper as the person asked."]);
+        var result = await second.ImplementAsync(Id, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var runs = After(before);
+        Assert.Equal([AgentRole.Implementer, AgentRole.Reviewer], runs.Select(r => r.Role));
+        Assert.All(runs, r => Assert.Contains("Rename the helper as the person asked.", r.Prompt, StringComparison.Ordinal));
+        Assert.Contains("src/own.txt", runs[1].Prompt, StringComparison.Ordinal);
+        Assert.NotEqual(gated, _gatedHeads[^1]);
+        Assert.True(await _git.IsAncestorAsync(gated, _gatedHeads[^1]));
+    }
+
+    [Fact]
+    public async Task A_delta_with_nothing_changed_is_reviewed_in_full_when_a_person_sent_it_back()
+    {
+        // The earlier approval did not check the person's points, so "no reviewer needed" does not hold.
+        var (pipeline, _, before) = await EditedAfterTheGateAsync(sameScope: true, changeNothing: true, personNotes: ["Check the edge case."]);
+
+        await RunPoolAsync(pipeline);
+
+        var review = After(before).Last(r => r.Role == AgentRole.Reviewer);
+        Assert.StartsWith("Review this change.", review.Prompt, StringComparison.Ordinal);
+        Assert.Contains("Check the edge case.", review.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_approval_of_held_assertion_changes_is_no_send_back_when_the_pool_merge_conflicts()
+    {
+        // The approval is a comment of the person; it must not turn the delta attempt into a rework.
+        var approval = new Autopilot.Core.Tasks.TaskComment(1, 1, "ihor", Autopilot.Core.Tasks.PersonNotes.ApprovalPrefix + " (head abc):\n\n- t.cs: `1` -> `2`", DateTimeOffset.UtcNow, false);
+        var notes = Autopilot.Core.Tasks.PersonNotes.After([approval], null, "ihor");
+        Assert.Empty(notes);
+        await InitAsync();
+        var pipeline = Pipeline(personNotes: notes);
+        await pipeline.TriageAsync(Id, CancellationToken.None);
+
+        var result = await RunPoolAsync(pipeline);
+
+        Assert.Equal(Id, Assert.Single(result.Done).WorkItemId);
+        var roles = _requests.Where(r => r.Role != AgentRole.Triage).ToList();
+        Assert.Equal([AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], roles.Select(r => r.Role));
+        Assert.StartsWith("Review the new part of this change.", roles[3].Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(Prompts.PromptLibrary.PersonNotesHeading, roles[2].Prompt, StringComparison.Ordinal);
     }
 
     [Fact]

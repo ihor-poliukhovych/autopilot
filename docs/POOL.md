@@ -496,6 +496,11 @@ earlier reviews). They are binding: the reviewer says for each point whether it 
 blocking finding. Only comments of a person or the pool master count; comments of Autopilot itself and comments synced from a
 tracker do not (they stay untrusted text, ADR 0123).
 
+A finished draft that is sent back with such a comment is reworked even when its kept branch merges with main without a
+conflict: the kept change stays, and the implementer and the reviewer run again and read the comments. Without a new comment, a
+run that was really interrupted still goes on without a new implementer run, and a held assertion change a person approved goes
+back to the gate on the same head.
+
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list

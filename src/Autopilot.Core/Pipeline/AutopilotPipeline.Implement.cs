@@ -58,6 +58,8 @@ public sealed partial class AutopilotPipeline
     public Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct) => ImplementAsync(workItemId, ct, null);
 
     // The comments a person wrote since the last implementer run (ADR 0268). A failing read never stops the run.
+    public bool HasPersonNotes(WorkItem item) => WithPersonNotes(item).PersonNotes is { Count: > 0 };
+
     private WorkItem WithPersonNotes(WorkItem item)
     {
         try
@@ -292,7 +294,15 @@ public sealed partial class AutopilotPipeline
         saved = created.Saved;
         // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
         var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
-        if (retry is not null && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
+        // A comment a person wrote since the last implementer run makes this a rework: the kept change stays, but the implementer
+        // and the reviewer run again and read the comment (ADR 0268).
+        var sentBack = item.PersonNotes is { Count: > 0 };
+        if (sentBack && approvedHold is null && saved?.ImplementedHead is not null)
+        {
+            Write($"{id}: sent back with a comment: the finished change is reworked, implementer and reviewer run again");
+        }
+
+        if (retry is not null && !sentBack && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
             && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
         {
             // The change on the kept branch is the finished one: the implementer, and a finished review, are not run again.
@@ -325,7 +335,8 @@ public sealed partial class AutopilotPipeline
 
         // ADR 0153: only a run that continues an unfinished one reads just the fix. A new attempt, and a delta attempt
         // (which may need the whole change, ADR 0056), start their review over.
-        if (saved is null || delta is not null)
+        // A rework also starts it over: a review the pool died in left the head it began on, and that head was never judged.
+        if (saved is null || delta is not null || sentBack)
         {
             Autopilot.Core.Review.ReviewedHead.Delete(runFolder);
         }
@@ -424,6 +435,8 @@ public sealed partial class AutopilotPipeline
             || stored.TextHash != TriageStore.TextHash(item)
             || stored.GatedHead is not null || stored.MergeWaiting is not null
             || (stored.AssertionHold is not null && !RunCheckpoint.HoldApproved(options.AssertionApprovals, id))
+            // A cut-off gate: a person's comment since then is unread, so the change is reworked instead of gated again.
+            || (stored.AssertionHold is null && item.PersonNotes is { Count: > 0 })
             || (stored.AssertionHold ?? stored.GateStartedHead) is not { } held)
         {
             return null;
