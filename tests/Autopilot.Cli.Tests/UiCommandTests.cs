@@ -101,6 +101,26 @@ public sealed class UiCommandTests : IDisposable
     }
 
     [Fact]
+    public void The_systemd_unit_carries_path_and_dotnet_root_of_the_installing_shell()
+    {
+        var program = ("/usr/bin/autopilot", (IReadOnlyList<string>)[]);
+        var environment = new Dictionary<string, string?> { ["PATH"] = "/home/u/.local/bin:/usr/bin:/bin", ["DOTNET_ROOT"] = null };
+
+        var unit = UiAutostart.Plan(AutostartSystem.SystemdUser, "/home/u", "ad", program, "ws", environment).Content;
+
+        Assert.Contains("[Service]\nEnvironment=\"PATH=/home/u/.local/bin:/usr/bin:/bin\"\nExecStart=", unit.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("DOTNET_ROOT", unit, StringComparison.Ordinal);
+        Assert.True(UiAutostart.KeepsChildren(unit));
+
+        environment["DOTNET_ROOT"] = "/opt/d \"x\"\\%";
+        var both = UiAutostart.Plan(AutostartSystem.SystemdUser, "/home/u", "ad", program, "ws", environment).Content;
+        Assert.Contains("Environment=\"DOTNET_ROOT=/opt/d \\\"x\\\"\\\\%%\"\n", both, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("Environment=", UiAutostart.Plan(AutostartSystem.SystemdUser, "/home/u", "ad", program, "ws").Content, StringComparison.Ordinal);
+        Assert.Equal("ws", UiAutostart.WorkspaceOf(both));
+    }
+
+    [Fact]
     public void The_Windows_and_macOS_plans_are_what_they_were()
     {
         var program = ("C:\\tools\\autopilot.exe", (IReadOnlyList<string>)[]);

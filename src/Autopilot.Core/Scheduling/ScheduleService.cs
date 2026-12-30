@@ -838,9 +838,41 @@ internal sealed class CrontabLock : IDisposable
     public void Dispose() => _stream.Dispose();
 }
 
-/// <summary>One line in the user's crontab, marked with a comment so it can be found and replaced.</summary>
-public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null, string? lockPath = null, TimeSpan? lockWait = null) : IScheduler, IJobCommandReader
+/// <summary>The two variables a unit or a cron line carries so that claude and dotnet are found: PATH and DOTNET_ROOT.</summary>
+public static class InstallEnvironment
 {
+    public static readonly string[] Names = ["PATH", "DOTNET_ROOT"];
+
+    /// <summary>PATH and DOTNET_ROOT of this process; DOTNET_ROOT falls back to the root of the running runtime when it holds a dotnet file.</summary>
+    public static IReadOnlyDictionary<string, string?> FromProcess()
+    {
+        var root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+        if (string.IsNullOrEmpty(root))
+        {
+            try
+            {
+                var runtime = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory().TrimEnd('/', '\\');
+                var candidate = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(runtime)));
+                root = candidate is not null && File.Exists(Path.Combine(candidate, "dotnet")) ? candidate : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                root = null;
+            }
+        }
+
+        return new Dictionary<string, string?> { ["PATH"] = Environment.GetEnvironmentVariable("PATH"), ["DOTNET_ROOT"] = root };
+    }
+
+    /// <summary>True for a value that can be written on one line: not empty and without a line break.</summary>
+    public static bool IsWritable([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => !string.IsNullOrEmpty(value) && !value.Contains('\n') && !value.Contains('\r');
+}
+
+/// <summary>One line in the user's crontab, marked with a comment so it can be found and replaced.</summary>
+public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null, string? lockPath = null, TimeSpan? lockWait = null, IReadOnlyDictionary<string, string?>? environment = null) : IScheduler, IJobCommandReader
+{
+    private readonly IReadOnlyDictionary<string, string?> _environment = environment ?? InstallEnvironment.FromProcess();
+
     private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run = run ?? RunCrontabAsync;
 
     private readonly string _lockPath = lockPath ?? CrontabLock.DefaultPath;
@@ -862,11 +894,12 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
         var step = job.EveryMinutes is { } every && every < 1440
             ? (every < 60 ? $"*/{every} * * * *" : $"0 */{Math.Max(1, every / 60)} * * *")
             : null;
+        var command = EnvPrefix() + job.Command;
         lines.Add(job.OnLogon
-            ? $"@reboot {job.Command} {Marker(job.Name)}"
+            ? $"@reboot {command} {Marker(job.Name)}"
             : step is not null
-            ? $"{step} {job.Command} {Marker(job.Name)}"
-            : $"{int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)} {int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture)} * * {days} {job.Command} {Marker(job.Name)}");
+            ? $"{step} {command} {Marker(job.Name)}"
+            : $"{int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)} {int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture)} * * {days} {command} {Marker(job.Name)}");
         await WriteAsync(lines, ct).ConfigureAwait(false);
     }
 
@@ -898,12 +931,75 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
         var body = line.TrimEnd()[..^Marker(jobName).Length].Trim();
         if (body.StartsWith('@'))
         {
-            return body.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
+            var rest = body.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
+            return rest is null ? null : StripEnv(rest);
         }
 
         // Five time fields, then the command.
         var parts = body.Split(' ', 6, StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 6 ? parts[5] : null;
+        return parts.Length == 6 ? StripEnv(parts[5]) : null;
+    }
+
+    /// <summary>Our own <c>env 'PATH=..' 'DOTNET_ROOT=..' </c> prefix; empty when no variable is known.</summary>
+    private string EnvPrefix()
+    {
+        var words = new List<string>();
+        foreach (var name in InstallEnvironment.Names)
+        {
+            if (_environment.TryGetValue(name, out var value) && InstallEnvironment.IsWritable(value))
+            {
+                words.Add("'" + (name + "=" + value).Replace("'", "'\\''", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal) + "'");
+            }
+        }
+
+        return words.Count == 0 ? string.Empty : "env " + string.Join(' ', words) + " ";
+    }
+
+    /// <summary>Removes a leading <c>env</c> word and the <c>NAME=value</c> words (quoted or not) after it.</summary>
+    internal static string StripEnv(string command)
+    {
+        if (!command.StartsWith("env ", StringComparison.Ordinal))
+        {
+            return command;
+        }
+
+        var i = 3;
+        while (true)
+        {
+            var start = i;
+            while (start < command.Length && command[start] == ' ')
+            {
+                start++;
+            }
+
+            var match = System.Text.RegularExpressions.Regex.Match(command[start..], "^'?[A-Za-z_][A-Za-z0-9_]*=");
+            if (!match.Success)
+            {
+                return command[start..];
+            }
+
+            var j = start;
+            var quoted = false;
+            while (j < command.Length && (quoted || command[j] != ' '))
+            {
+                if (command[j] == '\'')
+                {
+                    quoted = !quoted;
+                }
+                else if (!quoted && command[j] == '\\')
+                {
+                    j++;
+                }
+
+                j++;
+            }
+
+            i = Math.Min(j, command.Length);
+            if (i >= command.Length)
+            {
+                return string.Empty;
+            }
+        }
     }
 
     private static string Marker(string name) => "# " + name;

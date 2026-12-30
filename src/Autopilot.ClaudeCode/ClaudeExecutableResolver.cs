@@ -15,10 +15,15 @@ public static class ClaudeExecutableResolver
         configured,
         Environment.GetEnvironmentVariable("PATH"),
         OperatingSystem.IsWindows(),
-        File.Exists);
+        File.Exists,
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
     /// <returns>The full path of a directly startable executable, or null when none was found.</returns>
-    public static string? Resolve(string configured, string? pathVariable, bool isWindows, Func<string, bool> fileExists)
+    public static string? Resolve(string configured, string? pathVariable, bool isWindows, Func<string, bool> fileExists) =>
+        Resolve(configured, pathVariable, isWindows, fileExists, null);
+
+    /// <summary>As above; outside Windows a bare name not found on PATH is also tried in <c>&lt;home&gt;/.local/bin</c>.</summary>
+    public static string? Resolve(string configured, string? pathVariable, bool isWindows, Func<string, bool> fileExists, string? home)
     {
         if (string.IsNullOrWhiteSpace(configured))
         {
@@ -39,7 +44,14 @@ public static class ClaudeExecutableResolver
 
         if (!isWindows)
         {
-            return directories.Select(d => Join(d, configured, isWindows)).FirstOrDefault(fileExists);
+            var onPath = directories.Select(d => Join(d, configured, isWindows)).FirstOrDefault(fileExists);
+            if (onPath is not null || string.IsNullOrEmpty(home))
+            {
+                return onPath;
+            }
+
+            var local = Join(Join(home, ".local/bin", isWindows), configured, isWindows);
+            return fileExists(local) ? local : null;
         }
 
         string extension = GetExtension(configured);
