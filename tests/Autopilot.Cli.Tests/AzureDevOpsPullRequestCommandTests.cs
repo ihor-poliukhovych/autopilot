@@ -75,6 +75,28 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_refuses_a_title_or_description_with_a_secret_before_any_request_and_passes_an_ordinary_one()
+    {
+        using var repo = await SetUpAsync();
+        var secret = "ghp_" + new string('e', 36);
+
+        var inDescription = await RunAsync("ado", "pr", "create", "--source", "autopilot/1", "--target", "main", "--title", "Fix", "--description", $"log {secret}", "--yes");
+        var inTitle = await RunAsync("ado", "pr", "create", "--source", "autopilot/1", "--target", "main", "--title", $"Fix {secret}", "--yes");
+
+        Assert.NotEqual(0, inDescription.Exit);
+        Assert.NotEqual(0, inTitle.Exit);
+        Assert.Contains("pull request description", inDescription.Err, StringComparison.Ordinal);
+        Assert.Contains("pull request title", inTitle.Err, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, inDescription.Err + inTitle.Err + inDescription.Out + inTitle.Out, StringComparison.Ordinal);
+        Assert.Empty(_client.Calls);
+
+        var ordinary = await RunAsync("ado", "pr", "create", "--source", "autopilot/1", "--target", "main", "--title", "Fix", "--description", "src/Auth/TokenService.cs:42: finding, cancellationToken: ct", "--yes");
+
+        Assert.Equal(0, ordinary.Exit);
+        Assert.Contains("CreateDraftPullRequestAsync", Writes(_client));
+    }
+
+    [Fact]
     public async Task Update_has_no_title_or_description_option()
     {
         using var repo = await SetUpAsync();
