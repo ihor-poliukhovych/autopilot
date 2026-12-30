@@ -2,6 +2,8 @@ using System.Text.Json;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
+using Autopilot.Core.Local;
+using Autopilot.Core.Process;
 
 namespace Autopilot.Cli.Tests.Evals;
 
@@ -158,6 +160,225 @@ public sealed class EvalRunnerTests
         var snapshot = await EvalSnapshot.CreateAsync(repo.Root, staging.Combine("s"), CancellationToken.None);
         Assert.DoesNotContain(snapshot.Files, f => f.Contains("/hidden/", StringComparison.Ordinal) || f.EndsWith(name, StringComparison.Ordinal));
         Assert.Empty(Directory.EnumerateFiles(staging.Combine("s"), name, SearchOption.AllDirectories));
+    }
+
+    /// <summary>The base commit, a later commit (adds src/Later.txt, removes task 002) and a solution commit (adds src/Fixed.txt) on main.</summary>
+    private static async Task<(string Base, string Later, string Solution)> AddHistoryAsync(TestRepo repo)
+    {
+        var baseCommit = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        repo.Write("src/Later.txt", "later\n");
+        File.Delete(Path.Combine(repo.Root, ".autopilot", "tasks", "002-rounding.md"));
+        await repo.GitAsync("add", "--all");
+        await repo.GitAsync("commit", "--quiet", "-m", "later");
+        var later = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        repo.Write("src/Fixed.txt", "fixed\n");
+        await repo.GitAsync("add", "--all");
+        await repo.GitAsync("commit", "--quiet", "-m", "solution");
+        return (baseCommit, later, (await repo.GitAsync("rev-parse", "HEAD")).Trim());
+    }
+
+    private static Task<EvalResult> RunCasesAsync(TestRepo repo, FakeAgentRunner runner, IReadOnlyList<EvalCase> cases, AutopilotConfig? config = null, bool keep = false) =>
+        new EvalRunner(EvalTestProject.Options(
+            repo, runner, Path.Combine(repo.WorktreeRoot, "..", "eval-out"), Path.Combine(repo.WorktreeRoot, "..", "eval-temp"), keep, config))
+            .RunAsync(cases, 1, CancellationToken.None);
+
+    private static AutopilotConfig FixedFileConfig { get; } = EvalTestProject.Config with
+    {
+        Commands = new CommandsConfig { Build = "echo build", Test = Shell.PrintFile("src/Fixed.txt") },
+    };
+
+    [Fact]
+    public async Task A_base_commit_case_runs_on_that_commit_in_a_repository_with_one_commit_and_no_remote_and_reads_the_task_from_case_json()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        var (baseCommit, later, _) = await AddHistoryAsync(repo);
+        // Task 002 no longer exists in the working folder: only the text of case.json can make triage ask a person.
+        var ask = set.Cases.Single(c => c.Id == "e02-ask") with { BaseCommit = baseCommit, Task = new EvalTaskText("Rounding", "Round money somehow.") };
+        var laterFileSeen = new List<bool>();
+        var runner = EvalTestProject.ScriptedRunner(request =>
+        {
+            laterFileSeen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Later.txt")));
+            return null;
+        });
+
+        var result = await RunCasesAsync(repo, runner, [ask], keep: true);
+
+        var run = Assert.Single(Assert.Single(result.Cases).Runs);
+        Assert.True(run.Passed, string.Join("; ", run.Reasons));
+        Assert.Equal(EvalOutcome.NeedsHuman, run.Outcome);
+        Assert.NotEmpty(laterFileSeen);
+        Assert.All(laterFileSeen, seen => Assert.False(seen));
+        Assert.True(File.Exists(Path.Combine(repo.Root, "src", "Later.txt")));
+
+        // The report names the base snapshot apart and does not pair the working folder's hash with a base commit.
+        Assert.Equal(string.Empty, result.SnapshotCommit);
+        var reported = Assert.Single(result.BaseSnapshots);
+        Assert.Equal(baseCommit, reported.BaseCommit);
+        Assert.Contains(reported.Hash[..12], EvalReport.Markdown(result), StringComparison.Ordinal);
+
+        var copy = Path.Combine(run.KeptFolder!, "repo");
+        Assert.Single((await Git(copy, "rev-list", "--all")).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.DoesNotContain(later, await Git(copy, "rev-list", "--all"), StringComparison.Ordinal);
+        Assert.False((await ProcessRunner.RunAsync("git", ["cat-file", "-e", later], copy)).Succeeded);
+        Assert.Equal(string.Empty, (await Git(copy, "remote")).Trim());
+        Assert.False(File.Exists(Path.Combine(copy, ".git", "objects", "info", "alternates")));
+
+        using var staging = new TempFolder();
+        var snapshot = await EvalSnapshot.CreateFromCommitAsync(repo.Root, staging.Combine("s"), baseCommit, CancellationToken.None);
+        Assert.Contains("src/Calc.cs", snapshot.Files);
+        Assert.DoesNotContain("src/Later.txt", snapshot.Files);
+        Assert.DoesNotContain(snapshot.Files, f => f.StartsWith(".autopilot/evals/", StringComparison.Ordinal));
+
+        // The current settings replace the ones of the base commit (it may predate them or hold ones that no longer validate).
+        var settings = staging.Combine("current-settings.json");
+        File.WriteAllText(settings, "{ \"current\": true }");
+        var withSettings = await EvalSnapshot.CreateFromCommitAsync(repo.Root, staging.Combine("t"), baseCommit, CancellationToken.None, settings);
+        Assert.Contains(".autopilot/autopilot.json", withSettings.Files);
+        Assert.Equal("{ \"current\": true }", File.ReadAllText(Path.Combine(withSettings.Folder, ".autopilot", "autopilot.json")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Triage_and_implement_read_the_text_of_case_json_not_the_live_or_base_task(bool taskMissingAtBase)
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        if (taskMissingAtBase)
+        {
+            File.Delete(Path.Combine(repo.Root, ".autopilot", "tasks", "001-add.md"));
+            await repo.GitAsync("add", "--all");
+            await repo.GitAsync("commit", "--quiet", "-m", "no task file");
+        }
+
+        var (baseCommit, _, solution) = await AddHistoryAsync(repo);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with
+        {
+            BaseCommit = baseCommit,
+            SolutionCommit = solution,
+            Task = new EvalTaskText("Zebra ledger (case.json)", "Unique body qx7 from the case file."),
+        };
+        var prompts = new Dictionary<AgentRole, string>();
+        var runner = EvalTestProject.ScriptedRunner(request =>
+        {
+            prompts[request.Role] = request.Prompt;
+            return null;
+        });
+
+        var result = await RunCasesAsync(repo, runner, [add], FixedFileConfig);
+
+        var run = Assert.Single(Assert.Single(result.Cases).Runs);
+        Assert.True(prompts.ContainsKey(AgentRole.Implementer), string.Join("; ", run.Reasons) + " " + run.Outcome + " " + run.TriageLabel);
+        Assert.Contains(AgentRole.Triage, prompts.Keys);
+        Assert.Contains(AgentRole.Implementer, prompts.Keys);
+        foreach (var role in new[] { AgentRole.Triage, AgentRole.Implementer })
+        {
+            Assert.Contains("Zebra ledger (case.json)", prompts[role], StringComparison.Ordinal);
+            Assert.Contains("Unique body qx7 from the case file.", prompts[role], StringComparison.Ordinal);
+            Assert.DoesNotContain("Add numbers", prompts[role], StringComparison.Ordinal);
+            Assert.DoesNotContain("returns a + b", prompts[role], StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class RecordingSource(IWorkItemSource inner) : IWorkItemSource
+    {
+        public List<string> Recorded { get; } = [];
+
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => inner.ListOpenAsync(ct);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct)
+        {
+            Recorded.Add(id);
+            return Task.CompletedTask;
+        }
+    }
+
+    private static async Task<string> Git(string folder, params string[] arguments)
+    {
+        var result = await ProcessRunner.RunAsync("git", arguments, folder);
+        Assert.True(result.Succeeded, result.Output);
+        return result.StandardOutput;
+    }
+
+    [Fact]
+    public async Task Hidden_tests_that_already_pass_on_the_base_commit_are_a_case_problem_and_no_agent_runs()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var (baseCommit, _, _) = await AddHistoryAsync(repo);
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with { BaseCommit = baseCommit, Task = new EvalTaskText("Add numbers", "Calc.Add") };
+        var runner = EvalTestProject.ScriptedRunner();
+
+        var ex = await Assert.ThrowsAsync<EvalCaseProblemException>(() => RunCasesAsync(repo, runner, [add]));
+
+        var problem = Assert.Single(ex.Problems);
+        Assert.Equal("e01-add", problem.CaseId);
+        Assert.Contains("already pass on the base commit", problem.Message, StringComparison.Ordinal);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_context_file_the_base_commit_does_not_have_is_a_case_problem_before_any_run()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var (baseCommit, _, _) = await AddHistoryAsync(repo);
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with { BaseCommit = baseCommit, Task = new EvalTaskText("Add numbers", "Calc.Add") };
+        var runner = EvalTestProject.ScriptedRunner();
+
+        // src/Later.txt is added after the base commit; the current settings name it.
+        var ex = await Assert.ThrowsAsync<EvalCaseProblemException>(() => RunCasesAsync(repo, runner, [add], EvalTestProject.Config with { Context = ["src/Later.txt"] }));
+
+        var problem = Assert.Single(ex.Problems);
+        Assert.Equal("e01-add", problem.CaseId);
+        Assert.Contains("src/Later.txt", problem.Message, StringComparison.Ordinal);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task Hidden_tests_must_fail_on_the_base_and_pass_on_the_named_solution_commit()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var (baseCommit, later, solution) = await AddHistoryAsync(repo);
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+        var add = set.Cases.Single(c => c.Id == "e01-add") with { BaseCommit = baseCommit, Task = new EvalTaskText("Add numbers", "Calc.Add") };
+        var refused = EvalTestProject.ScriptedRunner();
+
+        // The test command needs src/Fixed.txt: the base lacks it (fails, good), the later commit lacks it too.
+        var ex = await Assert.ThrowsAsync<EvalCaseProblemException>(() => RunCasesAsync(repo, refused, [add with { SolutionCommit = later }], FixedFileConfig));
+
+        Assert.Contains("fail on the accepted solution", Assert.Single(ex.Problems).Message, StringComparison.Ordinal);
+        Assert.Empty(refused.Requests);
+
+        var accepted = EvalTestProject.ScriptedRunner();
+        var result = await RunCasesAsync(repo, accepted, [add with { SolutionCommit = solution }], FixedFileConfig);
+
+        Assert.NotEmpty(accepted.Requests);
+        Assert.Single(result.Cases);
+    }
+
+    [Fact]
+    public async Task The_task_override_replaces_the_live_text_and_leaves_other_items_alone()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var inner = new RecordingSource(new LocalWorkItemSource(repo.Root));
+        var source = new EvalTaskOverrideSource(inner, "001", new EvalTaskText("Before", "Earlier body."));
+
+        // Triage of the case's item is never written to the inner (live) source; another item still is.
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["x"], RiskLevel.Low);
+        await source.RecordTriageAsync("001", triage, CancellationToken.None);
+        Assert.Empty(inner.Recorded);
+        await source.RecordTriageAsync("002", triage, CancellationToken.None);
+        Assert.Equal(["002"], inner.Recorded);
+
+        var item = await source.GetAsync("001", CancellationToken.None);
+
+        Assert.Equal(new WorkItem("001", "Before", "Earlier body.", []), item);
+        Assert.Equal("Rounding", (await source.GetAsync("002", CancellationToken.None))!.Title);
+        Assert.Single(await source.ListOpenAsync(CancellationToken.None), i => i.Id == "001");
     }
 
     [Fact]

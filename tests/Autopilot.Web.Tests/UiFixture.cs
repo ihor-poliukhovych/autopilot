@@ -148,9 +148,14 @@ public sealed class FakeScheduler : IScheduler
         return Task.CompletedTask;
     }
 
-    public Task<bool> RemoveAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.Remove(name));
+    /// <summary>When set, reading and removing fail with this message, as an unreadable crontab does.</summary>
+    public string? Fails { get; set; }
 
-    public Task<bool> ExistsAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.ContainsKey(name));
+    public Task<bool> RemoveAsync(string name, CancellationToken ct) =>
+        Fails is null ? Task.FromResult(Jobs.Remove(name)) : throw new Autopilot.Core.Workspace.WorkspaceException(Fails);
+
+    public Task<bool> ExistsAsync(string name, CancellationToken ct) =>
+        Fails is null ? Task.FromResult(Jobs.ContainsKey(name)) : throw new Autopilot.Core.Workspace.WorkspaceException(Fails);
 }
 
 /// <summary>An in-memory host over a temp workspace. No key by default, like the real UI on this computer; with a key the client is already signed in.</summary>

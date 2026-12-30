@@ -69,6 +69,14 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
 
         public int Calls { get; private set; }
 
+        public List<bool> WithChecks { get; } = [];
+
+        public Task<TaskPullRequestListing> ListAsync(string baseBranch, bool withChecks, CancellationToken ct)
+        {
+            WithChecks.Add(withChecks);
+            return ListAsync(baseBranch, ct);
+        }
+
         public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
         {
             Calls++;
@@ -102,6 +110,8 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
         Assert.Equal(task.Number, hit.Number);
         Assert.Equal(Url + task.Number, hit.PullRequestUrl);
         Assert.Equal(1, await closer.CloseAsync(found));
+        Assert.NotEmpty(_source.WithChecks);
+        Assert.DoesNotContain(true, _source.WithChecks);
         Assert.True(_tasks.Get(task.Number)!.Closed);
         Assert.False(_tasks.Get(other.Number)!.Closed);
         Assert.Contains(_tasks.Show(task.Number)!.History, h => h.Kind == "released" && h.Summary.Contains(Url + task.Number, StringComparison.Ordinal));
@@ -437,6 +447,21 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
         Assert.Equal("task/7-a", listing.PullRequests[0].Head);
         Assert.Equal(new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.Zero), listing.PullRequests[0].MergedAt);
         Assert.Null(listing.PullRequests[1].Head);
+        Assert.Contains("statusCheckRollup", calls[0], StringComparison.Ordinal);
+        Assert.Contains("mergeable", calls[0], StringComparison.Ordinal);
+        Assert.Contains("autoMergeRequest", calls[0], StringComparison.Ordinal);
+
+        var light = await source.ListAsync("main", false, CancellationToken.None);
+
+        Assert.Equal(2, calls.Count);
+        Assert.DoesNotContain("statusCheckRollup", calls[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("mergeable", calls[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("autoMergeRequest", calls[1], StringComparison.Ordinal);
+        Assert.Contains("headRefOid", calls[1], StringComparison.Ordinal);
+        Assert.Equal(["MERGED", "OPEN"], light.PullRequests.Select(p => p.State));
+        Assert.Empty(light.PullRequests[0].Checks!);
+        Assert.Null(light.PullRequests[0].Mergeable);
+        Assert.False(light.PullRequests[0].AutoMergeOn);
     }
 
     [Fact]

@@ -102,8 +102,9 @@ public static class TimeoutReport
     {
         try
         {
-            var diff = await Process.ProcessRunner.RunAsync("git", ["-c", "core.quotepath=false", "diff", "--stat", "HEAD"], worktree, ct: ct).ConfigureAwait(false);
-            var untracked = await Process.ProcessRunner.RunAsync("git", ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], worktree, ct: ct).ConfigureAwait(false);
+            // Hooks and core.fsmonitor are off in GitClient.RunAsync (ADR 0327).
+            var diff = await Autopilot.Core.Git.GitClient.RunAsync(worktree, ["-c", "core.quotepath=false", "diff", "--stat", "HEAD"], ct).ConfigureAwait(false);
+            var untracked = await Autopilot.Core.Git.GitClient.RunAsync(worktree, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], ct).ConfigureAwait(false);
             if (!diff.Succeeded || !untracked.Succeeded)
             {
                 return ["(git could not read the worktree)"];

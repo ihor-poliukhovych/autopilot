@@ -148,6 +148,31 @@ public sealed class ChildProfileTests : IDisposable
     }
 
     [Fact]
+    public async Task A_missed_run_has_no_time_limit_sees_the_environment_of_catch_up_and_ends_on_cancel()
+    {
+        Assert.Equal(Timeout.InfiniteTimeSpan, ShellRunner.MissedRunTimeout);
+
+        const string name = "AUTOPILOT_CATCHUP_TEST_VARIABLE";
+        Environment.SetEnvironmentVariable(name, "set-for-catch-up");
+        try
+        {
+            var echo = OperatingSystem.IsWindows() ? "echo %" + name + "%" : "echo $" + name;
+            var seen = await ShellRunner.RunMissedAsync(echo, Path.GetTempPath(), CancellationToken.None);
+            Assert.Equal("set-for-catch-up", seen.StandardOutput.Trim());
+            Assert.False(seen.TimedOut);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            var sleep = OperatingSystem.IsWindows() ? "ping -n 60 127.0.0.1" : "sleep 60";
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => ShellRunner.RunMissedAsync(sleep, Path.GetTempPath(), cts.Token));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+
+    [Fact]
     public async Task The_default_launcher_of_the_gate_isolates_the_profile()
     {
         var launch = new ShellLaunch(EchoProfileCommand, Path.GetTempPath(), TimeSpan.FromSeconds(60), null, null);

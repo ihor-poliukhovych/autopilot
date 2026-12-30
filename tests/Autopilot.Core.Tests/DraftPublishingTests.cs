@@ -104,6 +104,27 @@ public sealed class DraftPublishingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stored_draft_with_a_secret_is_refused_and_the_advice_names_the_saved_file_to_correct()
+    {
+        var id = LocalDraft();
+        var path = Path.Combine(ProjectPaths.RunFolder(_repo, id, null), "PULL_REQUEST.md");
+        var secret = "ghp_" + new string('f', 36);
+        File.AppendAllText(path, $"\nCopied: {secret}\n");
+        var service = new DraftPublishing(_repo, null, Config("github"), _runs, _workspace, "shop", _tasks, Run());
+
+        var refused = await service.PublishAsync(id, default);
+
+        Assert.Equal(DraftPublishStatus.Refused, refused.Status);
+        Assert.Contains(path, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("pull request body", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_calls, c => c.StartsWith("git push", StringComparison.Ordinal) || c.StartsWith("gh pr create", StringComparison.Ordinal));
+
+        File.WriteAllText(path, File.ReadAllText(path).Replace(secret, "[REDACTED:token]", StringComparison.Ordinal));
+        Assert.Equal(DraftPublishStatus.Published, (await service.PublishAsync(id, default)).Status);
+    }
+
+    [Fact]
     public async Task Publish_refuses_a_local_publisher_and_a_task_without_a_passed_gate()
     {
         var id = LocalDraft();

@@ -82,12 +82,16 @@ public sealed partial class GitHubPublisher : IPublisher
 
             EnsureAgentBranch(request.BranchName);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
+
+            // ADR 0325: the text is checked before the push, so a refused text leaves nothing on the remote.
+            var title = Title(request);
+            var body = Body(request, repository);
+            EnsureNeutral(title, body);
+
             var branch = await ResolveBranchAsync(request.BranchName, ct).ConfigureAwait(false);
             await SwitchOffAutoMergeAsync(repository, branch, ct).ConfigureAwait(false);
             var judged = await PushAsync(branch, request.WorkItem.Id, ct).ConfigureAwait(false);
 
-            var title = Title(request);
-            var body = Body(request, repository);
             var (url, opened) = await EnsurePullRequestAsync(repository, branch, title, body, ct).ConfigureAwait(false);
             string? closeError = null;
             if (opened)
@@ -102,6 +106,17 @@ public sealed partial class GitHubPublisher : IPublisher
         {
             return new PublishResult(false, string.Empty, ex.Message);
         }
+        catch (PublishedTextRefusedException ex)
+        {
+            return new PublishResult(false, string.Empty, ex.Message, Refused: true);
+        }
+    }
+
+    /// <summary>Refuses a title or body that holds a secret (ADR 0325). Also called where the text is handed to gh.</summary>
+    private static void EnsureNeutral(string title, string body)
+    {
+        PublishedText.Ensure("pull request title", title);
+        PublishedText.Ensure("pull request body", body);
     }
 
     /// <summary>
@@ -253,16 +268,22 @@ public sealed partial class GitHubPublisher : IPublisher
         {
             EnsureAgentBranch(branch);
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
+            var body = BodyOf(pullRequestMarkdown, item, repository);
+            EnsureNeutral(title, body);
             var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
             await SwitchOffAutoMergeAsync(repository, resolved, ct).ConfigureAwait(false);
             await PushAsync(resolved, item.Id, ct).ConfigureAwait(false);
-            var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
+            var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, body, ct, updateExisting: false).ConfigureAwait(false);
             string? closeError = opened ? await CloseSupersededAsync(repository, resolved, url, ct).ConfigureAwait(false) : null;
             return new PublishResult(true, url, closeError,string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
         }
         catch (GitHubPublishException ex)
         {
             return new PublishResult(false, string.Empty, ex.Message);
+        }
+        catch (PublishedTextRefusedException ex)
+        {
+            return new PublishResult(false, string.Empty, ex.Message, Refused: true);
         }
     }
 
@@ -466,6 +487,7 @@ public sealed partial class GitHubPublisher : IPublisher
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
     private async Task<(string Url, bool Opened)> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
     {
+        EnsureNeutral(title, body); // the last check, right where the text goes into gh's arguments and the body file
         var list = await GhAsync(BranchListArguments(repository, branch), ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
@@ -619,9 +641,14 @@ public sealed partial class GitHubPublisher : IPublisher
         }
     }
 
-    private Task<ProcessResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
-        _run("git", arguments, _projectRoot, GitTimeout,
-            new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["GCM_INTERACTIVE"] = "never", ["LC_ALL"] = "C" }, ct);
+    // Hooks and core.fsmonitor are off for every git call here, the push and the branch rename included (ADR 0327):
+    // --no-verify does not stop the reference-transaction hook.
+    private Task<ProcessResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct)
+    {
+        var environment = new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["GCM_INTERACTIVE"] = "never", ["LC_ALL"] = "C" };
+        Autopilot.Core.Git.GitHooks.Configure(environment, hooksOff: true);
+        return _run("git", arguments, _projectRoot, GitTimeout, environment, ct);
+    }
 
     private Task<ProcessResult> GhAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
         _run("gh", arguments, _projectRoot, GhTimeout,

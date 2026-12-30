@@ -92,6 +92,44 @@ public sealed class EvalCaseLoaderTests
     }
 
     [Fact]
+    public async Task A_case_reads_its_base_commit_solution_commit_and_task_text_and_needs_no_live_task()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/c01-past/case.json"] = """
+                { "workItem": "900", "baseCommit": "abc1234", "solutionCommit": "def5678",
+                  "task": { "title": "Old title", "body": "Old body." },
+                  "expect": { "triage": "agent-ready", "outcome": ["published"] } }
+                """,
+            [".autopilot/evals/c01-past/hidden/tests/acceptance.txt"] = "x\n",
+        });
+
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+
+        Assert.Empty(set.Problems);
+        var past = set.Cases.Single(c => c.Id == "c01-past");
+        Assert.Equal("abc1234", past.BaseCommit);
+        Assert.Equal("def5678", past.SolutionCommit);
+        Assert.Equal(new EvalTaskText("Old title", "Old body."), past.Task);
+        Assert.All(set.Cases.Where(c => c.Id != "c01-past"), c => Assert.Null(c.BaseCommit));
+    }
+
+    [Theory]
+    [InlineData("""{ "workItem": "001", "baseCommit": "abc1234", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""", "needs \"task\"")]
+    [InlineData("""{ "workItem": "001", "solutionCommit": "abc1234", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""", "\"solutionCommit\" needs a \"baseCommit\"")]
+    [InlineData("""{ "workItem": "001", "baseCommit": "--all", "task": { "title": "t", "body": "b" }, "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""", "\"baseCommit\" must be a commit")]
+    [InlineData("""{ "workItem": "001", "task": { "title": "", "body": "b" }, "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""", "\"task\" needs a \"title\"")]
+    public async Task A_base_commit_without_task_text_and_other_bad_commit_fields_are_problems(string json, string expected)
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string> { [".autopilot/evals/c02-bad/case.json"] = json });
+
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+
+        Assert.Contains(set.Problems, p => p.CaseId == "c02-bad" && p.Message.Contains(expected, StringComparison.Ordinal));
+        Assert.DoesNotContain(set.Cases, c => c.Id == "c02-bad");
+    }
+
+    [Fact]
     public async Task Folder_without_case_json_is_a_problem()
     {
         using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string> { [".autopilot/evals/x02-empty/readme.txt"] = "nothing" });

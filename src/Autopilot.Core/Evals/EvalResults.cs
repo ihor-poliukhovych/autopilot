@@ -58,6 +58,9 @@ public sealed record EvalCaseResult(EvalCase Case, int PlannedRuns, IReadOnlyLis
     private double? Mean(Func<EvalRunResult, double> value) => GradedRuns.Count == 0 ? null : GradedRuns.Average(value);
 }
 
+/// <summary>The snapshot made from a base commit: the name the case used, what it resolved to ("commit abc..."), the hash of the files and their count.</summary>
+public sealed record EvalBaseSnapshot(string BaseCommit, string Source, string Hash, int Files);
+
 /// <summary>Everything one <c>autopilot eval</c> produced.</summary>
 public sealed record EvalResult(
     DateTimeOffset StartedAt,
@@ -74,6 +77,9 @@ public sealed record EvalResult(
     /// <summary>Set when the eval stopped before all runs because of an infrastructure error.</summary>
     string? StoppedEarly)
 {
+    /// <summary>The snapshot of each base commit the cases named, as it was resolved at the start of the eval.</summary>
+    public IReadOnlyList<EvalBaseSnapshot> BaseSnapshots { get; init; } = [];
+
     /// <summary>pass@1: the mean pass rate over the cases that have at least one graded run.</summary>
     public double? PassAt1
     {

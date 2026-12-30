@@ -441,8 +441,10 @@ public sealed record PublishRequest(
 /// <summary>
 /// The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).
 /// <paramref name="AutoMerge"/> is the auto-merge decision (ADR 0235); null when the setting is off or the publisher does not decide.
+/// <paramref name="Refused"/> is true when the publisher refused the text because it holds a secret (ADR 0325): nothing was pushed or posted,
+/// <paramref name="Error"/> is the reason, and a new attempt would meet the same refusal, so the pool parks the task for a person.
 /// </summary>
-public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null, PullRequests.AutoMergeDecision? AutoMerge = null);
+public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null, PullRequests.AutoMergeDecision? AutoMerge = null, bool Refused = false);
 
 public interface IPublisher
 {

@@ -107,6 +107,11 @@ public static class EvalReport
         text.AppendLine($"- Date: {result.StartedAt.ToString("yyyy-MM-dd HH:mm", Invariant)} (UTC{result.StartedAt.ToString("zzz", Invariant)})");
         text.AppendLine($"- Tool version: {result.ToolVersion}");
         text.AppendLine($"- Snapshot: `{CommitId.Short(result.SnapshotHash, 12)}` (SHA-256 of {Count(result.SnapshotFiles)} files from {result.SnapshotSource}{(result.SnapshotCommit.Length > 0 ? $", commit `{CommitId.Short(result.SnapshotCommit, 12)}`" : string.Empty)})");
+        foreach (var baseSnapshot in result.BaseSnapshots)
+        {
+            text.AppendLine($"- Base snapshot `{baseSnapshot.BaseCommit}`: `{CommitId.Short(baseSnapshot.Hash, 12)}` (SHA-256 of {Count(baseSnapshot.Files)} files from {baseSnapshot.Source})");
+        }
+
         text.AppendLine($"- Models: {string.Join(", ", result.Models.Select(m => $"{m.Key} `{m.Value}`"))}");
         text.AppendLine($"- Runs per case: {n}");
         text.AppendLine($"- Wall time: {Duration(result.WallTime)}");
@@ -213,6 +218,7 @@ public static class EvalReport
             date = result.StartedAt,
             toolVersion = result.ToolVersion,
             snapshot = new { hash = result.SnapshotHash, source = result.SnapshotSource, files = result.SnapshotFiles, commit = result.SnapshotCommit },
+            baseSnapshots = result.BaseSnapshots.Select(b => new { baseCommit = b.BaseCommit, source = b.Source, hash = b.Hash, files = b.Files }).ToList(),
             models = result.Models,
             runsPerCase = result.RunsPerCase,
             wallSeconds = Round(result.WallTime.TotalSeconds),

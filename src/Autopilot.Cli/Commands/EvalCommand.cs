@@ -124,7 +124,7 @@ public static class EvalCommand
             Keep = keep,
             ToolVersion = ToolVersion(),
             Log = context.Out,
-            CreatePipeline = (root, worktreeRoot, history, token) => ProjectServices.CreatePipelineAsync(root, context with
+            CreatePipeline = (root, worktreeRoot, evalCase, token) => ProjectServices.CreatePipelineAsync(root, context with
             {
                 WorktreeRoot = worktreeRoot,
                 RunnerFactory = () =>
@@ -133,7 +133,9 @@ public static class EvalCommand
                     tracked.Add(made);
                     return made;
                 },
-            }, token, adjustOptions: history is null ? null : history.ApplyTo),
+            }, token,
+            wrapItems: evalCase.Task is null ? null : items => new EvalTaskOverrideSource(items, evalCase.WorkItem, evalCase.Task),
+            adjustOptions: evalCase.History is null ? null : evalCase.History.ApplyTo),
         });
 
         EvalResult result;
@@ -144,6 +146,16 @@ public static class EvalCommand
         catch (EvalAnswerKeyException ex)
         {
             await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+            return ExitCodes.Failure;
+        }
+        catch (EvalCaseProblemException ex)
+        {
+            foreach (var problem in ex.Problems)
+            {
+                await context.Error.WriteLineAsync($"{problem.CaseId}: {problem.Message}").ConfigureAwait(false);
+            }
+
+            await context.Error.WriteLineAsync("No agent ran. Fix the cases above (see docs/EVALS.md), or run another case with --case <id>.").ConfigureAwait(false);
             return ExitCodes.Failure;
         }
         finally
