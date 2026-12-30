@@ -110,6 +110,32 @@ public sealed class ScheduleApiTests
     }
 
     [Fact]
+    public async Task An_unreadable_scheduler_shows_unknown_with_its_error_and_a_removal_says_the_line_may_be_left()
+    {
+        await using var ui = await WithProjectAsync();
+        var service = new ScheduleService(ui.Workspace, "demo", ui.Scheduler);
+        await service.SetAsync(service.Plan("03:00", null, "autopilot pool run --scheduled"), default);
+        await ui.PostAsync(Api, Body("hello"));
+        ui.Scheduler.Fails = "crontab -l failed: permission denied";
+
+        var (status, list) = await ui.GetAsync(Api);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var pool = list.GetProperty("pool");
+        Assert.Equal("unknown", pool.GetProperty("installedState").GetString());
+        Assert.Contains("permission denied", pool.GetProperty("installedError").GetString());
+
+        var (_, poolView) = await ui.GetAsync("/api/projects/demo/pool/schedule");
+        Assert.Contains("permission denied", poolView.GetProperty("unknown").GetString());
+
+        var (_, removed) = await ui.SendAsync(HttpMethod.Delete, "/api/projects/demo/pool/schedule");
+        Assert.True(removed.GetProperty("removed").GetBoolean());
+        Assert.Contains("line may be left", removed.GetProperty("note").GetString());
+
+        var (_, deleted) = await ui.SendAsync(HttpMethod.Delete, Api + "/hello");
+        Assert.Contains("line may be left", deleted.GetProperty("note").GetString());
+    }
+
+    [Fact]
     public async Task Extra_commands_are_saved_kept_on_a_change_without_them_and_a_shell_operator_is_refused_naming_the_line()
     {
         await using var ui = await WithProjectAsync();

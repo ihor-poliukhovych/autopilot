@@ -185,7 +185,7 @@ export function scheduleBlock(key, s, schedule, reload) {
   const cancelRun = () => h('button', { type: 'button', class: 'danger sm', onclick: async () => {
     const ok = await ask({ title: 'Cancel the scheduled run?', confirm: 'Cancel it', danger: true, body: h('p', {}, 'The job is removed from the system scheduler.') });
     if (!ok) return;
-    try { await del(`${base(key)}/schedule`); toast('Cancelled.'); await reload(); } catch (e) { toast(e.message, true); }
+    try { const r = await del(`${base(key)}/schedule`); toast('Cancelled.'); if (r && r.note) toast(r.note, true); await reload(); } catch (e) { toast(e.message, true); }
   } }, 'Cancel the run');
   const form = h('div', { class: 'pool-sched', id: 'pool-schedule-form', hidden: true },
     schedule.set ? scheduleDetails(schedule, cancelRun) : null,
@@ -236,6 +236,7 @@ function scheduleDetails(s, cancelRun) {
   return h('div', { class: 'pool-sched-now' },
     h('p', { class: 'hint' }, `${p.limit ? `At most ${p.limit} tasks. ` : ''}${p.unattended ? 'Without a person. ' : ''}`,
       s.next ? `Next: ${new Date(s.next).toLocaleString()}. ` : 'No later run. ',
-      s.installedInOs ? badge('installed', 'ok') : badge('missing in the system scheduler: schedule it again', 'warn')),
+      s.unknown ? badge(`unknown: ${s.unknown}`, 'warn')
+        : s.installedInOs ? badge('installed', 'ok') : badge('missing in the system scheduler: schedule it again', 'warn')),
     cancelRun());
 }

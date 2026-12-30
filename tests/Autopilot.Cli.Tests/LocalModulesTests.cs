@@ -147,6 +147,49 @@ public sealed class LocalPublisherTests
     }
 
     [Fact]
+    public async Task The_task_history_of_the_modules_shows_a_refusal_of_the_remote_and_no_draft()
+    {
+        using var temp = new TempFolder();
+        var workspace = new Autopilot.Core.Workspace.Workspace(temp.Combine("ws"));
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, "demo");
+        var task = tasks.Add("Change");
+        var calls = new List<string>();
+        Task<Autopilot.Core.Process.ProcessResult> Gh(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
+        {
+            var list = args.ToArray();
+            calls.Add(file + " " + string.Join(' ', list));
+            var output = string.Join(' ', list.Take(2)) switch
+            {
+                "remote get-url" => "https://github.com/acme/widgets.git\n",
+                "pr list" => "[]",
+                _ => string.Empty,
+            };
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, output, string.Empty, output, false, TimeSpan.Zero));
+        }
+
+        var config = new Autopilot.Core.Config.AutopilotConfig
+        {
+            Modules = new Autopilot.Core.Config.ModulesConfig { Publisher = new Autopilot.Core.Config.ModuleConfig { Type = "github" } },
+        };
+        var (_, publisher) = Autopilot.Cli.ProjectServices.CreateModules(temp.Path, config, temp.Combine("data"), tasks, Gh);
+        var secret = "ghp_" + new string('a', 36);
+        var evidence = new Evidence(task.Id, new TriageResult(TriageLabel.AgentReady, "Clear.", ["ok"], RiskLevel.Low),
+            new SelfReview($"Done. Copied from the log: {secret}", ["T.A"], []), null);
+
+        var result = await publisher.PublishAsync(
+            new PublishRequest(new WorkItem(task.Id, "Change", "b", []), "autopilot/" + task.Id, "diff --git a/x b/x\n", new GateDecision(GateOutcome.Passed, []), evidence), CancellationToken.None);
+
+        Assert.True(result.Refused);
+        Assert.False(result.Succeeded);
+        var history = tasks.Show(task.Number)!.History;
+        var refusal = Assert.Single(history, h => h.Summary.Contains("refused", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("pull request body", refusal.Detail ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, refusal.Detail ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(history, h => h.Summary.StartsWith("Draft on branch", StringComparison.Ordinal));
+        Assert.DoesNotContain(calls, c => c.Contains("push", StringComparison.Ordinal) || c.Contains("pr create", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Publish_writes_the_bundle_and_returns_its_folder()
     {
         using var temp = new TempFolder();

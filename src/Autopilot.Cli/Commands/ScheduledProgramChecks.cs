@@ -108,7 +108,21 @@ internal static class ScheduledProgramChecks
             var scheduler = BackendCommands.SchedulerFor(context);
             foreach (var project in new ProjectRegistry(workspace).List())
             {
-                foreach (var missing in await MissingSchedules.FindAsync(workspace, project.Key, scheduler, ct).ConfigureAwait(false))
+                IReadOnlyList<MissingSchedule> found;
+                try
+                {
+                    found = await MissingSchedules.FindAsync(workspace, project.Key, scheduler, ct).ConfigureAwait(false);
+                }
+                catch (WorkspaceException ex) when (new ScheduleService(workspace, project.Key, scheduler).HasPlan() || new PromptScheduleStore(workspace, project.Key).List().Count > 0)
+                {
+                    // An unreadable scheduler is unknown, not "missing": say so and go on.
+                    lines.Add(new CheckResult(CheckStatus.Warn, "schedule state unknown",
+                        $"{scheduler.Description} could not be read for project {project.Key}: {ex.Message}",
+                        "Fix the reason (for example run 'crontab -l' by hand), then run doctor again."));
+                    continue;
+                }
+
+                foreach (var missing in found)
                 {
                     lines.Add(new CheckResult(CheckStatus.Warn, "schedule not installed",
                         $"{missing.Description} is stored in the workspace but {scheduler.Description} has no job '{missing.JobName}' for it (project {project.Key})",
@@ -209,12 +223,19 @@ public static partial class DoctorCommand
     /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> WithScheduleChecksAsync(IReadOnlyList<CheckResult> results, Workspace? workspace, CliContext context, CancellationToken ct)
     {
-        if (workspace is null)
+        // The unit belongs to the user, not to a project: it is checked also when doctor has no workspace.
+        var lines = workspace is null ? new List<CheckResult>() : (await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false)).ToList();
+        var folders = context.UserFolders ?? (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        if (UiAutostart.UnitCheck(context.AutostartSystem ?? UiAutostart.Current(), folders.Home) is { } unit)
+        {
+            lines.Add(unit);
+        }
+
+        if (lines.Count == 0)
         {
             return results;
         }
 
-        var lines = await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false);
         foreach (var line in lines)
         {
             await context.Out.WriteLineAsync(Format(line)).ConfigureAwait(false);

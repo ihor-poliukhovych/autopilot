@@ -1,4 +1,5 @@
 using System.Globalization;
+using Autopilot.Core.PullRequests;
 
 namespace Autopilot.AzureDevOps;
 
@@ -12,6 +13,8 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
     public async Task<DraftPullRequestResult> EnsureDraftAsync(DraftPullRequestRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        PublishedText.Ensure("pull request title", request.Title);
+        PublishedText.Ensure("pull request description", request.Description);
         var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
         var target = StripHeads(request.TargetBranch);
         var source = StripHeads(request.SourceBranch);
@@ -32,6 +35,8 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
     public async Task<DraftPullRequestResult> UpdateDescriptionAsync(int pullRequestId, string description, string? title, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(description);
+        PublishedText.Ensure("pull request description", description);
+        PublishedText.Ensure("pull request title", title);
         var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
         var current = await client.GetPullRequestAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false);
         if (!string.Equals(current.Status, "active", StringComparison.OrdinalIgnoreCase))
@@ -68,6 +73,9 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
             throw new ArgumentException("The side must be \"new\" or \"old\".", nameof(side));
         }
 
+        PublishedText.Ensure("review comment file", filePath);
+        PublishedText.Ensure("review comment", text);
+
         var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
         var marker = LineThreadMarker(key);
         var threads = await client.GetPullRequestThreadsAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false);
@@ -89,6 +97,7 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        PublishedText.Ensure("review summary", text);
         var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
         var marker = ThreadMarker(key);
         var threads = await client.GetPullRequestThreadsAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false);

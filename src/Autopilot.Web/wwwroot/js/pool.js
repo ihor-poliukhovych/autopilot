@@ -937,8 +937,12 @@ export async function render({ view, key, rest = [] }) {
     } catch (e) { toast(e.message, true); }
   }
 
+  let loadGeneration = 0;
   async function load() {
-    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null)]);
+    const mine = ++loadGeneration;
+    // The insights take over a second; the page is drawn without them and the panel is added when they arrive.
+    const insightsRead = get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null);
+    const [nextItems, nextStatus, nextTasks] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
@@ -949,8 +953,12 @@ export async function render({ view, key, rest = [] }) {
     holder.append(top, notices, poolBanner(), nothing, dash,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
-        h('div', { class: 'pool-col' }, events, facts)),
-      ...(nextInsights ? [insightsPanel(nextInsights, { key, load: async weeks => (await get(releaseUrl(key, `${base(key)}/insights?weeks=${weeks}`))).funnel })] : []));
+        h('div', { class: 'pool-col' }, events, facts)));
+    // Not awaited: load() returns when the page is drawn. Nothing is added when the page was left or a newer load redrew the holder.
+    insightsRead.then(nextInsights => {
+      if (!nextInsights || stopped || mine !== loadGeneration) return;
+      holder.append(insightsPanel(nextInsights, { key, load: async weeks => (await get(releaseUrl(key, `${base(key)}/insights?weeks=${weeks}`))).funnel }));
+    }).catch(() => {});
   }
 
   await load();

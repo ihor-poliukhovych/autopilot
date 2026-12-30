@@ -62,6 +62,28 @@ public sealed class PullRequestConnectorTests
     }
 
     [Fact]
+    public async Task A_review_with_a_real_formatted_finding_is_posted_unchanged_and_one_with_a_secret_or_a_draft_with_one_sends_nothing()
+    {
+        var calls = new List<string>();
+        var gh = Gh(calls, args => args[1] == "view" ? Ok("{}") : args[1] == "list" ? Ok("[]") : Ok("https://github.com/o/r/pull/41\n"));
+        var finding = "src/Auth/TokenService.cs:42: the check is missing; cancellationToken: ct is never passed (Password: required)";
+        var fine = new PullRequestReview(7, "key1", "Ordinary summary.", [new ReviewLine("src/Auth/TokenService.cs", 42, finding)]);
+
+        await gh.PostReviewAsync(fine, CancellationToken.None);
+
+        Assert.Contains(calls, c => c.Contains(finding, StringComparison.Ordinal));
+        calls.Clear();
+
+        var secret = "ghp_" + new string('b', 36);
+        var inSummary = new PullRequestReview(7, "key2", $"copied {secret}", []);
+        var inLine = new PullRequestReview(7, "key3", "ok", [new ReviewLine("src/A.cs", 1, $"see {secret}")]);
+        Assert.Contains("review summary", (await Assert.ThrowsAsync<PublishedTextRefusedException>(() => gh.PostReviewAsync(inSummary, CancellationToken.None))).Message, StringComparison.Ordinal);
+        Assert.Contains("review comment", (await Assert.ThrowsAsync<PublishedTextRefusedException>(() => gh.PostReviewAsync(inLine, CancellationToken.None))).Message, StringComparison.Ordinal);
+        Assert.Contains("pull request description", (await Assert.ThrowsAsync<PublishedTextRefusedException>(() => gh.OpenDraftAsync(new PullRequestDraft("feat/x", "main", "T", secret), CancellationToken.None))).Message, StringComparison.Ordinal);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
     public async Task Without_an_open_pull_request_a_draft_is_opened_and_its_number_read_from_the_address()
     {
         var calls = new List<string>();

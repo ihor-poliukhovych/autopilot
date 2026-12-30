@@ -53,6 +53,9 @@ public sealed record ScheduleView(bool Set, bool InstalledInOs, SchedulePlanView
     public DateTimeOffset? LastStartedAt { get; init; }
 
     public string? Note { get; init; }
+
+    /// <summary>Why the scheduler could not be read; when set, whether it is installed is unknown.</summary>
+    public string? Unknown { get; init; }
 }
 
 /// <summary>The pool settings the Pool page edits. Null means "leave as it is".</summary>

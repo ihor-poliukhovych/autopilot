@@ -94,19 +94,19 @@ internal static class EvalTestProject
                 evidence));
     }
 
-    public static EvalRunnerOptions Options(TestRepo repo, IAgentRunner runner, string outputFolder, string tempRoot, bool keep = false) => new()
+    public static EvalRunnerOptions Options(TestRepo repo, IAgentRunner runner, string outputFolder, string tempRoot, bool keep = false, AutopilotConfig? config = null) => new()
     {
         ProjectRoot = repo.Root,
-        Config = Config,
+        Config = config ?? Config,
         OutputFolder = outputFolder,
         TempRoot = tempRoot,
         Keep = keep,
         ToolVersion = "9.9.9-test",
-        CreatePipeline = (root, worktreeRoot, history, _) => Task.FromResult(Pipeline(history, new AutopilotPipelineOptions
+        CreatePipeline = (root, worktreeRoot, evalCase, _) => Task.FromResult(Pipeline(evalCase.History, new AutopilotPipelineOptions
         {
             ProjectRoot = root,
             Config = ConfigLoader.Load(root),
-            WorkItems = new LocalWorkItemSource(root),
+            WorkItems = evalCase.Task is null ? new LocalWorkItemSource(root) : new EvalTaskOverrideSource(new LocalWorkItemSource(root), evalCase.WorkItem, evalCase.Task),
             Runner = runner,
             Publisher = new LocalPublisher(root),
             Git = new Autopilot.Core.Git.GitClient(root),

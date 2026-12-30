@@ -306,6 +306,9 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
         ArgumentNullException.ThrowIfNull(request);
+        // ADR 0325: the last check, where the text goes into the request.
+        Autopilot.Core.PullRequests.PublishedText.Ensure("pull request title", request.Title);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("pull request description", request.Description);
         var url = ProjectUrl($"_apis/git/repositories/{Uri.EscapeDataString(repositoryId)}/pullrequests");
         var body = Json(new
         {
@@ -351,6 +354,8 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
         string repositoryId, int pullRequestId, string? title, string? description, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("pull request title", title);
+        Autopilot.Core.PullRequests.PublishedText.Ensure("pull request description", description);
         var body = new Dictionary<string, string>();
         if (title is not null)
         {

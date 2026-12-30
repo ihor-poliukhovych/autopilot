@@ -80,8 +80,9 @@ public sealed partial class PoolRunner
         }
 
         // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
-        if (result.Outcome == ImplementOutcome.Failed
-            || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null))
+        // ADR 0325: a refused pull request text is not an agent failure: no failure is stored and no retry is counted.
+        if (result.PublishRefusedReason is null && (result.Outcome == ImplementOutcome.Failed
+            || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null)))
         {
             // The agent ended in an error: say so on the task and in the events, and never count it as worked.
             var failure = AgentFailure.Describe(result.Message, result.Kind);
@@ -175,6 +176,11 @@ public sealed partial class PoolRunner
                 // ADR 0052: the reviewer's finding is still open and the implementer could not or did not change the
                 // branch. A new attempt would repeat it, so no master run, no retry: a person decides.
                 return StepResult.Finish(Parked(c, result, null, stands, ParkCode.FindingStands));
+
+            case ImplementOutcome.Failed when result.PublishRefusedReason is { } refused:
+                // ADR 0325: the pull request text holds a secret and nothing was pushed. A new attempt starts from a fresh run (the
+                // checkpoint and the stored review are deleted), but a person decides first: no retry, no master run.
+                return StepResult.Finish(Parked(c, result, null, refused, ParkCode.PublishRefused));
 
             case ImplementOutcome.Failed when c.Unattended && result.BaseRedReason is { } baseRed:
                 // ADR 0086: the same tests fail on a clean base worktree. No retry, no master run: the base must be fixed.
