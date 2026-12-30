@@ -5,12 +5,15 @@ using System.Text.Json;
 namespace Autopilot.Core.Pool;
 
 /// <summary>One process in the "top by memory" list of the pool log.</summary>
-public sealed record ProcessUse(string Name, int Pid, long MemoryBytes, bool StartedByPool);
+public sealed record ProcessUse(string Name, int Pid, long MemoryBytes, bool StartedByPool, double? CpuPercent = null, string? Worktree = null);
 
 /// <summary>Lists the processes that use the most memory. Never throws: what cannot be read is left out.</summary>
 public interface IProcessProbe
 {
     IReadOnlyList<ProcessUse> Top(int count);
+
+    /// <summary>The processes that use the most CPU now, with their worktree when it can be read. Defaults to <see cref="Top"/>.</summary>
+    IReadOnlyList<ProcessUse> TopByCpu(int count) => Top(count);
 }
 
 /// <summary>The real probe. A process counts as started by the pool when it descends from the pool's own process.</summary>
@@ -58,6 +61,72 @@ public sealed class SystemProcessProbe : IProcessProbe
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or PlatformNotSupportedException)
         {
             return [];
+        }
+    }
+
+    public IReadOnlyList<ProcessUse> TopByCpu(int count)
+    {
+        try
+        {
+            var first = CpuTimes();
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            Thread.Sleep(300);
+            var second = CpuTimes();
+            var seconds = Math.Max(started.Elapsed.TotalSeconds, 0.001);
+            var known = Top(int.MaxValue).ToDictionary(p => p.Pid);
+            return [.. second
+                .Where(kv => first.ContainsKey(kv.Key) && known.ContainsKey(kv.Key))
+                .Select(kv => known[kv.Key] with
+                {
+                    CpuPercent = Math.Max(0, (kv.Value - first[kv.Key]) / seconds * 100 / Environment.ProcessorCount),
+                    Worktree = WorktreeOf(kv.Key),
+                })
+                .OrderByDescending(p => p.CpuPercent)
+                .Take(count)];
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or PlatformNotSupportedException or IOException)
+        {
+            return [];
+        }
+    }
+
+    private static Dictionary<int, double> CpuTimes()
+    {
+        var times = new Dictionary<int, double>();
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    times[process.Id] = process.TotalProcessorTime.TotalSeconds;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    // The process ended or may not be read.
+                }
+            }
+        }
+
+        return times;
+    }
+
+    // The worktree is the folder under ".../worktrees/<project>/<task>" a process runs in. Only Linux exposes the folder cheaply.
+    private static string? WorktreeOf(int pid)
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux())
+            {
+                return null;
+            }
+
+            var cwd = new FileInfo($"/proc/{pid}/cwd").LinkTarget;
+            return cwd is null ? null : PoolWaitDiagnostics.WorktreeOfFolder(cwd);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
@@ -155,6 +224,28 @@ public static class PoolWaitDiagnostics
                 $"{p.Name} (pid {p.Pid}, {p.MemoryBytes / 1048576} MB, {(p.StartedByPool ? "started by the pool" : "not started by the pool")})")));
         return string.Create(CultureInfo.InvariantCulture,
             $"{at:yyyy-MM-dd HH:mm:ss}Z memory wait: task {taskId} is held back, memory used {memoryPercent:0}%, limit {limitPercent}%. Top processes by memory: {list}");
+    }
+
+    /// <summary>The CPU limit is judged over the readings of this long.</summary>
+    public static readonly TimeSpan CpuWindow = TimeSpan.FromSeconds(45);
+
+    /// <summary>The pool log line when the CPU average first holds a task back.</summary>
+    public static string CpuLine(DateTimeOffset at, string taskId, double cpuPercent, int limitPercent, IReadOnlyList<ProcessUse> top)
+    {
+        var list = top.Count == 0
+            ? "none could be read"
+            : string.Join("; ", top.Select(p => string.Create(CultureInfo.InvariantCulture,
+                $"{p.Name} (pid {p.Pid}, {p.CpuPercent ?? 0:0}% CPU, {(p.Worktree is { } w ? "worktree " + w : p.StartedByPool ? "started by the pool" : "outside the pool")})")));
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{at:yyyy-MM-dd HH:mm:ss}Z cpu wait: task {taskId} is held back, CPU averaged {cpuPercent:0}% over {(int)CpuWindow.TotalSeconds} s, limit {limitPercent}%. Top processes by CPU: {list}");
+    }
+
+    /// <summary>The task folder name when <paramref name="folder"/> is inside a "worktrees/&lt;project&gt;/&lt;task&gt;" folder, else null.</summary>
+    public static string? WorktreeOfFolder(string folder)
+    {
+        var parts = folder.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        var at = Array.LastIndexOf(parts, "worktrees");
+        return at >= 0 && at + 2 < parts.Length ? parts[at + 2] : null;
     }
 
     /// <summary>"waited 12 min" for a task that is held back since <paramref name="since"/>.</summary>

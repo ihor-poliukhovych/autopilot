@@ -83,6 +83,8 @@ public sealed partial class PoolRunner
         private Dictionary<string, string> lastWait = null!;
         private readonly Dictionary<string, (string Reason, DateTimeOffset Started)> waitSpans = new(StringComparer.Ordinal);
         private bool memoryLogged;
+        private bool cpuLogged;
+        private readonly Queue<(DateTimeOffset At, double Cpu)> cpuSamples = new();
         private string[] queuedNow = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, Task> aheadInflight = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, bool> startedIds = null!;
