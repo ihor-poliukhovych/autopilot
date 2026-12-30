@@ -943,10 +943,21 @@ changes from `local`. Nothing is pushed without the command or the click.
 
 ## Limits of this version
 
-- The usage stop is not active. Claude Code gives Autopilot no usage percentage and no usage source is connected, so
-  `stopAtUsagePercent` stops nothing. The setting is kept and validated (1 to 100), and `autopilot doctor` warns when
-  it is set. At the subscription limit the pool still pauses until the reset.
-  `budget.maxAgentRuns` always applies.
+- The usage stop is not active. The usage readings of the Claude sign-ins (see "Choosing the sign-in by usage")
+  only choose the sign-in; `stopAtUsagePercent` stops nothing, and no stop is switched on for an existing project
+  (ADR 0331). The setting is kept and validated (1 to 100), and `autopilot doctor` warns when it is set. At the
+  subscription limit the pool still pauses until the reset. `budget.maxAgentRuns` always applies.
+- **Choosing the sign-in by usage (ADR 0331).** With two or more sign-ins the pool loop reads `claude -p "/usage"` in
+  each config folder, at most once per 5 minutes for the whole workspace (pools in other processes share the check
+  through `claude_sign_in_usage`), in the background and never in the path of a run. A new run goes to a sign-in with
+  more of its week left, in proportion: 90 % and 7 % of the week used give about nine runs in ten to the second. A
+  sign-in at or above the workspace setting `claude.usageLimitPercent` (default 95, 5-hour or weekly) gets no new run
+  while another has room, until its reset time. A resumed run stays on its sign-in. With no reading, an old one
+  (older than 15 minutes by `cachedUsageUtilization.fetchedAtMs` of the folder's `.claude.json`: Claude Code may answer from
+  its cache), text that cannot be read or a time-out, the sign-ins take turns as before and the pool log says so once.
+  When all sign-ins are above the limit the turns go on until Claude Code reports the real limit. The Pool page row
+  "Claude sign-ins" and Settings show both usages with the reset times and why a sign-in gets no new runs; an old
+  reading is never shown. With one sign-in nothing is read.
 - **API-key runner (ADR 0195).** `runner` (project) and `roles.<role>.runner` choose `subscription` (default), `api`,
   `bedrock` or `vertex`. With `api` the key is read from the environment variable named by `apiKeyVariable` (default
   `ANTHROPIC_API_KEY`) and goes to the `claude` process of that run only; gate, build and test commands never get

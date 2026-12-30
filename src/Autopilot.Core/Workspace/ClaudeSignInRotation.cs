@@ -2,11 +2,14 @@ namespace Autopilot.Core.Workspace;
 
 /// <summary>
 /// Gives each agent run the next Claude Code sign-in of the workspace in turn (round robin, ADR 0074). The turn is kept in
-/// the workspace database, so the processes of the pool share it. No usage percent or token count is looked at. With no
-/// sign-in added, every run gets <see cref="ClaudeSignIn.Default"/> and nothing is stored.
+/// the workspace database, so the processes of the pool share it. With two or more sign-ins that all have a current stored usage
+/// reading (ADR 0331) a sign-in with more of its week left gets proportionally more runs, and one at the usage limit gets none while another
+/// has room; without readings the turns are as before. With no sign-in added, every run gets <see cref="ClaudeSignIn.Default"/> and nothing is stored.
 /// </summary>
-public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? clock = null)
+public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? clock = null, Random? random = null)
 {
+    private readonly Random? _random = random;
+
     /// <summary>How long a sign-in stays out after a usage limit whose reset time could not be read.</summary>
     public static readonly TimeSpan UnknownResetWait = TimeSpan.FromMinutes(60);
 
@@ -41,13 +44,22 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
             return list.OrderBy(s => outNow[s.Name].Until ?? DateTimeOffset.MaxValue).First();
         }
 
+        // Only stored readings are looked at here: the reading itself is done by the pool loop, never in the path of a run.
+        var usage = UsageStates(usable);
+        var withRoom = usable.Where(s => usage[s.Name].Blocked is null).ToList();
+        var candidates = withRoom.Count == 0 ? usable : withRoom;
+        // When every sign-in is at its limit nothing is weighed: the turns go on as before until Claude Code reports the real limit.
+        var weighted = withRoom.Count > 1 && candidates.All(s => usage[s.Name].WeekUsed is not null);
+
         using var connection = workspace.Open();
         Db.Execute(connection, "BEGIN IMMEDIATE");
         try
         {
             var last = Db.Query(connection, r => r.GetString(0), "SELECT last_name FROM claude_sign_in_turn WHERE id = 1").FirstOrDefault();
             var at = last is null ? -1 : list.ToList().FindIndex(s => s.Name == last);
-            var next = Enumerable.Range(1, list.Count).Select(i => list[(at + i) % list.Count]).First(s => usable.Contains(s));
+            var next = weighted
+                ? PickByRoom(candidates, usage)
+                : Enumerable.Range(1, list.Count).Select(i => list[(at + i) % list.Count]).First(s => candidates.Contains(s));
             Db.Execute(connection,
                 "INSERT INTO claude_sign_in_turn (id, last_name, updated_at) VALUES (1, $n, $t) ON CONFLICT(id) DO UPDATE SET last_name = $n, updated_at = $t",
                 ("$n", next.Name), ("$t", Db.Stamp(_clock.GetUtcNow())));
@@ -59,6 +71,82 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
             Db.Execute(connection, "ROLLBACK");
             throw;
         }
+    }
+
+    /// <summary>The workspace setting for the usage percent at which a sign-in gets no new run while another has room.</summary>
+    public const string UsageLimitSetting = "claude.usageLimitPercent";
+
+    /// <summary>The usage limit when the setting is not set.</summary>
+    public const int DefaultUsageLimitPercent = 95;
+
+    /// <summary>The usage limit in percent: the setting (1 to 100), or <see cref="DefaultUsageLimitPercent"/>.</summary>
+    public int UsageLimitPercent => new WorkspaceSettings(workspace).GetInt(UsageLimitSetting) is { } v && v is >= 1 and <= 100 ? v : DefaultUsageLimitPercent;
+
+    /// <summary>
+    /// What the usage says about one sign-in now. <see cref="Row"/> is the stored row (null before the first check); <see cref="Current"/>
+    /// is true only for a reading that is not old. <see cref="Blocked"/> is why it gets no new run ("session" or "week"), null when it has room
+    /// or has no current reading. <see cref="WeekUsed"/> is the used part of the week (0 once the week has reset), null without a current reading.
+    /// </summary>
+    public sealed record UsageState(ClaudeSignInUsageRow? Row, bool Current, string? Blocked, double? WeekUsed);
+
+    /// <summary>The usage state of every sign-in of the list, by name. Reads the database only.</summary>
+    public IReadOnlyDictionary<string, UsageState> UsageStates() => UsageStates(_signIns.List());
+
+    private Dictionary<string, UsageState> UsageStates(IEnumerable<ClaudeSignIn> signIns)
+    {
+        var result = new Dictionary<string, UsageState>(StringComparer.Ordinal);
+        var names = signIns.Select(s => s.Name).ToList();
+        IReadOnlyDictionary<string, ClaudeSignInUsageRow> rows;
+        try
+        {
+            rows = ClaudeSignInUsageReader.Rows(workspace, names);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            rows = new Dictionary<string, ClaudeSignInUsageRow>();
+        }
+
+        var now = _clock.GetUtcNow();
+        var limit = UsageLimitPercent;
+        foreach (var name in names)
+        {
+            if (!rows.TryGetValue(name, out var row))
+            {
+                result[name] = new UsageState(null, false, null, null);
+                continue;
+            }
+
+            if (!row.IsCurrent(now, ClaudeSignInUsageReader.MaxAge))
+            {
+                result[name] = new UsageState(row, false, null, null);
+                continue;
+            }
+
+            var r = row.Reading;
+            bool Open(double? percent, DateTimeOffset? resets) => percent is null || percent < limit || (resets is { } at && at <= now);
+            var blocked = !Open(r.SessionPercent, r.SessionResetsAt) ? "session" : !Open(r.WeekPercent, r.WeekResetsAt) ? "week" : null;
+            double? weekUsed = r.WeekPercent is null ? null : r.WeekResetsAt is { } reset && reset <= now ? 0 : Math.Clamp(r.WeekPercent.Value, 0, 100);
+            result[name] = new UsageState(row, true, blocked, weekUsed);
+        }
+
+        return result;
+    }
+
+    // A sign-in with more of its week left gets proportionally more of the new runs: 7 % used against 90 % used is 93 to 10.
+    private ClaudeSignIn PickByRoom(IReadOnlyList<ClaudeSignIn> candidates, IReadOnlyDictionary<string, UsageState> usage)
+    {
+        var weights = candidates.Select(s => Math.Max(1.0, 100 - usage[s.Name].WeekUsed!.Value)).ToList();
+        var point = (_random ?? Random.Shared).NextDouble() * weights.Sum();
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            point -= weights[i];
+            if (point < 0)
+            {
+                return candidates[i];
+            }
+        }
+
+        return candidates[^1];
     }
 
     /// <summary>The sign-in of that name: "default" is always the default folder; null when the list has none of that name (it was removed).</summary>

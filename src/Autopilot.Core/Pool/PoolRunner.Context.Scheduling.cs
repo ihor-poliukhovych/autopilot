@@ -432,6 +432,7 @@ public sealed partial class PoolRunner
                     // While tasks wait for a slot, look again now and then: a person may have raised the concurrency.
                     // The pool also beats now and then, so a run that dies is noticed.
                     beat.Touch();
+                    RefreshSignInUsage();
 
                     if (selfCheck?.Tick(runId) is not null)
                     {

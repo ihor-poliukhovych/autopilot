@@ -107,6 +107,7 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
         var added = new ClaudeSignIn(name, folder);
         current.Add(added);
         settings.Set(SettingName, JsonSerializer.Serialize(current));
+        ClaudeSignInUsageReader.Forget(settings.Workspace, name);
         return added;
     }
 
@@ -114,10 +115,13 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
     public bool Remove(string name)
     {
         var current = Configured().ToList();
-        if (current.RemoveAll(s => s.Name == (name ?? string.Empty).Trim()) == 0)
+        var trimmed = (name ?? string.Empty).Trim();
+        if (current.RemoveAll(s => s.Name == trimmed) == 0)
         {
             return false;
         }
+
+        ClaudeSignInUsageReader.Forget(settings.Workspace, trimmed);
 
         if (current.Count == 0)
         {

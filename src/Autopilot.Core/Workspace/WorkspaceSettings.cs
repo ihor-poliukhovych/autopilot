@@ -8,6 +8,9 @@ namespace Autopilot.Core.Workspace;
 /// </summary>
 public sealed class WorkspaceSettings(Workspace workspace)
 {
+    /// <summary>The workspace these settings belong to, for stores of the same assembly that keep rows next to a setting.</summary>
+    internal Workspace Workspace => workspace;
+
     public const string UiPort = "ui.port";
     public const string UiRequireKey = "ui.requireKey";
     public const string UiKey = "ui.key";

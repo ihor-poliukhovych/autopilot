@@ -173,4 +173,167 @@ public sealed class ClaudeSignInRotationTests : IDisposable
 
         Assert.Empty(rotation.Out());
     }
+
+    // ---- The usage that is left chooses the sign-in (ADR 0330) ----
+
+    private static string UsageText(double session, double week) =>
+        $"Current session: {session}% used · 40m of 5h · resets Dec 30, 1:20am (Europe/Warsaw)\n"
+        + $"Current week (all models): {week}% used · day 2 of 7 · resets Jan 4, 2027, 9pm (Europe/Warsaw)\n";
+
+    private static Microsoft.Extensions.Time.Testing.FakeTimeProvider Clock() =>
+        new(new DateTimeOffset(2026, 12, 30, 0, 10, 0, TimeSpan.Zero));
+
+    private static ClaudeSignInUsageReader Reader(
+        Autopilot.Core.Workspace.Workspace ws, TimeProvider clock, Func<string, ClaudeUsageAnswer> answer, Func<DateTimeOffset?>? fetched = null, List<string>? warnings = null, List<string>? asked = null) =>
+        new(ws, (signIn, _) => { asked?.Add(signIn.Name); return Task.FromResult(answer(signIn.Name)); }, clock,
+            _ => fetched is null ? clock.GetUtcNow() : fetched(), warnings is null ? null : warnings.Add);
+
+    [Fact]
+    public void The_two_lines_of_the_usage_text_give_percents_and_reset_times_and_nothing_else_is_read()
+    {
+        var reading = ClaudeUsageParser.Parse(UsageText(19, 7), new DateTimeOffset(2026, 12, 30, 0, 10, 0, TimeSpan.Zero))!;
+
+        Assert.Equal(19, reading.SessionPercent);
+        Assert.Equal(new DateTimeOffset(2026, 12, 30, 0, 20, 0, TimeSpan.Zero), reading.SessionResetsAt);
+        Assert.Equal(7, reading.WeekPercent);
+        Assert.Equal(new DateTimeOffset(2027, 1, 4, 20, 0, 0, TimeSpan.Zero), reading.WeekResetsAt);
+        Assert.Null(ClaudeUsageParser.Parse("Usage is shown in a new format\n", DateTimeOffset.UtcNow));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1782000000000), ClaudeUsageParser.FetchedAt("""{"cachedUsageUtilization":{"fetchedAtMs":1782000000000,"utilization":{}}}"""));
+        Assert.Null(ClaudeUsageParser.FetchedAt("""{"other":1}"""));
+    }
+
+    [Fact]
+    public async Task With_90_and_7_percent_of_the_week_used_clearly_more_than_half_of_the_new_runs_go_to_the_second_sign_in()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = Clock();
+        await Reader(ws, clock, name => new ClaudeUsageAnswer(UsageText(10, name == "one" ? 90 : 7), false, 0)).RefreshAsync(default);
+        var rotation = new ClaudeSignInRotation(ws, clock, new Random(7));
+
+        var picks = Enumerable.Range(0, 400).Select(_ => rotation.Next().Name).ToList();
+
+        Assert.InRange(picks.Count(n => n == "two"), 300, 400);
+        Assert.Contains("one", picks);
+        Assert.Equal(7, rotation.UsageStates()["two"].Row!.Reading.WeekPercent);
+
+        ClaudeSignInUsageReader.Forget(ws, "two");
+        Assert.DoesNotContain("two", ClaudeSignInUsageReader.Rows(ws, ["one", "two"]).Keys);
+    }
+
+    [Fact]
+    public async Task A_sign_in_at_95_percent_gets_no_new_run_while_another_has_room_and_gets_runs_again_after_its_reset()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = Clock();
+        await Reader(ws, clock, name => new ClaudeUsageAnswer(UsageText(name == "one" ? 95 : 10, 20), false, 0)).RefreshAsync(default);
+        var rotation = new ClaudeSignInRotation(ws, clock, new Random(1));
+
+        Assert.All(Enumerable.Range(0, 20), _ => Assert.Equal("two", rotation.Next().Name));
+        Assert.Equal("session", rotation.UsageStates()["one"].Blocked);
+
+        clock.Advance(TimeSpan.FromMinutes(11)); // past 1:20am Warsaw, the reading is still not old
+        Assert.Null(rotation.UsageStates()["one"].Blocked);
+        Assert.Contains("one", Enumerable.Range(0, 20).Select(_ => rotation.Next().Name));
+    }
+
+    [Fact]
+    public async Task When_every_sign_in_is_above_the_limit_the_sign_ins_take_turns_until_claude_code_reports_the_limit()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = Clock();
+        await Reader(ws, clock, _ => new ClaudeUsageAnswer(UsageText(10, 97), false, 0)).RefreshAsync(default);
+        var rotation = new ClaudeSignInRotation(ws, clock);
+
+        Assert.Equal(["one", "two", "one", "two"], Enumerable.Range(0, 4).Select(_ => rotation.Next().Name));
+
+        rotation.MarkLimited("one", clock.GetUtcNow().AddHours(1), "limit");
+        Assert.Equal(["two", "two"], Enumerable.Range(0, 2).Select(_ => rotation.Next().Name));
+    }
+
+    [Fact]
+    public async Task An_old_reading_unreadable_text_and_a_time_out_fall_back_to_turns_with_one_warning_each_and_nothing_stops()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = Clock();
+        var warnings = new List<string>();
+        var fetched = clock.GetUtcNow();
+        var mode = "good";
+        var reader = Reader(ws, clock, name => mode switch
+        {
+            "garbage" => new ClaudeUsageAnswer("Usage has a new layout", false, 0),
+            "timeout" => new ClaudeUsageAnswer(string.Empty, true, -1),
+            _ => new ClaudeUsageAnswer(UsageText(10, name == "one" ? 90 : 7), false, 0),
+        }, () => fetched, warnings);
+        var rotation = new ClaudeSignInRotation(ws, clock, new Random(3));
+
+        await reader.RefreshAsync(default);
+        Assert.True(rotation.UsageStates()["one"].Current);
+
+        // Claude Code answers from its cache: the text is the same, fetchedAtMs stays 16 minutes behind.
+        clock.Advance(TimeSpan.FromMinutes(16));
+        await reader.RefreshAsync(default);
+        await reader.RefreshAsync(default); // not due again: nothing more is said
+        var states = rotation.UsageStates();
+        Assert.False(states["one"].Current);
+        Assert.Contains("older than", states["one"].Row!.Error);
+        Assert.Equal(2, warnings.Count); // one per sign-in
+        Assert.Equal(["one", "two", "one", "two"], Enumerable.Range(0, 4).Select(_ => rotation.Next().Name));
+
+        foreach (var failure in new[] { "garbage", "timeout" })
+        {
+            mode = failure;
+            warnings.Clear();
+            for (var i = 0; i < 2; i++)
+            {
+                clock.Advance(ClaudeSignInUsageReader.Interval + TimeSpan.FromSeconds(1));
+                await reader.RefreshAsync(default);
+            }
+
+            Assert.Equal(2, warnings.Count); // the second failure of the same kind is not told again
+            Assert.NotNull(rotation.UsageStates()["one"].Row!.Error);
+            Assert.False(rotation.UsageStates()["one"].Current);
+            Assert.Equal(2, new HashSet<string>(Enumerable.Range(0, 6).Select(_ => rotation.Next().Name)).Count);
+        }
+    }
+
+    [Fact]
+    public async Task The_usage_is_read_once_per_interval_for_the_workspace_also_with_several_pools()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = Clock();
+        var asked = new List<string>();
+        var first = Reader(ws, clock, _ => new ClaudeUsageAnswer(UsageText(10, 10), false, 0), asked: asked);
+        var second = Reader(Open(), clock, _ => new ClaudeUsageAnswer(UsageText(10, 10), false, 0), asked: asked);
+
+        await Task.WhenAll(first.RefreshAsync(default), second.RefreshAsync(default));
+        Assert.Equal(2, asked.Count);
+
+        clock.Advance(TimeSpan.FromMinutes(4));
+        await first.RefreshAsync(default);
+        await second.RefreshAsync(default);
+        Assert.Equal(2, asked.Count);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await second.RefreshAsync(default);
+        await first.RefreshAsync(default);
+        Assert.Equal(4, asked.Count);
+    }
+
+    [Fact]
+    public async Task With_one_sign_in_nothing_is_read_and_the_choice_does_not_look_at_usage()
+    {
+        var ws = Open();
+        Add(ws, "one");
+        var asked = new List<string>();
+        var reader = Reader(ws, Clock(), _ => new ClaudeUsageAnswer(UsageText(99, 99), false, 0), asked: asked);
+
+        Assert.Equal(0, await reader.RefreshAsync(default));
+        Assert.Equal("one", new ClaudeSignInRotation(ws, Clock()).Next().Name);
+        Assert.Empty(asked);
+    }
 }

@@ -8,7 +8,15 @@ namespace Autopilot.Web;
 /// it also deletes its folder (a folder Autopilot made inside its sign-ins root).
 /// </summary>
 public sealed record SignInView(
-    string Name, bool IsDefault, string? ConfigFolder, string State, DateTimeOffset? Until, string? Reason, DateTimeOffset? LastUse, bool CanRemove, bool DeletesFolder);
+    string Name, bool IsDefault, string? ConfigFolder, string State, DateTimeOffset? Until, string? Reason, DateTimeOffset? LastUse, bool CanRemove, bool DeletesFolder,
+    SignInUsageView? Usage = null);
+
+/// <summary>
+/// The usage of a sign-in (ADR 0331). Present only for a current reading: an old one is never shown. <paramref name="Blocked"/> is
+/// <c>session</c> or <c>week</c> when the sign-in gets no new run while another has room; <paramref name="LimitPercent"/> is the setting.
+/// </summary>
+public sealed record SignInUsageView(
+    double? SessionPercent, DateTimeOffset? SessionResetsAt, double? WeekPercent, DateTimeOffset? WeekResetsAt, DateTimeOffset ReadAt, string? Blocked, int LimitPercent);
 
 /// <summary>The answer to "Add a sign-in": the new row and how the login started in its own folder.</summary>
 public sealed record SignInAdded(SignInView SignIn, ClaudeLoginStart Login);
@@ -35,7 +43,9 @@ public sealed class SignInOperations(WebUiOptions options)
         var folders = new ClaudeSignInFolders(_workspace);
         var marks = rotation.Out();
         var last = rotation.LastUse();
-        return [.. rotation.List().Select(s => View(s, marks, last, folders))];
+        var usage = rotation.UsageStates();
+        var limit = rotation.UsageLimitPercent;
+        return [.. rotation.List().Select(s => View(s, marks, last, folders, usage, limit))];
     }
 
     /// <summary>
@@ -56,6 +66,21 @@ public sealed class SignInOperations(WebUiOptions options)
         var login = options.ClaudeAccount?.StartLogin(added.ConfigFolder)
             ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem);
         return new SignInAdded(Row(added.Name), login);
+    }
+
+    /// <summary>The usage limit in percent: at or above it a sign-in gets no new run while another has room (ADR 0331).</summary>
+    public UsageLimitView UsageLimit() => new(Rotation.UsageLimitPercent, ClaudeSignInRotation.DefaultUsageLimitPercent);
+
+    /// <summary>Sets the usage limit, 1 to 100 percent. Throws <see cref="ArgumentException"/> for any other value.</summary>
+    public UsageLimitView SetUsageLimit(int? percent)
+    {
+        if (percent is not (>= 1 and <= 100))
+        {
+            throw new ArgumentException("The usage limit is a whole number from 1 to 100 percent.");
+        }
+
+        new WorkspaceSettings(_workspace).Set(ClaudeSignInRotation.UsageLimitSetting, percent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return UsageLimit();
     }
 
     /// <summary>Opens the login again for one sign-in, in its own folder.</summary>
@@ -110,19 +135,29 @@ public sealed class SignInOperations(WebUiOptions options)
     private SignInView Row(string name)
     {
         var rotation = Rotation;
-        return View(Find(name), rotation.Out(), rotation.LastUse(), new ClaudeSignInFolders(_workspace));
+        return View(Find(name), rotation.Out(), rotation.LastUse(), new ClaudeSignInFolders(_workspace), rotation.UsageStates(), rotation.UsageLimitPercent);
     }
 
     private static SignInView View(
-        ClaudeSignIn signIn, IReadOnlyDictionary<string, ClaudeSignInRotation.OutMark> marks, IReadOnlyDictionary<string, DateTimeOffset> last, ClaudeSignInFolders folders)
+        ClaudeSignIn signIn, IReadOnlyDictionary<string, ClaudeSignInRotation.OutMark> marks, IReadOnlyDictionary<string, DateTimeOffset> last, ClaudeSignInFolders folders,
+        IReadOnlyDictionary<string, ClaudeSignInRotation.UsageState> usage, int limit)
     {
         marks.TryGetValue(signIn.Name, out var mark);
+        SignInUsageView? shown = usage.TryGetValue(signIn.Name, out var u) && u is { Current: true, Row: { ReadAt: { } readAt } row }
+            ? new SignInUsageView(row.Reading.SessionPercent, row.Reading.SessionResetsAt, row.Reading.WeekPercent, row.Reading.WeekResetsAt, readAt, u.Blocked, limit)
+            : null;
         var state = mark is null ? "ready" : mark.LostLogin ? "signed-out" : "limit";
         return new SignInView(signIn.Name, signIn.ConfigFolder is null, signIn.ConfigFolder, state, mark?.Until, mark?.Reason,
             last.TryGetValue(signIn.Name, out var at) ? at : null, signIn.ConfigFolder is not null,
-            signIn.ConfigFolder is not null && folders.IsOwned(signIn.ConfigFolder));
+            signIn.ConfigFolder is not null && folders.IsOwned(signIn.ConfigFolder), shown);
     }
 }
+
+/// <summary>The usage limit of the sign-ins in percent, and its default.</summary>
+public sealed record UsageLimitView(int Percent, int DefaultPercent);
+
+/// <summary>The body of "set the usage limit".</summary>
+public sealed record UsageLimitBody(int? Percent);
 
 /// <summary>The optional body of "Add a sign-in": a name; without one the next free <c>account-N</c> is used.</summary>
 public sealed record AddSignInBody(string? Name);

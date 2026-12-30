@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the choice of the sign-in is extended by [0331](0331-the-pool-chooses-the-claude-sign-in-by-the-usage-that-is-left.md); turns remain the fallback)
 
 ## Date
 
