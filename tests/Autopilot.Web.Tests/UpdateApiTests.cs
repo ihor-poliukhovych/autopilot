@@ -485,7 +485,7 @@ public sealed class UpdateApiTests : IDisposable
         var progress = await FinishedUpdateAsync(ui);
 
         Assert.Equal("updated", progress.GetProperty("result").GetString());
-        Assert.Contains(runner.Calls, c => c is ["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", ..]);
+        Assert.Contains(runner.Calls, c => c is ["dotnet", "tool", "update", "--global", "Autopilot", "--source", ..]);
         Assert.DoesNotContain(runner.Calls, c => c[0] == "git" || c is ["dotnet", "pack", ..]);
     }
 

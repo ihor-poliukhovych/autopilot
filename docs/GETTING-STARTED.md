@@ -29,7 +29,7 @@ To build it yourself from a clone of this repository instead:
 
 ```powershell
 dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool install --global Autopilot --add-source artifacts
+dotnet tool install --global Autopilot --source artifacts
 ```
 
 ### Update

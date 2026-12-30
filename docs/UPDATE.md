@@ -9,7 +9,7 @@ the fallback, `autopilot update --from-clone`; the rest of this page describes i
 
 ```powershell
 autopilot update --check    # asks NuGet.org for the newest stable release and compares it with this build
-autopilot update            # dotnet tool update --global Autopilot --add-source https://api.nuget.org/v3/index.json
+autopilot update            # dotnet tool update --global Autopilot --source https://api.nuget.org/v3/index.json
 ```
 
 - The check is one plain `GET https://api.nuget.org/v3-flatcontainer/autopilot/index.json` (the list of
@@ -173,7 +173,7 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    gets its own, higher version, so `dotnet tool update` always sees a change.
 6. **Keeps the running version:** the package of the running version is copied from the .NET tool
    store to `updates/previous/`.
-7. **Installs:** `dotnet tool update --global Autopilot --version <new> --add-source <updates/version> --allow-downgrade`.
+7. **Installs:** `dotnet tool update --global Autopilot --version <new> --source <updates/version> --allow-downgrade`.
    The flag is needed because a build installed from the README is plain `0.1.0`, which ranks above
    `0.1.0-main.N`; without it the first update would be refused as a downgrade.
 8. **Rolls back on failure.** It checks `dotnet tool list --global`. If the old version is still there,
@@ -204,7 +204,7 @@ It does not fail; it shows what to run yourself:
 cd <your clone>
 git pull --ff-only origin main
 dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool update --global Autopilot --add-source artifacts
+dotnet tool update --global Autopilot --source artifacts
 ```
 
 This happens when: the clone is unknown or gone, the folder is not a git checkout, the clone is on
@@ -262,7 +262,7 @@ autopilot update                               # the newest release from NuGet.o
 dotnet tool update --global Autopilot
 # from a clone instead: autopilot update --from-clone, or in your clone
 #   dotnet pack src/Autopilot.Cli -c Release -o artifacts
-#   dotnet tool update --global Autopilot --add-source artifacts
+#   dotnet tool update --global Autopilot --source artifacts
 ```
 
 The workspace database is upgraded by the newest Autopilot that opens it, and an older one refuses to

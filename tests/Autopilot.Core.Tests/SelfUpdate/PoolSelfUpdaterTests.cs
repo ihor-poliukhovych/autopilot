@@ -360,7 +360,7 @@ public sealed class PoolSelfUpdaterTests : IDisposable
         Assert.True(await feed.PublishAsync("1.2.0", folder, log.Add, default));
 
         Assert.Equal(["https://feed.test/v.json"], versions.Requests);
-        Assert.Equal(["dotnet", "tool", "install", "Autopilot", "--tool-path", folder, "--version", "1.2.0", "--add-source", PackageFeedOptions.SourceUrl], Assert.Single(runner.Calls));
+        Assert.Equal(["dotnet", "tool", "install", "Autopilot", "--tool-path", folder, "--version", "1.2.0", "--source", PackageFeedOptions.SourceUrl], Assert.Single(runner.Calls));
         Assert.Equal(["installing"], log);
         Assert.Empty(_host.Events);
     }
