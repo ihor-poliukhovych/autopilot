@@ -62,11 +62,86 @@ public sealed class UiCommandTests : IDisposable
         var unit = File.ReadAllText(Path.Combine(_temp.Combine("home"), ".config", "systemd", "user", "autopilot-ui.service"));
         Assert.Contains("Restart=on-failure", unit, StringComparison.Ordinal);
         Assert.Contains("ExecStart=", unit, StringComparison.Ordinal);
+        Assert.True(UiAutostart.KeepsChildren(unit));
         Assert.Contains(_system, c => c.SequenceEqual(["systemctl", "--user", "enable", "--now", "autopilot-ui.service"]));
 
         _system.Clear();
         Assert.Equal(0, (await RunAsync(AutostartSystem.SystemdUser, "ui", "uninstall")).Exit);
         Assert.Contains(_system, c => c.Contains("disable"));
+    }
+
+    [Fact]
+    public async Task Install_over_an_old_unit_without_KillMode_repairs_it_and_leaves_one_unit()
+    {
+        var folder = Path.Combine(_temp.Combine("home"), ".config", "systemd", "user");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "autopilot-ui.service");
+        File.WriteAllText(path, "[Unit]\nDescription=Autopilot web UI\n\n[Service]\nExecStart=old\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
+        var home = _temp.Combine("home");
+        Assert.Equal(CheckStatus.Warn, UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!.Status);
+
+        Assert.Equal(0, (await RunAsync(AutostartSystem.SystemdUser, "ui", "install")).Exit);
+
+        Assert.Single(Directory.GetFiles(folder, "autopilot-*.service"));
+        Assert.True(UiAutostart.KeepsChildren(File.ReadAllText(path)));
+        Assert.Contains(_system, c => c.SequenceEqual(["systemctl", "--user", "daemon-reload"]));
+        Assert.Equal(CheckStatus.Ok, UiAutostart.UnitCheck(AutostartSystem.SystemdUser, home)!.Status);
+    }
+
+    [Fact]
+    public void KeepsChildren_is_true_only_for_KillMode_process_in_the_Service_section()
+    {
+        Assert.True(UiAutostart.KeepsChildren("[Service]\nKillMode = process\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Service]\nRestart=always\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Service]\nKillMode=control-group\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Service]\nKillMode=mixed\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Service]\nKillMode=none\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Unit]\nKillMode=process\n[Service]\nKillMode=mixed\n"));
+        Assert.False(UiAutostart.KeepsChildren("[Unit]\nKillMode=process\n"));
+    }
+
+    [Fact]
+    public void The_Windows_and_macOS_plans_are_what_they_were()
+    {
+        var program = ("C:\\tools\\autopilot.exe", (IReadOnlyList<string>)[]);
+        var home = Path.Combine("u", "home");
+        var appData = Path.Combine("u", "appdata");
+
+        var windows = UiAutostart.Plan(AutostartSystem.WindowsStartup, home, appData, program, "ws");
+        Assert.Equal(Path.Combine(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Autopilot UI.vbs"), windows.FilePath);
+        Assert.Equal("' Starts the Autopilot web UI when you sign in. Remove with: autopilot ui uninstall\r\n"
+            + "CreateObject(\"WScript.Shell\").Run \"\"\"C:\\tools\\autopilot.exe\"\" \"\"ui\"\" \"\"--no-open\"\" \"\"--workspace\"\" \"\"ws\"\"\", 0, False\r\n", windows.Content);
+        Assert.Empty(windows.Activate);
+        Assert.Empty(windows.Deactivate);
+
+        var launchd = UiAutostart.Plan(AutostartSystem.Launchd, home, appData, program, "ws");
+        var plist = Path.Combine(home, "Library", "LaunchAgents", "dev.autopilot.ui.plist");
+        Assert.Equal(plist, launchd.FilePath);
+        Assert.Equal(
+        [
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">",
+            "<plist version=\"1.0\">",
+            "<dict>",
+            "  <key>Label</key><string>dev.autopilot.ui</string>",
+            "  <key>ProgramArguments</key>",
+            "  <array>",
+            "    <string>C:\\tools\\autopilot.exe</string>",
+            "    <string>ui</string>",
+            "    <string>--no-open</string>",
+            "    <string>--workspace</string>",
+            "    <string>ws</string>",
+            "  </array>",
+            "  <key>RunAtLoad</key><true/>",
+            "  <key>KeepAlive</key><true/>",
+            $"  <key>StandardOutPath</key><string>{Path.Combine("ws", "ui.log")}</string>",
+            $"  <key>StandardErrorPath</key><string>{Path.Combine("ws", "ui.log")}</string>",
+            "</dict>",
+            "</plist>",
+            string.Empty,
+        ], launchd.Content.ReplaceLineEndings("\n").Split('\n'));
+        Assert.Equal([["launchctl", "load", "-w", plist]], launchd.Activate);
+        Assert.Equal([["launchctl", "unload", plist]], launchd.Deactivate);
     }
 
     [Fact]

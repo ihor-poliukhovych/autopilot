@@ -235,6 +235,7 @@ public static class UiCommand
             File.Delete(plan.FilePath);
             context.Out.WriteLine($"Removed: {plan.FilePath}");
             context.Out.WriteLine("A UI that is running now keeps running until you close it (Ctrl+C) or sign out.");
+            context.Out.WriteLine("A pool or job started from the UI keeps running too: pause the pool with 'autopilot pool pause --now' and press Stop on each running job.");
             return ExitCodes.Ok;
         });
         return command;
