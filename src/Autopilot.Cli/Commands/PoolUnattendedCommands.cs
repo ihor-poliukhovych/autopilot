@@ -249,6 +249,28 @@ internal static class PoolUnattendedCommands
                 closer.CloseAsync, config);
         }
 
+        // So that Update and the watchdog can start this run again the same way (same program, project and options).
+        // Saved by the runner once it holds the project lock, so a refused second run never replaces it.
+        void RecordCommand(DateTimeOffset? deadline)
+        {
+            try
+            {
+                var (file, prefix) = ProgramLocation.Current(context);
+                List<string> again = [.. prefix, "pool", "run", "--project", project.Key, "--workspace", workspace.Root];
+                if (unattended) { again.Add("--unattended"); }
+                if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
+                if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture)]); }
+                if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
+                if (scope is not null) { again.AddRange(["--release", scope]); }
+                if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
+                PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot, Deadline: deadline));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                context.Error.WriteLine($"Could not record how this run was started, so Update cannot start it again: {ex.Message}");
+            }
+        }
+
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -283,6 +305,7 @@ internal static class PoolUnattendedCommands
                 IsProcessAlive = context.IsProcessAlive,
                 Clock = clock,
                 Until = stopAt,
+                OnStarted = RecordCommand,
                 Events = new PoolRunEventStore(workspace, project.Key),
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch is null ? null : integration.CurrentBranch() ?? branch,
@@ -406,24 +429,6 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync((scopedRelease is null
                 ? "Release: none (only tasks without a release)."
                 : $"Release: {scopedRelease.Name} (only tasks of this release; branch {scopedRelease.Branch}).") + how).ConfigureAwait(false);
-        }
-
-        // So that Update can start this run again the same way (same program, project and options).
-        try
-        {
-            var (file, prefix) = ProgramLocation.Current(context);
-            List<string> again = [.. prefix, "pool", "run", "--project", project.Key, "--workspace", workspace.Root];
-            if (unattended) { again.Add("--unattended"); }
-            if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
-            if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
-            if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
-            if (scope is not null) { again.AddRange(["--release", scope]); }
-            if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
-            PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
         await PoolLinkPlanCommand.LinkGroupAsync(target, config, state, master, linkTasks, context, ct).ConfigureAwait(false);

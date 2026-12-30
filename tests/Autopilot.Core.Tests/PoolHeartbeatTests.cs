@@ -152,6 +152,25 @@ public sealed class PoolHeartbeatTests : IDisposable
     }
 
     [Fact]
+    public void A_refused_start_is_logged_once_however_often_the_watchdog_looks()
+    {
+        var pool = new PoolService(_workspace, "demo");
+        pool.Add("7");
+        var watchdog = new PoolWatchdog(_state, pool, _ => false, () => throw new PoolStartRefusedException("the stop time has passed"), TimeSpan.FromMinutes(5));
+        TwoSlotsInTheGateTest();
+        var longAgo = _clock.GetUtcNow().AddDays(-3);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.False(watchdog.Check(_clock.GetUtcNow(), longAgo));
+            _clock.Advance(TimeSpan.FromMinutes(6));
+        }
+
+        Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+    }
+
+    [Fact]
     public void A_usage_limit_pause_is_named_as_the_reason()
     {
         TwoSlotsInTheGateTest();

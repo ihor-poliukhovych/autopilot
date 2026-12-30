@@ -139,9 +139,12 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
      `NoDefaultCurrentDirectoryInExePath=1`, so a bare name is not looked up in the repository.
 
    **The watchdog without a start script.** It starts the saved command of the dead run (the same `--until`, `--limit`,
-   `--release`, `--integration-branch` and `--link-tasks`). If the `--until` time of day came between the last heartbeat
-   and now, it starts nothing and writes one line in `pool.log`. A run restarted this way counts its `--limit` again from
-   zero: the tasks the dead run took are not counted. With no saved command it runs a plain `pool run --unattended`.
+   `--release`, `--integration-branch` and `--link-tasks`). The run saves its command, with its stop time as a
+   date and time, once it holds the project lock, so a second `pool run` that is refused changes nothing. If that stop time
+   has passed, even when the run kept working past it, the watchdog starts nothing and writes one line in `pool.log` (once
+   for each reason). A run restarted this way counts its `--limit` again from zero: the tasks the dead run took are not
+   counted. The restart is always `--unattended`, also when the dead run was not, because nobody watches it. With no saved
+   command it runs a plain `pool run --unattended`.
 
    Without the setting the pool restarts as before, and the output says: "The pool of project `<key>` was started
    without the environment of the earlier run" with how to start it by hand. Autopilot never writes values of

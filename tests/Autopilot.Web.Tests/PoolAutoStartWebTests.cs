@@ -103,7 +103,7 @@ public sealed class PoolAutoStartWebTests
     [Theory]
     [InlineData("carried")]
     [InlineData("passed")]
-    [InlineData("foreign pid")]
+    [InlineData("other pid")]
     [InlineData("none")]
     public async Task The_watchdog_restarts_the_recorded_run_with_its_options_unless_its_stop_time_passed(string kind)
     {
@@ -113,14 +113,17 @@ public sealed class PoolAutoStartWebTests
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task 1" });
         await ui.PostAsync(Pool, new { id = "1" });
         var zone = ui.Options.Clock.LocalTimeZone;
-        string At(int minutes) => TimeZoneInfo.ConvertTime(now.AddMinutes(minutes), zone).ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture);
-        var until = kind == "passed" ? At(5) : At(90);
+        string At(DateTimeOffset moment) => TimeZoneInfo.ConvertTime(moment, zone).ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture);
+        // The run beat until after its stop time (a task was still finishing), then died: the stop time lies before the last heartbeat.
+        var deadline = kind == "passed" ? now.AddMinutes(-20) : now.AddMinutes(90);
+        var until = At(deadline);
         var state = new PoolStateStore(ui.Workspace, "demo");
         state.Beat(31337, now);
         if (kind != "none")
         {
-            PoolRunCommandStore.Save(ui.Workspace, "demo", new PoolRunCommand(kind == "foreign pid" ? 4242 : 31337, "/opt/ap",
-                ["pool", "run", "--project", "demo", "--unattended", "--limit", "3", "--until", until, "--integration-branch", "int/x", "--release", "v2"], "/repo"));
+            // Started attended (as a run from the site is): the restart still passes --unattended. Another pid saved by a refused run changes nothing.
+            PoolRunCommandStore.Save(ui.Workspace, "demo", new PoolRunCommand(kind == "other pid" ? 4242 : 31337, "/opt/ap",
+                ["pool", "run", "--project", "demo", "--limit", "3", "--until", until, "--integration-branch", "int/x", "--release", "v2"], "/repo", Deadline: deadline));
         }
 
         var started = new PoolWatchdogWatcher(ui.Options, new ProjectScopes(ui.Options)).Check();
@@ -128,10 +131,12 @@ public sealed class PoolAutoStartWebTests
         switch (kind)
         {
             case "carried":
+            case "other pid":
                 Assert.Equal(["demo"], started);
                 var run = Assert.Single(ui.Launcher.Launched);
                 Assert.Equal("/opt/ap", run.File);
                 var args = run.Arguments.ToList();
+                Assert.Contains("--unattended", args);
                 Assert.Equal("3", args[args.IndexOf("--limit") + 1]);
                 Assert.Equal(until, args[args.IndexOf("--until") + 1]);
                 Assert.Equal("int/x", args[args.IndexOf("--integration-branch") + 1]);
@@ -141,7 +146,7 @@ public sealed class PoolAutoStartWebTests
             case "passed":
                 Assert.Empty(started);
                 Assert.Empty(ui.Launcher.Launched);
-                Assert.Contains($"the stop time {until} of the dead run has passed", File.ReadAllText(state.PoolLogPath));
+                Assert.Contains("of the dead run has passed", File.ReadAllText(state.PoolLogPath));
                 break;
             default:
                 Assert.Equal(["demo"], started);

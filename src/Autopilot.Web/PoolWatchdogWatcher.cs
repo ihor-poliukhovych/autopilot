@@ -58,54 +58,18 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
         return started;
     }
 
-    /// <summary>The saved command of the dead run: only when its pid has a heartbeat row and it is not a start script.</summary>
+    /// <summary>The saved command of the last run that held the project: null when none is saved or it is a start script.</summary>
     private static PoolRunCommand? RecordedRun(ProjectScope scope, string key)
     {
         try
         {
             var command = PoolRunCommandStore.Load(scope.Workspace, key);
-            if (command is null || command.IsStartScript || string.IsNullOrWhiteSpace(command.File) || command.Arguments is null)
-            {
-                return null;
-            }
-
-            return new PoolStateStore(scope.Workspace, key).Beats().Any(b => b.Pid == command.Pid) ? command : null;
+            return command is null || command.IsStartScript || string.IsNullOrWhiteSpace(command.File) || command.Arguments is null ? null : command;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             return null;
         }
-    }
-
-    /// <summary>The saved --until as HH:mm when that time of day came between the last heartbeat and now (local time); otherwise null.</summary>
-    private string? StopTimePassed(IReadOnlyList<string> arguments, ProjectScope scope, string key)
-    {
-        var index = -1;
-        for (var i = 0; i < arguments.Count - 1; i++)
-        {
-            if (arguments[i] == "--until") { index = i + 1; }
-        }
-
-        if (index < 0 || !TimeOnly.TryParseExact(arguments[index], "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var stop)
-            || new PoolStateStore(scope.Workspace, key).LastHeartbeat() is not { } last)
-        {
-            return null;
-        }
-
-        var zone = options.Clock.LocalTimeZone;
-        var from = TimeZoneInfo.ConvertTime(last.At, zone);
-        var to = TimeZoneInfo.ConvertTime(options.Clock.GetUtcNow(), zone);
-        for (var day = from.Date; day <= to.Date; day = day.AddDays(1))
-        {
-            var moment = day.Add(stop.ToTimeSpan());
-            var instant = new DateTimeOffset(moment, zone.GetUtcOffset(moment));
-            if (instant > from && instant <= to)
-            {
-                return arguments[index];
-            }
-        }
-
-        return null;
     }
 
     private int? Start(ProjectRecord project, ProjectScope scope)
@@ -117,12 +81,16 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
         {
             if (RecordedRun(scope, project.Key) is { } recorded)
             {
-                if (StopTimePassed(recorded.Arguments, scope, project.Key) is { } passed)
+                // The run recorded its absolute stop time; a run that went on past it (tasks still finishing) is not started again.
+                if (recorded.Deadline is { } stop && stop <= options.Clock.GetUtcNow())
                 {
-                    throw new PoolStartRefusedException($"the stop time {passed} of the dead run has passed");
+                    var zone = options.Clock.LocalTimeZone;
+                    throw new PoolStartRefusedException($"the stop time {TimeZoneInfo.ConvertTime(stop, zone):yyyy-MM-dd HH:mm} of the dead run has passed");
                 }
 
-                return options.Launcher.Launch(recorded.File, [.. recorded.Arguments, "--started-by", "restarted by watchdog"], recorded.WorkingDirectory);
+                // Nobody watches a restarted run: it is always unattended, as the plain restart was.
+                IEnumerable<string> carried = recorded.Arguments.Contains("--unattended") ? recorded.Arguments : [.. recorded.Arguments, "--unattended"];
+                return options.Launcher.Launch(recorded.File, [.. carried, "--started-by", "restarted by watchdog"], recorded.WorkingDirectory);
             }
 
             return options.Launcher.Launch(options.Program.File,
