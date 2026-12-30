@@ -121,7 +121,7 @@ public sealed class PoolAutoStartWebTests
         state.Beat(31337, now);
         if (kind != "none")
         {
-            // Started attended (as a run from the site is): the restart still passes --unattended. Another pid saved by a refused run changes nothing.
+            // Started attended (as a run from the site is): the restart still passes --unattended. A command of a pid without a heartbeat row is not the dead run's: the plain restart.
             PoolRunCommandStore.Save(ui.Workspace, "demo", new PoolRunCommand(kind == "other pid" ? 4242 : 31337, "/opt/ap",
                 ["pool", "run", "--project", "demo", "--limit", "3", "--until", until, "--integration-branch", "int/x", "--release", "v2"], "/repo", Deadline: deadline));
         }
@@ -131,7 +131,6 @@ public sealed class PoolAutoStartWebTests
         switch (kind)
         {
             case "carried":
-            case "other pid":
                 Assert.Equal(["demo"], started);
                 var run = Assert.Single(ui.Launcher.Launched);
                 Assert.Equal("/opt/ap", run.File);

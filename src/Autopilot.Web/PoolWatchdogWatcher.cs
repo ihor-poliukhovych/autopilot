@@ -64,7 +64,15 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
         try
         {
             var command = PoolRunCommandStore.Load(scope.Workspace, key);
-            return command is null || command.IsStartScript || string.IsNullOrWhiteSpace(command.File) || command.Arguments is null ? null : command;
+            if (command is null || command.IsStartScript || string.IsNullOrWhiteSpace(command.File) || command.Arguments is null)
+            {
+                return null;
+            }
+
+            // Only the command of a run that has a heartbeat row is the command of the dead run; another pid is an older or refused run.
+            var state = new PoolStateStore(scope.Workspace, key);
+            var ours = state.Beats().Any(b => b.Pid == command.Pid) || state.LastHeartbeat() is { } last && last.Pid == command.Pid;
+            return ours ? command : null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
