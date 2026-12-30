@@ -325,6 +325,47 @@ public class ClaudeCodeRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_variable_named_on_the_request_reaches_that_run_only_and_ANTHROPIC_and_AUTOPILOT_names_never_do()
+    {
+        const string named = "AP_TEST_SCHEDULE_NAMED";
+        const string other = "AP_TEST_SCHEDULE_OTHER";
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        Environment.SetEnvironmentVariable(named, "v");
+        Environment.SetEnvironmentVariable(other, "v");
+        Environment.SetEnvironmentVariable("AUTOPILOT_AP_TEST", "v");
+        try
+        {
+            var runs = new List<IDictionary<string, string?>>();
+            var runner = new ClaudeCodeRunner(TestData.Options() with
+            {
+                ClaudeExecutable = Environment.ProcessPath!,
+                GetEnvironmentVariable = MadeUpConfig,
+                ConfigureProcess = psi =>
+                {
+                    runs.Add(new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase));
+                    psi.ArgumentList.Clear();
+                    psi.ArgumentList.Add("--version");
+                },
+            });
+            var request = TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run"));
+
+            await runner.RunAsync(request with { PassEnvironment = [named, "AUTOPILOT_AP_TEST"] }, CancellationToken.None);
+            await runner.RunAsync(request, CancellationToken.None);
+
+            Assert.Equal("v", runs[0][named]);
+            Assert.False(runs[0].ContainsKey(other));
+            Assert.False(runs[0].ContainsKey("AUTOPILOT_AP_TEST"));
+            Assert.False(runs[1].ContainsKey(named));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(named, null);
+            Environment.SetEnvironmentVariable(other, null);
+            Environment.SetEnvironmentVariable("AUTOPILOT_AP_TEST", null);
+        }
+    }
+
+    [Fact]
     public async Task A_servers_env_values_are_in_the_run_mcp_json_while_the_run_lasts_and_never_on_the_claude_environment()
     {
         const string secret = "Server=db;Password=not-a-real-one";

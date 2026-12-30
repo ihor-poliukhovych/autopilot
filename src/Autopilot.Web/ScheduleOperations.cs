@@ -29,6 +29,9 @@ public sealed record PromptScheduleBody(
 
     /// <summary>Extra shell commands only this schedule's run may use; null keeps the stored list on a change.</summary>
     public string[]? AllowedCommands { get; init; }
+
+    /// <summary>Names of environment variables only this schedule's agent run gets (ADR 0334); null keeps the stored list on a change, an empty list clears it.</summary>
+    public string[]? PassEnvironment { get; init; }
 }
 
 /// <summary>The Claude app tasks the person ticked in the import checklist.</summary>
@@ -165,6 +168,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? [],
             ExtraWriteFolders = Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? [],
+            PassEnvironment = PassNames(scope, body.PassEnvironment) ?? [],
             Enabled = body.Enabled ?? false,
             Why = body.Why,
             NextStep = body.NextStep,
@@ -176,6 +180,10 @@ public sealed class ScheduleOperations(WebUiOptions options)
         var stored = await Jobs(scope).AddAsync(schedule, ct).ConfigureAwait(false);
         return Get(scope, stored.Id);
     }
+
+    /// <summary>The names of the body, checked against the project's apiKeyVariable too (a refusal is a message and no change); null keeps the stored list.</summary>
+    private static string[]? PassNames(ProjectScope scope, string[]? names) =>
+        names is null ? null : PromptScheduleStore.CleanPassEnvironment(names, RunnerKinds.KeyVariable(scope.Settings.Read().Config));
 
     /// <summary>Changes a schedule. Its on or off state stays as it is (use on and off); an enabled schedule gets its job installed again.</summary>
     public async Task<object> UpdateAsync(ProjectScope scope, string id, PromptScheduleBody body, CancellationToken ct)
@@ -203,6 +211,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? current.McpServers,
             ExtraWriteFolders = body.ExtraWriteFolders is null ? current.ExtraWriteFolders : Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? current.AllowedCommands,
+            PassEnvironment = PassNames(scope, body.PassEnvironment) ?? current.PassEnvironment,
         };
         await Jobs(scope).UpdateAsync(changed, ct).ConfigureAwait(false);
         return Get(scope, id);
@@ -498,12 +507,17 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
         // Only an imported schedule that is off can be turned on by mistake while the Claude app task still runs.
         var warning = !schedule.Enabled && schedule.ImportedFrom is { } from && importer.StillOn(from) ? ClaudeAppImporter.WarningFor(from) : null;
-        return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning };
+        var last = runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
+        // The log is read only for a last run that failed or was blocked (needs a look), never for every row on each load.
+        var hint = last is null ? null : PromptRunRules.EnvironmentHint(schedule, last.Summary, last.NeedsLook ? PromptRunRules.ReadLogStart(last.LogPath) : null);
+        return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning, EnvironmentHint = hint };
     }
 
     private sealed record Entry(PromptSchedule Schedule, IReadOnlyList<PromptRun> Runs, DateTimeOffset? Next)
     {
         public string? Warning { get; init; }
+
+        public string? EnvironmentHint { get; init; }
 
         // A skipped start is not the last run: the run it overlapped may still be going.
         public PromptRun? Last => Runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
@@ -544,6 +558,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 mcpServers = s.McpServers,
                 extraWriteFolders = s.ExtraWriteFolders,
                 allowedCommands = s.AllowedCommands,
+                passEnvironment = s.PassEnvironment,
+                environmentHint = EnvironmentHint,
                 enabled = s.Enabled,
                 importedFrom = s.ImportedFrom,
                 claudeAppWarning = Warning,

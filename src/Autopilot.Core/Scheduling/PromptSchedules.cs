@@ -29,6 +29,12 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
     /// <summary>Extra shell commands (the prefix format of <c>roles.*.allowedCommands</c>) that only this schedule's run may use (ADR 0171).</summary>
     public IReadOnlyList<string> AllowedCommands { get; init; } = [];
 
+    /// <summary>
+    /// Names of extra environment variables that only this schedule's agent run gets (ADR 0334); never a value. Empty: the same
+    /// environment as before. Only a person sets it (CLI or Automations page); the rules of <c>passEnvironment</c> apply.
+    /// </summary>
+    public IReadOnlyList<string> PassEnvironment { get; init; } = [];
+
     /// <summary>This schedule's run gets WebFetch, limited to <see cref="WebHosts"/> (ADR 0224).</summary>
     public bool WebFetch { get; init; }
 
@@ -221,6 +227,57 @@ public static partial class PromptRunRules
     public static bool NeedsLook(string state, string? summary) =>
         state is PromptRunStates.Failed or PromptRunStates.Stopped || (state == PromptRunStates.Done && IsStopped(summary));
 
+    /// <summary>The message a Linux tool prints when it needs the user's session bus and the run has no <c>DBUS_SESSION_BUS_ADDRESS</c>.</summary>
+    public const string DbusMessage = "Cannot autolaunch D-Bus without X11 $DISPLAY";
+
+    /// <summary>The first 200,000 characters of a run's log, or null when there is none or it cannot be read.</summary>
+    public static string? ReadLogStart(string? path)
+    {
+        try
+        {
+            if (path is null || !File.Exists(path))
+            {
+                return null;
+            }
+
+            using var reader = new StreamReader(path);
+            var buffer = new char[200_000];
+            var read = reader.ReadBlock(buffer, 0, buffer.Length);
+            return new string(buffer, 0, read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The two variables a Linux tool needs to reach the user's session bus.</summary>
+    public static IReadOnlyList<string> DbusVariables { get; } = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
+
+    /// <summary>
+    /// A hint when the output of a run (its summary or its log, text the agent wrote) names the D-Bus failure: the schedule
+    /// setting that passes <c>DBUS_SESSION_BUS_ADDRESS</c> and <c>XDG_RUNTIME_DIR</c> to this schedule's agent (ADR 0334), and
+    /// what it gives the agent. Null when no text has the message, when the schedule already names both variables, and for an
+    /// event trigger (it may not have the setting). The message is the run's own text, not a check of the cause.
+    /// </summary>
+    public static string? EnvironmentHint(PromptSchedule schedule, params string?[] texts)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (schedule.EventKind is not null || !texts.Any(t => t is not null && t.Contains(DbusMessage, StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var missing = DbusVariables.Where(v => !schedule.PassEnvironment.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var all = string.Join(" ", [.. schedule.PassEnvironment, .. missing]);
+        return $"The output of the last run contains \"{DbusMessage}\", so the run may not have reached the user's session bus. If the schedule needs the login keyring or 'systemctl --user', pass {string.Join(" and ", missing)} to this schedule's agent only: 'autopilot schedule pass-env {schedule.Id} {all}', or the environment field of the schedule on the Automations page. That gives the agent, everything it starts and the repository code it builds or runs access to the keyring and its secrets. A run started by cron gets a variable only when the crontab sets it.";
+    }
+
     public static string FirstLine(string? text) =>
         (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? string.Empty;
 }
@@ -236,7 +293,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     private static readonly string[] EventSources = [Sync.TaskEventNames.Sources.GitHub, Sync.TaskEventNames.Sources.AzureDevOps, Sync.TaskEventNames.Sources.Local];
 
     private const string ScheduleColumns =
-        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes, event_source, event_reason, allowed_commands";
+        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes, event_source, event_reason, allowed_commands, pass_environment";
 
     private const string RunColumns = "id, schedule_id, started_at, finished_at, state, summary, cost_usd, log_path, scheduled";
 
@@ -342,6 +399,12 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         }
 
         var commands = CleanCommands(schedule.AllowedCommands);
+        var passEnvironment = CleanPassEnvironment(schedule.PassEnvironment);
+        if (isEvent && passEnvironment.Length > 0)
+        {
+            throw new WorkspaceException("A schedule with an event trigger cannot pass environment variables: its prompt carries text that others wrote (task titles, issue text), which could steer an agent that holds the keyring. Remove the variables, or use a time trigger.");
+        }
+
         var hosts = CleanHosts(schedule.WebHosts);
         if (schedule.WebFetch && hosts.Length == 0)
         {
@@ -357,6 +420,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         {
             WebHosts = hosts,
             AllowedCommands = commands,
+            PassEnvironment = passEnvironment,
             At = at,
             Repeat = repeat,
             Date = date,
@@ -403,6 +467,49 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
         return [.. result];
     }
+
+    /// <summary>
+    /// Trims the names and refuses, with a message and no change, a name that is not a variable name or that starts with ANTHROPIC_
+    /// or AUTOPILOT_ (never passed to an agent), and the project's <c>apiKeyVariable</c> when given (the key reaches only the claude
+    /// process of an api runner). Names only: a value (<c>NAME=value</c>) is not a valid name.
+    /// </summary>
+    public static string[] CleanPassEnvironment(IReadOnlyList<string>? names, string? apiKeyVariable = null)
+    {
+        var result = new List<string>();
+        foreach (var raw in names ?? [])
+        {
+            var name = raw?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            if (!EnvironmentNamePattern().IsMatch(name))
+            {
+                throw new WorkspaceException($"\"{name}\" is not an environment variable name. Give the name only (letters, digits and '_'), never a value.");
+            }
+
+            if (Process.ChildEnvironment.IsNeverPassed(name))
+            {
+                throw new WorkspaceException($"The variable \"{name}\" is refused: names starting with {string.Join(" or ", Process.ChildEnvironment.NeverPassedPrefixes)} are never passed to an agent.");
+            }
+
+            if (apiKeyVariable is not null && string.Equals(name, apiKeyVariable.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new WorkspaceException($"The variable \"{name}\" is refused: it is the project's apiKeyVariable, and the key reaches only the claude process of an api runner.");
+            }
+
+            if (!result.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                result.Add(name);
+            }
+        }
+
+        return [.. result];
+    }
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex EnvironmentNamePattern();
 
     /// <summary>A host is a bare DNS name (no scheme, path, port or credentials), lower-cased. A local or single-label name is refused: WebFetch never reaches one.</summary>
     private static string[] CleanHosts(IReadOnlyList<string>? hosts)
@@ -452,7 +559,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         try
         {
             Db.Execute(connection,
-                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every, $esource, $ereason, $cmds)",
+                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every, $esource, $ereason, $cmds, $penv)",
                 Parameters(valid));
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -472,7 +579,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE prompt_schedules SET name = $name, prompt = $prompt, repeat = $repeat, at_time = $at, run_date = $date, model = $model, time_limit_minutes = $limit, "
-            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every, event_source = $esource, event_reason = $ereason, allowed_commands = $cmds "
+            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every, event_source = $esource, event_reason = $ereason, allowed_commands = $cmds, pass_environment = $penv "
             + "WHERE project_key = $k AND id = $id",
             Parameters(valid));
         return valid;
@@ -614,6 +721,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
         ("$kind", s.Kind), ("$every", s.EveryMinutes), ("$esource", s.EventSource), ("$ereason", s.EventReason),
         ("$cmds", JsonSerializer.Serialize(s.AllowedCommands)),
+        ("$penv", s.PassEnvironment.Count == 0 ? null : JsonSerializer.Serialize(s.PassEnvironment)),
     ];
 
     private SqliteConnection Open()
@@ -654,6 +762,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         EventSource = Db.StringOrNull(r, 21),
         EventReason = Db.StringOrNull(r, 22),
         AllowedCommands = Db.StringOrNull(r, 23) is { } commands ? JsonSerializer.Deserialize<string[]>(commands) ?? [] : [],
+        PassEnvironment = Db.StringOrNull(r, 24) is { } names ? JsonSerializer.Deserialize<string[]>(names) ?? [] : [],
     };
 
     private static PromptRun ReadRun(SqliteDataReader r) => new(r.GetString(1), r.GetInt64(0), Db.ParseStamp(r.GetString(2)), r.GetString(4), r.GetInt32(8) != 0)

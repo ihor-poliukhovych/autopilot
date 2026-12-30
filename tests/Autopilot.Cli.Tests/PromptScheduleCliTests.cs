@@ -89,6 +89,41 @@ public sealed class PromptScheduleCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pass_env_sets_clears_and_refuses_names_with_a_message_and_warns_who_gets_them()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+
+        var set = await RunAsync("schedule", "pass-env", "hello", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "--project", "demo");
+        Assert.Equal(0, set.Exit);
+        Assert.Contains("passes: DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR", set.Out);
+        Assert.Contains("everything it starts", set.Out);
+        Assert.Contains("crontab", set.Out);
+        Assert.Contains("passes environment variables: DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR (names only)", (await RunAsync("schedule", "show", "hello", "--project", "demo")).Out);
+
+        foreach (var (name, message) in new[] { ("ANTHROPIC_API_KEY", "ANTHROPIC_"), ("autopilot_x", "AUTOPILOT_"), ("TOKEN=secret", "not an environment variable name") })
+        {
+            var refused = await RunAsync("schedule", "pass-env", "hello", name, "--project", "demo");
+            Assert.NotEqual(0, refused.Exit);
+            Assert.Contains(message, refused.Out + refused.Err);
+        }
+
+        var onEvent = await RunAsync("schedule", "add", "--id", "evt", "--name", "Evt", "--on-event", "pool-run-finished", "--prompt", "x", "--project", "demo");
+        Assert.Equal(0, onEvent.Exit);
+        var eventRefused = await RunAsync("schedule", "pass-env", "evt", "XDG_RUNTIME_DIR", "--project", "demo");
+        Assert.NotEqual(0, eventRefused.Exit);
+        Assert.Contains("text that others wrote", eventRefused.Out + eventRefused.Err);
+
+        // Nothing changed by the refusals; --clear empties the list.
+        Assert.Contains("DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR", (await RunAsync("schedule", "show", "hello", "--project", "demo")).Out);
+        Assert.NotEqual(0, (await RunAsync("schedule", "pass-env", "hello", "--project", "demo")).Exit);
+        var cleared = await RunAsync("schedule", "pass-env", "hello", "--clear", "--project", "demo");
+        Assert.Equal(0, cleared.Exit);
+        Assert.Contains("passes no extra environment variables", cleared.Out);
+        Assert.DoesNotContain("passes environment variables", (await RunAsync("schedule", "show", "hello", "--project", "demo")).Out);
+    }
+
+    [Fact]
     public async Task Add_with_web_tools_needs_a_host_for_WebFetch_and_show_prints_them()
     {
         using var repo = await AddProjectAsync();

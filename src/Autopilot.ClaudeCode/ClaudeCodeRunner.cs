@@ -225,7 +225,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             startInfo.ArgumentList.Add(argument);
         }
 
-        ClaudeEnvironment.ApplyForRun(startInfo.Environment, Options.PassEnvironment, request.Environment);
+        ClaudeEnvironment.ApplyForRun(startInfo.Environment, [.. Options.PassEnvironment, .. request.PassEnvironment ?? []], request.Environment);
         if (ClaudeEnvironment.ApplyRunner(startInfo.Environment, runnerKind, keyVariable, getEnvironment) is { } runnerProblem)
         {
             return ClaudeResultParser.Failure(runnerProblem, clock.Elapsed);

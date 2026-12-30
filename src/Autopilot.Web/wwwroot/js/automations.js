@@ -253,6 +253,7 @@ export async function render({ view, key }) {
     }));
     const folders = h('textarea', { id: 'auto-folders', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one absolute folder per line' }, s.extraWriteFolders.join('\n'));
     const commands = h('textarea', { id: 'auto-commands', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one command prefix per line, for example mytool query' }, (s.allowedCommands || []).join('\n'));
+    const passEnv = h('textarea', { id: 'auto-pass-env', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one variable name per line, no values' }, (s.passEnvironment || []).join('\n'));
 
     // The fields of each trigger (D-090): a schedule has Repeats and At (Days for "days of the week"), once has Date, At, Why
     // and Next step, an event has the event and, for "a task gets a label", the label.
@@ -283,6 +284,7 @@ export async function render({ view, key }) {
         eventKind: t === 'event' ? eventNow() : '', eventLabel: t === 'event' && eventNow() === 'task-labelled' ? eventLabel.value.trim() : null,
         why: t === 'once' ? why.value : null, nextStep: t === 'once' ? nextStep.value : null,
         model: model.value.trim() || null, timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value), allowedCommands: folderList(commands.value),
+        passEnvironment: folderList(passEnv.value),
       };
     };
 
@@ -334,6 +336,9 @@ export async function render({ view, key }) {
         label('MCP servers', tags, 'only these are given to the run', false, 'div'),
         label('Folders outside the repository it may write to', folders),
         label('Extra shell commands only this schedule may run', commands, 'a command prefix per line; no shell operators, no autopilot command'),
+        label('Environment variables only this schedule\'s agent gets', passEnv,
+          'names only, one per line, for example DBUS_SESSION_BUS_ADDRESS and XDG_RUNTIME_DIR. Warning: they can give this schedule\'s agent, everything it starts (dotnet build and dotnet test of repository code included, and the MCP servers of .mcp.json) and the repository code it builds or runs access to your login keyring and your user session bus, with all their secrets. Set them only for a prompt and a repository you trust. Not allowed with an event trigger. ANTHROPIC_* and AUTOPILOT_* are refused. A run started by cron gets a variable only when the crontab sets it. Other agents and the gate\'s build and test commands never get them.'),
+        s.environmentHint ? h('p', { class: 'hint bad-text', role: 'note' }, s.environmentHint) : null,
         actions,
         isNew ? null : runsList(s)));
   }

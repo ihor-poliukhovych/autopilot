@@ -156,6 +156,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot schedule remove`: Remove the night schedule
   - `autopilot schedule add`: Add a prompt schedule (id, name, time, repeat or date, prompt file); it starts off
   - `autopilot schedule update`: Change when a prompt schedule runs: --every <minutes>, or --at HH:mm with --repeat. An enabled schedule gets its job installed again.
+  - `autopilot schedule pass-env`: Set or clear the environment variables only one time schedule's agent run gets (names only; they reach the agent, everything it starts and the repository code it runs, never other agents or the gate; not for an event trigger; ADR 0334)
   - `autopilot schedule list`: List the prompt schedules of the project
   - `autopilot schedule run`: Run a prompt schedule now, or from its OS job with --scheduled
   - `autopilot schedule on`: Turn a prompt schedule on: install its operating system job

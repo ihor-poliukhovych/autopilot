@@ -65,6 +65,42 @@ public sealed class ScheduleApiTests
     }
 
     [Fact]
+    public async Task The_environment_variables_of_a_schedule_are_set_cleared_and_refused_with_a_message_and_no_change()
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Api, Body("hello"));
+
+        var (setStatus, set) = await ui.SendAsync(HttpMethod.Put, Api + "/hello", new { passEnvironment = new[] { "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR" } });
+        Assert.Equal(HttpStatusCode.OK, setStatus);
+        Assert.Equal(["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"], set.GetProperty("passEnvironment").EnumerateArray().Select(e => e.GetString()!).ToArray());
+
+        // A change that does not name the list keeps it.
+        var (_, kept) = await ui.SendAsync(HttpMethod.Put, Api + "/hello", new { at = "07:00" });
+        Assert.Equal(2, kept.GetProperty("passEnvironment").GetArrayLength());
+
+        // A refusal is a message and changes nothing: a reserved prefix, a value, and an event trigger on a schedule that has the list.
+        foreach (var (body, message) in new (object, string)[]
+        {
+            (new { passEnvironment = new[] { "ANTHROPIC_API_KEY" } }, "ANTHROPIC_"),
+            (new { passEnvironment = new[] { "AUTOPILOT_X" } }, "AUTOPILOT_"),
+            (new { passEnvironment = new[] { "TOKEN=secret" } }, "not an environment variable name"),
+            (new { eventKind = "pool-run-finished" }, "text that others wrote"),
+        })
+        {
+            var (status, answer) = await ui.SendAsync(HttpMethod.Put, Api + "/hello", body);
+            Assert.True((int)status >= 400, $"{message} was accepted");
+            Assert.Contains(message, answer.ToString(), StringComparison.Ordinal);
+        }
+
+        var (_, after) = await ui.GetAsync(Api + "/hello");
+        Assert.Equal(2, after.GetProperty("passEnvironment").GetArrayLength());
+        Assert.True(after.GetProperty("eventKind").ValueKind == JsonValueKind.Null);
+
+        var (_, cleared) = await ui.SendAsync(HttpMethod.Put, Api + "/hello", new { passEnvironment = Array.Empty<string>() });
+        Assert.Equal(0, cleared.GetProperty("passEnvironment").GetArrayLength());
+    }
+
+    [Fact]
     public async Task A_failure_marker_of_a_run_that_could_not_start_shows_as_a_failed_run_with_its_reason_until_a_later_run_starts()
     {
         await using var ui = await WithProjectAsync();
