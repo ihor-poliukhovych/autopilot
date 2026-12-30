@@ -33,7 +33,15 @@ that the branch grew.
 
 - The diff between the base commit and the agent branch (`git diff --numstat -M`).
 - Build and test results from **clean checkouts** of the base commit and of the agent
-  branch, made by the gate, not the agent's own worktree.
+  branch, made by the gate, not the agent's own worktree. One exception (ADR 0329): when this gate ran `gate-base` itself and built it
+  as configured, `gate-basetests` builds the new tests in that worktree, reset to the base commit (`git reset --hard`, `git clean
+  -ffd`, status empty), with the build output of the base run kept to save the second full build. The gate records the ignored files
+  (path, size, content hash) after the base build and compares them again before the reuse; when the base test run added, changed or
+  removed any (a file in `bin` or `obj`, an ignored source file), or more than 100,000 files or 2 GiB are ignored, a new worktree is
+  made and the log says why (`a new worktree is made, because ...`). Empty folders are not seen by the record. When the configured
+  build fails in the reused worktree, the kept worktree is dropped and setup, build and tests run again in a new `gate-basetests`
+  worktree; only that second result counts, so a build that cannot run twice in one folder is never `DoesNotBuildOnBase`. A cached
+  base, a base run by another task and a base built project by project always get a new worktree.
 - The base commit's result is cached in `.autopilot/out/cache/gate-base/<key>.json`. The
   key is a hash of the base commit, the build and test command lines and the tool
   version, so changing any of them makes a new key. The gate log says when it reused a
@@ -48,7 +56,7 @@ that the branch grew.
   and only options that mean the same for one project, `gate-base` builds only those test projects (with what they reference),
   one after the other. The result counts only when every build and test passed, the tests were counted and every project ran
   one. Otherwise the base is built and tested again as configured, and only that result is judged and cached. `gate-head` and
-  `gate-basetests` always build as configured. Base results made with the setting on and off are cached apart. The gate reads
+  `gate-basetests` always build as configured (`gate-basetests` in the kept base worktree or a new one, ADR 0329). Base results made with the setting on and off are cached apart. The gate reads
   the setting from the project's own config, never from the task's branch.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like

@@ -184,9 +184,19 @@ public sealed class CliTests
         // Bad input makes the hook deny; writing the denial then throws. The CLI must still exit 2.
         var context = new CliContext(new StringReader("not json"), new ThrowingWriter(), new ThrowingWriter());
 
-        var exit = await CliApp.RunAsync(["hook", "pre-tool-use", "--policy", "missing.json"], context);
+        // The hook logs next to its policy file: a folder of its own keeps hook-log.jsonl out of the output folder.
+        var folder = Path.Combine(Path.GetTempPath(), "hook-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var exit = await CliApp.RunAsync(["hook", "pre-tool-use", "--policy", Path.Combine(folder, "missing.json")], context);
 
-        Assert.Equal(2, exit);
+            Assert.Equal(2, exit);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     [Fact]

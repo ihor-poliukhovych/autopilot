@@ -1945,12 +1945,26 @@ public sealed class GateFactsCollectorTests
         Directory.CreateDirectory(repo.WorktreeRoot);
         File.WriteAllText(Path.Combine(repo.WorktreeRoot, GateFactsCollector.InternalName("001", "gate-basetests")), "in the way");
         var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        // A fresh base run keeps its worktree for the new tests (ADR 0329) and never reaches the blocked path. A cached base does: the first
+        // run fills the cache, the second one takes the base from it and makes a new gate-basetests worktree.
+        var cache = Path.Combine(Path.GetTempPath(), "base-cache-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
-        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+            var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
-        Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
-        Assert.Null(input.Tests.NewTestsOnBase);
-        Assert.Contains("gate-basetests: skipped", input.Tests.Log);
+            Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
+            Assert.Null(input.Tests.NewTestsOnBase);
+            Assert.Contains("gate-basetests: skipped", input.Tests.Log);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+            {
+                Directory.Delete(cache, true);
+            }
+        }
     }
 
     [Fact]
@@ -1982,8 +1996,36 @@ public sealed class GateFactsCollectorTests
 
         public int MostBuildsAtOnce { get; private set; }
 
-        public IEnumerable<string> Builds(string label) =>
-            Runs.Where(r => r.Command.StartsWith("dotnet build", StringComparison.Ordinal) && r.Dir.Contains("@" + label + "-", StringComparison.Ordinal)).Select(r => r.Command);
+        /// <summary>
+        /// The build commands of a step. A build in the folder of gate-base that is followed there by the run of a new test class is the
+        /// build of gate-basetests in the worktree the base run kept (ADR 0329), not a build of the base.
+        /// </summary>
+        public IEnumerable<string> Builds(string label)
+        {
+            List<(string Dir, string Command)> runs;
+            lock (Runs)
+            {
+                runs = [.. Runs];
+            }
+
+            return runs.Select((r, i) => (Run: r, Index: i))
+                .Where(x => x.Run.Command.StartsWith("dotnet build", StringComparison.Ordinal) && StepOf(runs, x.Index) == label)
+                .Select(x => x.Run.Command);
+        }
+
+        private static string StepOf(List<(string Dir, string Command)> runs, int index)
+        {
+            var dir = runs[index].Dir;
+            var step = System.Text.RegularExpressions.Regex.Match(dir, "@(gate-[a-z]+)-").Groups[1].Value;
+            if (step == "gate-base"
+                && runs.Skip(index + 1).FirstOrDefault(r => r.Dir == dir && r.Command.StartsWith("dotnet test", StringComparison.Ordinal)) is { Command: { } test }
+                && System.Text.RegularExpressions.Regex.IsMatch(test, "FullyQualifiedName~[\\w.]+\\.[|\"]"))
+            {
+                return "gate-basetests";
+            }
+
+            return step;
+        }
 
         public async Task<ProcessResult> RunShellAsync(ShellLaunch launch, CancellationToken ct)
         {
@@ -2086,7 +2128,7 @@ public sealed class GateFactsCollectorTests
             Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
             foreach (var label in new[] { "gate-head", "gate-base", "gate-basetests" })
             {
-                Assert.True(launcher.Runs.Any(r => r.Dir.Contains("@" + label + "-", StringComparison.Ordinal) && r.Command == build), $"{scope}: {label} did not run the configured build");
+                Assert.True(launcher.Builds(label).Contains(build), $"{scope}: {label} did not run the configured build");
                 Assert.DoesNotContain(launcher.Runs, r => r.Command.Contains("LibTests.csproj\"", StringComparison.Ordinal) && r.Command.StartsWith("dotnet build", StringComparison.Ordinal));
             }
         }
@@ -2308,6 +2350,167 @@ public sealed class GateFactsCollectorTests
 
         Assert.Contains("gate scope: affected", input.Tests.Log, StringComparison.Ordinal);
         Assert.Equal([SolutionBuild], launcher.Builds("gate-base"));
+    }
+
+    /// <summary>
+    /// A gate with a fresh base run whose test run changes files (ADR 0329). The base build writes <c>bin/app.dll</c>; the base test run
+    /// leaves an untracked file, edits a tracked file and makes <paramref name="change"/> in the ignored files. What the build of the new
+    /// tests finds in its folder is returned. The repository ignores bin, obj and *.gen.cs. <paramref name="answer"/> is passes, fails,
+    /// nobuild (the build of the new tests fails in every folder), or nobuild-reused (it fails only in the reused base worktree).
+    /// </summary>
+    private static async Task<(GateInput Input, RecordingLauncher Launcher, string Seen)> KeptBaseRunAsync(string answer, string? change, string? cache = null)
+    {
+        var files = TwoProjectFiles();
+        files[".gitignore"] = "bin/\nobj/\n*.gen.cs\n";
+        using var repo = await TestRepo.CreateAsync(files);
+        var (baseCommit, head) = await LibChangeAsync(repo);
+        var seen = "";
+        var newTestsBuilds = 0;
+
+        var launcher = new RecordingLauncher(
+            failsBuild: (dir, _) =>
+            {
+                var inBase = dir.Contains("@gate-base-", StringComparison.Ordinal);
+                var ofNewTests = dir.Contains("@gate-basetests-", StringComparison.Ordinal) || (inBase && File.Exists(Path.Combine(dir, "bin", "app.dll")));
+                if (ofNewTests)
+                {
+                    newTestsBuilds++;
+                    seen = $"leftover={File.Exists(Path.Combine(dir, "leftover.txt"))};dirty={File.ReadAllText(Path.Combine(dir, "src", "Lib", "a.cs")).Contains("dirty", StringComparison.Ordinal)};"
+                        + $"out.db={File.Exists(Path.Combine(dir, "bin", "out.db"))};gen={File.Exists(Path.Combine(dir, "src", "Lib", "x.gen.cs"))};app={(File.Exists(Path.Combine(dir, "bin", "app.dll")) ? File.ReadAllText(Path.Combine(dir, "bin", "app.dll")) : "none")}";
+                }
+
+                if (dir.Contains("@gate-base", StringComparison.Ordinal) && !File.Exists(Path.Combine(dir, "bin", "app.dll")))
+                {
+                    Directory.CreateDirectory(Path.Combine(dir, "bin"));
+                    File.WriteAllText(Path.Combine(dir, "bin", "app.dll"), "built");
+                }
+
+                return ofNewTests && (answer == "nobuild" || (answer == "nobuild-reused" && inBase));
+            },
+            trx: (dir, command, _) =>
+            {
+                if (dir.Contains("@gate-base-", StringComparison.Ordinal) && !command.Contains("FullyQualifiedName~", StringComparison.Ordinal))
+                {
+                    File.WriteAllText(Path.Combine(dir, "leftover.txt"), "left");
+                    File.WriteAllText(Path.Combine(dir, "src", "Lib", "a.cs"), "class A { /* dirty */ }\n");
+                    switch (change)
+                    {
+                        case "add": File.WriteAllText(Path.Combine(dir, "bin", "out.db"), "db"); break;
+                        case "change": File.WriteAllText(Path.Combine(dir, "bin", "app.dll"), "changed"); break;
+                        case "remove": File.Delete(Path.Combine(dir, "bin", "app.dll")); break;
+                        case "source": File.WriteAllText(Path.Combine(dir, "src", "Lib", "x.gen.cs"), "class Gen {}\n"); break;
+                    }
+
+                    return null;
+                }
+
+                return answer == "fails" && command.Contains("FullyQualifiedName~", StringComparison.Ordinal)
+                    ? TrxWithResults(("Demo.Tests.NewLibTests.Works", "Failed"))
+                    : null;
+            });
+
+        var input = await new GateFactsCollector(repo.Git, SolutionConfig("full", onlyTestProjects: false), repo.WorktreeRoot) { Launcher = launcher, BaseCacheFolder = cache }
+            .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+        var retried = change is null && answer is "nobuild" or "nobuild-reused";
+        Assert.Equal(retried ? 2 : 1, newTestsBuilds);
+        return (input, launcher, seen);
+    }
+
+    // The answers "fails on base", "passes on base" and "does not build on base" are the same whether the worktree of the base run is reused
+    // or a new one is made; a file the base test run left (untracked, tracked or ignored) never reaches the build of the new tests; and an
+    // ignored file that the base test run added, changed or removed (bin, obj, an ignored source file) leads to a new worktree, said in the log.
+    [Theory]
+    [InlineData("passes", null, null)]
+    [InlineData("fails", null, null)]
+    [InlineData("passes", "add", "added bin/out.db")]
+    [InlineData("fails", "add", "added bin/out.db")]
+    [InlineData("nobuild", "add", "added bin/out.db")]
+    [InlineData("passes", "change", "changed bin/app.dll")]
+    [InlineData("passes", "remove", "removed bin/app.dll")]
+    [InlineData("passes", "source", "added src/Lib/x.gen.cs")]
+    public async Task The_base_worktree_is_reused_only_when_its_ignored_files_are_as_the_build_left_them_and_the_answer_is_the_same(string answer, string? change, string? reason)
+    {
+        var (input, launcher, seen) = await KeptBaseRunAsync(answer, change);
+
+        var expected = answer switch { "fails" => BaseTestOutcome.FailsOnBase, "nobuild" => BaseTestOutcome.DoesNotBuildOnBase, _ => BaseTestOutcome.PassesOnBase };
+        Assert.Equal(expected, Assert.Single(input.Tests.NewTestsOnBase!).Outcome);
+        Assert.Contains("leftover=False;dirty=False;out.db=False;gen=False;", seen, StringComparison.Ordinal);
+        if (reason is null)
+        {
+            Assert.Contains("reusing the worktree of gate-base", input.Tests.Log, StringComparison.Ordinal);
+            Assert.DoesNotContain(launcher.Runs, r => r.Dir.Contains("@gate-basetests-", StringComparison.Ordinal));
+            // One worktree for the base and the new tests: both builds ran in it, and the new tests built on the output of the base build.
+            Assert.Equal(2, launcher.Runs.Count(r => r.Dir.Contains("@gate-base-", StringComparison.Ordinal) && r.Command == SolutionBuild));
+            Assert.EndsWith("app=built", seen, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("a new worktree is made, because the base test run changed the ignored files", input.Tests.Log, StringComparison.Ordinal);
+            Assert.Contains(reason, input.Tests.Log, StringComparison.Ordinal);
+            Assert.Contains(launcher.Runs, r => r.Dir.Contains("@gate-basetests-", StringComparison.Ordinal) && r.Command == SolutionBuild);
+            Assert.EndsWith("app=none", seen, StringComparison.Ordinal);
+        }
+    }
+
+    // A build that cannot run twice in one folder is no proof that the new tests do not build on the base: the step is repeated in a
+    // new worktree and only that result counts.
+    [Theory]
+    [InlineData("nobuild-reused", BaseTestOutcome.PassesOnBase)]
+    [InlineData("nobuild", BaseTestOutcome.DoesNotBuildOnBase)]
+    public async Task A_build_that_fails_in_the_reused_worktree_is_repeated_in_a_new_one_and_only_that_result_counts(string answer, BaseTestOutcome expected)
+    {
+        var (input, launcher, seen) = await KeptBaseRunAsync(answer, null);
+
+        Assert.Equal(expected, Assert.Single(input.Tests.NewTestsOnBase!).Outcome);
+        Assert.Contains("reusing the worktree of gate-base", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Contains("the build failed in the reused worktree of gate-base", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Contains(launcher.Runs, r => r.Dir.Contains("@gate-basetests-", StringComparison.Ordinal) && r.Command == SolutionBuild);
+        Assert.EndsWith("app=none", seen, StringComparison.Ordinal);
+        Assert.Contains("leftover=False;dirty=False;", seen, StringComparison.Ordinal);
+    }
+
+    // A stop during the comparison takes the entry out of the list first; the folder must still go.
+    [Fact]
+    public async Task A_stop_during_the_comparison_removes_the_kept_worktree()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var kept = Path.Combine(repo.WorktreeRoot, "kept-base");
+        await repo.Git.AddDetachedWorktreeAsync(kept, baseCommit, CancellationToken.None);
+        var collector = new GateFactsCollector(repo.Git, SolutionConfig(), repo.WorktreeRoot);
+        collector.keptBases["001"] = new GateFactsCollector.BaseKeep { Path = kept, Commit = baseCommit, Ignored = new Dictionary<string, string>() };
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => collector.TryReuseKeptBaseAsync("001", baseCommit, new System.Text.StringBuilder(), stopped.Token));
+
+        Assert.False(Directory.Exists(kept));
+        Assert.Empty(collector.keptBases);
+    }
+
+    [Fact]
+    public async Task A_cached_base_makes_a_new_worktree_for_the_new_tests_and_gives_the_same_answer()
+    {
+        var cache = Path.Combine(Path.GetTempPath(), "base-cache-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            await KeptBaseRunAsync("passes", null, cache);
+            var (input, launcher, _) = await KeptBaseRunAsync("passes", null, cache);
+
+            Assert.Contains("reused the cached result", input.Tests.Log, StringComparison.Ordinal);
+            Assert.DoesNotContain("reusing the worktree of gate-base", input.Tests.Log, StringComparison.Ordinal);
+            Assert.Contains(launcher.Runs, r => r.Dir.Contains("@gate-basetests-", StringComparison.Ordinal) && r.Command == SolutionBuild);
+            Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(input.Tests.NewTestsOnBase!).Outcome);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+            {
+                Directory.Delete(cache, true);
+            }
+        }
     }
 
     /// <summary>The commands of the run of the new tests on the base, after a change in two projects with a new test class in each.</summary>
