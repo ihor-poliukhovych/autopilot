@@ -51,7 +51,7 @@ public sealed class PoolSelfCheckTests : IDisposable
     private SelfCheckResult CheckWithOrphans(int count, int limit)
     {
         IReadOnlyList<Autopilot.Core.Facts.ListedProcess> left =
-            [.. Enumerable.Range(1, count).Select(i => new Autopilot.Core.Facts.ListedProcess("dotnet", 100 + i, "/sdk/MSBuild.dll /nodemode:1", 1, null))];
+            [.. Enumerable.Range(1, count).Select(i => new Autopilot.Core.Facts.ListedProcess("dotnet", 100 + i, "/sdk/MSBuild.dll /nodemode:1", 1, null, null, false))];
         var check = new PoolSelfCheck(_state, _events, _pool, () => _config, _clock, orphans: () => left, orphanLimit: limit);
         Assert.Null(check.Tick(Run));
         _clock.Advance(TimeSpan.FromMinutes(_config.SelfCheckMinutes));
@@ -63,7 +63,10 @@ public sealed class PoolSelfCheckTests : IDisposable
     {
         var over = CheckWithOrphans(4, 3);
         Assert.Equal(SelfCheckVerdicts.Warning, over.Verdict);
-        Assert.Contains("4 dotnet processes have no live worktree", over.Reason, StringComparison.Ordinal);
+        Assert.Contains("4 dotnet processes have no live parent and no live worktree", over.Reason, StringComparison.Ordinal);
+        // The advice never tells the person to end the processes: some may belong to a running gate or agent.
+        Assert.DoesNotContain("end them", over.Action, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("by hand", over.Action, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("dotnet 101 (worktree unknown; MSBuild.dll /nodemode:1; parent 1)", over.Reason, StringComparison.Ordinal);
 
         var atLimit = CheckWithOrphans(3, 3);

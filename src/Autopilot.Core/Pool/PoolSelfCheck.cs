@@ -491,12 +491,12 @@ public sealed class PoolSelfCheck(
             try { left = orphans(); }
             catch (Exception) { left = []; }
 
-            facts.Add($"dotnet processes without a worktree {left.Count}");
+            facts.Add($"dotnet processes without a live owner {left.Count}");
             if (left.Count > orphanLimit)
             {
                 var named = string.Join(", ", left.Take(5).Select(Facts.DotnetProcesses.Describe)) + (left.Count > 5 ? $" and {left.Count - 5} more" : string.Empty);
-                Raise(SelfCheckVerdicts.Warning, $"{left.Count} dotnet processes have no live worktree (more than {orphanLimit}): {named}",
-                    "find what left them behind (a cut-off gate run, a build server or a test host) and end them by hand", null);
+                Raise(SelfCheckVerdicts.Warning, $"{left.Count} dotnet processes have no live parent and no live worktree (more than {orphanLimit}): {named}",
+                    "look at what they are and what started them (a cut-off gate run, a build server or a test host); the check cannot tell them from a build you started yourself, so end none without looking", null);
             }
         }
 

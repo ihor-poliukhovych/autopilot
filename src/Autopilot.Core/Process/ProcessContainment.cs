@@ -56,6 +56,16 @@ public sealed class ProcessContainment : IDisposable
     /// <summary>Makes <paramref name="containment"/> the current one for this async flow and the tasks it starts after this call.</summary>
     public static void Use(ProcessContainment? containment) => Scope.Value = containment;
 
+    private static readonly AsyncLocal<IContainmentBackend?> CommandBackendScope = new();
+
+    /// <summary>
+    /// The backend a command's own containment uses instead of the platform's (null: the platform's). Lets a test check the Job Object
+    /// order of calls on any system; a command that finds one set always gets its own containment, as on Windows.
+    /// </summary>
+    internal static IContainmentBackend? CommandBackend => CommandBackendScope.Value;
+
+    internal static void UseCommandBackend(IContainmentBackend? backend) => CommandBackendScope.Value = backend;
+
     /// <summary>Called before a process starts.</summary>
     public void Prepare(ProcessStartInfo info)
     {

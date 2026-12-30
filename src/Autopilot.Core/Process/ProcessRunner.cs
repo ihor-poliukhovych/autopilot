@@ -94,8 +94,9 @@ public static class ProcessRunner
         // A command of its own scope (ADR 0333): on Windows a job of its own inside the run's job; on macOS and Linux the
         // process group the run's containment already gives, or its own when no run is current. Disposed when the command
         // is over, it ends what the command started and left behind. It never reaches a process outside the command.
-        using var commandScope = containCommand ? new ProcessContainment() : null;
-        var extra = containCommand && (OperatingSystem.IsWindows() || containment is null) ? commandScope : null;
+        var commandBackend = containCommand ? ProcessContainment.CommandBackend : null;
+        using var commandScope = containCommand ? new ProcessContainment(commandBackend) : null;
+        var extra = containCommand && (commandBackend is not null || OperatingSystem.IsWindows() || containment is null) ? commandScope : null;
         try
         {
             containment?.Prepare(startInfo);
