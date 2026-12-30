@@ -9,6 +9,17 @@ public class ClaudeExecutableResolverTests
         path => files.Contains(path, StringComparer.OrdinalIgnoreCase);
 
     [Fact]
+    public void Outside_Windows_the_local_bin_of_home_is_the_last_place_tried()
+    {
+        const string local = "/home/u/.local/bin/claude";
+        Assert.Equal(local, ClaudeExecutableResolver.Resolve("claude", "/usr/bin:/bin", false, Exists(local), "/home/u"));
+        Assert.Equal("/usr/bin/claude", ClaudeExecutableResolver.Resolve("claude", "/usr/bin:/bin", false, Exists(local, "/usr/bin/claude"), "/home/u"));
+        Assert.Null(ClaudeExecutableResolver.Resolve("claude", "/usr/bin:/bin", false, Exists(), "/home/u"));
+        Assert.Null(ClaudeExecutableResolver.Resolve("claude", "/usr/bin:/bin", false, Exists(local), null));
+        Assert.Null(ClaudeExecutableResolver.Resolve("claude", @"C:\Windows", true, Exists("/home/u/.local/bin/claude", @"/home/u\.local/bin\claude.exe"), "/home/u"));
+    }
+
+    [Fact]
     public void Windows_npm_shim_is_replaced_by_its_native_binary()
     {
         string? found = ClaudeExecutableResolver.Resolve(

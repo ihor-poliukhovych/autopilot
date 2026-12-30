@@ -34,7 +34,7 @@ public static class UiAutostart
     /// <param name="home">The user's home folder.</param>
     /// <param name="appData">The roaming application data folder (Windows only).</param>
     /// <param name="program">The program and its leading arguments, as for a scheduled run.</param>
-    public static AutostartPlan Plan(AutostartSystem system, string home, string appData, (string File, IReadOnlyList<string> Arguments) program, string workspaceRoot)
+    public static AutostartPlan Plan(AutostartSystem system, string home, string appData, (string File, IReadOnlyList<string> Arguments) program, string workspaceRoot, IReadOnlyDictionary<string, string?>? environment = null)
     {
         var command = new List<string>([program.File, .. program.Arguments, "ui", "--no-open", "--workspace", workspaceRoot]);
         switch (system)
@@ -52,12 +52,22 @@ public static class UiAutostart
             case AutostartSystem.SystemdUser:
                 {
                     var path = Path.Combine(home, ".config", "systemd", "user", Unit);
+                    var env = new System.Text.StringBuilder();
+                    foreach (var name in Autopilot.Core.Scheduling.InstallEnvironment.Names)
+                    {
+                        if (environment is not null && environment.TryGetValue(name, out var value) && Autopilot.Core.Scheduling.InstallEnvironment.IsWritable(value))
+                        {
+                            var escaped = value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("%", "%%", StringComparison.Ordinal);
+                            env.Append("Environment=\"").Append(name).Append('=').Append(escaped).Append("\"\n");
+                        }
+                    }
+
                     var content = $"""
                         [Unit]
                         Description=Autopilot web UI
 
                         [Service]
-                        ExecStart={string.Join(' ', command.Select(SystemdQuote))}
+                        {env}ExecStart={string.Join(' ', command.Select(SystemdQuote))}
                         Restart=on-failure
                         RestartSec=5
                         KillMode=process

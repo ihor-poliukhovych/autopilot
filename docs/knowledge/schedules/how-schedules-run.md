@@ -19,6 +19,11 @@ an event of the project. The decision is D-073.
 - Tools: Read, Grep, Glob, Bash, Write, Edit, Skill, and the MCP servers picked on the schedule. The path guard allows the
   repository folder and the schedule's extra write folders; everything else is denied.
 - It stops after the schedule's time limit (default 45 minutes); a stopped run counts as failed.
+- On Linux and macOS the crontab line carries PATH and DOTNET_ROOT of the installing shell through `env 'PATH=...'
+  'DOTNET_ROOT=...' <command>`, so `claude` in `~/.local/bin` and a .NET in `~/.dotnet` are found with cron's short PATH.
+  The user's own crontab lines (environment lines, comments, jobs) are never changed. The systemd unit of `autopilot ui
+  install` carries the same two variables as `Environment=` lines. Old lines and units are not rewritten: run
+  `autopilot ui install` and `autopilot schedule reinstall --project <key> --yes` again.
 
 ## A stored schedule with no job (issue 1012)
 

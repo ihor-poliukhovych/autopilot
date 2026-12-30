@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1329 - the ui unit and cron lines find claude and dotnet</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark [data-theme="dark"]). */
+:root{
+  --page:#faf9f8;--surface:#ffffff;--raised:#f3f2f1;--log:#f3f2f1;--line:#e1dfdd;--line-soft:#edebe9;
+  --text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--link:#0062ad;--green:#107c10;--amber-text:#8a5300;
+  --green-soft:color-mix(in srgb,#107c10 12%,transparent);--amber-soft:color-mix(in srgb,#c87d0a 14%,transparent);
+  --sans:Sep,Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,"Cascadia Mono",ui-monospace,monospace;
+  --sp-4:4px;--sp-8:8px;--sp-12:12px;--sp-16:16px;--sp-20:20px;--radius-panel:8px;--radius-control:6px;
+  --fs-body:13px;--fs-sm:12px;--fs-label:10.5px;--fs-lg:15px;--fs-xl:20px;
+}
+[data-theme="dark"]{
+  --page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;
+  --text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--link:#4fa3e3;--green:#54b054;--amber-text:#f1a940;
+  --green-soft:color-mix(in srgb,#54b054 16%,transparent);--amber-soft:color-mix(in srgb,#f1a940 16%,transparent);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--sans);font-size:14px;background:#d0cecc;color:#201f1e;padding:var(--sp-20)}
+h1{font-size:var(--fs-xl);margin:0 0 var(--sp-8)}
+.intro{max-width:900px;margin:0 0 var(--sp-20);font-size:var(--fs-body)}
+.frames{display:flex;flex-wrap:wrap;gap:var(--sp-20);align-items:flex-start}
+.frame{background:var(--page);color:var(--text);border:1px solid var(--line);border-radius:var(--radius-panel);padding:var(--sp-16);width:720px}
+.frame.phone{width:375px}
+.cap{font-size:var(--fs-label);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin:0 0 var(--sp-8)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-panel);margin:0 0 var(--sp-12);overflow:hidden}
+.panel h4{margin:0;padding:var(--sp-8) var(--sp-12);font-size:var(--fs-body);border-bottom:1px solid var(--line-soft);display:flex;gap:var(--sp-8);align-items:center;flex-wrap:wrap}
+.panel h4 .path{font-family:var(--mono);font-weight:400;color:var(--muted);font-size:var(--fs-sm);overflow-wrap:anywhere}
+pre.log{margin:0;padding:var(--sp-12);background:var(--log);font-family:var(--mono);font-size:var(--fs-sm);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.new{background:var(--green-soft);color:var(--text);display:block;border-left:3px solid var(--green);margin-left:-12px;padding-left:9px}
+.user{color:var(--muted)}
+.tag{font-size:var(--fs-label);font-weight:700;border-radius:999px;padding:1px 8px}
+.tag.new-t{background:var(--green-soft);color:var(--green)}
+.tag.kept{background:var(--amber-soft);color:var(--amber-text)}
+.note{font-size:var(--fs-sm);color:var(--muted);padding:var(--sp-8) var(--sp-12);border-top:1px solid var(--line-soft);margin:0}
+</style>
+</head>
+<body>
+<h1>Task 1329: the ui unit and cron lines find claude and dotnet</h1>
+<p class="intro">No page of the web UI changes. What a person sees is the text Autopilot writes: the systemd user unit of
+<code>autopilot ui install</code> and the crontab line of <code>schedule set</code> / <code>schedule on</code>. The green rows are new.
+The terminal output of both commands does not change. Sample paths are neutral (<code>/home/user</code>).</p>
+
+<div class="frames">
+
+<!-- LIGHT, desktop -->
+<section class="frame" data-theme="light">
+  <p class="cap">Light · 720px</p>
+  <div class="panel">
+    <h4>systemd user unit <span class="path">~/.config/systemd/user/autopilot-ui.service</span> <span class="tag new-t">2 lines added</span></h4>
+<pre class="log">[Unit]
+Description=Autopilot web UI
+
+[Service]
+<span class="new">Environment="PATH=/home/user/.local/bin:/home/user/.dotnet:/home/user/.dotnet/tools:/usr/local/bin:/usr/bin:/bin"</span><span class="new">Environment="DOTNET_ROOT=/home/user/.dotnet"</span>ExecStart=/home/user/.dotnet/tools/autopilot ui --no-open --workspace /home/user/autopilot
+Restart=on-failure
+RestartSec=5
+KillMode=process
+
+[Install]
+WantedBy=default.target</pre>
+    <p class="note">The values are the PATH and DOTNET_ROOT of the shell that ran <code>ui install</code>. An unset or empty variable writes no line.</p>
+  </div>
+  <div class="panel">
+    <h4>crontab <span class="path">crontab -l</span> <span class="tag kept">user lines kept as they are</span></h4>
+<pre class="log"><span class="user">MAILTO=me@example.org
+PATH=/usr/local/bin:/usr/bin:/bin
+# my own backup
+30 2 * * * /usr/local/bin/backup.sh</span>
+<span class="new">0 7 * * * env 'PATH=/home/user/.local/bin:/home/user/.dotnet:/usr/local/bin:/usr/bin:/bin' 'DOTNET_ROOT=/home/user/.dotnet' /home/user/.dotnet/tools/autopilot schedule run process-review --project demo --scheduled # Autopilot demo schedule process-review</span></pre>
+    <p class="note">The variables sit inside our own line (after the five time fields, before the command), so the user's <code>PATH=</code> and <code>MAILTO=</code> lines and their jobs are not changed.</p>
+  </div>
+</section>
+
+<!-- DARK, desktop -->
+<section class="frame" data-theme="dark">
+  <p class="cap">Dark · 720px</p>
+  <div class="panel">
+    <h4>systemd user unit <span class="path">~/.config/systemd/user/autopilot-ui.service</span> <span class="tag new-t">2 lines added</span></h4>
+<pre class="log">[Service]
+<span class="new">Environment="PATH=/home/user/.local/bin:/home/user/.dotnet:/usr/bin:/bin"</span><span class="new">Environment="DOTNET_ROOT=/home/user/.dotnet"</span>ExecStart=/home/user/.dotnet/tools/autopilot ui --no-open --workspace /home/user/autopilot
+Restart=on-failure
+KillMode=process</pre>
+  </div>
+  <div class="panel">
+    <h4>crontab <span class="tag kept">user lines kept as they are</span></h4>
+<pre class="log"><span class="user">PATH=/usr/bin:/bin
+30 2 * * * /usr/local/bin/backup.sh</span>
+<span class="new">@reboot env 'PATH=/home/user/.local/bin:/usr/bin:/bin' 'DOTNET_ROOT=/home/user/.dotnet' /home/user/.dotnet/tools/autopilot schedule run pool-report --project demo --scheduled # Autopilot demo schedule pool-report</span></pre>
+  </div>
+</section>
+
+<!-- Phone 375, light -->
+<section class="frame phone" data-theme="light">
+  <p class="cap">Light · 375px</p>
+  <div class="panel">
+    <h4>systemd user unit <span class="tag new-t">2 lines added</span></h4>
+<pre class="log">[Service]
+<span class="new">Environment="PATH=/home/user/.local/bin:/usr/bin:/bin"</span><span class="new">Environment="DOTNET_ROOT=/home/user/.dotnet"</span>ExecStart=/home/user/.dotnet/tools/autopilot ui --no-open --workspace /home/user/autopilot</pre>
+    <p class="note">Long lines wrap; nothing scrolls sideways.</p>
+  </div>
+</section>
+
+<!-- Phone 375, dark -->
+<section class="frame phone" data-theme="dark">
+  <p class="cap">Dark · 375px</p>
+  <div class="panel">
+    <h4>crontab <span class="tag kept">user lines kept</span></h4>
+<pre class="log"><span class="user">MAILTO=me@example.org</span>
+<span class="new">0 7 * * 1,2,3,4,5 env 'PATH=/home/user/.local/bin:/usr/bin:/bin' 'DOTNET_ROOT=/home/user/.dotnet' /home/user/.dotnet/tools/autopilot schedule run nightly --project demo --scheduled # Autopilot demo schedule nightly</span></pre>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

@@ -125,7 +125,7 @@ public static class UiCommand
     private static AutostartPlan PlanFor(CliContext context, Workspace workspace)
     {
         var folders = context.UserFolders ?? (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
-        return UiAutostart.Plan(context.AutostartSystem ?? UiAutostart.Current(), folders.Home, folders.AppData, ProgramLocation.Current(context), workspace.Root);
+        return UiAutostart.Plan(context.AutostartSystem ?? UiAutostart.Current(), folders.Home, folders.AppData, ProgramLocation.Current(context), workspace.Root, Autopilot.Core.Scheduling.InstallEnvironment.FromProcess());
     }
 
     private static Command CreateRestart(ProjectOptions projectOption, CliContext context)

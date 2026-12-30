@@ -592,7 +592,7 @@ public sealed class BackendServicesTests : IDisposable
 
             crontab = input!;
             return Task.FromResult(Proc(0, string.Empty));
-        });
+        }, environment: new Dictionary<string, string?>());
 
         await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None);
         await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "03:15", "autopilot pool run"), CancellationToken.None);
@@ -602,6 +602,98 @@ public sealed class BackendServicesTests : IDisposable
         Assert.True(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
         Assert.Equal("0 1 * * * backup.sh\n", crontab);
         Assert.False(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Cron_line_carries_quoted_environment_and_leaves_user_lines_alone()
+    {
+        var user = "# mine\nMAILTO=x\nPATH=/usr/bin:/bin\n\n0 1 * * * backup.sh\n";
+        var crontab = user;
+        var scheduler = new CronScheduler((args, input, _) =>
+        {
+            if (args[0] == "-l")
+            {
+                return Task.FromResult(Proc(0, crontab));
+            }
+
+            crontab = input!;
+            return Task.FromResult(Proc(0, string.Empty));
+        }, environment: new Dictionary<string, string?> { ["PATH"] = "/home/u/my dir:/it's 100%:/bin", ["DOTNET_ROOT"] = "/home/u/.dotnet" });
+
+        await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None);
+        Assert.Equal(user + "30 2 * * * env 'PATH=/home/u/my dir:/it'\\''s 100\\%:/bin' 'DOTNET_ROOT=/home/u/.dotnet' autopilot pool run # autopilot-demo\n", crontab);
+        Assert.Equal("autopilot pool run", await scheduler.CommandOfAsync("autopilot-demo", CancellationToken.None));
+
+        await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "00:00", "autopilot pool run") { OnLogon = true }, CancellationToken.None);
+        Assert.Equal("autopilot pool run", await scheduler.CommandOfAsync("autopilot-demo", CancellationToken.None));
+        Assert.True(await scheduler.RemoveAsync("autopilot-demo", CancellationToken.None));
+        Assert.Equal(user, crontab);
+
+        var bare = new CronScheduler((args, input, _) =>
+        {
+            if (args[0] == "-l")
+            {
+                return Task.FromResult(Proc(0, crontab));
+            }
+
+            crontab = input!;
+            return Task.FromResult(Proc(0, string.Empty));
+        }, environment: new Dictionary<string, string?> { ["PATH"] = "bad\nvalue" });
+        await bare.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", "autopilot pool run"), CancellationToken.None);
+        Assert.Equal(user + "30 2 * * * autopilot pool run # autopilot-demo\n", crontab);
+    }
+
+    [Fact]
+    public async Task Cron_line_finds_claude_and_dotnet_with_an_empty_environment()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory("cron-env-").FullName;
+        try
+        {
+            var bin = Path.Combine(folder, "my bin");
+            Directory.CreateDirectory(bin);
+            var stub = Path.Combine(bin, "claude");
+            File.WriteAllText(stub, "#!/bin/sh\n");
+            File.SetUnixFileMode(stub, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var script = Path.Combine(folder, "job.sh");
+            File.WriteAllText(script, "#!/bin/sh\ncommand -v claude\nprintf '%s\\n' \"$DOTNET_ROOT\"\n");
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            var crontab = string.Empty;
+            var scheduler = new CronScheduler((args, input, _) =>
+            {
+                if (args[0] == "-l")
+                {
+                    return Task.FromResult(Proc(0, crontab));
+                }
+
+                crontab = input!;
+                return Task.FromResult(Proc(0, string.Empty));
+            }, environment: new Dictionary<string, string?> { ["PATH"] = bin + ":/usr/bin:/bin", ["DOTNET_ROOT"] = "/opt/dot net" });
+            await scheduler.InstallAsync(new ScheduledJob("autopilot-demo", "02:30", script), CancellationToken.None);
+
+            var command = crontab.Split(' ', 6)[5];
+            command = command[..command.LastIndexOf(" # autopilot-demo", StringComparison.Ordinal)].Replace("\\%", "%", StringComparison.Ordinal);
+            var info = new System.Diagnostics.ProcessStartInfo("env") { RedirectStandardOutput = true };
+            foreach (var a in new[] { "-i", "/bin/sh", "-c", command })
+            {
+                info.ArgumentList.Add(a);
+            }
+
+            using var process = System.Diagnostics.Process.Start(info)!;
+            var output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            Assert.Equal(stub + "\n/opt/dot net\n", output);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     private sealed class FakeCrontab(string text, int? readExit = null, string readError = "", bool slowRead = false)
@@ -636,7 +728,7 @@ public sealed class BackendServicesTests : IDisposable
             }
 
             return Proc(0, string.Empty);
-        }, defaultLock ? null : lockPath ?? Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12] + ".lock"), wait);
+        }, defaultLock ? null : lockPath ?? Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12] + ".lock"), wait, new Dictionary<string, string?>());
         }
     }
 
