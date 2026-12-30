@@ -335,7 +335,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
         }
 
         var p = state.Plan;
-        return new ScheduleView(true, state.InstalledInOs, View(p, p.ToString(), [], ReadPool(scope))) { Next = state.Next, LastStartedAt = state.LastStartedAt, Note = note };
+        return new ScheduleView(true, state.InstalledInOs, View(p, p.ToString(), [], ReadPool(scope))) { Next = state.Next, LastStartedAt = state.LastStartedAt, Note = note, Unknown = state.OsError };
     }
 
     public Task<bool> RemoveScheduleAsync(ProjectScope scope, CancellationToken ct) => scope.Schedule.Create().RemoveAsync(ct);

@@ -517,6 +517,12 @@ public static class BackendCommands
             }
 
             await context.Out.WriteLineAsync(state.Plan.ToString()).ConfigureAwait(false);
+            if (state.OsError is not null)
+            {
+                await context.Out.WriteLineAsync($"Installed: unknown. {state.Plan.SchedulerDescription} could not be read: {state.OsError}").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
             await context.Out.WriteLineAsync(state.InstalledInOs
                 ? "It is installed."
                 : $"It is NOT installed in {state.Plan.SchedulerDescription} any more. Run 'schedule set' again.").ConfigureAwait(false);
@@ -534,8 +540,14 @@ public static class BackendCommands
             }
 
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var removed = await new ScheduleService(workspace, project.Key, SchedulerFor(context)).RemoveAsync(ct).ConfigureAwait(false);
+            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
+            var removed = await service.RemoveAsync(ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(removed ? "Removed the night schedule." : "There was no night schedule.").ConfigureAwait(false);
+            if (service.RemoveNote is { } note)
+            {
+                await context.Error.WriteLineAsync(note).ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(remove);
