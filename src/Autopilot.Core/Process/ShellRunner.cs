@@ -24,7 +24,7 @@ public static class ShellRunner
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandLine);
         return ProcessRunner.RunAsync(
-            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment, passEnvironment, standardInput, isolateProfile);
+            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment, passEnvironment, standardInput, isolateProfile, containCommand: true);
     }
 
     /// <summary>A missed scheduled run is not stopped by a limit of its own: it is as long as a normal scheduled start.</summary>

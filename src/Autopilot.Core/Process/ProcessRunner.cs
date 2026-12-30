@@ -46,7 +46,8 @@ public static class ProcessRunner
         bool cleanEnvironment = false,
         IReadOnlyList<string>? passEnvironment = null,
         string? standardInput = null,
-        bool isolateProfile = false)
+        bool isolateProfile = false,
+        bool containCommand = false)
     {
         startInfo.UseShellExecute = false;
         startInfo.RedirectStandardOutput = true;
@@ -90,9 +91,19 @@ public static class ProcessRunner
         process.ErrorDataReceived += (_, e) => Append(e.Data, stderr);
 
         var containment = ProcessContainment.Current;
+        // A command of its own scope (ADR 0333): on Windows a job of its own inside the run's job; on macOS and Linux the
+        // process group the run's containment already gives, or its own when no run is current. Disposed when the command
+        // is over, it ends what the command started and left behind. It never reaches a process outside the command.
+        using var commandScope = containCommand ? new ProcessContainment() : null;
+        var extra = containCommand && (OperatingSystem.IsWindows() || containment is null) ? commandScope : null;
         try
         {
             containment?.Prepare(startInfo);
+            if (containment is null)
+            {
+                extra?.Prepare(startInfo);
+            }
+
             process.Start();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -102,6 +113,7 @@ public static class ProcessRunner
         }
 
         using var lease = containment?.Attach(process);
+        using var commandLease = extra?.Attach(process);
 
         using var registered = ChildProcesses.Register(process);
         await WriteInputAsync(process, standardInput).ConfigureAwait(false);
