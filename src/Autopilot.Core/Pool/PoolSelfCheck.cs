@@ -39,8 +39,13 @@ public sealed class PoolSelfCheck(
     Func<PoolConfig> config,
     TimeProvider clock,
     Func<double?>? usagePercent = null,
-    Func<string, string?>? runFolder = null)
+    Func<string, string?>? runFolder = null,
+    Func<IReadOnlyList<Facts.ListedProcess>>? orphans = null,
+    int orphanLimit = PoolSelfCheck.DefaultOrphanLimit)
 {
+    /// <summary>More than this many dotnet/testhost processes that no worktree owns is a warning (ADR 0333).</summary>
+    public const int DefaultOrphanLimit = 20;
+
     public const string Prefix = "Self-check:";
     internal const string WhyMarker = "Why: ";
     internal const string ActionMarker = "Action: ";
@@ -478,6 +483,23 @@ public sealed class PoolSelfCheck(
         }
 
         facts.Add("budget " + (budget.Count == 0 ? "no cap set" : string.Join(", ", budget)));
+
+        // Leftover dotnet/testhost processes that no worktree owns slow every build; name them so the leak can be told apart.
+        if (orphans is not null)
+        {
+            IReadOnlyList<Facts.ListedProcess> left;
+            try { left = orphans(); }
+            catch (Exception) { left = []; }
+
+            facts.Add($"dotnet processes without a live owner {left.Count}");
+            if (left.Count > orphanLimit)
+            {
+                var named = string.Join(", ", left.Take(5).Select(Facts.DotnetProcesses.Describe)) + (left.Count > 5 ? $" and {left.Count - 5} more" : string.Empty);
+                Raise(SelfCheckVerdicts.Warning, $"{left.Count} dotnet processes have no live parent and no live worktree (more than {orphanLimit}): {named}",
+                    "look at what they are and what started them (a cut-off gate run, a build server or a test host); the check cannot tell them from a build you started yourself, so end none without looking", null);
+            }
+        }
+
         return new SelfCheckResult(verdict, facts, reason, action, now, target);
     }
 
