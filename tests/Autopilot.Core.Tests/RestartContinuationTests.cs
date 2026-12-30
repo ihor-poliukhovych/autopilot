@@ -422,6 +422,31 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains(AgentRole.Reviewer, Roles());
     }
 
+    // The comment that approves held assertion changes is a decision, not a send-back: a gate cut off after it resumes on the same head.
+    [Fact]
+    public async Task An_approval_comment_does_not_stop_a_cut_off_gate_from_resuming_alone()
+    {
+        await InitAsync();
+        var approval = new Autopilot.Core.Tasks.TaskComment(1, 1, "ihor", Autopilot.Core.Tasks.PersonNotes.ApprovalPrefix + " (head abc):\n\n- t.cs: `1` -> `2`", DateTimeOffset.UtcNow, false);
+        var pipeline = await PipelineAsync(r =>
+        {
+            Edit(r.WorkingDirectory);
+            return Implemented();
+        }, facts: new CutOffOnceFacts(), adjust: o => o with { PersonNotes = _ => Autopilot.Core.Tasks.PersonNotes.After([approval], null, "ihor") });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        var head = await GitAsync("rev-parse", Branch);
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(Root), new TriageStore(Root), null, _git, config, integration);
+        Assert.True(await tasks.ApprovedAssertionHoldAsync("001", CancellationToken.None));
+        _requests.Clear();
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Empty(_requests);
+        Assert.Equal(head, await GitAsync("rev-parse", Branch));
+    }
+
     // A gate that keeps killing the pool is resumed alone once; a second cut-off on the same head goes the normal way (budget).
     [Fact]
     public async Task A_gate_cut_off_twice_on_the_same_head_is_not_resumed_alone_a_second_time()

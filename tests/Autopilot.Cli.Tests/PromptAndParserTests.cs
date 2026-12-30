@@ -190,6 +190,7 @@ public sealed class PromptAndParserTests
             new(4, 7, "ihor", "Tracker text from outside.", ran.AddHours(1), true),
             new(5, 7, "ihor", "First point: keep the old test.", ran.AddHours(1), false),
             new(6, 7, Autopilot.Core.Tasks.PersonNotes.PoolMasterAuthor, "Master point.", ran.AddHours(3), false),
+            new(8, 7, "ihor", Autopilot.Core.Tasks.PersonNotes.ApprovalPrefix + " (head abc):\n\n- t.cs: `1` -> `2`", ran.AddHours(4), false),
         };
 
         var notes = Autopilot.Core.Tasks.PersonNotes.After(comments, ran, "ihor");

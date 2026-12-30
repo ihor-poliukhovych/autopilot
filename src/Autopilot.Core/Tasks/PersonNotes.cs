@@ -11,6 +11,12 @@ public static class PersonNotes
     public const string PoolMasterAuthor = "pool master";
 
     /// <summary>
+    /// The start of the comment that approves held assertion changes (<c>ParkedEndings</c>). It is a decision, not a send-back:
+    /// it is left out of the notes, so an approved task goes back to the gate on the same head.
+    /// </summary>
+    public const string ApprovalPrefix = "Approved the assertion changes the gate held";
+
+    /// <summary>
     /// The bodies, oldest first, of the comments written after <paramref name="lastImplementerRun"/> (all when null) by
     /// <paramref name="person"/> or the pool master and not synced with a tracker.
     /// </summary>
@@ -20,7 +26,8 @@ public static class PersonNotes
                 && (lastImplementerRun is null || c.CreatedAt > lastImplementerRun)
                 && (string.Equals(c.Author, person, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(c.Author, PoolMasterAuthor, StringComparison.OrdinalIgnoreCase))
-                && !string.IsNullOrWhiteSpace(c.Body))
+                && !string.IsNullOrWhiteSpace(c.Body)
+                && !c.Body.StartsWith(ApprovalPrefix, StringComparison.Ordinal))
             .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
             .Select(c => c.Body.Trim())];
 }
