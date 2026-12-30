@@ -36,10 +36,19 @@ public sealed record EvalCase(
     /// <summary>"tune" (the default) or "holdout".</summary>
     string Split = EvalCaseLoader.TuneSplit,
     /// <summary>What a person already said on the task; null when the case has no "history".</summary>
-    EvalHistory? History = null)
+    EvalHistory? History = null,
+    /// <summary>A commit of the project: the case starts from the files of that commit and not from the working folder.</summary>
+    string? BaseCommit = null,
+    /// <summary>The commit with the accepted solution: the hidden tests must pass on its files. Only with a base commit.</summary>
+    string? SolutionCommit = null,
+    /// <summary>The work item as it was before the task started. When set, the pipeline reads it in place of the live task.</summary>
+    EvalTaskText? Task = null)
 {
     public string HiddenFolder => Path.Combine(Folder, EvalCaseLoader.HiddenFolderName);
 }
+
+/// <summary>The title and body of the work item of a case, kept in <c>case.json</c>.</summary>
+public sealed record EvalTaskText(string Title, string Body);
 
 /// <summary>Every case found, the problems with the broken ones, and the default number of runs.</summary>
 public sealed record EvalCaseSet(IReadOnlyList<EvalCase> Cases, IReadOnlyList<EvalCaseProblem> Problems, int DefaultRuns);
@@ -142,6 +151,19 @@ public static class EvalCaseLoader
                 problems.Add($"\"id\" is \"{id}\" but the folder is \"{folderName}\". They must be the same.");
             }
 
+            var task = TryGetProperty(root, "task", out var taskValue) ? ParseTask(taskValue, problems) : null;
+            var baseCommit = ParseCommit(root, "baseCommit", problems);
+            var solutionCommit = ParseCommit(root, "solutionCommit", problems);
+            if (solutionCommit is not null && baseCommit is null)
+            {
+                problems.Add("\"solutionCommit\" needs a \"baseCommit\".");
+            }
+
+            if (baseCommit is not null && !TryGetProperty(root, "task", out _))
+            {
+                problems.Add("A case with a \"baseCommit\" needs \"task\": { \"title\": \"...\", \"body\": \"...\" }, the work item as it was before the task started.");
+            }
+
             var workItem = GetString(root, "workItem");
             if (string.IsNullOrWhiteSpace(workItem))
             {
@@ -151,7 +173,7 @@ public static class EvalCaseLoader
             {
                 problems.Add(ProjectPaths.InvalidIdMessage(workItem));
             }
-            else if (await workItems.GetAsync(workItem, ct).ConfigureAwait(false) is null)
+            else if (task is null && !TryGetProperty(root, "task", out _) && await workItems.GetAsync(workItem, ct).ConfigureAwait(false) is null)
             {
                 problems.Add($"Work item \"{workItem}\" is unknown: there is no such task in .autopilot/tasks/.");
             }
@@ -184,9 +206,54 @@ public static class EvalCaseLoader
 
             var evalCase = expect is null || string.IsNullOrWhiteSpace(workItem)
                 ? null
-                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder), split, history);
+                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder), split, history, baseCommit, solutionCommit, task);
             return (evalCase, problems);
         }
+    }
+
+    private static EvalTaskText? ParseTask(JsonElement task, List<string> problems)
+    {
+        if (task.ValueKind != JsonValueKind.Object)
+        {
+            problems.Add("\"task\" must be an object with \"title\" and \"body\".");
+            return null;
+        }
+
+        foreach (var property in task.EnumerateObject())
+        {
+            if (!property.NameEquals("title") && !property.NameEquals("body"))
+            {
+                problems.Add($"\"task\" has an unknown name \"{property.Name}\". Use only: title, body.");
+            }
+        }
+
+        var title = GetString(task, "title");
+        var body = GetString(task, "body");
+        if (string.IsNullOrWhiteSpace(title) || body is null)
+        {
+            problems.Add("\"task\" needs a \"title\" that is not empty and a \"body\" (a text, empty allowed).");
+            return null;
+        }
+
+        return new EvalTaskText(title.Trim(), body);
+    }
+
+    private static string? ParseCommit(JsonElement root, string name, List<string> problems)
+    {
+        if (!TryGetProperty(root, name, out var value))
+        {
+            return null;
+        }
+
+        var text = value.ValueKind == JsonValueKind.String ? value.GetString()?.Trim() : null;
+        // A leading '-' would be read by git as an option.
+        if (string.IsNullOrEmpty(text) || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '/' or '-' or '^' or '~') || text[0] == '-')
+        {
+            problems.Add($"\"{name}\" must be a commit hash, a tag or a branch name.");
+            return null;
+        }
+
+        return text;
     }
 
     private static EvalExpectation? ParseExpect(JsonElement root, List<string> problems)

@@ -125,6 +125,12 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
             pushed: new Autopilot.Core.Pool.PushedHeadStore(workspace, projectKey));
         var markdown = await File.ReadAllTextAsync(markdownPath, ct).ConfigureAwait(false);
         var published = await github.PublishDraftAsync(item, last.Branch!, Title(config, item), markdown, ct).ConfigureAwait(false);
+        if (!published.Succeeded && published.Refused)
+        {
+            // This path publishes the saved PULL_REQUEST.md, not a text built again: correcting the task would not change it.
+            return Refused(taskId, $"Task {taskId}: {published.Error} The text that is published is the saved {markdownPath}: take the secret out of that file (and out of the task title, when it is there), then run publish again.");
+        }
+
         if (!published.Succeeded)
         {
             return new DraftPublishOutcome(taskId, DraftPublishStatus.Failed, $"Task {taskId}: {published.Error}");

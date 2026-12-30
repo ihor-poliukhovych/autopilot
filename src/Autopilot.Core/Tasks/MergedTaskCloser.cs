@@ -108,7 +108,7 @@ public sealed class MergedTaskCloser(
         }
 
         // ADR 0121: a merged pull request of the task into the base counts too, unless one is still open.
-        var listing = await pullRequests.ListAsync(baseBranch, ct).ConfigureAwait(false);
+        var listing = await pullRequests.ListAsync(baseBranch, false, ct).ConfigureAwait(false);
         if (listing.Failure is not null)
         {
             PullRequestNote = $"Pull request lookup skipped, using the git rule only: {listing.Failure}.";
@@ -313,7 +313,7 @@ public sealed class MergedTaskCloser(
         }
         else
         {
-            var listing = await pullRequests.ListAsync(baseBranch, ct).ConfigureAwait(false);
+            var listing = await pullRequests.ListAsync(baseBranch, false, ct).ConfigureAwait(false);
             if (listing.Failure is not null)
             {
                 skipped = listing.Failure;

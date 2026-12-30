@@ -129,7 +129,19 @@ public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler sch
     /// <summary>Removes the job, the schedule and its runs. Returns false when there was no schedule.</summary>
     public async Task<bool> RemoveScheduleAsync(string id, CancellationToken ct)
     {
-        await RemoveAsync(id, ct).ConfigureAwait(false);
+        RemoveNote = null;
+        try
+        {
+            await RemoveAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            RemoveNote = $"The schedule was removed from the settings, but {scheduler.Description} could not be changed, so its line may be left: {ex.Message}";
+        }
+
         return store.Remove(id);
     }
+
+    /// <summary>Set by <see cref="RemoveScheduleAsync"/> when the scheduler could not be changed and the job may be left; otherwise null.</summary>
+    public string? RemoveNote { get; private set; }
 }

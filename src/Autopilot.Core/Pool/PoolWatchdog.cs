@@ -19,6 +19,7 @@ public sealed class PoolWatchdog(PoolStateStore state, PoolService pool, Func<in
 
     private DateTimeOffset? _lastStart;
     private int? _reportedOld;
+    private string? _refused;
 
     public TimeSpan Limit => limit;
 
@@ -79,9 +80,18 @@ public sealed class PoolWatchdog(PoolStateStore state, PoolService pool, Func<in
         }
         catch (PoolStartRefusedException ex)
         {
-            state.AppendPoolLog($"{now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv)} watchdog: the pool is not started again: {ex.Message.ReplaceLineEndings(" ")}");
+            // The heartbeat row stays, so the same refusal would repeat at each limit: one line per reason.
+            var text = ex.Message.ReplaceLineEndings(" ");
+            if (_refused != text)
+            {
+                _refused = text;
+                state.AppendPoolLog($"{now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv)} watchdog: the pool is not started again: {text}");
+            }
+
             return false;
         }
+
+        _refused = null;
 
         state.AppendPoolLog(now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv) + " restarted by watchdog: last heartbeat "
             + last.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", inv) + " is older than " + limit.TotalMinutes.ToString("0.#", inv)

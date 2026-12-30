@@ -6,7 +6,7 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Core.Updates;
 
 /// <summary>How a pool run was started: what to run again to start it the same way (same program, project and options).</summary>
-public sealed record PoolRunCommand(int Pid, string File, IReadOnlyList<string> Arguments, string WorkingDirectory, bool IsStartScript = false)
+public sealed record PoolRunCommand(int Pid, string File, IReadOnlyList<string> Arguments, string WorkingDirectory, bool IsStartScript = false, DateTimeOffset? Deadline = null)
 {
     /// <summary>The command line a person can paste. A start script (<c>pool.startCommand</c>) is always quoted by its path.</summary>
     public string Line => IsStartScript ? "\"" + File + "\"" : string.Join(' ', new[] { File }.Concat(Arguments).Select(SharedFormats.QuoteCommandPart));

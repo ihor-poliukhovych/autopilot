@@ -326,8 +326,10 @@ public sealed partial class PoolRunner
                     day = day.AddDays(1);
                 }
 
-                deadline = new DateTimeOffset(day, clock.LocalTimeZone.GetUtcOffset(day));
+                deadline = _options.UntilAt ?? new DateTimeOffset(day, clock.LocalTimeZone.GetUtcOffset(day));
             }
+
+            _options.OnStarted?.Invoke(deadline);
 
             infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
             // ADR 0075: tasks whose pipeline has started go before the others; each group keeps the pool-list order.

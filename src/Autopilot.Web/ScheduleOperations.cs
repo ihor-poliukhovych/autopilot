@@ -109,7 +109,9 @@ public sealed class ScheduleOperations(WebUiOptions options)
             {
                 name = "Pool run",
                 when = pool.Plan.When,
-                installed = pool.InstalledInOs,
+                installed = pool.OsError is null ? (bool?)pool.InstalledInOs : null,
+                installedState = pool.OsError is null ? (pool.InstalledInOs ? "installed" : "missing") : "unknown",
+                installedError = pool.OsError,
                 nextRun = pool.Next,
                 lastStartedAt = pool.LastStartedAt,
                 href = $"#/p/{scope.Project.Key}/pool",
@@ -433,8 +435,12 @@ public sealed class ScheduleOperations(WebUiOptions options)
         return new { pid = options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder) };
     }
 
-    public async Task<object> DeleteAsync(ProjectScope scope, string id, CancellationToken ct) =>
-        new { removed = await Jobs(scope).RemoveScheduleAsync(id, ct).ConfigureAwait(false) };
+    public async Task<object> DeleteAsync(ProjectScope scope, string id, CancellationToken ct)
+    {
+        var jobs = Jobs(scope);
+        var removed = await jobs.RemoveScheduleAsync(id, ct).ConfigureAwait(false);
+        return new { removed, note = jobs.RemoveNote };
+    }
 
     /// <summary>The log file of a run, or an empty text when the run wrote none.</summary>
     public object Log(ProjectScope scope, string id, long runId)

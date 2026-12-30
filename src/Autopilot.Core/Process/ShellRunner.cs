@@ -19,12 +19,23 @@ public static class ShellRunner
         CancellationToken ct = default,
         IReadOnlyList<string>? passEnvironment = null,
         string? standardInput = null,
-        bool isolateProfile = true)
+        bool isolateProfile = true,
+        bool cleanEnvironment = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandLine);
         return ProcessRunner.RunAsync(
-            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment: true, passEnvironment, standardInput, isolateProfile);
+            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment, passEnvironment, standardInput, isolateProfile);
     }
+
+    /// <summary>A missed scheduled run is not stopped by a limit of its own: it is as long as a normal scheduled start.</summary>
+    public static readonly TimeSpan MissedRunTimeout = Timeout.InfiniteTimeSpan;
+
+    /// <summary>
+    /// Starts a missed scheduled command (<c>schedule catch-up</c>): no time limit, the caller's own environment and the
+    /// person's real profile. Cancelling <paramref name="ct"/> ends the command and its process tree.
+    /// </summary>
+    public static Task<ProcessResult> RunMissedAsync(string commandLine, string workingDirectory, CancellationToken ct)
+        => RunAsync(commandLine, workingDirectory, MissedRunTimeout, null, ct, isolateProfile: false, cleanEnvironment: false);
 
     public static ProcessStartInfo CreateStartInfo(string commandLine, string workingDirectory)
     {
