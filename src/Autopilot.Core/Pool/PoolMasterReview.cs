@@ -181,7 +181,8 @@ public static class MasterArrival
     /// <summary>The most answers the master gives to one question, whatever changes between them (ADR 0332).</summary>
     public const int MaxAnswersPerQuestion = 3;
 
-    private static string StopText(int answers, bool limit) =>
+    /// <summary>The note the Inbox shows when the master stopped: that it stopped and what the person must do.</summary>
+    public static string StopText(int answers, bool limit) =>
         $"The master answered {answers.ToString(CultureInfo.InvariantCulture)} time(s) and stopped: "
         + (limit ? $"it answers a question at most {MaxAnswersPerQuestion.ToString(CultureInfo.InvariantCulture)} times. " : "triage still says needs-human after its answer. ")
         + "You: answer the question in a comment, or change the task text, then the master looks again; or take the task yourself.";
