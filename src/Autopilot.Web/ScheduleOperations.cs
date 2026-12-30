@@ -168,7 +168,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? [],
             ExtraWriteFolders = Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? [],
-            PassEnvironment = body.PassEnvironment ?? [],
+            PassEnvironment = PassNames(scope, body.PassEnvironment) ?? [],
             Enabled = body.Enabled ?? false,
             Why = body.Why,
             NextStep = body.NextStep,
@@ -180,6 +180,10 @@ public sealed class ScheduleOperations(WebUiOptions options)
         var stored = await Jobs(scope).AddAsync(schedule, ct).ConfigureAwait(false);
         return Get(scope, stored.Id);
     }
+
+    /// <summary>The names of the body, checked against the project's apiKeyVariable too (a refusal is a message and no change); null keeps the stored list.</summary>
+    private static string[]? PassNames(ProjectScope scope, string[]? names) =>
+        names is null ? null : PromptScheduleStore.CleanPassEnvironment(names, RunnerKinds.KeyVariable(scope.Settings.Read().Config));
 
     /// <summary>Changes a schedule. Its on or off state stays as it is (use on and off); an enabled schedule gets its job installed again.</summary>
     public async Task<object> UpdateAsync(ProjectScope scope, string id, PromptScheduleBody body, CancellationToken ct)
@@ -207,7 +211,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             McpServers = body.McpServers ?? current.McpServers,
             ExtraWriteFolders = body.ExtraWriteFolders is null ? current.ExtraWriteFolders : Folders(body.ExtraWriteFolders),
             AllowedCommands = body.AllowedCommands ?? current.AllowedCommands,
-            PassEnvironment = body.PassEnvironment ?? current.PassEnvironment,
+            PassEnvironment = PassNames(scope, body.PassEnvironment) ?? current.PassEnvironment,
         };
         await Jobs(scope).UpdateAsync(changed, ct).ConfigureAwait(false);
         return Get(scope, id);
@@ -504,29 +508,9 @@ public sealed class ScheduleOperations(WebUiOptions options)
         // Only an imported schedule that is off can be turned on by mistake while the Claude app task still runs.
         var warning = !schedule.Enabled && schedule.ImportedFrom is { } from && importer.StillOn(from) ? ClaudeAppImporter.WarningFor(from) : null;
         var last = runs.FirstOrDefault(r => r.State != PromptRunStates.Skipped);
-        var hint = last is null ? null : PromptRunRules.EnvironmentHint(schedule.Id, last.Summary, ReadLogStart(last.LogPath));
+        // The log is read only for a last run that failed or was blocked (needs a look), never for every row on each load.
+        var hint = last is null ? null : PromptRunRules.EnvironmentHint(schedule, last.Summary, last.NeedsLook ? PromptRunRules.ReadLogStart(last.LogPath) : null);
         return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning, EnvironmentHint = hint };
-    }
-
-    /// <summary>The first part of a run's log, or null when there is none or it cannot be read.</summary>
-    private static string? ReadLogStart(string? path)
-    {
-        try
-        {
-            if (path is null || !File.Exists(path))
-            {
-                return null;
-            }
-
-            using var reader = new StreamReader(path);
-            var buffer = new char[LogLimit];
-            var read = reader.ReadBlock(buffer, 0, buffer.Length);
-            return new string(buffer, 0, read);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     private sealed record Entry(PromptSchedule Schedule, IReadOnlyList<PromptRun> Runs, DateTimeOffset? Next)

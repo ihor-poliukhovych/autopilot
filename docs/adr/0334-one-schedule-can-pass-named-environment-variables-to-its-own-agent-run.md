@@ -24,23 +24,35 @@ test commands would reach the keyring with all its secrets.
   approved by a person); this change adds none. Only names are stored, never values.
 - `ScheduledPromptRunner` puts the names on `AgentRunRequest.PassEnvironment`. `ClaudeCodeRunner` adds them to the
   project's `passEnvironment` for that one run, through the same `ChildEnvironment` rules. `ANTHROPIC_*` and `AUTOPILOT_*`
-  are never passed. Build, test and gate commands and every other agent never get them.
+  are never passed, and the project's `apiKeyVariable` is refused when the list is saved and left out when the run starts.
+- **Who gets the variables.** This one schedule's agent, **everything that agent starts**, and the repository code it builds
+  or runs. The agent hands its environment to every command it starts, `dotnet build` and `dotnet test` of repository code
+  included. It may hand it to the MCP servers of the project's `.mcp.json` it is given, and it can write in the repository.
+  So the person must trust the schedule's prompt and the repository code, not only the prompt. What stays true: other
+  agents, other schedules, and the gate and its build, test and setup commands that Autopilot itself starts never get the
+  variables (a test checks it).
+- The setting passes on only what Autopilot itself has. A run started by cron gets a variable only when the crontab sets it.
 - `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` are not added to the general allow-list.
+- A schedule with an event trigger cannot have the setting, and a schedule that has it cannot get an event trigger: the
+  prompt of such a run carries text that others wrote (task titles, issue text). A run also ignores the list then.
 - Only a person sets the list: `autopilot schedule pass-env <id> NAME...` (`--clear` empties it), `schedule add` does not
-  take it, and the Automations page, which says in plain words that the variables can give the agent access to the login
-  keyring and the user's session bus with all their secrets. The list is checked when saved: a name that is not a variable
-  name (a value such as `NAME=x` included) or that starts with `ANTHROPIC_` or `AUTOPILOT_` is refused with a message and
-  nothing changes. No command that sets the list is on `ScheduledPromptRunner.CliCommands`, `LabelledCliCommands` or a
-  default role's `allowedCommands`, so an agent run cannot change it.
-- When the summary or the log of a schedule's last run contains "Cannot autolaunch D-Bus without X11 $DISPLAY", the
-  Automations page (`environmentHint`) and `schedule show` print a hint that names the setting and the two variables.
+  take it, and the Automations page. Both say in plain words that the variables can give the agent, what it starts and the
+  repository code it runs access to the login keyring and the user's session bus with all their secrets. The list is
+  checked when saved: a name that is not a variable name (a value such as `NAME=x` included) or that starts with
+  `ANTHROPIC_` or `AUTOPILOT_` is refused with a message and nothing changes. No command that sets the list is on
+  `ScheduledPromptRunner.CliCommands`, `LabelledCliCommands` or a default role's `allowedCommands` (a test asks the real
+  command policy), so an agent run cannot change it through the CLI. Limit: code that runs as the same user can still
+  write the workspace database file or call the local site; this was so before this change and is not made worse by it.
+- When the summary or the log of a schedule's last run (the log is read only for a failed or blocked last run) contains
+  "Cannot autolaunch D-Bus without X11 $DISPLAY", the Automations page (`environmentHint`) and `schedule show` print a
+  hint, only while the schedule does not name both variables yet. The hint says the message comes from the output of the run.
 
 ## Consequences
 
-Good: a schedule that needs the keyring or the user bus gets exactly that, and no other agent or command does.
+Good: a schedule that needs the keyring or the user bus gets exactly that, and no other agent or gate command does.
 
-Bad: a person who sets the two variables gives that schedule's prompt the keyring's reach. The warning is on the page and
-in the command's output; the choice stays with the person.
+Bad: a person who sets the two variables gives that schedule's agent, everything it starts and the repository code it
+builds or runs the keyring's reach. The warning is on the page and in the command's output; the choice stays with the person.
 
 ## Alternatives considered
 

@@ -230,14 +230,53 @@ public static partial class PromptRunRules
     /// <summary>The message a Linux tool prints when it needs the user's session bus and the run has no <c>DBUS_SESSION_BUS_ADDRESS</c>.</summary>
     public const string DbusMessage = "Cannot autolaunch D-Bus without X11 $DISPLAY";
 
+    /// <summary>The first 200,000 characters of a run's log, or null when there is none or it cannot be read.</summary>
+    public static string? ReadLogStart(string? path)
+    {
+        try
+        {
+            if (path is null || !File.Exists(path))
+            {
+                return null;
+            }
+
+            using var reader = new StreamReader(path);
+            var buffer = new char[200_000];
+            var read = reader.ReadBlock(buffer, 0, buffer.Length);
+            return new string(buffer, 0, read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The two variables a Linux tool needs to reach the user's session bus.</summary>
+    public static IReadOnlyList<string> DbusVariables { get; } = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
+
     /// <summary>
-    /// A hint when a run's text names the D-Bus failure: the schedule setting that passes <c>DBUS_SESSION_BUS_ADDRESS</c> and
-    /// <c>XDG_RUNTIME_DIR</c> to this schedule's agent (ADR 0334), and what it gives the agent. Null when no text has the message.
+    /// A hint when the output of a run (its summary or its log, text the agent wrote) names the D-Bus failure: the schedule
+    /// setting that passes <c>DBUS_SESSION_BUS_ADDRESS</c> and <c>XDG_RUNTIME_DIR</c> to this schedule's agent (ADR 0334), and
+    /// what it gives the agent. Null when no text has the message, when the schedule already names both variables, and for an
+    /// event trigger (it may not have the setting). The message is the run's own text, not a check of the cause.
     /// </summary>
-    public static string? EnvironmentHint(string scheduleId, params string?[] texts) =>
-        texts.Any(t => t is not null && t.Contains(DbusMessage, StringComparison.Ordinal))
-            ? $"The run could not reach the user's session bus ({DbusMessage}). If the schedule needs the login keyring or 'systemctl --user', pass the variables DBUS_SESSION_BUS_ADDRESS and XDG_RUNTIME_DIR to this schedule only: 'autopilot schedule pass-env {scheduleId} DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR', or the environment field of the schedule on the Automations page. That gives its agent access to the keyring and its secrets."
-            : null;
+    public static string? EnvironmentHint(PromptSchedule schedule, params string?[] texts)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (schedule.EventKind is not null || !texts.Any(t => t is not null && t.Contains(DbusMessage, StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var missing = DbusVariables.Where(v => !schedule.PassEnvironment.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var all = string.Join(" ", [.. schedule.PassEnvironment, .. missing]);
+        return $"The output of the last run contains \"{DbusMessage}\", so the run may not have reached the user's session bus. If the schedule needs the login keyring or 'systemctl --user', pass {string.Join(" and ", missing)} to this schedule's agent only: 'autopilot schedule pass-env {schedule.Id} {all}', or the environment field of the schedule on the Automations page. That gives the agent, everything it starts and the repository code it builds or runs access to the keyring and its secrets. A run started by cron gets a variable only when the crontab sets it.";
+    }
 
     public static string FirstLine(string? text) =>
         (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? string.Empty;
@@ -361,6 +400,11 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
         var commands = CleanCommands(schedule.AllowedCommands);
         var passEnvironment = CleanPassEnvironment(schedule.PassEnvironment);
+        if (isEvent && passEnvironment.Length > 0)
+        {
+            throw new WorkspaceException("A schedule with an event trigger cannot pass environment variables: its prompt carries text that others wrote (task titles, issue text), which could steer an agent that holds the keyring. Remove the variables, or use a time trigger.");
+        }
+
         var hosts = CleanHosts(schedule.WebHosts);
         if (schedule.WebFetch && hosts.Length == 0)
         {
@@ -426,9 +470,10 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
     /// <summary>
     /// Trims the names and refuses, with a message and no change, a name that is not a variable name or that starts with ANTHROPIC_
-    /// or AUTOPILOT_ (never passed to an agent). Names only: a value (<c>NAME=value</c>) is not a valid name.
+    /// or AUTOPILOT_ (never passed to an agent), and the project's <c>apiKeyVariable</c> when given (the key reaches only the claude
+    /// process of an api runner). Names only: a value (<c>NAME=value</c>) is not a valid name.
     /// </summary>
-    public static string[] CleanPassEnvironment(IReadOnlyList<string>? names)
+    public static string[] CleanPassEnvironment(IReadOnlyList<string>? names, string? apiKeyVariable = null)
     {
         var result = new List<string>();
         foreach (var raw in names ?? [])
@@ -447,6 +492,11 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             if (Process.ChildEnvironment.IsNeverPassed(name))
             {
                 throw new WorkspaceException($"The variable \"{name}\" is refused: names starting with {string.Join(" or ", Process.ChildEnvironment.NeverPassedPrefixes)} are never passed to an agent.");
+            }
+
+            if (apiKeyVariable is not null && string.Equals(name, apiKeyVariable.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new WorkspaceException($"The variable \"{name}\" is refused: it is the project's apiKeyVariable, and the key reaches only the claude process of an api runner.");
             }
 
             if (!result.Contains(name, StringComparer.OrdinalIgnoreCase))

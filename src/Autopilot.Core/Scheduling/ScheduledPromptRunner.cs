@@ -41,7 +41,8 @@ public sealed class ScheduledPromptRunner(
     IReadOnlyList<McpServerAccess>? projectMcp = null,
     IReadOnlyList<string>? allowedUrlHosts = null,
     string? knowledgeFolder = null,
-    string? dataFolder = null)
+    string? dataFolder = null,
+    string? apiKeyVariable = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -362,7 +363,24 @@ public sealed class ScheduledPromptRunner(
             WebFetchHosts: schedule.WebFetch ? schedule.WebHosts : null,
             KnowledgeFolder: knowledgeFolder,
             RunConfigFolders: readOnlyFolders,
-            PassEnvironment: schedule.PassEnvironment.Count == 0 ? null : schedule.PassEnvironment);
+            PassEnvironment: PassedNames(schedule, apiKeyVariable));
+    }
+
+    /// <summary>
+    /// The names this run's agent gets on top of the project's: none for an event trigger (it may not have the setting) and
+    /// never the project's <c>apiKeyVariable</c> (ADR 0334). Null when nothing is left.
+    /// </summary>
+    internal static IReadOnlyList<string>? PassedNames(PromptSchedule schedule, string? apiKeyVariable)
+    {
+        if (schedule.EventKind is not null)
+        {
+            return null;
+        }
+
+        var names = schedule.PassEnvironment
+            .Where(n => !string.Equals(n, apiKeyVariable?.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return names.Count == 0 ? null : names;
     }
 
     /// <summary>

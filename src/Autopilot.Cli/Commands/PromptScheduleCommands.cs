@@ -265,7 +265,7 @@ internal static class PromptScheduleCommands
         return command;
     }
 
-    private const string PassEnvWarning = "These variables can give the schedule's agent access to the login keyring and the user's session bus, with all their secrets.";
+    private const string PassEnvWarning = "These variables can give the schedule's agent, everything it starts (dotnet build and dotnet test of repository code included, and the MCP servers of .mcp.json) and the repository code it builds or runs access to the login keyring and the user's session bus, with all their secrets. Set them only for a schedule whose prompt and repository you trust. They pass only what Autopilot itself has: a run started by cron gets a variable only when the crontab sets it. Not allowed on a schedule with an event trigger. Other agents and the gate's build and test commands never get them.";
 
     /// <summary>
     /// <c>schedule pass-env &lt;id&gt; NAME...</c> sets the environment variables only this schedule's agent run gets (ADR 0334);
@@ -286,10 +286,12 @@ internal static class PromptScheduleCommands
             }
 
             var jobs = Jobs(options, parse, context);
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
             var current = new PromptScheduleStore(workspace, project.Key).Get(parse.GetRequiredValue(id))
                 ?? throw new UsageException($"There is no schedule \"{parse.GetRequiredValue(id)}\" in project {project.Key}.");
-            var updated = await jobs.UpdateAsync(current with { PassEnvironment = PromptScheduleStore.CleanPassEnvironment(given) }, ct).ConfigureAwait(false);
+            var keyVariable = RunnerKinds.KeyVariable(new ProjectSettingsService(target.RepoRoot, target.DataFolder).Read().Config);
+            var updated = await jobs.UpdateAsync(current with { PassEnvironment = PromptScheduleStore.CleanPassEnvironment(given, keyVariable) }, ct).ConfigureAwait(false);
             if (updated.PassEnvironment.Count == 0)
             {
                 await context.Out.WriteLineAsync($"Schedule {updated.Id} passes no extra environment variables.").ConfigureAwait(false);
@@ -357,7 +359,7 @@ internal static class PromptScheduleCommands
         }
 
         if (store.Runs(s.Id, 1).FirstOrDefault() is { } latest
-            && PromptRunRules.EnvironmentHint(s.Id, latest.Summary) is { } hint)
+            && PromptRunRules.EnvironmentHint(s, latest.Summary, PromptRunRules.ReadLogStart(latest.LogPath)) is { } hint)
         {
             await context.Out.WriteLineAsync($"  hint: {hint}").ConfigureAwait(false);
         }
@@ -472,7 +474,8 @@ internal static class PromptScheduleCommands
                 ScheduleKinds.SourceWriteBack =>SourceWriteBackAutomationHost.RunAsync(context, target, token),
                 _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
             },
-            projectMcp: config.Mcp, allowedUrlHosts: config.AllowedUrlHosts, knowledgeFolder: config.Kb?.Folder, dataFolder: workspace.ProjectFolder(projectKey));
+            projectMcp: config.Mcp, allowedUrlHosts: config.AllowedUrlHosts, knowledgeFolder: config.Kb?.Folder, dataFolder: workspace.ProjectFolder(projectKey),
+            apiKeyVariable: RunnerKinds.KeyVariable(config));
     }
 
     /// <summary>
