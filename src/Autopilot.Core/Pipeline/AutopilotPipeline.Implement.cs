@@ -369,8 +369,10 @@ public sealed partial class AutopilotPipeline
                         // kept, so the run after the approval goes back to the gate on this head. Without the approval they are not used.
                         await RunCheckpoint.UpdateAsync(runFolder, c => c with { AssertionHold = held, ImplementedHead = held, Review = run.Review, SelfReview = run.SelfReview ?? c.SelfReview }, ct).ConfigureAwait(false);
                     }
-                    else if (result.Outcome == ImplementOutcome.Rejected && !run.ReviewerFailed)
+                    else if ((result.Outcome == ImplementOutcome.Rejected && !run.ReviewerFailed) || result.PublishRefusedReason is not null)
                     {
+                        // A refused text (ADR 0325) usually comes from the agent's own summary or review, which the checkpoint would
+                        // restore: the next attempt writes them again.
                         RunCheckpoint.Delete(runFolder);
                     }
 

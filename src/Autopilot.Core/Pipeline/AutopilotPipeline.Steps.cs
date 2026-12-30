@@ -1240,7 +1240,7 @@ public sealed partial class AutopilotPipeline
             publishStep?.End(published.Succeeded, published.Error);
             if (!published.Succeeded)
             {
-                return new ImplementResult(id, ImplementOutcome.Failed, $"The gate passed but publishing failed: {published.Error}", run.Branch, run.RunFolder, decision);
+                return ImplementResult.PublishFailed(id, published, run.Branch, run.RunFolder, decision);
             }
 
             var result = new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? run.Branch, published.Location, decision) { HeadCommit = run.HeadCommit };

@@ -100,6 +100,31 @@ public class AzureDevOpsPublisherTests
     }
 
     [Fact]
+    public async Task A_secret_in_the_text_is_refused_before_the_push_and_ordinary_text_goes_unchanged()
+    {
+        var secret = "ghp_" + new string('d', 36);
+        var handler = Handler();
+        var pusher = new RecordingPusher();
+        var request = Ado.Request();
+
+        var refused = await Publisher(handler, pusher).PublishAsync(request with { WorkItem = request.WorkItem with { Body = $"log: {secret}" } }, default);
+
+        Assert.True(refused.Refused);
+        Assert.False(refused.Succeeded);
+        Assert.Contains("pull request description", refused.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, refused.Error, StringComparison.Ordinal);
+        Assert.Empty(pusher.Pushes);
+        Assert.Empty(handler.Requests);
+
+        const string ordinary = "src/Auth/TokenService.cs:42: some finding\ncancellationToken: ct\ntoken: [REDACTED:token]";
+        var ok = await Publisher(handler, pusher).PublishAsync(request with { WorkItem = request.WorkItem with { Body = ordinary } }, default);
+
+        Assert.True(ok.Succeeded, ok.Error);
+        var sent = JsonDocument.Parse(handler.Requests.Single(r => r.Method == HttpMethod.Post).Body).RootElement.GetProperty("description").GetString()!;
+        Assert.Contains(ordinary, sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Refuses_a_change_the_gate_rejected()
     {
         var handler = Handler();
