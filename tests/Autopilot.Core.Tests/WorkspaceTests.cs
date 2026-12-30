@@ -101,9 +101,9 @@ public sealed class WorkspaceTests : IDisposable
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
         // One row per migration file; numbers may skip while two branches each add one.
-        // Migrations 040 and 042 are code steps: a row and no file.
+        // Migrations 040, 042 and 050 are code steps: a row and no file.
         var assembly = typeof(Workspace.Workspace).Assembly;
-        Assert.Equal(2 + assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
+        Assert.Equal(3 + assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
     }
 
@@ -128,7 +128,7 @@ public sealed class WorkspaceTests : IDisposable
         [
             ("pool_decisions", "outside_pool"), ("pool_put_back_undo", "code"), ("pool_task_waits", "kind"), ("agent_runs", "outcome"),
             ("agent_runs", "slice"), ("agent_runs", "context_tokens"), ("runs", "gated_head"), ("prompt_schedules", "allowed_commands"),
-            ("prompt_runs", "once_key"),
+            ("prompt_schedules", "pass_environment"), ("prompt_runs", "once_key"),
         ];
         foreach (var (table, column) in columns)
         {
@@ -513,6 +513,30 @@ public sealed class WorkspaceTests : IDisposable
 
         Exec(connection, "UPDATE claude_sign_in_usage SET session_percent = 19.5, week_percent = 7, read_at = '2026-12-30T10:05:00Z', error = NULL WHERE name = 'main'");
         Assert.Equal(1, Count(connection, "SELECT COUNT(*) FROM claude_sign_in_usage WHERE session_percent = 19.5 AND week_percent = 7 AND error IS NULL"));
+    }
+
+    [Fact]
+    public void A_schedule_of_an_older_database_keeps_its_row_and_passes_no_environment_variables()
+    {
+        var workspace = WorkspaceAt(49, "kept");
+        using (var old = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
+        {
+            old.Open();
+            Assert.Equal(0, Count(old, "SELECT COUNT(*) FROM pragma_table_info('prompt_schedules') WHERE name = 'pass_environment'"));
+            Exec(old, "INSERT INTO prompt_schedules (project_key, id, name, prompt, repeat, at_time, time_limit_minutes, mcp_servers, extra_write_folders, enabled, created_at, updated_at, allowed_commands) "
+                + "VALUES ('p', 's', 'n', 'x', 'daily', '08:00', 10, '[]', '[]', 1, 't', 't', '[\"git status\"]')");
+        }
+
+        using var connection = workspace.Open();
+        Assert.Equal(1, Count(connection, "SELECT COUNT(*) FROM prompt_schedules WHERE id = 's' AND prompt = 'x' AND allowed_commands = '[\"git status\"]' AND pass_environment IS NULL"));
+
+        Exec(connection, "UPDATE prompt_schedules SET pass_environment = '[\"XDG_RUNTIME_DIR\"]' WHERE id = 's'");
+        Assert.Equal(1, Count(connection, "SELECT COUNT(*) FROM prompt_schedules WHERE pass_environment = '[\"XDG_RUNTIME_DIR\"]'"));
+
+        // A database put back to the older version number runs the step again: the column and its value stay.
+        Exec(connection, "DELETE FROM schema_version WHERE version > 49");
+        Workspace.Workspace.Migrate(connection);
+        Assert.Equal(1, Count(connection, "SELECT COUNT(*) FROM prompt_schedules WHERE pass_environment = '[\"XDG_RUNTIME_DIR\"]'"));
     }
 
     [Fact]
