@@ -323,4 +323,4 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 
 ## Workspace setting: the usage limit of a sign-in
 
-`claude.usageLimitPercent` is not a key of `autopilot.json`: it is one setting of the workspace database (default `95`, 1 to 100). A Claude sign-in whose 5-hour or weekly usage is at or above it gets no new run while another sign-in has room, until its reset time. When every sign-in is above it, the sign-ins take turns as before. See docs/POOL.md and ADR 0331.
+`claude.usageLimitPercent` is not a key of `autopilot.json`: it is one setting of the workspace database (default `95`, 1 to 100). A Claude sign-in whose 5-hour or weekly usage is at or above it gets no new run while another sign-in has room, until its reset time. When every sign-in is above it, the sign-ins take turns as before. Set it in Settings, Claude sign-in, "Usage limit (%)" (`PUT /api/claude/usage-limit` with `{"percent": 90}`; a value outside 1 to 100 is refused). See docs/POOL.md and ADR 0331.

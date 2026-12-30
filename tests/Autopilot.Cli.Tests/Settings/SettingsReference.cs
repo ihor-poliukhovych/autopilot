@@ -41,7 +41,8 @@ internal static partial class SettingsReference
         sb.Append("\n## Workspace setting: the usage limit of a sign-in\n\n");
         sb.Append("`claude.usageLimitPercent` is not a key of `autopilot.json`: it is one setting of the workspace database (default `95`, 1 to 100). ")
             .Append("A Claude sign-in whose 5-hour or weekly usage is at or above it gets no new run while another sign-in has room, until its reset time. ")
-            .Append("When every sign-in is above it, the sign-ins take turns as before. See docs/POOL.md and ADR 0331.\n");
+            .Append("When every sign-in is above it, the sign-ins take turns as before. ")
+            .Append("Set it in Settings, Claude sign-in, \"Usage limit (%)\" (`PUT /api/claude/usage-limit` with `{\"percent\": 90}`; a value outside 1 to 100 is refused). See docs/POOL.md and ADR 0331.\n");
 
         return sb.ToString();
     }

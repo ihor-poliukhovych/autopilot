@@ -112,6 +112,95 @@ public sealed class SignInSettingsTests
         Assert.Equal(used.ToUnixTimeSeconds(), row.GetProperty("lastUse").GetDateTimeOffset().ToUnixTimeSeconds());
     }
 
+    private static void SeedUsage(UiFixture ui, string name, double week, DateTimeOffset readAt)
+    {
+        using var connection = ui.Workspace.Open();
+        Db.Execute(connection,
+            "INSERT INTO claude_sign_in_usage (name, session_percent, session_resets_at, week_percent, week_resets_at, read_at, checked_at) VALUES ($n, 19, $s, $w, $r, $a, $a)",
+            ("$n", name), ("$s", Db.Stamp(readAt.AddHours(1))), ("$w", week), ("$r", Db.Stamp(readAt.AddDays(3))), ("$a", Db.Stamp(readAt)));
+    }
+
+    [Fact]
+    public async Task An_old_reading_is_never_sent_and_a_current_one_carries_its_usage_and_why_it_is_blocked()
+    {
+        await using var ui = new UiFixture();
+        var signIns = new ClaudeSignIns(new WorkspaceSettings(ui.Workspace));
+        signIns.Add("fresh", Path.Combine(ui.Workspace.Root, "fresh"));
+        signIns.Add("stale", Path.Combine(ui.Workspace.Root, "stale"));
+        SeedUsage(ui, "fresh", 96, DateTimeOffset.UtcNow.AddMinutes(-2));
+        SeedUsage(ui, "stale", 96, DateTimeOffset.UtcNow.AddMinutes(-48));
+
+        var (_, list) = await ui.GetAsync(List);
+
+        var fresh = Row(list, "fresh").GetProperty("usage");
+        Assert.Equal(96, fresh.GetProperty("weekPercent").GetDouble());
+        Assert.Equal("week", fresh.GetProperty("blocked").GetString());
+        Assert.Equal(95, fresh.GetProperty("limitPercent").GetInt32());
+        Assert.Equal(JsonValueKind.Null, Row(list, "stale").GetProperty("usage").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_usage_limit_is_set_from_1_to_100_and_changes_what_is_blocked()
+    {
+        await using var ui = new UiFixture();
+        new ClaudeSignIns(new WorkspaceSettings(ui.Workspace)).Add("fresh", Path.Combine(ui.Workspace.Root, "fresh"));
+        SeedUsage(ui, "fresh", 96, DateTimeOffset.UtcNow);
+
+        var (initial, before) = await ui.GetAsync("/api/claude/usage-limit");
+        var (zero, _) = await ui.SendAsync(HttpMethod.Put, "/api/claude/usage-limit", new { percent = 0 });
+        var (over, _) = await ui.SendAsync(HttpMethod.Put, "/api/claude/usage-limit", new { percent = 101 });
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/claude/usage-limit", new { percent = 99 });
+        var (_, list) = await ui.GetAsync(List);
+
+        Assert.Equal(HttpStatusCode.OK, initial);
+        Assert.Equal(95, before.GetProperty("percent").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, zero);
+        Assert.Equal(HttpStatusCode.BadRequest, over);
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(99, saved.GetProperty("percent").GetInt32());
+        Assert.Equal(99, new ClaudeSignInRotation(ui.Workspace).UsageLimitPercent);
+        Assert.Equal(JsonValueKind.Null, Row(list, "fresh").GetProperty("usage").GetProperty("blocked").ValueKind);
+    }
+
+    [Fact]
+    public async Task Adding_or_removing_a_sign_in_forgets_its_reading_so_a_reused_name_shows_nothing_of_another_account()
+    {
+        await using var ui = new UiFixture();
+        var signIns = new ClaudeSignIns(new WorkspaceSettings(ui.Workspace));
+        signIns.Add("two", Path.Combine(ui.Workspace.Root, "one-account"));
+        SeedUsage(ui, "two", 90, DateTimeOffset.UtcNow);
+
+        Assert.True(signIns.Remove("two"));
+        signIns.Add("two", Path.Combine(ui.Workspace.Root, "another-account"));
+
+        var (_, list) = await ui.GetAsync(List);
+        Assert.Equal(JsonValueKind.Null, Row(list, "two").GetProperty("usage").ValueKind);
+        using var connection = ui.Workspace.Open();
+        Assert.Empty(Db.Query(connection, r => r.GetString(0), "SELECT name FROM claude_sign_in_usage"));
+    }
+
+    [Fact]
+    public void The_settings_row_shows_the_usage_and_why_there_is_no_new_run_and_says_so_without_a_reading()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { usageSpan } = await import('./signins.js');
+            const shown = usageSpan({ usage: { sessionPercent: 19, sessionResetsAt: '2026-12-30T00:20:00Z', weekPercent: 96, weekResetsAt: '2099-01-04T20:00:00Z', blocked: 'week', limitPercent: 95 } });
+            const none = usageSpan({ usage: null });
+            console.log(JSON.stringify({
+              shown: text(shown),
+              why: find(shown, e => e.attrs['data-part'] === 'usage-why').map(text),
+              none: text(none),
+              noneWhy: find(none, e => e.attrs['data-part'] === 'usage-why').length,
+            }));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Contains("usage: 5 h 19 %", v.GetProperty("shown").GetString());
+        Assert.Contains("week 96 %", v.GetProperty("shown").GetString());
+        Assert.Contains("no new runs: week at 96 % (limit 95 %)", v.GetProperty("why")[0].GetString());
+        Assert.Equal("usage: no current reading, the sign-ins take turns", v.GetProperty("none").GetString());
+        Assert.Equal(0, v.GetProperty("noneWhy").GetInt32());
+    }
+
     [Fact]
     public async Task Checking_a_sign_in_that_is_signed_in_puts_it_back_in_the_rotation()
     {

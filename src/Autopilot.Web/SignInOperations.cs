@@ -60,13 +60,27 @@ public sealed class SignInOperations(WebUiOptions options)
             ? ClaudeSignInFolders.NextName(store.List().Select(s => s.Name))
             : name.Trim();
         var added = store.AddKeepingDefault(wanted, folders.FolderFor(wanted));
-        ClaudeSignInUsageReader.Forget(_workspace, added.Name);
         Directory.CreateDirectory(added.ConfigFolder!);
         var rotation = Rotation;
         rotation.MarkLost(added.Name, "Not signed in yet: finish the sign-in, then press Check.");
         var login = options.ClaudeAccount?.StartLogin(added.ConfigFolder)
             ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem);
         return new SignInAdded(Row(added.Name), login);
+    }
+
+    /// <summary>The usage limit in percent: at or above it a sign-in gets no new run while another has room (ADR 0331).</summary>
+    public UsageLimitView UsageLimit() => new(Rotation.UsageLimitPercent, ClaudeSignInRotation.DefaultUsageLimitPercent);
+
+    /// <summary>Sets the usage limit, 1 to 100 percent. Throws <see cref="ArgumentException"/> for any other value.</summary>
+    public UsageLimitView SetUsageLimit(int? percent)
+    {
+        if (percent is not (>= 1 and <= 100))
+        {
+            throw new ArgumentException("The usage limit is a whole number from 1 to 100 percent.");
+        }
+
+        new WorkspaceSettings(_workspace).Set(ClaudeSignInRotation.UsageLimitSetting, percent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return UsageLimit();
     }
 
     /// <summary>Opens the login again for one sign-in, in its own folder.</summary>
@@ -111,7 +125,6 @@ public sealed class SignInOperations(WebUiOptions options)
 
         Store.Remove(signIn.Name);
         Rotation.MarkWorking(signIn.Name);
-        ClaudeSignInUsageReader.Forget(_workspace, signIn.Name);
         var deleted = new ClaudeSignInFolders(_workspace).TryDelete(signIn.ConfigFolder);
         return new SignInRemoved(signIn.Name, deleted);
     }
@@ -139,6 +152,12 @@ public sealed class SignInOperations(WebUiOptions options)
             signIn.ConfigFolder is not null && folders.IsOwned(signIn.ConfigFolder), shown);
     }
 }
+
+/// <summary>The usage limit of the sign-ins in percent, and its default.</summary>
+public sealed record UsageLimitView(int Percent, int DefaultPercent);
+
+/// <summary>The body of "set the usage limit".</summary>
+public sealed record UsageLimitBody(int? Percent);
 
 /// <summary>The optional body of "Add a sign-in": a name; without one the next free <c>account-N</c> is used.</summary>
 public sealed record AddSignInBody(string? Name);

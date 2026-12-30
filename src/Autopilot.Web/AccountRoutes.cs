@@ -33,6 +33,8 @@ internal static class AccountRoutes
         api.MapPost("/claude/sign-ins/{name}/login", (string name, SignInOperations o) => o.Login(name));
         api.MapPost("/claude/sign-ins/{name}/check", (string name, SignInOperations o, CancellationToken ct) => o.CheckAsync(name, ct));
         api.MapDelete("/claude/sign-ins/{name}", (string name, SignInOperations o) => o.Remove(name));
+        api.MapGet("/claude/usage-limit", (SignInOperations o) => o.UsageLimit());
+        api.MapPut("/claude/usage-limit", (UsageLimitBody b, SignInOperations o) => o.SetUsageLimit(b.Percent));
 
         // ----- the pools paused because of the account, for the banner in the site header -----
         api.MapGet("/pauses", (WebUiOptions o, ProjectScopes p, CancellationToken ct) => AccountPauses.ListAsync(o, p, ct));
