@@ -17,7 +17,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks, Option<string?> StartedBy)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks, Option<string?> StartedBy, Option<string?> UntilAt)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -28,10 +28,11 @@ internal static class PoolUnattendedCommands
             new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
             new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." },
             new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true },
-            new Option<string?>("--started-by") { Description = "What started this run, when not a person or the schedule (an auto-start passes its reason); recorded in the run's timeline.", Hidden = true });
+            new Option<string?>("--started-by") { Description = "What started this run, when not a person or the schedule (an auto-start passes its reason); recorded in the run's timeline.", Hidden = true },
+            new Option<string?>("--until-at") { Description = "The absolute stop time (ISO 8601) of the run this one replaces; it takes the place of the next --until time of day. Passed by the watchdog.", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, string? startedBy, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, string? startedBy, string? untilAt, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -249,6 +250,28 @@ internal static class PoolUnattendedCommands
                 closer.CloseAsync, config);
         }
 
+        // So that Update and the watchdog can start this run again the same way (same program, project and options).
+        // Saved by the runner once it holds the project lock, so a refused second run never replaces it.
+        void RecordCommand(DateTimeOffset? deadline)
+        {
+            try
+            {
+                var (file, prefix) = ProgramLocation.Current(context);
+                List<string> again = [.. prefix, "pool", "run", "--project", project.Key, "--workspace", workspace.Root];
+                if (unattended) { again.Add("--unattended"); }
+                if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
+                if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture)]); }
+                if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
+                if (scope is not null) { again.AddRange(["--release", scope]); }
+                if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
+                PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot, Deadline: deadline));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                context.Error.WriteLine($"Could not record how this run was started, so Update cannot start it again: {ex.Message}");
+            }
+        }
+
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -283,6 +306,12 @@ internal static class PoolUnattendedCommands
                 IsProcessAlive = context.IsProcessAlive,
                 Clock = clock,
                 Until = stopAt,
+                UntilAt = stopAt is not null && untilAt is not null
+                    ? (DateTimeOffset.TryParse(untilAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var absolute)
+                        ? absolute
+                        : throw new UsageException($"--until-at \"{untilAt}\" is not a date and time (ISO 8601)."))
+                    : null,
+                OnStarted = RecordCommand,
                 Events = new PoolRunEventStore(workspace, project.Key),
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch is null ? null : integration.CurrentBranch() ?? branch,
@@ -406,24 +435,6 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync((scopedRelease is null
                 ? "Release: none (only tasks without a release)."
                 : $"Release: {scopedRelease.Name} (only tasks of this release; branch {scopedRelease.Branch}).") + how).ConfigureAwait(false);
-        }
-
-        // So that Update can start this run again the same way (same program, project and options).
-        try
-        {
-            var (file, prefix) = ProgramLocation.Current(context);
-            List<string> again = [.. prefix, "pool", "run", "--project", project.Key, "--workspace", workspace.Root];
-            if (unattended) { again.Add("--unattended"); }
-            if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
-            if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
-            if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
-            if (scope is not null) { again.AddRange(["--release", scope]); }
-            if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
-            PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
         await PoolLinkPlanCommand.LinkGroupAsync(target, config, state, master, linkTasks, context, ct).ConfigureAwait(false);

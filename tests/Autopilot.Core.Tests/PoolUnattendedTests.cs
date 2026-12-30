@@ -409,6 +409,32 @@ public sealed class PoolUnattendedTests : IDisposable
     private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement, int? limit = null, Func<double?>? usage = null, TimeOnly? until = null) =>
         Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
+    [Fact]
+    public async Task A_run_reports_the_recorded_stop_time_when_given_one_and_none_when_the_lock_refuses_it()
+    {
+        var reported = new List<DateTimeOffset?>();
+        PoolRunner Build(DateTimeOffset? untilAt, ProjectRunLock runLock) =>
+            new(_pool, new RunStore(_workspace, "demo"), runLock, "demo", (id, _) => Task.FromResult(Result(id, ImplementOutcome.Published)),
+                new PoolRunOptions
+                {
+                    Config = () => _config, RiskPaths = () => _riskPaths, Master = _master, Tasks = _tasks, State = _state,
+                    TaskLock = new TaskRunLock(_workspace, _ => false), Clock = _clock,
+                    Until = new TimeOnly(6, 0), UntilAt = untilAt, OnStarted = reported.Add,
+                    PollInterval = TimeSpan.FromMilliseconds(20), Wait = (_, _) => Task.CompletedTask, Jitter = () => 0,
+                });
+        var recorded = _clock.GetUtcNow().AddHours(2);
+
+        await Build(recorded, new ProjectRunLock(_workspace, _ => false)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await Build(null, new ProjectRunLock(_workspace, _ => false)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(recorded, reported[0]);
+        Assert.InRange(reported[1]!.Value, _clock.GetUtcNow(), _clock.GetUtcNow().AddHours(25));
+
+        using var held = new ProjectRunLock(_workspace, _ => true, () => 999, _clock).Acquire("demo", "pool run");
+        await Assert.ThrowsAsync<RunLockHeldException>(() => Build(null, new ProjectRunLock(_workspace, _ => true, () => 1000, _clock)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None));
+        Assert.Equal(2, reported.Count);
+    }
+
     private void Add(params string[] ids)
     {
         foreach (var id in ids)
