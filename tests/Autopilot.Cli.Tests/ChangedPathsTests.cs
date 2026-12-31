@@ -96,6 +96,39 @@ public sealed class ChangedPathsTests
         Assert.Equal("src/Keys.cs", Assert.Single(SecurityDetectorGate.InputOf(whole).Files).Path);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_moved_submodule_is_listed_whatever_the_settings_leave_out(bool fromGitmodules)
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["README.md"] = "hello\n" });
+        var first = await repo.Git.GetCommitAsync("main");
+        repo.Write(".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n" + (fromGitmodules ? "\tignore = all\n" : string.Empty));
+        await repo.GitAsync("add", ".gitmodules");
+        await repo.GitAsync("update-index", "--add", "--cacheinfo", $"160000,{first},lib");
+        await repo.GitAsync("commit", "--quiet", "-m", "add the submodule");
+        var from = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("update-index", "--cacheinfo", $"160000,{from},lib");
+        await repo.GitAsync("commit", "--quiet", "-m", "move the submodule");
+        if (!fromGitmodules)
+        {
+            await repo.GitAsync("config", "diff.ignoreSubmodules", "all");
+        }
+
+        Assert.Equal(["lib"], AutoMergeRules.PathsOf(await repo.Git.GetChangesAsync(from, "main")));
+        Assert.Contains("+++ b/lib", await repo.Git.GetDiffAsync(from, "main"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_local_replacement_of_a_commit_does_not_change_the_list()
+    {
+        var (repo, from) = await ChangedAsync("CLAUDE.md", "changed\n");
+        using var _ = repo;
+        await repo.GitAsync("replace", "main", from);
+
+        Assert.Contains("CLAUDE.md", await WhyNotAsync(repo, from), StringComparison.Ordinal);
+    }
+
     private sealed class Facts(TestRepo repo) : IGateFactsCollector
     {
         public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>

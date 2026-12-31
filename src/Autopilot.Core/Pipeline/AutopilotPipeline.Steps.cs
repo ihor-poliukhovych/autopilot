@@ -1134,7 +1134,13 @@ public sealed partial class AutopilotPipeline
                 return new ImplementResult(id, ImplementOutcome.Failed, "The task was closed while it ran, so nothing is published.", run.Branch, run.RunFolder, decision);
             }
 
+            var gatedHead = run.HeadCommit;
             await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
+            if (run.HeadCommit != gatedHead)
+            {
+                run.ChangedPaths = PullRequests.AutoMergeRules.PathsOf(await p._git.GetChangesAsync(run.BaseCommit, run.HeadCommit, ct).ConfigureAwait(false));
+            }
+
             p.Write($"{id}: gate passed, publishing");
             var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
             if (await p.ClaimLostAsync(run, ct).ConfigureAwait(false) is { } unclaimed)

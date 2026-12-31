@@ -222,7 +222,7 @@ public sealed partial class AutopilotPipeline
                 try
                 {
                     var made = await GitClient.RunAsync(worktree,
-                        ["--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "-M", $"--output={patch}", mergeBase, start, "--", .. paths], ct).ConfigureAwait(false);
+                        ["--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", .. GitClient.DiffPrefixes, "-M", $"--output={patch}", mergeBase, start, "--", .. paths], ct).ConfigureAwait(false);
                     if (!made.Succeeded)
                     {
                         throw new GitException($"git diff of the task's own changes failed while rebuilding {branch}: {made.Output}");
