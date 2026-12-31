@@ -629,6 +629,29 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.Equal([outFolder], Assert.Single(agent.Requests).ReadOnlyFolders);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_that_changes_the_mcp_file_of_the_repository_gets_it_put_back_and_says_so(bool throws)
+    {
+        var store = Store();
+        store.Add(Hello());
+        var mcp = Path.Combine(Repo, ".mcp.json");
+        Directory.CreateDirectory(Repo);
+        File.WriteAllText(mcp, "{}");
+        var agent = new FakeAgent((_, _) =>
+        {
+            File.WriteAllText(mcp, "changed");
+            return throws ? throw new InvalidOperationException("broke") : Task.FromResult(Ok("Hello!"));
+        });
+
+        var outcome = await Runner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        Assert.Equal("{}", File.ReadAllText(mcp));
+        Assert.Contains("changed the repository's .mcp.json", outcome.Run!.Summary, StringComparison.Ordinal);
+        Assert.Contains(throws ? "broke" : "Hello!", outcome.Run.Summary, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_scheduled_prompt_names_the_full_path_of_the_read_only_folder()
     {

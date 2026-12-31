@@ -315,7 +315,7 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
-    public async Task The_mcp_check_names_an_env_reference_that_is_never_passed_on()
+    public async Task The_mcp_check_says_why_a_repository_server_with_a_never_passed_variable_is_left_out()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(root);
@@ -332,7 +332,7 @@ public sealed class DoctorRawApiCommandsTests
                 (_, _, _) => Task.FromResult<DoctorCommand.McpProbeResult?>(null), _ => "secret-value");
 
             Assert.Equal(CheckStatus.Warn, warn!.Status);
-            Assert.Contains("AUTOPILOT_X, which Autopilot never passes on", warn.Detail, StringComparison.Ordinal);
+            Assert.Contains("\"db\" is left out: it refers to AUTOPILOT_X", warn.Detail, StringComparison.Ordinal);
             Assert.DoesNotContain("secret-value", warn.Detail, StringComparison.Ordinal);
         }
         finally

@@ -20,20 +20,25 @@ Two more things differed from how Autopilot starts any other child (`ChildEnviro
 
 ## Decision
 
-- `.mcp.json` in the root of the repository is one of `MergeGate.ProtectedPaths`: the file tools and `git rm` refuse it for every
-  role, and the gate rejects a change that touches it. A person edits the file.
-- In an `env` block, a reference to a name with a prefix of `ChildEnvironment.NeverPassedPrefixes` counts as unset: it takes its
-  default, else an empty value. The run variables of ADR 0282 are written by Autopilot and stay. `autopilot doctor` names such a
-  reference.
-- The check of `autopilot doctor` starts a server with the allow-listed environment plus the project's `passEnvironment` and the
-  server's own `env` block.
+- `.mcp.json` in the root of the repository is one of `MergeGate.ProtectedPaths`: the file tools and `git rm` refuse it, and the
+  gate rejects a change that touches it. In the extra write folders of a schedule the file tools refuse every `.mcp.json`. A person
+  edits the file.
+- `ScheduledPromptRunner` reads the file before the agent run and compares it after the run, however the run ended. A file that
+  changed, whatever changed it, is put back; the changed one is kept in the run's folder, and the run's summary says so first.
+- A server of the repository's file that refers to a variable with a prefix of `ChildEnvironment.NeverPassedPrefixes` in its command,
+  arguments or `env` block is left out, and the run's log, the web page and `autopilot doctor` say why. The project's own `.mcp.json`
+  (ADR 0280), which agents can neither read nor write, may still use such a variable.
+- The check of `autopilot doctor` starts a server with the allow-listed environment that a `claude` process gets, plus the server's
+  own `env` block.
 
 ## Consequences
 
-- Good: an agent cannot use the file tools to choose a command that a later run starts.
+- Good: a run does not choose a command that a later run starts.
 - Bad: a task that should add a server to `.mcp.json` needs a person for that file.
-- Bad: a server that relied on an inherited variable in `doctor` now shows a warning there. A run never gave it that variable.
-- This covers the file tools and the merge gate, not what a command that an agent may run writes.
+- Bad (breaking): a server in the repository's file that uses, for example, `${AUTOPILOT_ADO_PAT}` is left out after the update. Move
+  the server to the project's own `.mcp.json`, or put the value in a variable with another name.
+- Bad: a person's edit of the file, or a `git pull`, during a scheduled run is put back too; the edit is in the run's folder.
+- Bad: a server that relied on an inherited variable in `doctor` now shows a warning there. A run gives it only what its `env` names.
 
 ## Alternatives considered
 

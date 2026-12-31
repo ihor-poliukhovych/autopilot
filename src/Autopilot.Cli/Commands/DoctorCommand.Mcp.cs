@@ -73,8 +73,7 @@ public static partial class DoctorCommand
             foreach (var variable in (spec.Env ?? new Dictionary<string, string>()).Values
                 .SelectMany(v => Autopilot.Core.Mcp.McpEnvironment.Unset(v, getEnvironment)).Distinct(StringComparer.Ordinal))
             {
-                problems.Add($"\"{name}\" has an env entry that refers to {variable}, which "
-                    + (ChildEnvironment.IsNeverPassed(variable) ? "Autopilot never passes on" : "is not set and has no default"));
+                problems.Add($"\"{name}\" has an env entry that refers to {variable}, which is not set and has no default");
             }
         }
 
@@ -141,7 +140,7 @@ public static partial class DoctorCommand
     }
 
     /// <summary>Starts a stdio server in the repository folder and waits two seconds: one that has ended by then did not start.
-    /// It gets the allow-listed environment of an agent run, not the one of this process (ADR 0337).</summary>
+    /// It gets the environment of a claude process without the run's own variables, not the one of this process (ADR 0337).</summary>
     private static async Task<McpProbeResult?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, string workingDirectory, IReadOnlyList<string> passEnvironment, CancellationToken ct)
     {
         var resolved = ResolveMcpCommand(spec.Command, workingDirectory, Environment.GetEnvironmentVariable("PATH"),
@@ -165,7 +164,7 @@ public static partial class DoctorCommand
             info.ArgumentList.Add(arg);
         }
 
-        ChildEnvironment.Apply(info.Environment, passEnvironment);
+        Autopilot.ClaudeCode.ClaudeEnvironment.Apply(info.Environment, passEnvironment);
         foreach (var (variable, raw) in spec.Env ?? new Dictionary<string, string>())
         {
             info.Environment[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, Environment.GetEnvironmentVariable);
