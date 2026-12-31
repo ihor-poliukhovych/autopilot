@@ -242,10 +242,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             // The test files were read and none declares a test class (a helper, a data file, a comment). For a .NET stack that is
             // a fact the gate judges, so the list is empty. The run is not possible (null) for another stack, when no file under
             // gate.testPaths gained a line, or when all that did are web code (*.test.tsx) or Python, which the .NET run does not judge.
-            return IsDotnetTest(config.Commands.Test)
-                && OtherLanguageTests.Added(changes, config.Gate.TestPaths).Any(p => !OtherLanguageTests.IsOther(p))
-                ? []
-                : null;
+            return OtherLanguageTests.WithoutTestClass(changes, config.Gate.TestPaths, config.Commands.Test);
         }
 
         var classes = files.SelectMany(f => f.ClassNames.Select(c => (File: f.Path, Class: c))).ToList();

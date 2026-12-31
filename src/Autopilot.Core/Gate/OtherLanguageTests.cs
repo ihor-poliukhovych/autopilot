@@ -20,6 +20,14 @@ public static class OtherLanguageTests
     public static bool IsOther(string path) => HasExtension(path, ReferenceGraph.Extensions) || HasExtension(path, Python);
 
     /// <summary>
+    /// What the base run is when no changed test file declares a test class: an empty list for a .NET stack when an added test
+    /// file is one the gate judges (it rejects the change), and null (unknown) for another stack, when no test file gained a
+    /// line, or when all that did are in another language.
+    /// </summary>
+    public static IReadOnlyList<BaseTestResult>? WithoutTestClass(IReadOnlyList<FileChange> changes, IReadOnlyList<string> testPaths, string testCommand) =>
+        TrxTestCounts.IsPlainDotnetTest(testCommand) && Added(changes, testPaths).Any(p => !IsOther(p)) ? [] : null;
+
+    /// <summary>
     /// The Python test files that hold a change for a person: the test command is .NET, every added test file is in another
     /// language and at least one is Python, so nothing ran them. Empty when the change is not held for this.
     /// </summary>
