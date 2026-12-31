@@ -71,6 +71,9 @@ public sealed class SessionGuard
     public static bool IsChange(string method) =>
         !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method));
 
+    /// <summary>True for a path of the API, in any letter case, as routing matches it.</summary>
+    public static bool IsApi(PathString path) => path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>True when the Origin header names this very host. A missing Origin is refused.</summary>
     public static bool OriginMatches(HttpRequest request)
     {
@@ -117,7 +120,7 @@ public sealed class SessionGuard
                 return;
             }
 
-            if (context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal))
+            if (IsApi(context.Request.Path))
             {
                 context.Response.Headers.CacheControl = "no-store";
                 if (RequiresKey && !HasSession(context.Request))
@@ -125,13 +128,14 @@ public sealed class SessionGuard
                     await Deny(context, StatusCodes.Status401Unauthorized, "Sign in with the link from 'autopilot ui link'.").ConfigureAwait(false);
                     return;
                 }
+            }
 
-                if (IsChange(context.Request.Method)
-                    && (!context.Request.Headers.ContainsKey(RequestHeader) || !OriginMatches(context.Request)))
-                {
-                    await Deny(context, StatusCodes.Status403Forbidden, RefusalFor(context.Request.Path)).ConfigureAwait(false);
-                    return;
-                }
+            // For every path, not only the API: the page files are only read, so no change outside the API is expected.
+            if (IsChange(context.Request.Method)
+                && (!context.Request.Headers.ContainsKey(RequestHeader) || !OriginMatches(context.Request)))
+            {
+                await Deny(context, StatusCodes.Status403Forbidden, RefusalFor(context.Request.Path)).ConfigureAwait(false);
+                return;
             }
 
             await next(context).ConfigureAwait(false);

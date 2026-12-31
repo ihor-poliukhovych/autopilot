@@ -112,6 +112,30 @@ public sealed class SecurityTests
         Assert.Equal(HttpStatusCode.Forbidden, (await ui.Client.SendAsync(request)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("/API/state")]
+    [InlineData("/Api/State")]
+    [InlineData("/%41PI/state")]
+    public async Task The_key_is_needed_whatever_the_letter_case_of_the_path(string path)
+    {
+        await using var ui = new UiFixture(signedIn: false, requireKey: true);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ui.Client.GetAsync(path)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/API/projects")]
+    [InlineData("/aPi/projects")]
+    [InlineData("/%41PI/projects")]
+    [InlineData("/not-the-api")]
+    public async Task A_change_from_another_origin_is_refused_on_every_path(string path)
+    {
+        await using var ui = new UiFixture();
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(ui.Draft()) };
+        request.Headers.Add("Origin", "http://evil.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await ui.Client.SendAsync(request)).StatusCode);
+        Assert.Empty(new Autopilot.Core.Workspace.ProjectRegistry(ui.Workspace).List());
+    }
+
     [Fact]
     public async Task Other_host_names_are_not_served()
     {
