@@ -104,7 +104,8 @@ public static class ProjectServices
                 }
             },
             OnFlaky = tasks is null ? null : (names, taskId) => RecordFlaky(tasks, names, taskId),
-            AssertionApprovals = tasks is null ? null : new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)),
+            // A tracker project has no local tasks of its own, but a person approves its held changes in Autopilot too.
+            AssertionApprovals = (tasks ?? trackerCopies) is { } registered ? new AssertionApprovalStore(registered.Workspace.ProjectFolder(registered.ProjectKey)) : null,
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),

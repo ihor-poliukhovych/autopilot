@@ -759,11 +759,18 @@ public sealed class PoolUnattendedCliTests : IDisposable
         tasks.Import(new Autopilot.Core.Tasks.TaskImport("ado-900", "tracker", "> Work.", [], false, null, 9));
         var held = new ImplementResult("ado-900", ImplementOutcome.Rejected, "held") { AssertionChangeReason = "A person approves the changed assertions." };
         var target = new Autopilot.Cli.ProjectTarget(string.Empty, null, new ProjectRegistry(ws).Get("demo"), ws);
-        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held with { Outcome = ImplementOutcome.Failed });
+        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held with { Outcome = ImplementOutcome.Failed }, TextWriter.Null);
+        var error = new StringWriter();
+        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held, error);
+        Assert.Contains("ado-900: the changed assertions the gate held were not stored", error.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "ado-900");
-        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held);
+        // The pipeline of a tracker project stores the hold where the approval looks for it (#1152).
+        AutopilotPipelineOptions? options = null;
+        await ProjectServices.CreatePipelineAsync(repo.Root, new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null), CancellationToken.None,
+            dataFolder: ws.ProjectFolder("demo"), trackerCopies: tasks, adjustOptions: o => options = o);
+        options!.AssertionApprovals!.Hold("ado-900", "0123456789abcdef", [new AssertionChange("tests/B.cs", "a", "b")], DateTimeOffset.UtcNow);
+        Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held, error);
         Assert.Equal(ParkCode.AssertionChanges, ParkCodes.CodeOf(Assert.Single(state.Parked(), p => p.WorkItemId == "ado-900")));
-        approvals.Hold("ado-900", "0123456789abcdef", [new AssertionChange("tests/B.cs", "a", "b")], DateTimeOffset.UtcNow);
 
         var viaTracker = await Cli("pool", "approve-assertions", "ado-900", "--project", "demo");
 
