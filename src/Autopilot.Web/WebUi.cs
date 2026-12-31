@@ -198,7 +198,7 @@ public static class WebUi
     internal static Func<HttpContext, RequestDelegate, Task> ProjectAliasRewrite(WebUiOptions options) => (context, next) =>
     {
         var path = context.Request.Path.Value ?? string.Empty;
-        if (path.StartsWith(ProjectApiPrefix, StringComparison.Ordinal))
+        if (path.StartsWith(ProjectApiPrefix, StringComparison.OrdinalIgnoreCase))
         {
             var rest = path[ProjectApiPrefix.Length..];
             var slash = rest.IndexOf('/', StringComparison.Ordinal);

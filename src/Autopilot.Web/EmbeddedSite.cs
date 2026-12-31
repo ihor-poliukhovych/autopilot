@@ -41,7 +41,7 @@ public static class EmbeddedSite
         var etags = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         app.Use(async (context, next) =>
         {
-            if (!(HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) || context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal))
+            if (!(HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) || SessionGuard.IsApi(context.Request.Path))
             {
                 await next(context).ConfigureAwait(false);
                 return;
