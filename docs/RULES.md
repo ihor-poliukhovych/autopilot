@@ -80,7 +80,7 @@ Each rule has a statement, the reason for it, how to check it, and an example fr
   the PreToolUse hook. Tests cover a denied write and a denied tool.
 - **Example.** `ToolPolicyEvaluator` (`src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs`) with
   the hook in `src/Autopilot.ClaudeCode/Hooks/PreToolUseHook.cs`; `MergeGate.ProtectedPaths`
-  keeps `.autopilot/**` out of reach whatever the config says; `ClaudeArgumentBuilder.RiskyTools`
+  keeps `.autopilot/**` and `.mcp.json` out of reach whatever the config says; `ClaudeArgumentBuilder.RiskyTools`
   lists tools that are not given by default.
 
 ### 6. Prompts and skills are versioned, small, single-purpose and covered by evals

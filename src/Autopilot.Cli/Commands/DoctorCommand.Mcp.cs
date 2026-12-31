@@ -50,7 +50,7 @@ public static partial class DoctorCommand
         var skipped = new List<string>();
         foreach (var (name, spec) in found)
         {
-            var result = await (probe ?? ProbeMcpServerAsync)(spec, projectRoot, ct).ConfigureAwait(false);
+            var result = await (probe ?? ((s, dir, token) => ProbeMcpServerAsync(s, dir, config.PassEnvironment, token)))(spec, projectRoot, ct).ConfigureAwait(false);
             if (result is not null)
             {
                 // ADR 0280: the command line of a server of the project's own file is never printed, so neither is a reason that quotes it.
@@ -139,8 +139,9 @@ public static partial class DoctorCommand
         return null;
     }
 
-    /// <summary>Starts a stdio server in the repository folder and waits two seconds: one that has ended by then did not start.</summary>
-    private static async Task<McpProbeResult?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, string workingDirectory, CancellationToken ct)
+    /// <summary>Starts a stdio server in the repository folder and waits two seconds: one that has ended by then did not start.
+    /// It gets the environment of a claude process without the run's own variables, not the one of this process (ADR 0337).</summary>
+    private static async Task<McpProbeResult?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, string workingDirectory, IReadOnlyList<string> passEnvironment, CancellationToken ct)
     {
         var resolved = ResolveMcpCommand(spec.Command, workingDirectory, Environment.GetEnvironmentVariable("PATH"),
             Environment.GetEnvironmentVariable("PATHEXT"), OperatingSystem.IsWindows());
@@ -163,6 +164,7 @@ public static partial class DoctorCommand
             info.ArgumentList.Add(arg);
         }
 
+        Autopilot.ClaudeCode.ClaudeEnvironment.Apply(info.Environment, passEnvironment);
         foreach (var (variable, raw) in spec.Env ?? new Dictionary<string, string>())
         {
             info.Environment[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, Environment.GetEnvironmentVariable);

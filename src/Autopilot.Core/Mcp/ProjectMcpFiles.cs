@@ -71,11 +71,11 @@ public static class ProjectMcpFiles
     public static McpLookup Find(string repositoryFolder, string? dataFolder, IReadOnlyList<string> names)
     {
         var repositoryFile = Path.Combine(repositoryFolder, FileName);
-        var repository = Read(repositoryFile, names);
+        var repository = Read(repositoryFile, names, out var refused);
         var local = LocalFile(repositoryFolder, dataFolder);
         if (local is null)
         {
-            return new McpLookup(repository, new Dictionary<string, McpServerSource>(), null);
+            return new McpLookup(repository, new Dictionary<string, McpServerSource>(), null, refused.Count == 0 ? null : refused);
         }
 
         var (own, problems) = LocalMcpFile.Read(local, names);
@@ -93,10 +93,17 @@ public static class ProjectMcpFiles
         foreach (var (name, spec) in own)
         {
             servers[name] = spec;
-            sources[name] = new McpServerSource(ProjectKind, local, repository.ContainsKey(name));
+            sources[name] = new McpServerSource(ProjectKind, local, repository.ContainsKey(name) || refused.ContainsKey(name));
         }
 
-        return new McpLookup(servers, sources, local, problems.Count == 0 ? null : problems);
+        // A refused server of the repository counts only when the project's own file has nothing under that name.
+        var reasons = new Dictionary<string, string>(problems, StringComparer.Ordinal);
+        foreach (var (name, why) in refused.Where(r => !own.ContainsKey(r.Key)))
+        {
+            reasons.TryAdd(name, why);
+        }
+
+        return new McpLookup(servers, sources, local, reasons.Count == 0 ? null : reasons);
     }
 
     /// <summary>The server names of the project's own file and of the repository's, each sorted. A file that is missing or unreadable has none.</summary>
@@ -130,8 +137,14 @@ public static class ProjectMcpFiles
     /// The stdio servers of <paramref name="names"/> in the repository's file, as written (a <c>cwd</c> there is not used). A name the
     /// file does not have, or a server that is not a command, is left out. The project's own file is read by <see cref="LocalMcpFile"/>.
     /// </summary>
-    public static IReadOnlyDictionary<string, McpServerSpec> Read(string file, IReadOnlyList<string> names)
+    public static IReadOnlyDictionary<string, McpServerSpec> Read(string file, IReadOnlyList<string> names) => Read(file, names, out _);
+
+    /// <param name="file">The repository's file.</param>
+    /// <param name="names">The servers wanted.</param>
+    /// <param name="refused">Name to why: a server that refers to a variable Autopilot never passes to a child process (ADR 0337).</param>
+    private static Dictionary<string, McpServerSpec> Read(string file, IReadOnlyList<string> names, out Dictionary<string, string> refused)
     {
+        refused = new Dictionary<string, string>(StringComparer.Ordinal);
         var result = new Dictionary<string, McpServerSpec>(StringComparer.Ordinal);
         if (names.Count == 0 || !File.Exists(file))
         {
@@ -155,7 +168,15 @@ public static class ProjectMcpFiles
                     var args = server.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array
                         ? a.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() ?? string.Empty : string.Empty).ToList()
                         : [];
-                    result[name] = new McpServerSpec(program, args, EnvOf(server));
+                    var env = EnvOf(server);
+                    var never = args.Prepend(program).Concat(env?.Values.AsEnumerable() ?? []).SelectMany(McpEnvironment.NeverPassed).Distinct(StringComparer.Ordinal).ToList();
+                    if (never.Count > 0)
+                    {
+                        refused[name] = $"it refers to {string.Join(", ", never)}, which Autopilot does not give to a server of the repository's {FileName}; put the server in the project's own {FileName}, or use a variable with another name";
+                        continue;
+                    }
+
+                    result[name] = new McpServerSpec(program, args, env);
                 }
             }
         }

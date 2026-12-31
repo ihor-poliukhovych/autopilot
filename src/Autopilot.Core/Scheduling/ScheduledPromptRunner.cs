@@ -279,7 +279,8 @@ public sealed class ScheduledPromptRunner(
         // a broken one gives no server); any other picked server comes from the repository's file, as before.
         var listed = (projectMcp ?? []).Select(m => m.Server).ToHashSet(StringComparer.Ordinal);
         var picked = Mcp.ProjectMcpFiles.Find(repositoryFolder, dataFolder, [.. schedule.McpServers.Where(listed.Contains)]);
-        var servers = new Dictionary<string, McpServerSpec>(McpServersOf(repositoryFolder, [.. schedule.McpServers.Where(s => !listed.Contains(s))]), StringComparer.Ordinal);
+        var others = Mcp.ProjectMcpFiles.Find(repositoryFolder, null, [.. schedule.McpServers.Where(s => !listed.Contains(s))]);
+        var servers = new Dictionary<string, McpServerSpec>(others.Servers, StringComparer.Ordinal);
         foreach (var (name, spec) in picked.Servers)
         {
             servers[name] = spec;
@@ -313,7 +314,8 @@ public sealed class ScheduledPromptRunner(
             tools.AddRange(project.Tools.Where(t => !tools.Contains(t, StringComparer.Ordinal)));
         }
 
-        var problems = picked.Problems ?? new Dictionary<string, string>();
+        var problems = (picked.Problems ?? new Dictionary<string, string>()).Concat(others.Problems ?? new Dictionary<string, string>())
+            .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         foreach (var name in problems.Keys.Concat(project.Problems?.Keys ?? []).Distinct(StringComparer.Ordinal))
         {
             notes.Add($"MCP server \"{name}\" is left out: {(problems.TryGetValue(name, out var why) ? why : project.Problems![name])}");

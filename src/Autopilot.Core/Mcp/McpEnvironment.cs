@@ -12,6 +12,10 @@ public static partial class McpEnvironment
     [GeneratedRegex(@"\$\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?::-(?<default>[^}]*))?\}")]
     private static partial Regex Reference();
 
+    // Only the start of a reference, so that one inside the default of another is found too.
+    [GeneratedRegex(@"\$\{(?<name>[A-Za-z_][A-Za-z0-9_]*)")]
+    private static partial Regex ReferenceStart();
+
     /// <summary>The value with every reference replaced; a name that is unset or empty takes its default, else empty.</summary>
     public static string Expand(string value, Func<string, string?> getEnvironment) =>
         Reference().Replace(value, m =>
@@ -31,6 +35,10 @@ public static partial class McpEnvironment
             .Where(m => !m.Groups["default"].Success && string.IsNullOrEmpty(getEnvironment(m.Groups["name"].Value)))
             .Select(m => m.Groups["name"].Value)
             .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>The names the value refers to, also in a default, that Autopilot never passes to a child process (ADR 0337).</summary>
+    public static IReadOnlyList<string> NeverPassed(string value) =>
+        [.. ReferenceStart().Matches(value).Select(m => m.Groups["name"].Value).Where(Process.ChildEnvironment.IsNeverPassed).Distinct(StringComparer.Ordinal)];
 
     /// <summary>The variable names a server's env block gets (names only, sorted).</summary>
     public static IReadOnlyList<string> NamesOf(McpServerSpec spec) =>

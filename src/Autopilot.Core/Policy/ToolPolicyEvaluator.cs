@@ -448,6 +448,12 @@ public static class ToolPolicyEvaluator
 
             if (inExtraFolder.Contains(field))
             {
+                // An extra folder can hold another project's repository (ADR 0337).
+                if (GlobMatcher.IsMatch(relative, ["**/" + Mcp.ProjectMcpFiles.FileName]))
+                {
+                    return PolicyDecision.Deny($"'{relative}' is protected and cannot be written");
+                }
+
                 return PolicyDecision.Allow($"{tool} on '{relative}' is inside an extra write folder");
             }
 

@@ -254,6 +254,24 @@ public class ToolPolicyEvaluatorTests
         Allowed(Eval(Call("Write", new { file_path = Path.Combine(Extra, "reports", "a.md"), content = "x" }), ScheduledPolicy()));
     }
 
+    [Fact]
+    public void The_mcp_file_of_a_repository_is_not_written_in_the_worktree_or_an_extra_folder()
+    {
+        var policy = ScheduledPolicy() with { ProtectedPaths = Autopilot.Core.Gate.MergeGate.ProtectedPaths };
+        foreach (var path in new[]
+        {
+            ".mcp.json", "./.mcp.json", ".MCP.JSON", "src/../.mcp.json", Path.Combine(Root, ".mcp.json"),
+            Path.Combine(Extra, ".mcp.json"), Path.Combine(Extra, "other-repo", ".Mcp.json"),
+        })
+        {
+            Denied(Eval(Call("Write", new { file_path = path, content = "x" }), policy), "protected");
+            Denied(Eval(Call("Edit", new { file_path = path, old_string = "a", new_string = "b" }), policy), "protected");
+        }
+
+        // Autopilot reads only the file in the root of the repository.
+        Allowed(Eval(Call("Write", new { file_path = "samples/.mcp.json", content = "x" }), policy));
+    }
+
     [Theory]
     [InlineData("other-folder/a.md")]
     [InlineData("../extra-sibling/a.md")]

@@ -70,6 +70,7 @@ public class MergeGateTests
     public void Protected_paths_cover_autopilot_folder()
     {
         Assert.Contains(".autopilot/**", MergeGate.ProtectedPaths);
+        Assert.Contains(".mcp.json", MergeGate.ProtectedPaths);
     }
 
     // ---------- scope.files ----------
@@ -327,6 +328,22 @@ public class MergeGateTests
         var finding = Single(RunWith(rename), "paths.needs-person");
         Assert.Contains("AGENTS.md", finding.Message);
         Assert.DoesNotContain("docs/Agents-old.md", finding.Message);
+    }
+
+    [Fact]
+    public void The_mcp_file_of_the_repository_is_protected_when_added_changed_or_renamed_away()
+    {
+        foreach (var change in new[]
+        {
+            new FileChange(".mcp.json", FileChangeKind.Added, 1, 0),
+            new FileChange(".mcp.json", FileChangeKind.Modified, 1, 1),
+            new FileChange("docs/mcp.json", FileChangeKind.Renamed, 0, 0, OldPath: ".mcp.json"),
+        })
+        {
+            Assert.Contains(RunWith(change).Findings, f => f.RuleId == "paths.protected");
+        }
+
+        Assert.DoesNotContain(RunWith(new FileChange("samples/.mcp.json", FileChangeKind.Added, 1, 0)).Findings, f => f.RuleId == "paths.protected");
     }
 
     [Theory]
