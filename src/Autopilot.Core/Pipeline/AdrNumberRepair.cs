@@ -94,6 +94,11 @@ public static partial class AdrNumberRepair
     // False when the commit holds something else: a hook of the repository changed it.
     private static async Task<bool> ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, CancellationToken ct)
     {
+        // The branch, not HEAD: a hook can move either of them.
+        var branch = await OutputAsync(worktree, ["symbolic-ref", "--quiet", "HEAD"], ct).ConfigureAwait(false) is { Length: > 0 } name ? name : "HEAD";
+        var before = await ResolveAsync(worktree, branch, ct).ConfigureAwait(false);
+        var clean = await OutputAsync(worktree, ["write-tree"], ct).ConfigureAwait(false) == await OutputAsync(worktree, ["rev-parse", branch + "^{tree}"], ct).ConfigureAwait(false);
+
         // The files that differ from the line base are the only ones that can hold a line of the task.
         var changed = (await OutputAsync(worktree, ["-c", "core.quotepath=false", "diff", "--name-only", lineBase, "HEAD"], ct).ConfigureAwait(false) ?? string.Empty)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -131,7 +136,10 @@ public static partial class AdrNumberRepair
             throw new GitException($"git commit failed while renumbering an ADR: {commit.StandardError.Trim()}");
         }
 
-        return intended is { Length: > 0 } && await OutputAsync(worktree, ["rev-parse", "HEAD^{tree}"], ct).ConfigureAwait(false) == intended;
+        // Exactly one commit on top of the old head, with exactly the staged files.
+        return clean && before is not null && intended is { Length: > 0 }
+            && await OutputAsync(worktree, ["rev-parse", branch + "^{tree}"], ct).ConfigureAwait(false) == intended
+            && await OutputAsync(worktree, ["show", "--no-patch", "--format=%P", branch], ct).ConfigureAwait(false) == before;
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);

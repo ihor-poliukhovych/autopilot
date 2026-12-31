@@ -180,14 +180,17 @@ public sealed class ChangedPathsTests
     [InlineData(null)]
     [InlineData("src/Added.cs")]
     [InlineData("docs/adr/0002-mine.md")]
+    [InlineData("a second parent")]
     public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(string? changedByHook)
     {
         using var repo = await PipelineTests.CreateProjectAsync();
         if (changedByHook is not null)
         {
-            var hook = Path.Combine(repo.Root, ".git", "hooks", "pre-commit");
+            var hook = Path.Combine(repo.Root, ".git", "hooks", changedByHook == "a second parent" ? "post-commit" : "pre-commit");
             Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
-            File.WriteAllText(hook, $"#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x >> {changedByHook}; git add {changedByHook}; fi\n");
+            File.WriteAllText(hook, changedByHook == "a second parent"
+                ? "#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then git update-ref HEAD $(git commit-tree HEAD^{tree} -p HEAD~1 -p main -m x); fi\n"
+                : $"#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x >> {changedByHook}; git add {changedByHook}; fi\n");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

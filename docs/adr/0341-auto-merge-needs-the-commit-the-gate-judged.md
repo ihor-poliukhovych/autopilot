@@ -22,16 +22,17 @@ folder.
 - A commit that renumbers a decision record becomes the judged one. The list of changed files is read again from it. When the
   commit is not exactly the renumbering Autopilot staged (a commit hook changed it), or the list cannot be read, the change waits for a
   person.
-- `MergeGate.NeedsPersonPaths` has `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/.claude/**` and `**/.gitattributes`. This amends ADR 0252 and
-  ADR 0335; the effect stays the one of ADR 0258.
+- `MergeGate.NeedsPersonPaths` has `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/.claude/**` and `**/.gitattributes`. This amends ADR 0252 (which
+  replaced ADR 0091) and ADR 0335; the effect stays the one of ADR 0258.
 
 Git commands of Autopilot ignore local replacements of commits (`git replace`), so the files and the diff are the ones that are pushed.
 
 ## Consequences
 
-Good: a pull request that merges without a person holds the commit the gate judged.
+Good: a pull request that merges without a person holds the commit the gate judged, with at most a renumbered record on top.
 
 Bad: a project with agent instructions in subfolders gets a draft for a person when a task changes them.
+
 A project whose commit hook reformats files gets a draft for a person when a renumbered record is reformatted.
 
 ## Alternatives considered
