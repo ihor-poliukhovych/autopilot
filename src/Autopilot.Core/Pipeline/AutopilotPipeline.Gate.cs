@@ -19,44 +19,55 @@ public sealed partial class AutopilotPipeline
     /// <summary>
     /// Merges the current head of the base branch into the task branch when it moved since the task started. When the
     /// merge conflicts, one implementer run resolves the conflicts in place. Returns the base the gate compares with:
-    /// the new head when the branch now contains it, otherwise the old base (the merge was undone).
+    /// the new head when the branch now contains it, otherwise the old base (the merge was undone); and whether an agent
+    /// resolved conflicts on the way, which no reviewer has read yet.
     /// </summary>
-    private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
+    private async Task<(string Base, bool ResolvedByAgent)> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, string runFolder, CancellationToken ct)
     {
         var id = item.Id;
         var current = (await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false))?.Branch.Commit;
         if (current is null || current == baseCommit)
         {
-            return baseCommit;
+            return (baseCommit, false);
         }
 
         if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
         {
-            return current;
+            return (current, false);
         }
 
+        var before = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var message = CommitMessages.MergeBase(_config.BaseBranch, branch);
         Write($"{id}: {_config.BaseBranch} moved since the task started, merging its head before the gate");
         var (head, conflicts) = await _git.StartMergeAsync(worktree, current, message, ct).ConfigureAwait(false);
         if (head is not null)
         {
-            return current;
+            if (await Autopilot.Core.Review.ReviewedHead.ReadAsync(runFolder, ct).ConfigureAwait(false) == before)
+            {
+                // git merged it alone: nothing of the task is new here, so a later round does not read other tasks' work as its fix.
+                await Autopilot.Core.Review.ReviewedHead.WriteAsync(runFolder, head, ct).ConfigureAwait(false);
+            }
+
+            return (current, false);
         }
 
         var resolve = await ResolveConflictsAsync(item, triage, worktree, conflicts, context, ct).ConfigureAwait(false);
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
-            await _git.CommitAllAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
+            // Also when the agent kept only this task's version, which changes no file: the merge is recorded, and the reviewer reads what it drops.
+            await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
             if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
             {
-                return current;
+                return (current, true);
             }
         }
 
         // Not resolved: the branch stays on the old base, and the merge into the base branch shows the conflict later.
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
+        // The agent may have changed files the merge did not touch. They are dropped with the merge, so nothing unread stays in the worktree.
+        await _git.DiscardChangesAsync(worktree, before, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
-        return baseCommit;
+        return (baseCommit, false);
     }
 
     /// <summary>

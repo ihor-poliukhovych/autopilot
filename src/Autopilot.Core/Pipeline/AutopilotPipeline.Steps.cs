@@ -614,7 +614,7 @@ public sealed partial class AutopilotPipeline
     /// Catches up with the base branch, runs the gate on clean checkouts and rejects the change when it fails. A gate that
     /// fails only because the reviewer asked for changes, or because the build or the tests failed, does not end the attempt:
     /// the implementer gets one fix round on the same branch (<see cref="GateFix.MaxRounds"/>) with the blocking findings or
-    /// the failing output, then the gate runs again (the reviewer first, when it was the reviewer who failed it). After that
+    /// the failing output, then the reviewer reads that change and the gate runs again. After that
     /// round the gate decides as it always did. Size, paths and risk failures still end the attempt at once. An acceptance
     /// test that is failed or not covered gets the same round, even after a passed gate, because publishing would refuse it (D-097).
     /// </summary>
@@ -633,10 +633,15 @@ public sealed partial class AutopilotPipeline
             // The base branch (in a pool, the integration branch) may have moved while the agents worked. Its new head is
             // merged in now, so the gate checks the very files that will be merged and nothing is left to build after it.
             var beforeCatchUp = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
-            var baseCommit = run.BaseCommit = await p.CatchUpAsync(run.Item, run.Triage, branch, run.BaseCommit, run.Worktree, run.Context, ct).ConfigureAwait(false);
+            var (baseCommit, resolvedByAgent) = await p.CatchUpAsync(run.Item, run.Triage, branch, run.BaseCommit, run.Worktree, run.Context, run.RunFolder, ct).ConfigureAwait(false);
+            run.BaseCommit = baseCommit;
 
             // Another task may have taken the number of an ADR this task added: code gives the task's record the next free one (ADR 0053).
             await p.RepairAdrNumbersAsync(id, run.Worktree, beforeCatchUp, baseCommit, ct).ConfigureAwait(false);
+            if (resolvedByAgent && await p.ReviewResolvedConflictAsync(run, ct).ConfigureAwait(false) is { } conflictStop)
+            {
+                return conflictStop;
+            }
 
             // The gate collects its own facts on clean checkouts.
             p.ReportStage(id, Pool.PoolStages.Approve);
@@ -988,7 +993,7 @@ public sealed partial class AutopilotPipeline
         private sealed record FixRound(bool Changed, ImplementResult? Failure = null);
 
         // One implementer round on the same branch with the blocking review findings, the acceptance gaps and/or the failing
-        // output, then (when the reviewer had asked for changes or an acceptance test was not covered) the reviewer again. Only the failed part of the gate is repeated; the facts are
+        // output, then the reviewer again, who reads what the round committed (ADR 0339). The facts are
         // collected again by the caller because the head moved.
         private async Task<FixRound> FixRoundAsync(StepRun run, GateFix fix, GateInput input, int round, CancellationToken ct)
         {
@@ -1060,43 +1065,16 @@ public sealed partial class AutopilotPipeline
             await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
             if (!fix.Review && !fix.HasAcceptanceGaps && selfReview is { SaysNotFixed: true })
             {
-                // No reviewer reads this round, and the implementer says the failing check is still open: the gate would
-                // build and test for the same answer, so it decides now on the facts it has (ADR 0052).
+                // The implementer says the failing check is still open: the gate would build and test for the same answer, so
+                // it decides now on the facts it has, a rejection (ADR 0052). A rejected change needs no reviewer.
                 p.Write($"{id}: the implementer says it did not fix the failed {fix.FailedCheck}: {string.Join("; ", selfReview.NotFixed!)}; the gate does not run again");
                 return new FixRound(false);
             }
 
-            // The reviewer reads the change again after its own findings, and after acceptance gaps: its status of each
-            // acceptance test wins, so without a new review the old "not covered" would stay.
-            if (fix.Review || fix.HasAcceptanceGaps)
-            {
-                if (await p.GuardAgainstRevertsAsync(run, ct, allowFix: false).ConfigureAwait(false) is { } defectFix)
-                {
-                    return new FixRound(false, defectFix);
-                }
-
-                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
-                run.Review = review;
-                run.ReviewerFailed = review is null;
-                await RecordRoundAsync(p, run, run.ReviewRound, review, ct).ConfigureAwait(false);
-                if (await p.BlockedPathStopAsync(run, review, ct).ConfigureAwait(false) is { } blockedFix)
-                {
-                    return new FixRound(false, blockedFix);
-                }
-
-                if (review is not null)
-                {
-                    await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
-                }
-
-                if (fix.Review && review is { Verdict: ReviewVerdict.RequestChanges } && selfReview is { SaysNotFixed: true })
-                {
-                    // The implementer said it could not fix the finding and the reviewer still asks for changes: a person decides.
-                    return new FixRound(false, await p.FindingStandsAsync(run, review.Findings, selfReview.NotFixed, ct).ConfigureAwait(false));
-                }
-            }
-
-            return new FixRound(true);
+            // The reviewer reads every change of a fix round, whatever the round was for (ADR 0339).
+            return await p.ReviewLateChangeAsync(run, fix, selfReview, wholeChange: false, ct).ConfigureAwait(false) is { } stop
+                ? new FixRound(false, stop)
+                : new FixRound(true);
         }
     }
 

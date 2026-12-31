@@ -19,7 +19,7 @@ public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed, IR
     /// <summary>The words of the event the pipeline stores when a fix round made the gate pass.</summary>
     public string Outcome => Review ? "fixed-after-review" : BuildFailed || TestsFailed ? "fixed-after-tests" : "fixed-after-acceptance";
 
-    /// <summary>True when the round has acceptance tests to cover; the reviewer then reads the change again to report them.</summary>
+    /// <summary>True when the round has acceptance tests to cover; the reviewer's new answer alone then says whether they are.</summary>
     public bool HasAcceptanceGaps => AcceptanceGaps is { Count: > 0 };
 
     /// <summary>The acceptance tests that block publishing (failed or not covered), as lines for the implementer.</summary>

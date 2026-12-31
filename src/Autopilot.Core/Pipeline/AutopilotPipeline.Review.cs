@@ -138,7 +138,7 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>
     /// The optional second opinion (<see cref="SecondOpinionConfig"/>): a read-only agent on a different model reads the diff and lists
-    /// findings with cited lines. It runs once per run, only when it is enabled and the task's triage risk is at least the configured one.
+    /// findings with cited lines. It runs once per run, and once more when the reviewer approved a change made after it (ADR 0339), only when it is enabled and the task's triage risk is at least the configured one.
     /// It is advice: the result goes to the draft and to <c>second-opinion.json</c>, never to the verdict. A failed call or an unreadable answer is recorded as a not-run second opinion with its reason (ADR 0247); no other model takes its place.
     /// </summary>
     private async Task RunSecondOpinionAsync(StepRun run, CancellationToken ct)

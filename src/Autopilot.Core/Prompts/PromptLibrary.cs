@@ -845,7 +845,7 @@ public static class PromptLibrary
         {
             text.AppendLine("## Fix since the last review round");
             text.AppendLine();
-            text.AppendLine($"This is a later review round. The change was reviewed before at commit `{fixSince}`, and the implementer has made a fix since. The diff below is only that fix, not the whole change. Do not review the whole change again from scratch: check that the fix does what each earlier finding asked, and read the new lines for a problem the fix introduced. You may still raise a new finding, but only about the new lines or something the fix broke. The rest of the change is in the working tree if you need context.");
+            text.AppendLine($"This is a later review round. The change was reviewed before at commit `{fixSince}`, and the implementer has made a fix since. The diff below is only that fix, not the whole change. Do not review the whole change again from scratch: check that the fix does what each earlier finding asked, and read the new lines for a problem the fix introduced. You may still raise a new finding, but only about the new lines or something the fix broke. The rest of the change is in the working tree if you need context. Rate `win` and `shippingRisk` for the whole change with this fix in it, not for the fix alone.");
             text.AppendLine();
         }
 
