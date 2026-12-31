@@ -301,6 +301,22 @@ public class MergeGateTests
         Assert.DoesNotContain("docs/Agents-old.md", finding.Message);
     }
 
+    [Fact]
+    public void The_mcp_file_of_the_repository_is_protected_when_added_changed_or_renamed_away()
+    {
+        foreach (var change in new[]
+        {
+            new FileChange(".mcp.json", FileChangeKind.Added, 1, 0),
+            new FileChange(".mcp.json", FileChangeKind.Modified, 1, 1),
+            new FileChange("docs/mcp.json", FileChangeKind.Renamed, 0, 0, OldPath: ".mcp.json"),
+        })
+        {
+            Assert.Contains(RunWith(change).Findings, f => f.RuleId == "paths.protected");
+        }
+
+        Assert.DoesNotContain(RunWith(new FileChange("samples/.mcp.json", FileChangeKind.Added, 1, 0)).Findings, f => f.RuleId == "paths.protected");
+    }
+
     [Theory]
     [InlineData("docs/CLAUDE.md.bak")]
     [InlineData("src/Other/prompts.md")]

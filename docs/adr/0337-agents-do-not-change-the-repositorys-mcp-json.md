@@ -23,8 +23,6 @@ Two more things differed from how Autopilot starts any other child (`ChildEnviro
 - `.mcp.json` in the root of the repository is one of `MergeGate.ProtectedPaths`: the file tools and `git rm` refuse it, and the
   gate rejects a change that touches it. In the extra write folders of a schedule the file tools refuse every `.mcp.json`. A person
   edits the file.
-- `ScheduledPromptRunner` reads the file before the agent run and compares it after the run, however the run ended. A file that
-  changed, whatever changed it, is put back; the changed one is kept in the run's folder, and the run's summary says so first.
 - A server of the repository's file that refers to a variable with a prefix of `ChildEnvironment.NeverPassedPrefixes` in its command,
   arguments or `env` block is left out, and the run's log, the web page and `autopilot doctor` say why. The project's own `.mcp.json`
   (ADR 0280), which agents can neither read nor write, may still use such a variable.
@@ -33,15 +31,18 @@ Two more things differed from how Autopilot starts any other child (`ChildEnviro
 
 ## Consequences
 
-- Good: a run does not choose a command that a later run starts.
+- Good: an agent cannot use the file tools, or a change that is merged, to choose a command that a later run starts.
 - Bad: a task that should add a server to `.mcp.json` needs a person for that file.
 - Bad (breaking): a server in the repository's file that uses, for example, `${AUTOPILOT_ADO_PAT}` is left out after the update. Move
   the server to the project's own `.mcp.json`, or put the value in a variable with another name.
-- Bad: a person's edit of the file, or a `git pull`, during a scheduled run is put back too; the edit is in the run's folder.
 - Bad: a server that relied on an inherited variable in `doctor` now shows a warning there. A run gives it only what its `env` names.
+- The rule for variables goes by the two prefixes. A person who writes another secret variable in the file gives it to that server.
+- Code that a build or a test runs has the rights of the user and is outside this decision, for this file as for any other.
 
 ## Alternatives considered
 
 - Hold the change for a person (`NeedsPersonPaths`) instead of rejecting it: the gate does not run for a schedule, so the file
   would stay writable there.
 - Protect the file only when a server of it is listed: the list can be made later, when the file is already changed.
+- Compare the file before and after a scheduled run and put it back: runs overlap, so one run would undo a person's edit or keep
+  another run's change, and code with the rights of the user can change other files too.

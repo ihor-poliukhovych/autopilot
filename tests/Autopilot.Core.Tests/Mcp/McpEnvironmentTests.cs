@@ -29,6 +29,7 @@ public sealed class McpEnvironmentTests : IDisposable
     [InlineData("""{ "command": "db-server", "env": { "A": "${AUTOPILOT_TOKEN}" } }""", "AUTOPILOT_TOKEN")]
     [InlineData("""{ "command": "db-server", "env": { "A": "x-${anthropic_api_key:-none}" } }""", "anthropic_api_key")]
     [InlineData("""{ "command": "db-server", "args": ["--key=${ANTHROPIC_API_KEY}"] }""", "ANTHROPIC_API_KEY")]
+    [InlineData("""{ "command": "db-server", "env": { "A": "${X:-${ANTHROPIC_API_KEY}}" } }""", "ANTHROPIC_API_KEY")]
     [InlineData("""{ "command": "${AUTOPILOT_HOME}/db-server" }""", "AUTOPILOT_HOME")]
     public void A_repository_server_that_refers_to_a_never_passed_variable_is_left_out_with_a_reason(string server, string name)
     {
