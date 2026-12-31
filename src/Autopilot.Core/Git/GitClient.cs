@@ -926,13 +926,16 @@ public sealed class GitClient
         }, ct);
 
     /// <summary>
-    /// Puts a worktree back to a commit and deletes the files git does not track, untracked repositories included. Ignored files and
+    /// Puts a worktree and its branch back to a commit, whatever HEAD points at now, and deletes the files git does not track, untracked repositories included. Ignored files and
     /// the install folders of <c>commands.setup</c> stay; what is ignored is decided by the ignore files of that commit.
     /// </summary>
-    public async Task DiscardChangesAsync(string worktreePath, string commit, CancellationToken ct = default)
+    public async Task DiscardChangesAsync(string worktreePath, string branch, string commit, CancellationToken ct = default)
     {
+        // An agent can leave HEAD detached or on another branch: the reset then moves something else.
+        await RunCheckedAsync(worktreePath, ["symbolic-ref", "HEAD", "refs/heads/" + branch], ct).ConfigureAwait(false);
         await ResetHardAsync(worktreePath, commit, ct).ConfigureAwait(false);
-        // An untracked .gitignore still hides files while it is deleted, so clean runs again until it finds nothing.
+        // An untracked .gitignore still hides files while it is deleted, so clean runs again until it finds nothing. Every pass
+        // deletes something; the limit only ends a loop with a process that keeps writing files.
         for (var pass = 0; pass < MaxCleanPasses; pass++)
         {
             var removed = string.Empty;
@@ -955,7 +958,7 @@ public sealed class GitClient
         throw new GitException($"git clean still found files to delete after {MaxCleanPasses} passes.");
     }
 
-    private const int MaxCleanPasses = 50;
+    private const int MaxCleanPasses = 5000;
 
     /// <summary>True while a merge that conflicted waits for its commit.</summary>
     public static async Task<bool> MergeInProgressAsync(string worktreePath, CancellationToken ct = default) =>
@@ -963,7 +966,7 @@ public sealed class GitClient
 
     /// <summary>The paths that differ from the last commit, ignored files left out. A folder git does not track is one path that ends with '/'.</summary>
     public async Task<IReadOnlyList<string>> UncommittedPathsAsync(string worktreePath, CancellationToken ct = default) =>
-        [.. (await RunCheckedAsync(worktreePath, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=normal"], ct).ConfigureAwait(false))
+        [.. (await RunCheckedAsync(worktreePath, ["status", "--porcelain", "-z", "--no-branch", "--no-renames", "--untracked-files=normal"], ct).ConfigureAwait(false))
             .TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(e => e.Length > 3).Select(e => e[3..])];
 
     /// <summary>Runs git in any folder and returns the result without throwing on a non-zero exit code.</summary>
@@ -1094,7 +1097,7 @@ public sealed class GitClient
 
         if (leaveOut is { Count: > 0 })
         {
-            foreach (var part in leaveOut.Chunk(100))
+            foreach (var part in leaveOut.Chunk(50))
             {
                 await RunCheckedAsync(worktreePath, ["reset", "--quiet", "--", .. part.Select(p => ":(top,literal)" + p)], ct).ConfigureAwait(false);
             }
@@ -1123,6 +1126,18 @@ public sealed class GitClient
         if (!result.Succeeded)
         {
             throw new GitException($"git {string.Join(' ', commit)} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+        }
+
+        if (leaveOut is { Count: > 0 })
+        {
+            // A hook of the repository can stage files again.
+            var committed = (await RunCheckedAsync(worktreePath, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--no-renames", "HEAD"], ct).ConfigureAwait(false))
+                .TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            if (committed.FirstOrDefault(c => leaveOut.Any(p => c == p || (p.EndsWith('/') && c.StartsWith(p, StringComparison.Ordinal)))) is { } returned)
+            {
+                await RunCheckedAsync(worktreePath, ["reset", "--quiet", "--soft", "HEAD~1"], ct).ConfigureAwait(false);
+                throw new GitException($"a commit hook added {returned}, which was uncommitted before; the commit was undone");
+            }
         }
 
         return await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false);

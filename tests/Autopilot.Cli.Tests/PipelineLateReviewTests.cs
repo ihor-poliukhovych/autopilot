@@ -1,3 +1,4 @@
+using Autopilot.Core.Git;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
@@ -252,6 +253,36 @@ public sealed class PipelineLateReviewTests
         Assert.Equal([false, false, false, true], world.StrayHiddenInstalled);
         var published = (await repo.Git.GetChangesAsync(world.BaseOfGate!, world.GateHeads[0])).Select(c => c.Path);
         Assert.Equal(["src/Calc.cs"], published);
+    }
+
+    [Fact]
+    public async Task An_agent_that_commits_the_merge_itself_gets_no_second_merge_commit()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        string? worktree = null;
+        var world = new World { FirstGateFails = false };
+        world.DuringImplementer = folder =>
+        {
+            worktree = folder;
+            LandOnMain(repo, "src/Calc.cs", "public static class Calc { /* other task */ }\n");
+        };
+        world.Resolve = _ =>
+        {
+            const string Resolved = "public static class Calc { /* resolved */ }\n";
+            File.WriteAllText(Path.Combine(worktree!, "src", "Calc.cs"), Resolved);
+            foreach (var args in (string[][])[["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "merged by the agent"]])
+            {
+                Assert.True(GitClient.RunAsync(worktree!, args).GetAwaiter().GetResult().Succeeded);
+            }
+
+            return Resolved;
+        };
+
+        var (result, _) = await RunAsync(repo, world);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal("merged by the agent", (await GitClient.RunAsync(repo.Root, ["log", "-1", "--format=%s", world.GateHeads[0]])).StandardOutput.Trim());
+        Assert.Contains("reviewer 2", world.Events);
     }
 
     [Fact]
