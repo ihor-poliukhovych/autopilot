@@ -347,6 +347,29 @@ public sealed class GitHubPublisherTests
         Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
     }
 
+    [Theory]
+    [InlineData("src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs")]
+    [InlineData("src/Autopilot.Core/PullRequests/AutoMerge.cs")]
+    [InlineData("src/Autopilot.Core/PullRequests/GitHubPublisher.cs")]
+    [InlineData("src/Autopilot.Core/Gate/MergeGate.cs")]
+    [InlineData("src/Autopilot.Core/Facts/GateFactsCollector.cs")]
+    [InlineData("src/Autopilot.Core/Paths/GlobMatcher.cs")]
+    public async Task A_change_to_the_code_that_enforces_the_safety_rules_is_not_auto_merged_although_the_risk_is_low(string path)
+    {
+        // ADR 0335: the project lists no risk path, so only the built-in list can hold the change.
+        var run = new FakeRun();
+        var request = RequestWithDiff($"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n");
+        Assert.Equal("low", request.Evidence.Review!.ShippingRisk!.Level);
+
+        var result = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains(path, result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.Contains("--draft", run.Gh("create"));
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
+    }
+
     private const string PrWithAutoMerge = "[{\"number\":7,\"url\":\"https://github.com/acme/widgets/pull/7\",\"autoMergeRequest\":{\"enabledAt\":\"2026-12-28T10:00:00Z\"}}]";
 
     private static int IndexOf(FakeRun run, Func<(string File, string[] Args), bool> match) => run.Calls.FindIndex(c => match(c));

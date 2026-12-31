@@ -10,7 +10,7 @@ public static class MergeGate
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
     /// <summary>
-    /// Built-in paths that always need a person to review (ADR 0252). Agents may still change them;
+    /// Built-in paths that always need a person to review (ADR 0252, ADR 0335). Agents may still change them;
     /// the gate only adds a high-risk finding. This is the one place to change the list.
     /// </summary>
     public static IReadOnlyList<string> NeedsPersonPaths { get; } =
@@ -23,6 +23,25 @@ public static class MergeGate
         "src/Autopilot.Core/Prompts/*.md",
         "src/Autopilot.Core/Prompts/*.schema.json",
         "src/Autopilot.Core/Prompts/PromptLibrary.cs",
+        // The code that enforces the safety rules (ADR 0335).
+        "src/Autopilot.Core/Policy/**",
+        "src/Autopilot.Core/Gate/**",
+        "src/Autopilot.Core/Facts/**",
+        "src/Autopilot.Core/Paths/GlobMatcher.cs",
+        "src/Autopilot.Core/Process/**",
+        "src/Autopilot.Core/PullRequests/AutoMerge.cs",
+        "src/Autopilot.Core/PullRequests/GitHubPublisher.cs",
+        "src/Autopilot.Core/Pipeline/NeedsPersonHold.cs",
+        "src/Autopilot.Core/Pool/PoolMaster*.cs",
+        "src/Autopilot.Core/Pool/MasterAnswering.cs",
+        "src/Autopilot.Core/Pool/DeferRules.cs",
+        "src/Autopilot.ClaudeCode/**",
+        "src/Autopilot.Core/Pool/PoolAutoMergeGuard.cs",
+        "src/Autopilot.Core/Pool/PublishedMergeGate.cs",
+        "src/Autopilot.Core/Pool/SecurityTask.cs",
+        "src/Autopilot.Cli/Program.cs",
+        "src/Autopilot.Cli/CliApp.cs",
+        "src/Autopilot.Cli/Commands/HookCommand.cs",
     ];
 
     private const int MaxNamesInMessage = 10;
