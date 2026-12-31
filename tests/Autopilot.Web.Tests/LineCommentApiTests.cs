@@ -63,6 +63,14 @@ public sealed class LineCommentApiTests
     }
 
     [Fact]
+    public void The_parser_reads_a_file_name_that_looks_like_the_middle_of_the_header()
+    {
+        var file = Assert.Single(UnifiedDiffParser.Parse("diff --git a/x b/y.cs b/x b/y.cs\n--- a/x b/y.cs\n+++ b/x b/y.cs\n@@ -1 +1 @@\n-1\n+2\n"));
+
+        Assert.Equal(("x b/y.cs", "x b/y.cs"), (file.OldPath, file.Path));
+    }
+
+    [Fact]
     public async Task A_comment_is_saved_with_the_run_and_listed_and_survives_a_new_store()
     {
         var (ui, runId) = await WithRunAsync();

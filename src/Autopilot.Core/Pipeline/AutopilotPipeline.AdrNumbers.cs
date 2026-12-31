@@ -35,12 +35,21 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    // The files of the renumbered head. Not known when git fails: the change is published and waits for a person.
+    // The files of the renumbered head. Not known when git fails, or when the new commit has a file outside the record folder that the
+    // gate did not see (a commit hook can add one): the change is published and waits for a person.
     private async Task<IReadOnlyList<string>?> ChangedPathsAsync(StepRun run, CancellationToken ct)
     {
         try
         {
-            return PullRequests.AutoMergeRules.PathsOf(await _git.GetChangesAsync(run.BaseCommit, run.HeadCommit, ct).ConfigureAwait(false));
+            var paths = PullRequests.AutoMergeRules.PathsOf(await _git.GetChangesAsync(run.BaseCommit, run.HeadCommit, ct).ConfigureAwait(false));
+            var folder = Paths.GlobMatcher.Normalize(_config.Adr.Path).TrimEnd('/') + "/";
+            if (run.ChangedPaths is null || paths.Except(run.ChangedPaths, StringComparer.OrdinalIgnoreCase).FirstOrDefault(p => !p.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) is not { } unseen)
+            {
+                return run.ChangedPaths is null ? null : paths;
+            }
+
+            Write($"{run.Id}: the commit that renumbered the decision record also changed {unseen}, which the gate did not see");
+            return null;
         }
         catch (GitException ex)
         {

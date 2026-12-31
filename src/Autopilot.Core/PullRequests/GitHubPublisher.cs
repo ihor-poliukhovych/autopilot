@@ -210,6 +210,14 @@ public sealed partial class GitHubPublisher : IPublisher
     /// </summary>
     private async Task<AutoMergeDecision> AutoMergeAsync(PublishRequest request, string branch, string url, string body, string judged, CancellationToken ct)
     {
+        // ADR 0341: the branch may have moved between the gate and the push.
+        if (string.IsNullOrWhiteSpace(request.HeadCommit) || !string.Equals(request.HeadCommit, judged, StringComparison.OrdinalIgnoreCase))
+        {
+            return new AutoMergeDecision(false, string.IsNullOrWhiteSpace(request.HeadCommit)
+                ? "not auto-merged: the commit the gate judged is not known, a person reviews it"
+                : $"not auto-merged: the gate judged commit {CommitId.Short(request.HeadCommit, 12)}, but the pushed head is {CommitId.Short(judged, 12)}; a person reviews it");
+        }
+
         var commits = await GitAsync(["log", "--format=%B", $"{_remote}/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
         if (!commits.Succeeded)
         {

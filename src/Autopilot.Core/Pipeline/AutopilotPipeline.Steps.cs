@@ -1130,7 +1130,7 @@ public sealed partial class AutopilotPipeline
             PublishResult published;
             try
             {
-                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, NamingTemplates.PullRequestTitleOverride(p._config, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths, run.ChangedPaths), ct).ConfigureAwait(false);
+                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, NamingTemplates.PullRequestTitleOverride(p._config, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths, run.ChangedPaths, run.HeadCommit), ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

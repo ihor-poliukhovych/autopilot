@@ -176,10 +176,23 @@ public sealed class ChangedPathsTests
         Assert.Equal(["src/Calc.cs", "tests/CalcTests.cs"], publisher.Request!.ChangedPaths!.Order());
     }
 
-    [Fact]
-    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(bool hookAddsAFile)
     {
         using var repo = await PipelineTests.CreateProjectAsync();
+        if (hookAddsAFile)
+        {
+            var hook = Path.Combine(repo.Root, ".git", "hooks", "pre-commit");
+            Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+            File.WriteAllText(hook, "#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x > src/Added.cs; git add src/Added.cs; fi\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
         var publisher = new Publisher(new LocalPublisher(repo.Root));
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -217,6 +230,8 @@ public sealed class ChangedPathsTests
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
-        Assert.Equal(["docs/adr/0002-mine.md"], publisher.Request!.ChangedPaths);
+        Assert.Equal(await repo.Git.GetCommitAsync(result.BranchName!), publisher.Request!.HeadCommit);
+        // A file the gate did not see: the list counts as not known, so the change is not auto-merged.
+        Assert.Equal(hookAddsAFile ? null : ["docs/adr/0002-mine.md"], publisher.Request.ChangedPaths);
     }
 }
