@@ -567,6 +567,50 @@ public class MergeGateTests
         Assert.Contains("declare no test class", finding.Message);
     }
 
+    private static AutopilotConfig TestedWith(string command) => new() { Commands = new CommandsConfig { Build = "dotnet build", Test = command } };
+
+    private static GateDecision PythonTests(string testCommand, params FileChange[] tests) =>
+        Run(Clean([Source("src/tools/report.py"), .. tests], GoodTests() with { NewTestsOnBase = null }), TestedWith(testCommand));
+
+    [Fact]
+    public void Python_tests_in_a_dotnet_project_are_not_rejected_and_hold_the_change_for_a_person()
+    {
+        // ADR 0336: dotnet test does not run them, so nothing proved the change.
+        var decision = PythonTests("dotnet test App.slnx", Test("tests/tools/test_report.py"));
+
+        Assert.Empty(decision.Findings);
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        var hold = Assert.Single(decision.Warnings, w => w.RuleId == MergeGate.TestsNotRunRule);
+        Assert.Contains("not run, neither on the base", hold.Message, StringComparison.Ordinal);
+        Assert.Contains("A person must review", hold.Message, StringComparison.Ordinal);
+        Assert.Contains("tests/tools/test_report.py", hold.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(decision.Warnings, w => w.RuleId == "evidence.test-change");
+    }
+
+    [Fact]
+    public void Python_tests_next_to_web_tests_hold_the_change_too()
+    {
+        var decision = PythonTests("dotnet test", Test("tests/tools/test_report.py"), Test("tests/web/App.test.tsx"));
+
+        Assert.Contains(decision.Warnings, w => w.RuleId == MergeGate.TestsNotRunRule);
+    }
+
+    [Fact]
+    public void Tests_the_command_can_run_and_web_tests_alone_are_not_held()
+    {
+        // A Python project runs its own tests; web tests alone keep the warning of ADR 0264.
+        Assert.DoesNotContain(PythonTests("pytest", Test("tests/test_report.py")).Warnings, w => w.RuleId == MergeGate.TestsNotRunRule);
+        var web = PythonTests("dotnet test", Test("tests/web/App.test.tsx"));
+        Assert.DoesNotContain(web.Warnings, w => w.RuleId == MergeGate.TestsNotRunRule);
+        Assert.Contains(web.Warnings, w => w.RuleId == "evidence.test-change");
+    }
+
+    [Fact]
+    public void Python_test_that_only_loses_lines_proves_nothing_and_is_rejected()
+    {
+        Single(PythonTests("dotnet test", Test("tests/tools/test_report.py", added: 0, removed: 3)), "evidence.test-change");
+    }
+
     [Fact]
     public void Refactor_label_set_on_the_task_needs_no_failing_test_and_is_named()
     {
