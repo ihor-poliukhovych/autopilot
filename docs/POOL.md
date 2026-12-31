@@ -324,10 +324,11 @@ not end the attempt:
 1. The implementer gets one fix round on the same branch, with the reviewer's blocking findings, or the end of the failing
    output, or both. It is an implementer run recorded as the next round.
 2. The reviewer reads what the round committed, also when only the build or the tests had failed
-   ([ADR 0339](adr/0339-the-reviewer-reads-every-change-an-agent-makes-after-the-review.md)). Its new verdict and shipping risk replace the
-   earlier ones, and a second opinion that had run is asked again. The gate then collects its facts again, because the head moved, and
+   ([ADR 0339](adr/0339-the-reviewer-reads-every-change-an-agent-makes-after-the-review.md)). Its new verdict replaces the
+   earlier one, the higher shipping risk counts, and a second opinion that had run is asked again. The gate then collects its facts again, because the head moved, and
    decides as before.
-3. After that one round the gate decides as it always did. A fix round that changes nothing does not run the gate again.
+3. After that one round the gate decides as it always did. Only a reviewer who asks for changes in a fix of the build or the tests
+   starts one more round, within the cap of the run. A fix round that changes nothing does not run the gate again.
 
 A change whose first gate passes is read once, as before. Conflicts with the base branch that an agent resolves in front of the gate are
 read too, with the whole change; a merge git makes alone is not.

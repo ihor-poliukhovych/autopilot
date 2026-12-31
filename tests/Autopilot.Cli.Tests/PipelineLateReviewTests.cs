@@ -30,6 +30,9 @@ public sealed class PipelineLateReviewTests
         public Action<string>? DuringImplementer { get; set; }
 
         public Func<string, string>? Resolve { get; set; }
+        /// <summary>What git says is not committed in the task's worktree when the gate starts.</summary>
+        public string? LeftInWorktree { get; set; }
+        public string? Worktree { get; set; }
         public int ImplementerRuns { get; set; }
         public int ReviewerRuns { get; set; }
     }
@@ -46,13 +49,14 @@ public sealed class PipelineLateReviewTests
 
     private sealed class Facts(World world) : IGateFactsCollector
     {
-        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
         {
+            world.LeftInWorktree = (await Autopilot.Core.Git.GitClient.RunAsync(world.Worktree!, ["status", "--porcelain"], ct)).StandardOutput.Trim();
             world.Events.Add("gate");
             world.Gates.Add(evidence);
             world.GateHeads.Add(headCommit);
             var passed = !world.FirstGateFails || world.Gates.Count > 1;
-            return Task.FromResult(new GateInput([], new TestFacts(true, passed, 1, 2, 0, passed ? "ok" : "FAILED Calc.Tests.Add"), evidence));
+            return new GateInput([], new TestFacts(true, passed, 1, 2, 0, passed ? "ok" : "FAILED Calc.Tests.Add"), evidence);
         }
     }
 
@@ -88,6 +92,7 @@ public sealed class PipelineLateReviewTests
                     return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Small.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk });
                 case AgentRole.Implementer:
                     world.Events.Add("implementer " + ++world.ImplementerRuns);
+                    world.Worktree = request.WorkingDirectory;
                     var calc = Path.Combine(request.WorkingDirectory, "src", "Calc.cs");
                     var conflict = request.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal);
                     File.WriteAllText(calc, conflict ? world.Resolve!(File.ReadAllText(calc)) : $"public static class Calc {{ /* round {world.ImplementerRuns} */ }}\n");
@@ -182,6 +187,56 @@ public sealed class PipelineLateReviewTests
         await RunAsync(repo, world);
 
         Assert.Equal(["src/Calc.cs: a better name", "src/Calc.cs: a comment"], world.Gates[1].Review!.Notes);
+    }
+
+    [Fact]
+    public async Task A_review_of_only_the_fix_does_not_lower_the_shipping_risk()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var world = new World { Review = run => Approve(run == 1 ? "medium" : "low") };
+
+        await RunAsync(repo, world);
+
+        Assert.Equal("medium", world.Gates[1].Review!.ShippingRisk!.Level);
+    }
+
+    [Fact]
+    public async Task A_late_review_without_an_answer_rejects_the_change()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var world = new World { Review = run => run == 1 ? Approve("low") : new { nonsense = true } };
+
+        var (result, folder) = await RunAsync(repo, world);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Null(await GatedRecord.LoadAsync(folder));
+    }
+
+    [Fact]
+    public async Task What_an_agent_changed_next_to_conflicts_it_did_not_resolve_is_dropped()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        string? worktree = null;
+        var world = new World { FirstGateFails = false };
+        world.DuringImplementer = folder =>
+        {
+            worktree = folder;
+            LandOnMain(repo, "src/Calc.cs", "public static class Calc { /* other task */ }\n");
+        };
+        world.Resolve = text =>
+        {
+            File.WriteAllText(Path.Combine(worktree!, "src", "Stray.cs"), "class Stray { }\n");
+            File.AppendAllText(Path.Combine(worktree!, "tests", "Kept.cs"), "// stray\n");
+            return text; // The markers stay.
+        };
+        LandOnMain(repo, "tests/Kept.cs", "// kept\n");
+
+        var (result, _) = await RunAsync(repo, world);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "gate"], world.Events);
+        Assert.NotNull(worktree);
+        Assert.True(world.LeftInWorktree is { Length: 0 }, world.LeftInWorktree);
     }
 
     [Fact]

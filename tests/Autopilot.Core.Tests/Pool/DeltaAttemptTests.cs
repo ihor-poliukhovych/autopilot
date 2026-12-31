@@ -299,6 +299,43 @@ public sealed class DeltaAttemptTests : IDisposable
         Assert.Null(await GatedRecord.LoadAsync(RunFolder));
     }
 
+    // ADR 0339: the base moves once more while the delta attempt works, and an agent resolves that conflict in front of the gate.
+    [Fact]
+    public async Task A_second_conflict_in_front_of_the_gate_of_a_delta_attempt_gets_the_full_review()
+    {
+        await InitAsync();
+        var conflicts = 0;
+        var pipeline = Pipeline(request =>
+        {
+            if (!IsConflictRun(request))
+            {
+                Write(request.WorkingDirectory, Shared, "task\n");
+                Write(request.WorkingDirectory, "src/own.txt", "own\n");
+            }
+            else if (++conflicts == 1)
+            {
+                Write(request.WorkingDirectory, Shared, "other and task\n");
+                OtherTaskLandsAsync("third\n").GetAwaiter().GetResult();
+            }
+            else
+            {
+                Write(request.WorkingDirectory, Shared, "other and task\n"); // The third task's line is dropped.
+            }
+
+            return Implemented();
+        });
+        await pipeline.TriageAsync(Id, CancellationToken.None);
+
+        var result = await RunPoolAsync(pipeline);
+
+        Assert.Single(result.Done);
+        Assert.Equal(2, conflicts);
+        var last = _requests.Last(r => r.Role == AgentRole.Reviewer).Prompt;
+        Assert.Contains("## Diff", last, StringComparison.Ordinal);
+        Assert.Contains("-third", last, StringComparison.Ordinal);
+        Assert.Contains("src/own.txt", last, StringComparison.Ordinal);
+    }
+
     private sealed class RefusingPublisher : IPublisher
     {
         public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) =>

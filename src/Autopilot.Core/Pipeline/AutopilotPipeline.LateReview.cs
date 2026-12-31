@@ -18,11 +18,6 @@ public sealed partial class AutopilotPipeline
         }
 
         var before = run.Review;
-        if (wholeChange)
-        {
-            Autopilot.Core.Review.ReviewedHead.Delete(run.RunFolder);
-        }
-
         var review = await ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
         if (review is not null && before is not null && !wholeChange && fix is { Review: false })
         {
@@ -48,7 +43,8 @@ public sealed partial class AutopilotPipeline
             return await FindingStandsAsync(run, review.Findings, selfReview.NotFixed, ct).ConfigureAwait(false);
         }
 
-        if (review is { Verdict: ReviewVerdict.Approve } && run.SecondOpinion is not null)
+        var nothingRead = run.Delta?.Read is { FullReview: false, Files.Count: 0 };
+        if (review is { Verdict: ReviewVerdict.Approve } && run.SecondOpinion is not null && !nothingRead)
         {
             // The second opinion was about the change as it was before.
             run.SecondOpinion = null;
@@ -65,9 +61,11 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private async Task<ImplementResult?> ReviewResolvedConflictAsync(StepRun run, CancellationToken ct)
     {
+        // From here on the whole change is read: neither the last reviewed head nor the gated head of a delta attempt (ADR 0056) is a start.
+        Autopilot.Core.Review.ReviewedHead.Delete(run.RunFolder);
+        run.Delta = null;
         if (run.Review is not { Verdict: ReviewVerdict.Approve })
         {
-            Autopilot.Core.Review.ReviewedHead.Delete(run.RunFolder);
             return null;
         }
 
@@ -83,11 +81,18 @@ public sealed partial class AutopilotPipeline
     {
         static IReadOnlyList<string>? Both(IReadOnlyList<string>? earlier, IReadOnlyList<string>? later) =>
             earlier is not { Count: > 0 } ? later : [.. earlier.Concat(later ?? []).Distinct(StringComparer.Ordinal)];
+
+        // A reviewer who saw only the fix does not lower the risk of the whole change. No rating counts as the highest: it holds auto-merge.
+        static ChangeRating? Higher(ChangeRating? earlier, ChangeRating? later) =>
+            earlier is null || later is null ? null : Level(later) >= Level(earlier) ? later : earlier;
+        static int Level(ChangeRating rating) => rating.Level switch { ChangeRating.Low => 0, ChangeRating.Medium => 1, _ => 2 };
         return now with
         {
             AcceptanceTestResults = keepAcceptance ? MergeAcceptance(before.AcceptanceTestResults, now.AcceptanceTestResults) : now.AcceptanceTestResults,
             Notes = Both(before.Notes, now.Notes),
             PreExisting = Both(before.PreExisting, now.PreExisting),
+            ContradictsPerson = now.ContradictsPerson ?? before.ContradictsPerson,
+            ShippingRisk = Higher(before.ShippingRisk, now.ShippingRisk),
         };
     }
 }
