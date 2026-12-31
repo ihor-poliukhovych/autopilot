@@ -36,6 +36,12 @@ public static class MergeGate
         "src/Autopilot.Core/Pool/MasterAnswering.cs",
         "src/Autopilot.Core/Pool/DeferRules.cs",
         "src/Autopilot.ClaudeCode/**",
+        "src/Autopilot.Core/Pool/PoolAutoMergeGuard.cs",
+        "src/Autopilot.Core/Pool/PublishedMergeGate.cs",
+        "src/Autopilot.Core/Pool/SecurityTask.cs",
+        "src/Autopilot.Cli/Program.cs",
+        "src/Autopilot.Cli/CliApp.cs",
+        "src/Autopilot.Cli/Commands/HookCommand.cs",
     ];
 
     private const int MaxNamesInMessage = 10;

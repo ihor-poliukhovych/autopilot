@@ -151,8 +151,8 @@ the base branch for the integration or release branch (`src/Autopilot.Cli/Projec
 
 - **File:** `src/Autopilot.Core/Gate/MergeGate.cs`.
 - **Code:** `ProtectedPaths` (`.autopilot/**`) at `:9`, used at `:81`, `AutopilotPipeline.cs:1255` and
-  `ClaudeRunFiles.cs:73`; the policy checks are `ToolPolicyEvaluator.cs:349` and `:587`. `NeedsPersonPaths` (ADR 0058)
-  at `:15-23`, used at `:96`.
+  `ClaudeRunFiles.cs:73`; the policy checks are `ToolPolicyEvaluator.cs:349` and `:587`. `NeedsPersonPaths` (ADR 0091,
+  0252, 0335) is used by `MergeGate.Evaluate` and by `AutoMergeRules` in `AutoMerge.cs`.
 - **Read from:** the repo running autopilot (compiled code). A PR cannot change the lists the running gate uses.
 - **Risk:** none for the PR being judged. `NeedsPersonPaths` did not list the gate's own source, so for this repository
   a change that weakens later gates needed a person only if `riskPaths` said so. Since ADR 0335 it does.

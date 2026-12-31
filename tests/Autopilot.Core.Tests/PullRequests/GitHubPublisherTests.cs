@@ -366,6 +366,7 @@ public sealed class GitHubPublisherTests
         Assert.True(result.Succeeded, result.Error);
         Assert.False(result.AutoMerge!.On);
         Assert.Contains(path, result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.Contains("--draft", run.Gh("create"));
         Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
     }
 

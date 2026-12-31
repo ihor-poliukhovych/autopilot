@@ -263,7 +263,10 @@ public class MergeGateTests
              "src/Autopilot.Core/Process/**", "src/Autopilot.Core/PullRequests/AutoMerge.cs",
              "src/Autopilot.Core/PullRequests/GitHubPublisher.cs", "src/Autopilot.Core/Pipeline/NeedsPersonHold.cs",
              "src/Autopilot.Core/Pool/PoolMaster*.cs", "src/Autopilot.Core/Pool/MasterAnswering.cs",
-             "src/Autopilot.Core/Pool/DeferRules.cs", "src/Autopilot.ClaudeCode/**"];
+             "src/Autopilot.Core/Pool/DeferRules.cs", "src/Autopilot.ClaudeCode/**",
+             "src/Autopilot.Core/Pool/PoolAutoMergeGuard.cs", "src/Autopilot.Core/Pool/PublishedMergeGate.cs",
+             "src/Autopilot.Core/Pool/SecurityTask.cs", "src/Autopilot.Cli/Program.cs",
+             "src/Autopilot.Cli/CliApp.cs", "src/Autopilot.Cli/Commands/HookCommand.cs"];
         Assert.Equal(expected, MergeGate.NeedsPersonPaths);
     }
 
@@ -290,6 +293,12 @@ public class MergeGateTests
     [InlineData("src/Autopilot.Core/Pool/DeferRules.cs")]
     [InlineData("src/Autopilot.ClaudeCode/ClaudeArgumentBuilder.cs")]
     [InlineData("src/Autopilot.ClaudeCode/Hooks/AnyFile.cs")]
+    [InlineData("src/Autopilot.Core/Pool/PoolAutoMergeGuard.cs")]
+    [InlineData("src/Autopilot.Core/Pool/PublishedMergeGate.cs")]
+    [InlineData("src/Autopilot.Core/Pool/SecurityTask.cs")]
+    [InlineData("src/Autopilot.Cli/Program.cs")]
+    [InlineData("src/Autopilot.Cli/CliApp.cs")]
+    [InlineData("src/Autopilot.Cli/Commands/HookCommand.cs")]
     [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
     [InlineData("claude.MD")]
     public void Needs_person_path_gets_a_high_risk_finding(string path)
@@ -326,6 +335,11 @@ public class MergeGateTests
     [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
     [InlineData("src/Autopilot.Core/Prompts/x.txt")]
     [InlineData("docs/AGENTS.md")]
+    [InlineData("src/Autopilot.Core/Pool/PoolRunner.cs")]
+    [InlineData("src/Autopilot.Core/PullRequests/PrWatcher.cs")]
+    [InlineData("src/Autopilot.Core/Paths/SamePathComparer.cs")]
+    [InlineData("src/Autopilot.Core/Pipeline/AutopilotPipeline.cs")]
+    [InlineData("src/Autopilot.Cli/Commands/TaskCommand.cs")]
     public void Other_paths_do_not_get_the_needs_person_finding(string path)
     {
         var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));

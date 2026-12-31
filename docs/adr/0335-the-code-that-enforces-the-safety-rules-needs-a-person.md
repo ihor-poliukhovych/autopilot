@@ -27,19 +27,24 @@ This amends ADR 0252. The built-in list also has:
 - `src/Autopilot.Core/PullRequests/AutoMerge.cs` and `GitHubPublisher.cs`: the auto-merge rules and the call that turns it on;
 - `src/Autopilot.Core/Pipeline/NeedsPersonHold.cs`: the hold that this list relies on (ADR 0258);
 - `src/Autopilot.Core/Pool/PoolMaster*.cs`, `MasterAnswering.cs` and `DeferRules.cs`: what the pool master may answer;
-- `src/Autopilot.ClaudeCode/**`: the entry of the hook and the arguments Claude Code is started with.
+- `src/Autopilot.Core/Pool/PoolAutoMergeGuard.cs`, `PublishedMergeGate.cs` and `SecurityTask.cs`: auto-merge bound to the judged
+  commit (ADR 0289), the gate of a published branch (ADR 0301) and what counts as a security task (ADR 0307);
+- `src/Autopilot.ClaudeCode/**`: the hook's checks and the arguments Claude Code is started with;
+- `src/Autopilot.Cli/Program.cs`, `CliApp.cs` and `Commands/HookCommand.cs`: the entry of the hook, which denies a call when
+  anything fails.
 
 The effect is the one of ADR 0258: the change is published as a draft that waits for a person and is never auto-merged. It is
 not rejected, no retry is used, and agents may still change these files where the project's own risk paths allow it.
 
 ## Consequences
 
-Good: no change to the code that enforces the safety rules reaches the base branch without a person, whatever the project's
-settings and the reviewer's rating say.
+Good: a change to one of these files does not reach the base branch without a person, whatever the project's settings and the
+reviewer's rating say.
 
 Bad: small fixes in these folders wait for a person too. The list names this repository's layout and matches nothing in other
-projects. It is not complete: `AutopilotPipeline*.cs` calls the hold and the gate, and other code can still lead around a rule;
-that is found by review.
+projects. It is not complete: `AutopilotPipeline*.cs` calls the hold and the gate, `src/Autopilot.Cli/ProjectServices.cs` hands
+the risk paths and leak patterns to the auto-merge rules, `Config/ContextPaths.cs` builds the protected paths, and other code
+can still lead around a rule. That is found by review.
 
 ## Alternatives considered
 
