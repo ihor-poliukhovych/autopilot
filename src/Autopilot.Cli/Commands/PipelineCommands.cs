@@ -342,7 +342,7 @@ public static class PipelineCommands
 
         if (new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key)).Pending(result.WorkItemId) is null)
         {
-            error.WriteLine($"{result.WorkItemId}: the changed assertions the gate held were not stored, so they cannot be approved and the task is not parked. Run the task again.");
+            error.WriteLine($"{result.WorkItemId}: the changed assertions the gate held were not stored, so they cannot be approved and the task is not parked: there is nothing for 'approve-assertions' or the Inbox. Run the task again.");
             return;
         }
 
@@ -398,7 +398,7 @@ public static class PipelineCommands
                 // A usage limit parks the job until the reset and runs the implement again; it does not fail the job.
                 var result = await UsageLimitParking.RunImplementAsync(async () =>
                 {
-                    var run = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
+                    var run = await RecordedAsync(target, jobContext, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
                     await PrintImplementAsync(log, run).ConfigureAwait(false);
                     return run;
                 }, text =>

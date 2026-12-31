@@ -100,7 +100,8 @@ public sealed partial class TaskOperations
                 Approval = ApprovalAdvice(scope, p.WorkItemId),
                 Ratings = new Autopilot.Core.PullRequests.ChangeRatingStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(p.WorkItemId),
                 AssertionChanges = ParkCodes.CodeOf(p) == ParkCode.AssertionChanges ? new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Pending(p.WorkItemId)?.Changes : null,
-                // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail.
+                // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail. Only the
+                // approval of assertion changes is given here.
                 TrackerUrl = scope.LocalTasks is null ? urls.GetValueOrDefault(p.WorkItemId) ?? string.Empty : null,
             });
         // A recorded answer that proposes to remove acceptance tests: the tests stay in the list until a person or the master confirms (ADR 0257).

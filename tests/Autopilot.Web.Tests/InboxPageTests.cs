@@ -1150,6 +1150,24 @@ public sealed class InboxPageTests
     }
 
     [Fact]
+    public void A_tracker_task_held_for_assertion_changes_is_approved_on_its_card()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = rows().find(e => e.attrs['data-id'] === '30');
+            const buttons = find(row, e => e.tag === 'button');
+            const out = { buttons: buttons.map(b => b.attrs['data-action']), decide: text(find(row, e => e.attrs['data-part'] === 'decide')[0]) };
+            await buttons.find(b => b.attrs['data-action'] === 'approve-assertions').listeners.click(); await flush();
+            out.posts = api.calls.filter(c => c.method === 'POST').map(c => c.url);
+            stop();
+            console.log(JSON.stringify(out));
+            """, KindsApi.Replace("trackerUrl: 'https://tracker/30'", "trackerUrl: 'https://tracker/30', assertionChanges: [{ file: 'tests/T.cs', old: 'A', new: 'B' }]", StringComparison.Ordinal));
+        if (r is not { } v) return;
+        Assert.Contains("approve-assertions", v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.EndsWith("approve it, or end the task in its tracker.", v.GetProperty("decide").GetString(), StringComparison.Ordinal);
+        Assert.Contains(v.GetProperty("posts").EnumerateArray(), x => x.GetString()!.EndsWith("/pool/parked/30/approve-assertions", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_tracker_parked_task_links_to_its_tracker_and_an_ending_that_changed_nothing_says_Already_handled()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """

@@ -140,5 +140,18 @@ public sealed class TrackerCopiesFollowTests
         var card = items.EnumerateArray().First(e => e.GetProperty("id").GetString() == "701");
         Assert.Equal("parked", card.GetProperty("kind").GetString());
         Assert.Equal("Assert.Equal(4, X.Count);", card.GetProperty("assertionChanges").EnumerateArray().Single().GetProperty("new").GetString());
+
+        // The person approves it in Autopilot: the tracker has no such step (#1152).
+        var (missing, _) = await ui.PostAsync("/api/projects/shop/pool/parked/999/approve-assertions", new { });
+        var (approved, _) = await ui.PostAsync("/api/projects/shop/pool/parked/701/approve-assertions", new { });
+
+        Assert.Equal(HttpStatusCode.NotFound, missing);
+        Assert.Equal(HttpStatusCode.OK, approved);
+        Assert.Empty(state.Parked());
+        Assert.Contains(new Autopilot.Core.Pool.PoolService(ui.Workspace, "shop").List(), e => e.WorkItemId == "701");
+        var store = new Autopilot.Core.Gate.AssertionApprovalStore(ui.Workspace.ProjectFolder("shop"));
+        Assert.Null(store.Pending("701"));
+        Assert.Single(store.ApprovedChanges("701"));
+        Assert.Contains(tasks.Show(number)!.Comments, c => c.Body.Contains("tests/OldTests.cs", StringComparison.Ordinal));
     }
 }

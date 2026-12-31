@@ -768,7 +768,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
         AutopilotPipelineOptions? options = null;
         await ProjectServices.CreatePipelineAsync(repo.Root, new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null), CancellationToken.None,
             dataFolder: ws.ProjectFolder("demo"), trackerCopies: tasks, adjustOptions: o => options = o);
-        options!.AssertionApprovals!.Hold("ado-900", "0123456789abcdef", [new AssertionChange("tests/B.cs", "a", "b")], DateTimeOffset.UtcNow);
+        var ofTracker = options!;
+        await ProjectServices.CreatePipelineAsync(repo.Root, new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null), CancellationToken.None,
+            source: "local", dataFolder: ws.ProjectFolder("demo"), trackerCopies: tasks, adjustOptions: o => options = o);
+        Assert.Null(options!.AssertionApprovals);
+        ofTracker.AssertionApprovals!.Hold("ado-900", "0123456789abcdef", [new AssertionChange("tests/B.cs", "a", "b")], DateTimeOffset.UtcNow);
         Autopilot.Cli.Commands.PipelineCommands.ParkHeldAssertions(target, held, error);
         Assert.Equal(ParkCode.AssertionChanges, ParkCodes.CodeOf(Assert.Single(state.Parked(), p => p.WorkItemId == "ado-900")));
 

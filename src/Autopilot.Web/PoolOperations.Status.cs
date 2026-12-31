@@ -504,18 +504,37 @@ public sealed partial class PoolOperations
         End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
 
     /// <summary>Approves the changed assertions of existing tests the gate held the task for; the task goes back to the gate (ADR 0203).</summary>
-    public bool ApproveAssertionChanges(ProjectScope scope, string id) =>
-        End(scope, id, (tasks, state, number) =>
+    public bool ApproveAssertionChanges(ProjectScope scope, string id)
+    {
+        // The approval lives in Autopilot, so a tracker project has it too: its copy of the item, held under the tracker id.
+        void Approve(LocalTaskService tasks, PoolStateStore state, int number)
         {
             try
             {
-                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow());
+                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, id, LocalTaskService.DefaultAuthor(), scope.Options.Clock.GetUtcNow());
             }
             catch (InvalidOperationException ex)
             {
                 throw new ConflictException(ex.Message);
             }
-        });
+        }
+
+        if (scope.LocalTasks is not null)
+        {
+            return End(scope, id, Approve);
+        }
+
+        var copies = new LocalTaskService(scope.Workspace, scope.Project.Key);
+        var copy = copies.FindByExternalId(id) ?? throw new NotFoundException($"There is no task {id}.");
+        var parked = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!parked.Parked().Any(p => p.WorkItemId == id))
+        {
+            return false;
+        }
+
+        Approve(copies, parked, copy.Number);
+        return true;
+    }
 
     /// <summary>
     /// Confirms the acceptance test removal a recorded answer proposed (ADR 0257): the proposed tests leave the list, the task text and
