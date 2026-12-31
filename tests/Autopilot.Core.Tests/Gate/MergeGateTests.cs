@@ -70,6 +70,7 @@ public class MergeGateTests
     public void Protected_paths_cover_autopilot_folder()
     {
         Assert.Contains(".autopilot/**", MergeGate.ProtectedPaths);
+        Assert.Contains(".mcp.json", MergeGate.ProtectedPaths);
     }
 
     // ---------- scope.files ----------

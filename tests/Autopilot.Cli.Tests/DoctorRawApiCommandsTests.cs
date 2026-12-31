@@ -315,6 +315,73 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public async Task The_mcp_check_names_an_env_reference_that_is_never_passed_on()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"),
+                """{ "mcpServers": { "db": { "command": "db-server", "env": { "A": "${AUTOPILOT_X}" } } } }""");
+            var config = new AutopilotConfig
+            {
+                Mcp = [new McpServerAccess { Server = "db", Tools = new Dictionary<string, IReadOnlyList<string>> { ["investigate"] = ["q"] } }],
+            };
+
+            var warn = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None,
+                (_, _, _) => Task.FromResult<DoctorCommand.McpProbeResult?>(null), _ => "secret-value");
+
+            Assert.Equal(CheckStatus.Warn, warn!.Status);
+            Assert.Contains("AUTOPILOT_X, which Autopilot never passes on", warn.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-value", warn.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_real_mcp_probe_gives_a_server_the_environment_of_a_run()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // The probe script is a shell line; the allow-list itself is tested in Core on every system.
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        var id = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        var (hidden, passed) = ("AP_TEST_HIDDEN_" + id, "AP_TEST_PASSED_" + id);
+        Environment.SetEnvironmentVariable(hidden, "a");
+        Environment.SetEnvironmentVariable(passed, "b");
+        try
+        {
+            // Exit code 10, plus 1 when the hidden variable arrives, plus 2 when the listed one does, plus 4 for the server's own.
+            var script = $"exit $((10 + ${{{hidden}:+1}}0 / 10 + ${{{passed}:+2}}0 / 10 + ${{OWN:+4}}0 / 10))";
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                mcpServers = new { db = new { command = "/bin/sh", args = new[] { "-c", script }, env = new { OWN = "${" + hidden + "}" } } },
+            }));
+            var config = new AutopilotConfig
+            {
+                PassEnvironment = [passed],
+                Mcp = [new McpServerAccess { Server = "db", Tools = new Dictionary<string, IReadOnlyList<string>> { ["investigate"] = ["q"] } }],
+            };
+
+            var warn = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None);
+
+            Assert.Contains("exit code 16", warn!.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(hidden, null);
+            Environment.SetEnvironmentVariable(passed, null);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_real_mcp_probe_starts_a_server_whose_args_are_relative_to_the_repository()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

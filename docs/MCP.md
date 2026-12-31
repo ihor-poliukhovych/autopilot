@@ -168,6 +168,8 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
   shell commands that name it.
 - `mcp-access.json` and the step's log line list the variable names each server got (`MCP db: query (env: DB_MCP_CONNECTION_STRING)`),
   never values. `autopilot doctor` warns when a listed server's `env` refers to a `${VAR}` that is not set and has no default.
+  A reference to an `ANTHROPIC_*` or `AUTOPILOT_*` variable counts as not set. Agents cannot change the repository's `.mcp.json`
+  (ADR 0337).
 - **List read-only tools only.** Autopilot cannot tell whether an outside tool writes; that is a recommendation, not a check.
 
 ### Letting agents read production data

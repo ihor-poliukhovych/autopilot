@@ -6,8 +6,11 @@ namespace Autopilot.Core.Gate;
 
 public static class MergeGate
 {
-    /// <summary>Paths no agent may change, whatever the config says.</summary>
-    public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
+    /// <summary>
+    /// Paths no agent may change, whatever the config says: the project's settings, and the repository's <c>.mcp.json</c>, whose
+    /// commands Autopilot starts for the servers a project or a schedule lists (ADR 0337).
+    /// </summary>
+    public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**", ".mcp.json"];
 
     /// <summary>
     /// Built-in paths that always need a person to review (ADR 0252). Agents may still change them;
