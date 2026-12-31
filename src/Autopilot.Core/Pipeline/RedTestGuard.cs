@@ -102,7 +102,7 @@ public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnly
     public IReadOnlyList<AssertionChange> Changes { get; init; } = [];
 
     /// <summary>
-    /// The findings a person's approval of <see cref="Changes"/> covers: changed and removed assertions of existing tests.
+    /// The findings a person's approval of <see cref="Changes"/> covers: changed, removed and switched off assertions of existing tests.
     /// Every other finding rejects the change (ADR 0285).
     /// </summary>
     public IReadOnlyList<GateFinding> Approvable { get; init; } = [];
@@ -110,7 +110,7 @@ public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnly
     /// <summary>The findings no approval covers.</summary>
     public IEnumerable<GateFinding> Unapprovable => Findings.Where(f => !Approvable.Contains(f));
 
-    /// <summary>The files of <see cref="Changes"/> that lost assertions: the task text cannot approve them.</summary>
+    /// <summary>The files of <see cref="Changes"/> that lost assertions or had them switched off: the task text cannot approve them.</summary>
     public IReadOnlySet<string> LostAssertions { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     public bool Passed => Findings.Count == 0;
@@ -121,7 +121,7 @@ public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnly
 /// assertion, a skip or ignore attribute that was not there, or an assertion that changed (a different expected
 /// value, a weaker check) is a violation. An assertion is the whole statement, or a call of a method that asserts: one of the
 /// same file, or one of the same test project that <see cref="ProjectHelpers"/> follows (ADR 0303). Any other change is a setup or compile fix: it is allowed only when the
-/// implementer named the file in its doubts.
+/// implementer named the file in its doubts. Code that can keep an unchanged assertion from running or failing is no such fix (ADR 0340).
 /// </summary>
 public static partial class RedTestGuard
 {
@@ -171,6 +171,8 @@ public static partial class RedTestGuard
 
             var now = File.ReadAllText(full);
             var before = snapshot.ContentOf(path);
+            var (wholeBefore, wholeNow) = (before, now);
+            string? older = null;
             if (baseFiles is not null && baseFiles.Paths.Contains(path.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
             {
                 var baseKeys = Blocks(baseFiles.ContentOf(path)).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
@@ -180,9 +182,13 @@ public static partial class RedTestGuard
                 {
                     before = JoinBlocks(before, addedKeys);
                     now = JoinBlocks(now, addedKeys);
+                    older = baseFiles.ContentOf(path);
                 }
             }
 
+            // A test that new code switches off is no setup fix, whatever the doubts say. The finding stands beside those below (ADR 0340).
+            var switchedOff = SwitchedOff(path, wholeBefore, wholeNow, worktree, projects, older);
+            findings.AddRange(switchedOff.Findings);
             if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
             {
                 continue;
@@ -234,6 +240,7 @@ public static partial class RedTestGuard
 
             var now = File.ReadAllText(full);
             var before = baseFiles.ContentOf(path);
+            var (wholeBefore, wholeNow) = (before, now);
             if (red is not null && red.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
             {
                 // A red file: only its older test methods are compared here; the red-added ones are protected by Check.
@@ -249,6 +256,17 @@ public static partial class RedTestGuard
                 var preamble = Preamble(red.ContentOf(path));
                 before = preamble + "\n" + JoinBlocks(before, oldKeys);
                 now = Preamble(now) + "\n" + JoinBlocks(now, oldKeys);
+            }
+
+            // Compared over the whole file, because an "#if" can stand between two tests.
+            var switchedOff = SwitchedOff(path, wholeBefore, wholeNow, worktree, projects, existing: true);
+            if (switchedOff.Findings.Count > 0)
+            {
+                findings.AddRange(switchedOff.Findings);
+                approvable.AddRange(switchedOff.Findings);
+                changes.AddRange(switchedOff.Changes);
+                // Like a removed assertion: a line in the task text does not approve it.
+                lost.Add(path.Replace('\\', '/'));
             }
 
             if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
@@ -299,6 +317,26 @@ public static partial class RedTestGuard
         weakened.RemoveAll(f => !openFiles.Any(file => f.Message.StartsWith(file + ":", StringComparison.OrdinalIgnoreCase)));
         return open.Count > 0 && otherwisePassed ? open : null;
     }
+
+    // The tests whose assertions new code before or around them can switch off, one finding per test (ADR 0340).
+    private static (List<GateFinding> Findings, List<AssertionChange> Changes) SwitchedOff(string path, string before, string now, string worktree,
+        ProjectHelpers projects, string? older = null, bool existing = false)
+    {
+        if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
+        {
+            return ([], []);
+        }
+
+        var found = TestFlowGuard.Compare(path, before, now, ReadingsOf(path, before, now, projects.For(worktree, path, before, now)), older);
+        var findings = found.GroupBy(f => f.Change.Test).Select(test => new GateFinding(existing ? ExistingLoosenedRule : LoosenedRule,
+            $"{path}: `{string.Join("`, `", test.Select(f => f.Added).Distinct())}` was added before or around {test.Count()} assertion(s) of {(existing ? "an existing test" : "a red test")}"
+            + $"{(test.Key is null ? " that was not identified" : $", `{test.Key}`")}, so they may no longer run or fail."));
+        return ([.. findings], [.. found.Select(f => f.Change)]);
+    }
+
+    /// <summary>The line marks a test method: an attribute, an annotation, a test call or the name of a Python test.</summary>
+    internal static bool IsTestMarker(string line, string path) =>
+        TestMarkerPattern().IsMatch(line) || (AssertionStatements.IsScript(path) && AssertionStatements.IsTestCall(line));
 
     private static List<GateFinding> Compare(string path, string before, string now, ProjectHelpers.Use project, out bool seen, bool existing = false, List<AssertionChange>? changes = null, List<GateFinding>? approvable = null)
     {
@@ -396,7 +434,7 @@ public static partial class RedTestGuard
     }
 
     // A name two tests would share is left out, and so is the name of a test whose lines cannot be told from another's.
-    private static Func<AssertionStatements.Owner, string?> Namer(List<AssertionStatements.Owner> methods)
+    internal static Func<AssertionStatements.Owner, string?> Namer(List<AssertionStatements.Owner> methods)
     {
         var labels = methods.GroupBy(m => m.Label ?? string.Empty, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         string Qualified(AssertionStatements.Owner owner) =>
@@ -407,7 +445,7 @@ public static partial class RedTestGuard
     }
 
     // A test whose parameters changed is still that test: the one method of its name on each side that has no exact counterpart.
-    private static Dictionary<string, string> SameTests(List<AssertionStatements.Owner> before, List<AssertionStatements.Owner> now)
+    internal static Dictionary<string, string> SameTests(List<AssertionStatements.Owner> before, List<AssertionStatements.Owner> now)
     {
         var old = before.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         var current = now.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);

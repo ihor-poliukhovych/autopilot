@@ -157,7 +157,7 @@ internal static partial class AssertionStatements
 
     private static bool IsPython(string path) => path.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsScript(string path) => Path.GetExtension(path).ToUpperInvariant() is ".JS" or ".TS" or ".JSX" or ".TSX" or ".MJS" or ".CJS";
+    internal static bool IsScript(string path) => Path.GetExtension(path).ToUpperInvariant() is ".JS" or ".TS" or ".JSX" or ".TSX" or ".MJS" or ".CJS";
 
     /// <summary>The code of the file: no comments, every string literal emptied.</summary>
     public static string CodeOf(string content, string path) => string.Join('\n', Read(content, path, extended: true).Select(l => l.Code));
@@ -273,7 +273,7 @@ internal static partial class AssertionStatements
         return lines.Count - 1;
     }
 
-    private static bool Continues(string code, bool python) =>
+    internal static bool Continues(string code, bool python) =>
         code.Length > 0
         && !code.EndsWith("++", StringComparison.Ordinal)
         && !code.EndsWith("--", StringComparison.Ordinal)
@@ -281,7 +281,7 @@ internal static partial class AssertionStatements
             || code.EndsWith("=>", StringComparison.Ordinal)
             || (!python && code.EndsWith(':')));
 
-    private static bool Continuation(string next) =>
+    internal static bool Continuation(string next) =>
         new[] { ".", "?", ":", "&&", "||", "+ ", "- ", "| ", "& ", "==", "!=", "=>" }.Any(t => next.StartsWith(t, StringComparison.Ordinal));
 
     private static List<(int Line, string Name, List<string> Body)> Declarations(List<SourceLine> lines, string path)

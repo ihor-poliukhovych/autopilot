@@ -56,7 +56,7 @@ autopilot pool run --project shop
 ```
 
 Read the result in the Pool and Pipeline pages, or in `<workspace>/projects/shop/POOL-REPORT.md`.
-A task the gate parked for a changed or removed assertion of an existing test waits for you: approve it in the Inbox or with
+A task the gate parked for a changed, removed or switched off assertion of an existing test waits for you: approve it in the Inbox or with
 `autopilot pool approve-assertions <id> --project shop` (person only, no agent may run it).
 Update with `autopilot update` ([docs/UPDATE.md](docs/UPDATE.md#upgrading)).
 

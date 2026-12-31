@@ -398,6 +398,24 @@ public sealed class GreenTestStepTests
     }
 
     [Fact]
+    public async Task A_red_test_that_new_code_switches_off_rejects_the_change_also_when_the_doubts_name_the_file()
+    {
+        var setup = await CreateAsync(
+            worktree =>
+            {
+                AddCalc(worktree);
+                Edit(worktree, RedPath, t => t.Replace("Assert.Equal(5", "return;\n        Assert.Equal(5", StringComparison.Ordinal));
+            },
+            doubts: ["tests/CalcTests.cs: fixed the test setup"]);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("return;", Assert.Single(result.Decision!.Findings, f => f.RuleId == RedTestGuard.LoosenedRule).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_setup_fix_not_reported_in_the_doubts_rejects_the_change()
     {
         var setup = await CreateAsync(worktree =>

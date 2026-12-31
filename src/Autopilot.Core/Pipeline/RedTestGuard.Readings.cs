@@ -36,9 +36,11 @@ public static partial class RedTestGuard
         public bool Listable => Missing.Count > 0 && Missing.Count >= Removed;
     }
 
-    /// <returns>True when the plain reading already found something.</returns>
-    private static bool CompareAssertions(string path, string before, string now, ProjectHelpers.Use project, bool existing,
-        List<GateFinding> found, List<AssertionChange>? changes, List<GateFinding>? approvable)
+    /// <summary>A reading of a file with the helpers whose calls count in it.</summary>
+    internal sealed record FileReading(AssertionStatements.Reading Reading, HashSet<string> Helpers, Regex? Followed = null);
+
+    // The readings both versions of a file are judged in, the plain one first.
+    private static List<FileReading> ReadingsOf(string path, string before, string now, ProjectHelpers.Use project)
     {
         HashSet<string> Both(AssertionStatements.Reading reading)
         {
@@ -48,22 +50,19 @@ public static partial class RedTestGuard
             return helpers;
         }
 
-        Judgement Judge(AssertionStatements.Reading reading, HashSet<string> helpers, Regex? followed = null) =>
-            JudgeAssertions(path, before, now, reading, helpers, followed, changes is not null);
-
         // The reading with the helpers of other files, on top of the helpers "own" of the same file.
-        Judgement Through(AssertionStatements.Reading reading, HashSet<string> own, Regex foreign)
+        FileReading Through(AssertionStatements.Reading reading, HashSet<string> own, Regex foreign)
         {
             var through = Both(reading with { Foreign = foreign });
             through.ExceptWith(own);
             var followed = through.Count == 0 ? foreign : new Regex($"{foreign}|{AssertionStatements.CallOf(through)}", RegexOptions.CultureInvariant);
-            return Judge(reading with { Foreign = foreign }, own, followed);
+            return new FileReading(reading with { Foreign = foreign }, own, followed);
         }
 
         var plain = new AssertionStatements.Reading(AssertionPattern());
         var mocks = new AssertionStatements.Reading(AssertionsWithMocks(project.Moq), Extended: true);
         var own = Both(mocks);
-        List<Judgement> readings = [Judge(plain, Both(plain)), Judge(mocks, own)];
+        List<FileReading> readings = [new(plain, Both(plain)), new(mocks, own)];
         if (project.Foreign is { } foreign)
         {
             readings.Add(Through(mocks, own, foreign));
@@ -74,8 +73,18 @@ public static partial class RedTestGuard
         {
             var holes = mocks with { Holes = true };
             var helpers = Both(holes);
-            readings.Add(project.Foreign is { } other ? Through(holes, helpers, other) : Judge(holes, helpers));
+            readings.Add(project.Foreign is { } other ? Through(holes, helpers, other) : new FileReading(holes, helpers));
         }
+
+        return readings;
+    }
+
+    /// <returns>True when the plain reading already found something.</returns>
+    private static bool CompareAssertions(string path, string before, string now, ProjectHelpers.Use project, bool existing,
+        List<GateFinding> found, List<AssertionChange>? changes, List<GateFinding>? approvable)
+    {
+        var readings = ReadingsOf(path, before, now, project)
+            .ConvertAll(r => JudgeAssertions(path, before, now, r.Reading, r.Helpers, r.Followed, changes is not null));
 
         void Report(GateFinding finding, bool listable)
         {

@@ -21,6 +21,9 @@ internal static partial class AssertionStatements
     [GeneratedRegex(@"^\s*(?<call>describe|it|test)(?:\.\w+)*\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex SuiteCall();
 
+    /// <summary>The line starts a test of a script, also a table test.</summary>
+    public static bool IsTestCall(string line) => SuiteCall().Match(line) is { Success: true } call && call.Groups["call"].Value != "describe";
+
     // The same, also with a type argument after "each": "test.each<[number, number]>(". Only the rows of a table are read with
     // it, so that the tests an assertion is listed under stay as they were.
     [GeneratedRegex(@"^\s*(?<call>describe|it|test)(?:\.\w+)*(?:(?<=\.each)\s*(?<types><.*>))?\s*\(", RegexOptions.CultureInvariant)]
@@ -40,6 +43,25 @@ internal static partial class AssertionStatements
         var methods = Scopes(Read(content, path, reading.Extended, reading.Holes), path);
         return [.. Of(content, path, reading, helpers, followed)
             .Select(a => ((Owner?)methods.FirstOrDefault(m => m.From <= a.At && a.At <= m.To).Owner, a.Assertion, a.Lines))];
+    }
+
+    /// <summary>Each assertion of <see cref="Of"/> that stands in a method, with the first line of that method and its own line.</summary>
+    public static List<(Owner Owner, int From, int At, Assertion Assertion)> Located(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed)
+    {
+        var methods = Scopes(Read(content, path, reading.Extended, reading.Holes), path);
+        return [.. from a in Of(content, path, reading, helpers, followed)
+            from m in methods
+            where m.From <= a.At && a.At <= m.To
+            select (m.Owner, m.From, a.At, a.Assertion)];
+    }
+
+    /// <summary>The content with LF line ends, and its mask as <see cref="Read"/> fills it.</summary>
+    public static (string Text, char[] Mask) Masked(string content, string path, Reading reading)
+    {
+        var text = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var mask = text.ToCharArray();
+        Read(content, path, reading.Extended, reading.Holes, mask);
+        return (text, mask);
     }
 
     private static List<(int From, int To, Owner Owner)> Scopes(List<SourceLine> lines, string path, bool typed = false)

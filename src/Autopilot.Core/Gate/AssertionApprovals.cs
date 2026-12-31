@@ -7,7 +7,7 @@ namespace Autopilot.Core.Gate;
 
 /// <summary>
 /// One changed assertion of an existing test file: the line the base had and the line the change has instead (ADR 0203).
-/// An empty <paramref name="New"/> is a removed assertion.
+/// An empty <paramref name="New"/> is a removed assertion. For a <see cref="SwitchedOff"/> one it starts with the code that was added.
 /// </summary>
 public sealed record AssertionChange(string File, string Old, string New)
 {
@@ -25,6 +25,10 @@ public sealed record AssertionChange(string File, string Old, string New)
     /// <summary>The test method is not in the changed file any more.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool TestGone { get; init; }
+
+    /// <summary>Code was added before or around the assertion that can keep it from running or from failing (ADR 0340).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SwitchedOff { get; init; }
 
     /// <summary>
     /// Set when a line of an unidentified test is asked again and its earlier approval was for another state of the file. Only for
@@ -44,7 +48,8 @@ public sealed record AssertionChange(string File, string Old, string New)
         (null, not null) => " in a test that was not identified; the approval covers only this state of the file"
             + (ChangedSinceApproval ? " (the file changed since the approval)" : string.Empty),
         _ => string.Empty,
-    } + (TestGone ? ": this test method no longer exists" : string.Empty);
+    } + (TestGone ? ": this test method no longer exists" : string.Empty)
+        + (SwitchedOff ? ": with the added code the assertion may no longer run or fail" : string.Empty);
 }
 
 /// <summary>The assertion changes a gate run held for a person (pending) or a person approved, for one task and one head commit.</summary>
@@ -222,7 +227,7 @@ public static partial class AssertionApprovals
     /// <summary>The text a held task is parked with: each changed assertion with its file, the old line and the new line.</summary>
     public static string HoldReason(IReadOnlyList<AssertionChange> changes)
     {
-        var text = new StringBuilder("The gate passed everything else, but the change edits or removes existing assertions. A person approves these assertion changes, or sends the task back:");
+        var text = new StringBuilder("The gate passed everything else, but the change edits, removes or switches off existing assertions. A person approves these assertion changes, or sends the task back:");
         foreach (var change in changes)
         {
             text.Append("\n- ").Append(change.File).Append(": `").Append(change.Old).Append('`');
