@@ -41,15 +41,22 @@ public static class ProgramPath
         }
 
         info.FileName = path;
+        if (!info.UseShellExecute && OperatingSystem.IsWindows() && IsBatch(path))
+        {
+            // cmd.exe runs it: it then looks up the names in the file without the current folder too.
+            info.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
+        }
     }
 
     /// <summary>The full path of the program this computer starts for <paramref name="name"/>; null when there is none.</summary>
-    public static string? Find(string name)
+    /// <param name="name">A name with no folder in it.</param>
+    /// <param name="asShell">True for the program a shell would start; see the other overload.</param>
+    public static string? Find(string name, bool asShell = false)
     {
         var windows = OperatingSystem.IsWindows();
         // Windows looks in its own folders before the PATH.
         string[] first = windows ? [Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows)] : [];
-        return Find(name, Environment.GetEnvironmentVariable("PATH"), Environment.GetEnvironmentVariable("PATHEXT"), windows, IsProgram, first);
+        return Find(name, Environment.GetEnvironmentVariable("PATH"), Environment.GetEnvironmentVariable("PATHEXT"), windows, IsProgram, first, asShell);
     }
 
     /// <summary>The search for given values, so both systems can be tested on either.</summary>
@@ -59,7 +66,11 @@ public static class ProgramPath
     /// <param name="windows">Which system's rules to use.</param>
     /// <param name="isProgram">Whether a file can be started.</param>
     /// <param name="first">Folders that are searched before the PATH.</param>
-    public static string? Find(string name, string? path, string? pathExt, bool windows, Func<string, bool> isProgram, IEnumerable<string>? first = null)
+    /// <param name="asShell">
+    /// Windows only. A direct start takes an .exe anywhere before a batch file; <c>cmd.exe</c> takes the first folder of the PATH that has
+    /// any of them, so the shim of a version manager wins over an .exe in a later folder.
+    /// </param>
+    public static string? Find(string name, string? path, string? pathExt, bool windows, Func<string, bool> isProgram, IEnumerable<string>? first = null, bool asShell = false)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(isProgram);
@@ -76,7 +87,12 @@ public static class ProgramPath
 
         // An .exe anywhere wins over a batch file that comes earlier: it is the one Windows starts for a plain name.
         string[] exact = name.Contains('.', StringComparison.Ordinal) ? [name, name + ".exe"] : [name + ".exe"];
-        var others = Extensions(pathExt).Select(e => name + e);
+        string[] others = [.. Extensions(pathExt).Select(e => name + e)];
+        if (asShell)
+        {
+            return folders.SelectMany(f => exact.Concat(others).Select(n => Join(f, n, '\\'))).FirstOrDefault(isProgram);
+        }
+
         return folders.SelectMany(f => exact.Select(n => Join(f, n, '\\')))
             .Concat(folders.SelectMany(f => others.Select(n => Join(f, n, '\\'))))
             .FirstOrDefault(isProgram);
@@ -89,8 +105,8 @@ public static class ProgramPath
             .Where(f => IsFull(f, windows));
 
     /// <summary>
-    /// A program a project names by a relative path (<c>./scripts/check.sh</c>) as the file in the project's folder; anything
-    /// else, and a file that is not there, stays as written.
+    /// A program a project names by a relative path (<c>./scripts/check.sh</c>) as the file in the project's folder, also when it is
+    /// not there: the start then fails with that path. Anything else stays as written.
     /// </summary>
     public static string InFolder(string fileName, string folder)
     {
@@ -100,8 +116,7 @@ public static class ProgramPath
             return fileName;
         }
 
-        var full = Path.GetFullPath(fileName, Path.GetFullPath(folder));
-        return File.Exists(full) ? full : fileName;
+        return Path.GetFullPath(fileName, Path.GetFullPath(folder));
     }
 
     // cmd.exe reads the command line of a batch file by its own rules, so these characters could end an argument. A name written

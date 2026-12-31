@@ -4,7 +4,7 @@ namespace Autopilot.Core.Process;
 
 /// <summary>
 /// Asks a tool of the computer for its version (<c>python --version</c>, <c>go version</c>). The tool is the one the PATH names,
-/// started without a shell (ADR 0338); it runs in the project's folder because a version manager picks the version by it.
+/// started without a shell (ADR 0338), and the same one a build command in the shell gets; it runs in the project's folder because a version manager picks the version by it.
 /// </summary>
 public static class ToolVersion
 {
@@ -13,7 +13,7 @@ public static class ToolVersion
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
         var parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var start = new ProcessStartInfo(parts[0]) { WorkingDirectory = folder };
+        var start = new ProcessStartInfo(ProgramPath.Find(parts[0], asShell: true) ?? parts[0]) { WorkingDirectory = folder };
         foreach (var argument in parts.Skip(1))
         {
             start.ArgumentList.Add(argument);

@@ -25,22 +25,23 @@ in the repository.
    The PATH is the one of the Autopilot process, also when the child gets an environment of its own.
 2. **What counts as a program.** On macOS and Linux a file the user may execute. On Windows an `.exe`, first in the system
    folders and then on the PATH, as Windows itself does; when there is none, a `.com`, `.bat` or `.cmd` file that `PATHEXT`
-   lists. A batch file found this way is refused when an argument has a character that `cmd.exe` would read as its own.
+   lists. `cmd.exe` then looks up the names in that file without the current folder. A batch file found this way is refused when an argument has a character that `cmd.exe` would read as its own.
 3. **A name with a folder in it** is used as it is written. A relative path in `verify.checkCommand` or
-   `verify.deployedCommitCommand` is a file of the project folder.
+   `verify.deployedCommitCommand` is a file of the project folder; when it is not there, the start fails.
 4. **Not found** is the same error as before (`Win32Exception`, or "Could not start ..." from the runner) and names the program.
 5. **One working folder.** Pool runs and background jobs start in the workspace folder, like scheduled jobs. The project is passed
    with `--project`. A pool's start script (`pool.startCommand`, ADR 0293) still starts in the project folder.
 6. **Version checks.** The add-project wizard (`python`, `uv`) and `autopilot doctor` (the tools of the stack, `git`, `claude`) ask
-   a tool for its version through the same resolver, without a shell (`ToolVersion`). The commands a project configures itself
+   a tool for its version without a shell (`ToolVersion`). They search the same folders, on Windows in the order of `cmd.exe` (folder by folder, a batch
+   file counts like an `.exe`), so the version is the one the build commands get. The commands a project configures itself
    still run through the shell in the project folder and may name a script there.
 
 ## Consequences
 
 Good: the same program is started whatever the current folder is, and a missing program is named in the message.
 
-Bad: a tool that a person reaches only through a relative PATH entry is not found; the entry has to be a full path. On Windows a
-program next to Autopilot's own executable is not found by its name alone.
+Bad: a tool that a person reaches only through a relative PATH entry is not found; the entry has to be a full path. A program next to
+Autopilot's own executable is not found by its name alone.
 
 Nothing is cached: each start costs a few file checks, and a changed PATH or a new installation counts at once.
 

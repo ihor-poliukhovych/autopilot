@@ -191,6 +191,28 @@ public sealed class ProgramPathTests
         Assert.Null(Find(true, "C:git", @"D:\a", @"D:\a\C:git.exe"));
     }
 
+    [Fact]
+    public void The_version_check_takes_the_program_a_windows_shell_would()
+    {
+        const string path = @".;D:\shims;D:\WindowsApps";
+        string[] files = [@".\python.exe", @"D:\shims\python.bat", @"D:\WindowsApps\python.exe"];
+        string? Ask(bool asShell) => ProgramPath.Find("python", path, ".COM;.EXE;.BAT;.CMD", true, f => files.Contains(f, StringComparer.OrdinalIgnoreCase), [@"C:\Windows\System32"], asShell);
+
+        Assert.Equal(@"D:\shims\python.bat", Ask(asShell: true), ignoreCase: true);
+        Assert.Equal(@"D:\WindowsApps\python.exe", Ask(asShell: false));
+    }
+
+    [Fact]
+    public void A_relative_path_that_is_not_in_the_project_is_not_looked_up_elsewhere()
+    {
+        using var programs = new ProgramsOnPath();
+        Directory.CreateDirectory(Path.Combine(programs.Here, "scripts"));
+        ProgramsOnPath.Write(Path.Combine(programs.Here, "scripts"), "smoke", "from-current-folder");
+
+        Assert.Equal(Path.Combine(Path.GetFullPath(programs.Elsewhere), "scripts", "smoke"), ProgramPath.InFolder("scripts/smoke", programs.Elsewhere));
+        Assert.Equal("smoke", ProgramPath.InFolder("smoke", programs.Elsewhere));
+    }
+
     [Theory]
     [InlineData("npm", @"D:\a\npm.cmd", "run build", false)]
     [InlineData("npm", @"D:\a\npm.cmd", "a&b", true)]
