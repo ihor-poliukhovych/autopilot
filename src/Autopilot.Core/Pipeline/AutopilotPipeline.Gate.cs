@@ -55,7 +55,10 @@ public sealed partial class AutopilotPipeline
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
             // Also when the agent kept only this task's version, which changes no file: the merge is recorded, and the reviewer reads what it drops.
-            await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
+            // An agent that committed the merge itself leaves nothing to record.
+            _ = await GitClient.MergeInProgressAsync(worktree, ct).ConfigureAwait(false)
+                ? await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false)
+                : await _git.CommitAllAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
             if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
             {
                 return (current, true);
@@ -65,7 +68,7 @@ public sealed partial class AutopilotPipeline
         // Not resolved: the branch stays on the old base, and the merge into the base branch shows the conflict later.
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
         // The agent may have changed files the merge did not touch. They are dropped with the merge, so nothing unread stays in the worktree.
-        await _git.DiscardChangesAsync(worktree, before, ct).ConfigureAwait(false);
+        await _git.DiscardChangesAsync(worktree, branch, before, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
         return (baseCommit, false);
     }

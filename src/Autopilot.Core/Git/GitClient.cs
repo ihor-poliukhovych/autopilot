@@ -888,9 +888,6 @@ public sealed class GitClient
             || (await Git("reset", "--merge").ConfigureAwait(false)).Succeeded;
     }
 
-    private static async Task<bool> MergeInProgressAsync(string worktreePath, CancellationToken ct) =>
-        (await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded;
-
     // The last resort when git refuses to undo a merge: forget that there is one, so what is in the worktree can be
     // committed as it is. A conflicted file that still has conflict markers goes back to the branch's own version.
     private async Task ForgetMergeAsync(string worktreePath, CancellationToken ct)
@@ -929,14 +926,48 @@ public sealed class GitClient
         }, ct);
 
     /// <summary>
-    /// Puts a worktree back to a commit and deletes the files git does not track. Ignored files and the install folders of
-    /// <c>commands.setup</c> stay; what is ignored is decided by the ignore files of that commit.
+    /// Puts a worktree and its branch back to a commit, whatever HEAD points at now, and deletes the files git does not track, untracked repositories included. Ignored files and
+    /// the install folders of <c>commands.setup</c> stay; what is ignored is decided by the ignore files of that commit.
     /// </summary>
-    public async Task DiscardChangesAsync(string worktreePath, string commit, CancellationToken ct = default)
+    public async Task DiscardChangesAsync(string worktreePath, string branch, string commit, CancellationToken ct = default)
     {
+        // An agent can leave HEAD detached or on another branch: the reset then moves something else.
+        await RunCheckedAsync(worktreePath, ["symbolic-ref", "HEAD", "refs/heads/" + branch], ct).ConfigureAwait(false);
         await ResetHardAsync(worktreePath, commit, ct).ConfigureAwait(false);
-        await RunCheckedAsync(worktreePath, ["clean", "--quiet", "--force", "-d", "--exclude=node_modules", "--exclude=.venv"], ct).ConfigureAwait(false);
+        // An untracked .gitignore still hides files while it is deleted, so clean runs again until it finds nothing. Every pass
+        // deletes something; the limit only ends a loop with a process that keeps writing files.
+        for (var pass = 0; pass < MaxCleanPasses; pass++)
+        {
+            var removed = string.Empty;
+            await FolderRetry.RunAsync(worktreePath, RepositoryPath, async () =>
+            {
+                var result = await RunGitAsync(worktreePath, ["clean", "--force", "--force", "-d", "--exclude=node_modules", "--exclude=.venv"], ct).ConfigureAwait(false);
+                removed = result.StandardOutput;
+                if (!result.Succeeded)
+                {
+                    var message = $"git clean failed (exit code {result.ExitCode}): {result.StandardError.Trim()}";
+                    throw LockedFolderRetry.LooksLocked(result.StandardError) ? new IOException(message) : new GitException(message);
+                }
+            }, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(removed))
+            {
+                return;
+            }
+        }
+
+        throw new GitException($"git clean still found files to delete after {MaxCleanPasses} passes.");
     }
+
+    private const int MaxCleanPasses = 5000;
+
+    /// <summary>True while a merge that conflicted waits for its commit.</summary>
+    public static async Task<bool> MergeInProgressAsync(string worktreePath, CancellationToken ct = default) =>
+        (await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded;
+
+    /// <summary>The paths that differ from the last commit, ignored files left out. A folder git does not track is one path that ends with '/'.</summary>
+    public async Task<IReadOnlyList<string>> UncommittedPathsAsync(string worktreePath, CancellationToken ct = default) =>
+        [.. (await RunCheckedAsync(worktreePath, ["status", "--porcelain", "-z", "--no-branch", "--no-renames", "--untracked-files=normal"], ct).ConfigureAwait(false))
+            .TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(e => e.Length > 3).Select(e => e[3..])];
 
     /// <summary>Runs git in any folder and returns the result without throwing on a non-zero exit code.</summary>
     public static Task<ProcessResult> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken ct = default) =>
@@ -969,8 +1000,13 @@ public sealed class GitClient
     /// Stages everything in the worktree and commits it under <see cref="Identity"/>.
     /// Returns the new commit hash, or null when there was nothing to commit.
     /// </summary>
-    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
-        CommitAsync(worktreePath, message, [], allowEmpty: false, ct, dropRunOutput);
+    /// <param name="worktreePath">The worktree.</param>
+    /// <param name="message">The commit message.</param>
+    /// <param name="ct">Stops the call.</param>
+    /// <param name="dropRunOutput">Leaves out files that a build or a test run writes.</param>
+    /// <param name="leaveOut">Paths from <see cref="UncommittedPathsAsync"/> that stay uncommitted.</param>
+    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false, IReadOnlyList<string>? leaveOut = null) =>
+        CommitAsync(worktreePath, message, [], allowEmpty: false, ct, dropRunOutput, leaveOut);
 
     /// <summary>Commits like <see cref="CommitAllAsync"/>, and also when nothing changed, so the message is recorded.</summary>
     public Task<string?> CommitAllOrEmptyAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
@@ -1047,7 +1083,7 @@ public sealed class GitClient
         }
     }
 
-    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false)
+    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false, IReadOnlyList<string>? leaveOut = null)
     {
         if (StripAgentTrailers)
         {
@@ -1058,6 +1094,19 @@ public sealed class GitClient
         // One git process for both lists: a pathspec that matches nothing does not fail a reset.
         string[] dropped = dropRunOutput ? [.. InstallFolderPathspecs, .. RunOutputPathspecs] : InstallFolderPathspecs;
         await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. dropped], ct).ConfigureAwait(false);
+
+        if (leaveOut is { Count: > 0 })
+        {
+            foreach (var part in leaveOut.Chunk(50))
+            {
+                await RunCheckedAsync(worktreePath, ["reset", "--quiet", "--", .. part.Select(p => ":(top,literal)" + p)], ct).ConfigureAwait(false);
+            }
+
+            if ((await RunGitAsync(worktreePath, ["diff", "--cached", "--quiet"], ct).ConfigureAwait(false)).Succeeded)
+            {
+                return null;
+            }
+        }
 
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
         if (!allowEmpty && string.IsNullOrWhiteSpace(status))
@@ -1077,6 +1126,18 @@ public sealed class GitClient
         if (!result.Succeeded)
         {
             throw new GitException($"git {string.Join(' ', commit)} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+        }
+
+        if (leaveOut is { Count: > 0 })
+        {
+            // A hook of the repository can stage files again.
+            var committed = (await RunCheckedAsync(worktreePath, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--no-renames", "HEAD"], ct).ConfigureAwait(false))
+                .TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            if (committed.FirstOrDefault(c => leaveOut.Any(p => c == p || (p.EndsWith('/') && c.StartsWith(p, StringComparison.Ordinal)))) is { } returned)
+            {
+                await RunCheckedAsync(worktreePath, ["reset", "--quiet", "--soft", "HEAD~1"], ct).ConfigureAwait(false);
+                throw new GitException($"a commit hook added {returned}, which was uncommitted before; the commit was undone");
+            }
         }
 
         return await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false);

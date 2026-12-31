@@ -25,7 +25,8 @@ in the repository.
    The PATH is the one of the Autopilot process, also when the child gets an environment of its own.
 2. **What counts as a program.** On macOS and Linux a file the user may execute. On Windows an `.exe`, first in the system
    folders and then on the PATH, as Windows itself does; when there is none, a `.com`, `.bat` or `.cmd` file that `PATHEXT`
-   lists. `cmd.exe` then looks up the names in that file without the current folder. A batch file found this way is refused when an argument has a character that `cmd.exe` would read as its own.
+   lists. `cmd.exe` then looks up the names in that file without the current folder, and so does every
+   `cmd.exe` the batch file starts: a script of the project is named there by a relative path (`.\check.cmd`). A batch file found this way is refused when an argument has a character that `cmd.exe` would read as its own.
 3. **A name with a folder in it** is used as it is written. A relative path in `verify.checkCommand` or
    `verify.deployedCommitCommand` is a file of the project folder; when it is not there, the start fails.
 4. **Not found** is the same error as before (`Win32Exception`, or "Could not start ..." from the runner) and names the program.

@@ -41,9 +41,8 @@ public static class ProgramPath
         }
 
         info.FileName = path;
-        if (!info.UseShellExecute && OperatingSystem.IsWindows() && IsBatch(path))
+        if (HidesCurrentFolder(OperatingSystem.IsWindows(), info.UseShellExecute, path))
         {
-            // cmd.exe runs it: it then looks up the names in the file without the current folder too.
             info.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
         }
     }
@@ -124,6 +123,12 @@ public static class ProgramPath
     internal static bool IsUnsafeForBatch(string name, string path, IEnumerable<string> arguments) =>
         IsBatch(path) && !IsBatch(name)
         && arguments.Any(a => a.AsSpan().IndexOfAny("\"%&|<>^!\r\n") >= 0);
+
+    /// <summary>
+    /// True when <c>cmd.exe</c> runs the file and can be told to look up the names in it without the current folder. A start through the
+    /// Windows shell takes no environment. What the batch file starts inherits the setting.
+    /// </summary>
+    public static bool HidesCurrentFolder(bool windows, bool useShellExecute, string path) => windows && !useShellExecute && IsBatch(path);
 
     private static bool IsBatch(string file) => BatchExtensions.Any(e => file.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 

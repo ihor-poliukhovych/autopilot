@@ -24,12 +24,15 @@ Whatever an agent commits after the review step is read before the gate builds i
   the higher of the two shipping risks counts (a missing one holds auto-merge, ADR 0246), the notes of both answers are kept, and an
   acceptance result stays when the new answer does not name that test. After a round for acceptance tests only the new results count.
 - After an agent resolved conflicts in front of the gate, the reviewer reads the whole change, also in a delta attempt (ADR 0056). Conflicts it
-  did not resolve are undone together with everything else it changed.
+  did not resolve are undone together with everything else it changed: the branch goes back to its commit, and files git does not track and does not ignore
+  are deleted, untracked repositories too.
 - When the reviewer approves such a change and a second opinion had run, the second opinion is asked again. If it then does not run,
   the earlier one is not shown and auto-merge is held (ADR 0247).
 
 A round in which the implementer says that the check still fails is rejected on the facts the gate has (ADR 0052), so nobody reads it. A
-merge that git makes without an agent, a renumbered decision record (ADR 0053) and regenerated files need no new review.
+merge that git makes without an agent, a renumbered decision record (ADR 0053) and regenerated files need no new
+review. The commit of regenerated files leaves out every file that was uncommitted before the commands
+ran, also one a command changed again; a commit hook that puts it back is a `generated.regenerate` finding.
 
 ## Consequences
 

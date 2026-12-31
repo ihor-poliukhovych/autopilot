@@ -156,7 +156,8 @@ the other. `commands.regenerate` is a list of commands that rewrite them:
 
 - The pipeline runs the commands in the task's worktree after the implementer's last change and before the gate, again
   after the base branch was merged in, and again after a gate fix round. The default is no commands.
-- Files the commands changed are committed on their own as `chore(docs): regenerate reference files`.
+- Files the commands changed are committed on their own as `chore(docs): regenerate reference files`. A file that was
+  already uncommitted before the commands ran is left out of that commit.
 - Leading `NAME=value` words of a command become environment variables of the command, so the same line works on
   every platform.
 - A command that fails (non-zero exit, or longer than 15 minutes) does not stop the run. The gate rejects with a

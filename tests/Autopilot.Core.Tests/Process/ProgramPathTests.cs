@@ -202,6 +202,15 @@ public sealed class ProgramPathTests
         Assert.Equal(@"D:\WindowsApps\python.exe", Ask(asShell: false));
     }
 
+    [Theory]
+    [InlineData(true, false, @"D:\a\npm.cmd", true)]
+    [InlineData(true, false, @"D:\a\python.BAT", true)]
+    [InlineData(true, false, @"D:\a\gh.exe", false)]
+    [InlineData(true, true, @"D:\a\npm.cmd", false)]
+    [InlineData(false, false, "/a/npm.cmd", false)]
+    public void Only_a_batch_file_that_windows_starts_directly_gets_the_setting(bool windows, bool useShellExecute, string path, bool expected) =>
+        Assert.Equal(expected, ProgramPath.HidesCurrentFolder(windows, useShellExecute, path));
+
     [Fact]
     public void A_relative_path_that_is_not_in_the_project_is_not_looked_up_elsewhere()
     {

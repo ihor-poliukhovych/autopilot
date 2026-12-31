@@ -1,3 +1,4 @@
+using Autopilot.Core.Git;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
@@ -35,7 +36,7 @@ public sealed class PipelineLateReviewTests
         public string? Worktree { get; set; }
         public string? BaseOfGate { get; set; }
 
-        /// <summary>Whether the files an unresolved conflict left are there when the gate starts: src/Stray.cs, src/Hidden.cs, node_modules/x/index.js.</summary>
+        /// <summary>Whether the files an unresolved conflict left are there when the gate starts: src/Stray.cs, src/Hidden.cs, tests/Stray.cs, node_modules/x/index.js.</summary>
         public bool[] StrayHiddenInstalled { get; set; } = [];
         public int ImplementerRuns { get; set; }
         public int ReviewerRuns { get; set; }
@@ -60,7 +61,7 @@ public sealed class PipelineLateReviewTests
             world.Gates.Add(evidence);
             world.GateHeads.Add(headCommit);
             world.BaseOfGate = baseCommit;
-            world.StrayHiddenInstalled = [.. new[] { "src/Stray.cs", "src/Hidden.cs", "node_modules/x/index.js" }.Select(f => File.Exists(Path.Combine(world.Worktree!, f)))];
+            world.StrayHiddenInstalled = [.. new[] { "src/Stray.cs", "src/Hidden.cs", "tests/Stray.cs", "node_modules/x/index.js" }.Select(f => File.Exists(Path.Combine(world.Worktree!, f)))];
             var passed = !world.FirstGateFails || world.Gates.Count > 1;
             return new GateInput([], new TestFacts(true, passed, 1, 2, 0, passed ? "ok" : "FAILED Calc.Tests.Add"), evidence);
         }
@@ -236,6 +237,8 @@ public sealed class PipelineLateReviewTests
             // A file the agent also tells git to ignore goes too; an install folder stays.
             File.WriteAllText(Path.Combine(worktree!, "src", "Hidden.cs"), "class Hidden { }\n");
             File.AppendAllText(Path.Combine(worktree!, ".gitignore"), "\nsrc/Hidden.cs\n");
+            File.WriteAllText(Path.Combine(worktree!, "tests", ".gitignore"), "Stray.cs\n");
+            File.WriteAllText(Path.Combine(worktree!, "tests", "Stray.cs"), "class Stray { }\n");
             Directory.CreateDirectory(Path.Combine(worktree!, "node_modules", "x"));
             File.WriteAllText(Path.Combine(worktree!, "node_modules", "x", "index.js"), "x\n");
             return text; // The markers stay.
@@ -247,9 +250,39 @@ public sealed class PipelineLateReviewTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "gate"], world.Events);
         Assert.Equal(string.Empty, world.LeftInWorktree);
-        Assert.Equal([false, false, true], world.StrayHiddenInstalled);
+        Assert.Equal([false, false, false, true], world.StrayHiddenInstalled);
         var published = (await repo.Git.GetChangesAsync(world.BaseOfGate!, world.GateHeads[0])).Select(c => c.Path);
         Assert.Equal(["src/Calc.cs"], published);
+    }
+
+    [Fact]
+    public async Task An_agent_that_commits_the_merge_itself_gets_no_second_merge_commit()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        string? worktree = null;
+        var world = new World { FirstGateFails = false };
+        world.DuringImplementer = folder =>
+        {
+            worktree = folder;
+            LandOnMain(repo, "src/Calc.cs", "public static class Calc { /* other task */ }\n");
+        };
+        world.Resolve = _ =>
+        {
+            const string Resolved = "public static class Calc { /* resolved */ }\n";
+            File.WriteAllText(Path.Combine(worktree!, "src", "Calc.cs"), Resolved);
+            foreach (var args in (string[][])[["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "merged by the agent"]])
+            {
+                Assert.True(GitClient.RunAsync(worktree!, args).GetAwaiter().GetResult().Succeeded);
+            }
+
+            return Resolved;
+        };
+
+        var (result, _) = await RunAsync(repo, world);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal("merged by the agent", (await GitClient.RunAsync(repo.Root, ["log", "-1", "--format=%s", world.GateHeads[0]])).StandardOutput.Trim());
+        Assert.Contains("reviewer 2", world.Events);
     }
 
     [Fact]
