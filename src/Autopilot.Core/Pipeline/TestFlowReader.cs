@@ -20,13 +20,14 @@ internal sealed partial class TestFlowReader
     private readonly string _code;
     private readonly int[] _close;
     private readonly bool _script;
+    private readonly bool _java;
     private readonly TestFlow _flow = new([], [], [], []);
     // Each "if" that an earlier "if ... else" was read with.
     private readonly HashSet<int> _chained = [];
 
     private TestFlowReader(string text, char[] mask, string path)
     {
-        (_text, _mask, _script) = (text, mask, AssertionStatements.IsScript(path));
+        (_text, _mask, _script, _java) = (text, mask, AssertionStatements.IsScript(path), path.EndsWith(".java", StringComparison.OrdinalIgnoreCase));
         if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
         {
             DirectiveReader.Take(_text, _mask, _flow.Regions);
@@ -43,7 +44,7 @@ internal sealed partial class TestFlowReader
     [GeneratedRegex(@"(?<![\w$.])(?:\w+\s*\.\s*){0,5}?(?:(?<call>Assert\s*\.\s*(?:Pass|Ignore|Inconclusive|Skip))|(?<call>(?:Assert\s*\.\s*Skip(?:When|Unless)|(?:Assume|Assumptions)\s*\.\s*\w+)))\s*(?=\()", RegexOptions.CultureInvariant)]
     private static partial Regex EndingCall();
 
-    [GeneratedRegex(@"(?<![\w$.])(?<call>(?:this|ctx)\s*\.\s*skip)\s*(?=\()", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w$.])(?<call>(?:this|ctx|context|t)\s*\.\s*skip)\s*(?=\()", RegexOptions.CultureInvariant)]
     private static partial Regex ScriptEndingCall();
 
     [GeneratedRegex(@"\G[A-Za-z_]\w*", RegexOptions.CultureInvariant)]
@@ -52,13 +53,9 @@ internal sealed partial class TestFlowReader
     [GeneratedRegex(@"(?:=>|->|\bdelegate)\s*(?=\{)", RegexOptions.CultureInvariant)]
     private static partial Regex LambdaBody();
 
-    // The brace of a body after a parameter list: a constraint or a return type may stand between them. Without a match a
-    // "return" there counts for the function around it, so the bound only holds more.
-    [GeneratedRegex(@"\G(?>\s*)(?:(?:where|throws)\b[^{;=]{0,500})?(?=\{)", RegexOptions.CultureInvariant)]
-    private static partial Regex MethodBody();
-
-    [GeneratedRegex(@"\G(?>\s*)(?::[^{;=]{0,500})?(?=\{)", RegexOptions.CultureInvariant)]
-    private static partial Regex ScriptMethodBody();
+    // JUnit's calls are usually imported without their class.
+    [GeneratedRegex(@"(?<![\w$.])(?<call>assume(?:True|False|That|NotNull|NoException)|abort)\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex JavaEndingCall();
 
     public static TestFlow Read(string content, string path, AssertionStatements.Reading reading)
     {
@@ -75,12 +72,21 @@ internal sealed partial class TestFlowReader
             AddFunction(body.Index + body.Length);
         }
 
-        for (var open = 0; open < _mask.Length; open++)
+        // From the end, so the brace after a header of any length is known: a constraint or a return type may stand before it.
+        var stop = _mask.Length;
+        var stops = new int[_mask.Length + 1];
+        stops[^1] = stop;
+        for (var at = _mask.Length - 1; at >= 0; at--)
         {
-            if (_mask[open] == '(' && _close[open] > open && !Control.Contains(WordBefore(open))
-                && (_script ? ScriptMethodBody() : MethodBody()).Match(_code, _close[open] + 1) is { Success: true } body)
+            stop = _mask[at] is '{' or ';' or '=' ? at : stop;
+            stops[at] = stop;
+            if (_mask[at] == '(' && _close[at] > at && !Control.Contains(WordBefore(at)))
             {
-                AddFunction(body.Index + body.Length);
+                var next = Next(_close[at] + 1);
+                if (CharAt(next) == '{' || (_script ? CharAt(next) == ':' : WordAt(next) is "where" or "throws"))
+                {
+                    AddFunction(stops[next]);
+                }
             }
         }
 
@@ -104,10 +110,11 @@ internal sealed partial class TestFlowReader
             }
         }
 
-        foreach (Match call in (_script ? ScriptEndingCall() : EndingCall()).Matches(_code))
+        IEnumerable<Match> calls = (_script ? ScriptEndingCall() : EndingCall()).Matches(_code);
+        foreach (var call in _java ? calls.Concat(JavaEndingCall().Matches(_code)) : calls)
         {
             var name = Item(call.Groups["call"].Index, call.Index + call.Length).Key;
-            AddJump(call.Index, call.Index + call.Length, name.Contains("Assum", StringComparison.Ordinal) || name.EndsWith("When", StringComparison.Ordinal) || name.EndsWith("Unless", StringComparison.Ordinal) ? null : name);
+            AddJump(call.Index, call.Index + call.Length, name.Contains("Assum", StringComparison.OrdinalIgnoreCase) || name.EndsWith("When", StringComparison.Ordinal) || name.EndsWith("Unless", StringComparison.Ordinal) ? null : name);
         }
 
         return _flow;
@@ -216,7 +223,7 @@ internal sealed partial class TestFlowReader
 
     private void AddFunction(int open)
     {
-        if (_close[open] > open)
+        if (CharAt(open) == '{' && _close[open] > open)
         {
             _flow.Functions.Add((open, _close[open]));
         }

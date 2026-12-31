@@ -25,7 +25,7 @@ This extends ADR 0203, 0285, 0303 and 0313.
     or in a function that holds the assertion, together with the conditions around it;
   - an `if`, `else`, `#if`, `#else` or `catch` block that the assertion now stands in;
   - a `catch` of a `try` that the assertion now stands in, unless the clause ends by throwing the same exception again;
-  - a `return` in the `finally` of a `try` that the assertion now stands in.
+  - a `return` or a `throw` in the `finally` of a `try` that the assertion now stands in.
 - A `throw` inside a `try` is left out only when a clause without a filter takes every exception.
 - A changed condition counts as a new one. Layout and comments do not count.
 - For an existing test this is the finding `existingtest.loosened`, approvable, with one `AssertionChange` per assertion: its

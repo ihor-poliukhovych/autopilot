@@ -267,6 +267,7 @@ public sealed class TestFlowGuardTests : IDisposable
     [InlineData("    expect(x).toBe(1)\n", "    return\n    expect(x).toBe(1)\n", true)]
     [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } catch (e) {}\n", true)]
     [InlineData("    const x = act()\n", "    this.skip()\n    const x = act()\n", true)]
+    [InlineData("    const x = act()\n", "    context.skip()\n    const x = act()\n", true)]
     [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } finally {\n      return\n    }\n", true)]
     [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } finally {\n      list.forEach(n => { return })\n    }\n", false)]
     [InlineData("  it('adds'", "  if (never) it('adds'", false)]
@@ -294,6 +295,8 @@ public sealed class TestFlowGuardTests : IDisposable
     [InlineData("    x = act()\n", "    try:\n        raise End()\n    except KeyError:\n        pass\n    x = act()\n", "raise End()")]
     [InlineData("    x = act()\n", "    try:\n        raise End()\n    except:\n        pass\n    x = act()\n", null)]
     [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    finally:\n        if slow:\n            return\n", "try \u2026 finally if slow return")]
+    [InlineData("    x = act()\n", "    try:\n        raise End()\n    except Exception:\n        pass\n    x = act()\n", "raise End()")]
+    [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    finally:\n        raise End()\n", "try \u2026 finally raise End()")]
     [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    except Exception:\n        log()\n        raise\n", null)]
     [InlineData("    x = act()\n", "    def f(n):\n        return n\n    if slow:\n        warm()\n    x = act()\n", null)]
     [InlineData("    assert x == 1\n", "    assert x == 1\n    return\n", null)]
@@ -314,5 +317,10 @@ public sealed class TestFlowGuardTests : IDisposable
 
         Assert.Single(Existing(before, before.Replace(at, at + "    if (x != 1) return;\n", StringComparison.Ordinal), "tests/T.java").Changes);
         Assert.True(Existing(before, before.Replace(at, at + "    run(() -> { return 1; });\n", StringComparison.Ordinal), "tests/T.java").Passed);
+        Assert.Single(Existing(before, before.Replace(at, "    assumeTrue(false);\n" + at, StringComparison.Ordinal), "tests/T.java").Changes);
+
+        // However far the brace is from the header.
+        var far = before.Replace("Exception {", "Exception" + new string('\n', 3000) + "{", StringComparison.Ordinal);
+        Assert.Single(Existing(before, far.Replace(at, "    return;\n" + at, StringComparison.Ordinal), "tests/T.java").Changes);
     }
 }

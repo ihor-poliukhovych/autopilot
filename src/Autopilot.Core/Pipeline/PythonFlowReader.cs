@@ -77,7 +77,7 @@ internal sealed partial class PythonFlowReader(string text, char[] mask)
                     if (inline || !Rethrows(statements[(k + 1)..last]))
                     {
                         _flow.Regions.Add(new FlowRegion(chain.From, chain.To, chain.Group, new FlowItem("try " + type, "try \u2026 " + shown), Guarded: true,
-                            TakesAll: type is "except" or "except Exception" or "except BaseException"));
+                            TakesAll: type is "except" or "except BaseException"));
                     }
 
                     break;

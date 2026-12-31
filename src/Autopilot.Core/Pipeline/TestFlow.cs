@@ -28,7 +28,7 @@ internal sealed record FlowJump(int From, int To, FlowItem Item, bool Throws);
 
 /// <summary>What decides in a test file whether an assertion runs and whether its failure is seen (ADR 0340).</summary>
 /// <param name="Functions">The bodies of methods, local functions and lambdas: a <c>return</c> ends only the one it stands in.</param>
-/// <param name="Finals">Each <c>try</c> with a <c>finally</c>: a <c>return</c> in the second part drops a failure of the first.</param>
+/// <param name="Finals">Each <c>try</c> with a <c>finally</c>: a <c>return</c> or a <c>throw</c> in the second part drops a failure of the first.</param>
 internal sealed record TestFlow(List<FlowRegion> Regions, List<FlowJump> Jumps, List<(int From, int To)> Functions, List<(FlowRegion Body, FlowRegion Final)> Finals)
 {
     private ILookup<(int From, int To), FlowJump>? _jumpsOf;
@@ -54,7 +54,7 @@ internal sealed record TestFlow(List<FlowRegion> Regions, List<FlowJump> Jumps, 
 
         foreach (var (body, final) in Finals.Where(f => f.Body.Holds(at)))
         {
-            items.AddRange(jumps.Where(j => !j.Throws && final.Holds(j.From))
+            items.AddRange(jumps.Where(j => final.Holds(j.From) && !(j.Throws && Regions.Exists(r => r.TakesAll && r.From >= final.From && r.Holds(j.From))))
                 .Select(j => body.Item.Then(Path([.. Regions.Where(r => r.From >= final.From && r.Holds(j.From)).OrderBy(r => r.From)], j))));
         }
 
