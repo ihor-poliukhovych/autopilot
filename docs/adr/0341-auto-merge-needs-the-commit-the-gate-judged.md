@@ -20,7 +20,7 @@ folder.
 - `PublishRequest.HeadCommit` carries the commit the gate judged. When the pushed head is another commit, or the judged one is not
   known, `GitHubPublisher` does not turn auto-merge on and the reason names both. The pull request is published as usual.
 - A commit that renumbers a decision record becomes the judged one. The list of changed files is read again from it. When the
-  commit is not exactly the renumbering Autopilot staged (a commit hook changed it), or the list cannot be read, the change waits for a
+  commit is not exactly the renumbering on top of the judged commit (a commit hook changed it, or the branch had moved), or the list cannot be read, the change waits for a
   person.
 - `MergeGate.NeedsPersonPaths` has `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/.claude/**` and `**/.gitattributes`. This amends ADR 0252 (which
   replaced ADR 0091) and ADR 0335; the effect stays the one of ADR 0258.
@@ -29,7 +29,8 @@ Git commands of Autopilot ignore local replacements of commits (`git replace`), 
 
 ## Consequences
 
-Good: a pull request that merges without a person holds the commit the gate judged, with at most a renumbered record on top.
+Good: a pull request that merges without a person holds the commit the gate judged, with at most the new number of a record, and the references to it, on
+top.
 
 Bad: a project with agent instructions in subfolders gets a draft for a person when a task changes them.
 

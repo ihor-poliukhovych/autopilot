@@ -17,7 +17,7 @@ public sealed partial class AutopilotPipeline
         {
             var current = (await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false))?.Branch.Commit ?? run.BaseCommit;
             var reserved = AdrNumberReservations.HeldByOthers(_git.RepositoryPath, id);
-            var (moved, held, changedByHook) = await AdrNumberRepair.EnsureFreeAsync(_git, run.Worktree, _config.Adr.Path, current, reserved, ct).ConfigureAwait(false);
+            var (moved, held, commit) = await AdrNumberRepair.EnsureFreeAsync(_git, run.Worktree, _config.Adr.Path, current, reserved, ct, run.HeadCommit).ConfigureAwait(false);
             foreach (var one in moved)
             {
                 Write($"{id}: ADR number {one.OldNumber} is taken on {_config.BaseBranch} or by another draft; this task's record is now {one.To}");
@@ -25,16 +25,17 @@ public sealed partial class AutopilotPipeline
 
             if (moved.Count > 0)
             {
-                run.HeadCommit = await _git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+                run.HeadCommit = commit ?? await _git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
             }
 
             AdrNumberReservations.Hold(_git.RepositoryPath, id, held);
-            if (changedByHook)
+            if (moved.Count > 0 && commit is null)
             {
-                Write($"{id}: a commit hook changed more than the ADR number, so the change is not auto-merged");
+                Write($"{id}: the commit with the new ADR number holds more than that, so the change is not auto-merged");
+                return false;
             }
 
-            return !changedByHook;
+            return true;
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
         {

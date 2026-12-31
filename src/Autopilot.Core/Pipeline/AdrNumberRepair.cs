@@ -86,17 +86,18 @@ public static partial class AdrNumberRepair
             return [];
         }
 
-        await ApplyAsync(git, worktree, folder, moves, other, ct).ConfigureAwait(false);
+        await ApplyAsync(git, worktree, folder, moves, other, judgedHead: null, ct).ConfigureAwait(false);
         return moves.Select(m => new AdrRenumbering($"{folder}/{m.OldName}", $"{folder}/{m.NewName}", m.OldNumber, m.NewNumber)).ToList();
     }
 
     // Moves the records, rewrites what refers to them on the lines the task added (lines that <lineBase> does not have) and commits.
-    // False when the commit holds something else: a hook of the repository changed it.
-    private static async Task<bool> ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, CancellationToken ct)
+    // Returns the new commit; null when it is not exactly this change on top of <judgedHead> (without one: of the branch as it was found),
+    // because the branch had moved or a hook of the repository changed the commit.
+    private static async Task<string?> ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, string? judgedHead, CancellationToken ct)
     {
         // The branch, not HEAD: a hook can move either of them.
         var branch = await OutputAsync(worktree, ["symbolic-ref", "--quiet", "HEAD"], ct).ConfigureAwait(false) is { Length: > 0 } name ? name : "HEAD";
-        var before = await ResolveAsync(worktree, branch, ct).ConfigureAwait(false);
+        var before = judgedHead ?? await ResolveAsync(worktree, branch, ct).ConfigureAwait(false);
         var clean = await OutputAsync(worktree, ["write-tree"], ct).ConfigureAwait(false) == await OutputAsync(worktree, ["rev-parse", branch + "^{tree}"], ct).ConfigureAwait(false);
 
         // The files that differ from the line base are the only ones that can hold a line of the task.
@@ -136,10 +137,12 @@ public static partial class AdrNumberRepair
             throw new GitException($"git commit failed while renumbering an ADR: {commit.StandardError.Trim()}");
         }
 
-        // Exactly one commit on top of the old head, with exactly the staged files.
-        return clean && before is not null && intended is { Length: > 0 }
-            && await OutputAsync(worktree, ["rev-parse", branch + "^{tree}"], ct).ConfigureAwait(false) == intended
-            && await OutputAsync(worktree, ["show", "--no-patch", "--format=%P", branch], ct).ConfigureAwait(false) == before;
+        // Exactly one commit on top of the old head, with exactly the staged files. Read from the object itself, which is what is pushed.
+        var made = await ResolveAsync(worktree, branch, ct).ConfigureAwait(false);
+        var raw = made is null ? null : await OutputAsync(worktree, ["cat-file", "commit", made], ct).ConfigureAwait(false);
+        var links = (raw ?? string.Empty).Split('\n').Select(l => l.TrimEnd('\r')).TakeWhile(l => l.Length > 0)
+            .Where(l => l.StartsWith("tree ", StringComparison.Ordinal) || l.StartsWith("parent ", StringComparison.Ordinal));
+        return clean && links.SequenceEqual(["tree " + intended, "parent " + before], StringComparer.Ordinal) ? made : null;
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);

@@ -181,16 +181,17 @@ public sealed class ChangedPathsTests
     [InlineData("src/Added.cs")]
     [InlineData("docs/adr/0002-mine.md")]
     [InlineData("a second parent")]
-    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(string? changedByHook)
+    [InlineData("a commit after the gate")]
+    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(string? changed)
     {
         using var repo = await PipelineTests.CreateProjectAsync();
-        if (changedByHook is not null)
+        if (changed is not null and not "a commit after the gate")
         {
-            var hook = Path.Combine(repo.Root, ".git", "hooks", changedByHook == "a second parent" ? "post-commit" : "pre-commit");
+            var hook = Path.Combine(repo.Root, ".git", "hooks", changed == "a second parent" ? "post-commit" : "pre-commit");
             Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
-            File.WriteAllText(hook, changedByHook == "a second parent"
+            File.WriteAllText(hook, changed == "a second parent"
                 ? "#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then git update-ref HEAD $(git commit-tree HEAD^{tree} -p HEAD~1 -p main -m x); fi\n"
-                : $"#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x >> {changedByHook}; git add {changedByHook}; fi\n");
+                : $"#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x >> {changed}; git add {changed}; fi\n");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -225,6 +226,13 @@ public sealed class ChangedPathsTests
                 repo.Write("docs/adr/0001-theirs.md", "# 0001. Theirs\n");
                 repo.GitAsync("add", "-A").GetAwaiter().GetResult();
                 repo.GitAsync("commit", "--quiet", "-m", "other task").GetAwaiter().GetResult();
+                if (changed == "a commit after the gate")
+                {
+                    string Git(params string[] args) => Autopilot.Core.Git.GitClient.RunAsync(repo.Root, args).GetAwaiter().GetResult().StandardOutput.Trim();
+                    var branch = Git("for-each-ref", "--format=%(refname)", "refs/heads/autopilot");
+                    var next = Git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", branch + "^{tree}", "-p", branch, "-m", "late");
+                    repo.GitAsync("update-ref", branch, next).GetAwaiter().GetResult();
+                }
             }),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
@@ -236,6 +244,6 @@ public sealed class ChangedPathsTests
         Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
         Assert.Equal(await repo.Git.GetCommitAsync(result.BranchName!), publisher.Request!.HeadCommit);
         // Something the gate did not see: the list counts as not known, so the change is not auto-merged.
-        Assert.Equal(changedByHook is null ? ["docs/adr/0002-mine.md"] : null, publisher.Request.ChangedPaths);
+        Assert.Equal(changed is null ? ["docs/adr/0002-mine.md"] : null, publisher.Request.ChangedPaths);
     }
 }

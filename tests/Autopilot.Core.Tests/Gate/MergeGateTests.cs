@@ -357,6 +357,7 @@ public class MergeGateTests
     [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
     [InlineData("src/Autopilot.Core/Prompts/x.txt")]
     [InlineData("docs/AGENTS.md.bak")]
+    [InlineData("docs/MY-AGENTS.md")]
     [InlineData("src/Autopilot.Core/Pool/PoolRunner.cs")]
     [InlineData("src/Autopilot.Core/PullRequests/PrWatcher.cs")]
     [InlineData("src/Autopilot.Core/Paths/SamePathComparer.cs")]
