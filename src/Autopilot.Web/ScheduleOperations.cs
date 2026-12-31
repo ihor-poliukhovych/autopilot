@@ -441,7 +441,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
         }
 
         List<string> args = [.. options.Program.Arguments, "schedule", "run", id, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];
-        return new { pid = options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder) };
+        return new { pid = options.Launcher.Launch(options.Program.File, args, JobDefaults.WorkingDirectory(scope.Workspace)) };
     }
 
     public async Task<object> DeleteAsync(ProjectScope scope, string id, CancellationToken ct)

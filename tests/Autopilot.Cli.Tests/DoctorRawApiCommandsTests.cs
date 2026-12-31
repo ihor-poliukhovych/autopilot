@@ -441,9 +441,9 @@ public sealed class DoctorRawApiCommandsTests
             // The listed extension is upper case, as Windows writes PATHEXT; the file has the same case so the lookup also works on a
             // file system that tells case apart.
             File.WriteAllText(Path.Combine(bin, "npx.CMD"), "@echo off");
-            var found = DoctorCommand.ResolveMcpCommand("npx", Path.GetTempPath(), bin, ".COM;.EXE;.BAT;.CMD", windows: true);
+            var found = DoctorCommand.ResolveMcpCommand("npx", bin, ".COM;.EXE;.BAT;.CMD", windows: true);
             Assert.Equal(Path.Combine(bin, "npx.CMD"), found, ignoreCase: true);
-            Assert.Null(DoctorCommand.ResolveMcpCommand("npy", Path.GetTempPath(), bin, ".CMD", windows: true));
+            Assert.Null(DoctorCommand.ResolveMcpCommand("npy", bin, ".CMD", windows: true));
         }
         finally
         {

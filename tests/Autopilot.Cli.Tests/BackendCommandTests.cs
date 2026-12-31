@@ -234,6 +234,8 @@ public sealed class BackendCommandTests : IDisposable
         Assert.Equal(2, _launcher.Launched.Count);
         Assert.Equal(["implement", "1", "--job"], _launcher.Launched[0].Args.Take(3));
         Assert.Contains("--workspace", _launcher.Launched[0].Args);
+        var args = _launcher.Launched[0].Args.ToList();
+        Assert.Equal(args[args.IndexOf("--workspace") + 1], _launcher.Folder);   // not the folder of the caller (ADR 0338)
 
         using var list = JsonDocument.Parse((await RunAsync("job", "list", "--json", "--project", "demo")).Out);
         var ids = list.RootElement.EnumerateArray().ToDictionary(j => j.GetProperty("workItemId").GetString()!, j => j.GetProperty("id").GetString()!);
@@ -385,8 +387,12 @@ public sealed class BackendCommandTests : IDisposable
 
         public List<int> Pids { get; } = [];
 
+        /// <summary>The working folder of the last start.</summary>
+        public string? Folder { get; private set; }
+
         public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
         {
+            Folder = workingDirectory;
             Launched.Add((fileName, arguments));
             var pid = 9000 + Launched.Count;
             Pids.Add(pid);

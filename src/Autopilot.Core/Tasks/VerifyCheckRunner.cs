@@ -57,7 +57,7 @@ public sealed class VerifyCheckRunner(LocalTaskService tasks, VerifyConfig confi
             ["AUTOPILOT_MERGE_COMMIT"] = mergeCommitOf?.Invoke(number) ?? string.Empty,
             ["AUTOPILOT_ENVIRONMENT"] = environment,
         };
-        var result = await ProcessRunner.RunAsync(command.Args[0], command.Args.Skip(1), workingDirectory, TimeSpan.FromSeconds(command.TimeoutSeconds), variables, ct).ConfigureAwait(false);
+        var result = await ProcessRunner.RunAsync(ProgramPath.InFolder(command.Args[0], workingDirectory), command.Args.Skip(1), workingDirectory, TimeSpan.FromSeconds(command.TimeoutSeconds), variables, ct).ConfigureAwait(false);
         if (!result.TimedOut && result.ExitCode == 0)
         {
             string[] add = environment == VerifyConfig.Prod ? [VerifiedPrefix + VerifyConfig.Dev, VerifiedPrefix + VerifyConfig.Prod] : [VerifiedPrefix + environment];

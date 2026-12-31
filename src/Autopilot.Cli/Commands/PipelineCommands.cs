@@ -356,7 +356,7 @@ public static class PipelineCommands
             context.JobLauncher ?? new DetachedProcessLauncher(),
             file,
             jobId => [.. leading, "implement", itemId, "--job", jobId, "--project", project.Key, "--workspace", workspace.Root, .. DraftArguments(source, noPublish), .. ModelFlags.ToArguments(context.ModelSelection)],
-            Directory.GetCurrentDirectory());
+            Autopilot.Core.Scheduling.JobDefaults.WorkingDirectory(workspace));
         await context.Out.WriteLineAsync($"Started job {job.Id} for {itemId}. Follow it with 'autopilot job show {job.Id} --log --project {project.Key}'.").ConfigureAwait(false);
         return ExitCodes.Ok;
     }

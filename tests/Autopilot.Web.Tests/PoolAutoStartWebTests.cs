@@ -34,6 +34,7 @@ public sealed class PoolAutoStartWebTests
         var args = Assert.Single(ui.Launcher.Launched).Arguments.ToList();
         Assert.Equal(["pool", "run"], args.Skip(args.IndexOf("pool")).Take(2));
         Assert.Contains("--unattended", args);
+        Assert.Equal(ui.Workspace.Root, ui.Launcher.Launched[0].Folder);
         Assert.Equal("auto-start after task 1 was queued", args[args.IndexOf("--started-by") + 1]);
     }
 
@@ -63,6 +64,7 @@ public sealed class PoolAutoStartWebTests
         var started = Assert.Single(ui.Launcher.Launched);
         Assert.Equal(script, started.File);
         Assert.Empty(started.Arguments);
+        Assert.Equal(ui.RepoFolder, started.Folder);   // the person's own script starts in the project folder (ADR 0293)
     }
 
     [Theory]
@@ -134,6 +136,7 @@ public sealed class PoolAutoStartWebTests
                 Assert.Equal(["demo"], started);
                 var run = Assert.Single(ui.Launcher.Launched);
                 Assert.Equal("/opt/ap", run.File);
+                Assert.Equal(ui.Workspace.Root, run.Folder);   // also for a run that was recorded with another folder
                 var args = run.Arguments.ToList();
                 Assert.Contains("--unattended", args);
                 Assert.Equal("3", args[args.IndexOf("--limit") + 1]);
@@ -152,6 +155,7 @@ public sealed class PoolAutoStartWebTests
             default:
                 Assert.Equal(["demo"], started);
                 var plain = Assert.Single(ui.Launcher.Launched).Arguments.ToList();
+                Assert.Equal(ui.Workspace.Root, ui.Launcher.Launched[0].Folder);
                 Assert.Contains("--unattended", plain);
                 Assert.DoesNotContain("--limit", plain);
                 Assert.Equal("restarted by watchdog", plain[plain.IndexOf("--started-by") + 1]);

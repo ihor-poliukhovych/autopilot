@@ -33,7 +33,7 @@ internal static class DeployedCheckHost
 
             var store = new DeployedReadStore(Path.Combine(workspace.ProjectFolder(project.Key), "deployed-commits.json"));
             var check = new DeployedCheck(tasks, new GitClient(repoRoot), config.Verify, store,
-                (command, token) => ProcessRunner.RunAsync(command[0], command.Skip(1), repoRoot, CommandTimeout, null, token));
+                (command, token) => ProcessRunner.RunAsync(ProgramPath.InFolder(command[0], repoRoot), command.Skip(1), repoRoot, CommandTimeout, null, token));
             foreach (var line in await check.RunAsync(ct).ConfigureAwait(false))
             {
                 await context.Out.WriteLineAsync(line).ConfigureAwait(false);

@@ -27,12 +27,10 @@ public static class AzureCliLauncher
     {
         ArgumentNullException.ThrowIfNull(exists);
         var names = windows ? new[] { "az.cmd", "az.exe" } : ["az"];
-        var separator = windows ? ';' : ':';
-        foreach (var folder in (path ?? string.Empty).Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var directory in ProgramPath.Folders(path, windows))
         {
             foreach (var name in names)
             {
-                var directory = folder.Trim('"');
                 var candidate = windows ? directory.TrimEnd('\\') + "\\" + name : Path.Combine(directory, name);
                 if (exists(candidate))
                 {

@@ -1,4 +1,5 @@
 using Autopilot.Core.Pool;
+using Autopilot.Core.Scheduling;
 using Autopilot.Core.Updates;
 using Autopilot.Core.Workspace;
 
@@ -105,7 +106,7 @@ public sealed class PoolWatchdogWatcher(WebUiOptions options, ProjectScopes scop
 
             return options.Launcher.Launch(options.Program.File,
                 [.. options.Program.Arguments, "pool", "run", "--project", project.Key, "--workspace", scope.Workspace.Root, "--unattended", "--started-by", "restarted by watchdog"],
-                project.RepositoryFolder);
+                JobDefaults.WorkingDirectory(scope.Workspace));
         }
 
         return script.Outcome == ScriptStartOutcome.Started ? script.Pid : throw new PoolStartRefusedException(script.Message);

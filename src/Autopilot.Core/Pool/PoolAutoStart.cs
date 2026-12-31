@@ -21,7 +21,7 @@ public static class PoolAutoStart
 
     public static PoolAutoStartResult TryStart(
         PoolStateStore state, PoolService pool, PoolConfig config, ScheduleService schedule, IJobLauncher launcher,
-        string file, IReadOnlyList<string> leading, string projectKey, string workspaceRoot, string workingDirectory,
+        string file, IReadOnlyList<string> leading, string projectKey, string workspaceRoot, string repositoryFolder,
         string taskId, Func<int, bool> isProcessAlive, DateTimeOffset now, Workspace.Workspace? workspace = null)
     {
         ArgumentNullException.ThrowIfNull(state);
@@ -58,7 +58,7 @@ public static class PoolAutoStart
         }
 
         // ADR 0293: a project with a start script is started by it or not at all.
-        if (workspace is not null && Updates.PoolScriptStarter.TryStart(workspace, projectKey, workingDirectory, launcher, isProcessAlive, now) is { } script)
+        if (workspace is not null && Updates.PoolScriptStarter.TryStart(workspace, projectKey, repositoryFolder, launcher, isProcessAlive, now) is { } script)
         {
             var started = script.Outcome == Updates.ScriptStartOutcome.Started;
             return new PoolAutoStartResult(started, started ? Reason(taskId) : $"No pool run is started: {script.Message}", script.Pid);
@@ -77,7 +77,7 @@ public static class PoolAutoStart
         }
 
         args.AddRange(["--started-by", Reason(taskId)]);
-        var pid = launcher.Launch(file, args, workingDirectory);
+        var pid = launcher.Launch(file, args, workspaceRoot);
         return new PoolAutoStartResult(true, Reason(taskId), pid);
     }
 }

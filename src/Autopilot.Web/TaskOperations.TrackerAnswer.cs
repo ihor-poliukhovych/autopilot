@@ -1,4 +1,5 @@
 using Autopilot.Core.Jobs;
+using Autopilot.Core.Scheduling;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 
@@ -36,7 +37,7 @@ public sealed partial class TaskOperations
 
             options.Launcher.Launch(options.Program.File,
                 [.. options.Program.Arguments, "ado", "workitem", "comment", id, "--text", TriageAnswer.TrackerHtml(answer), "--yes", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
-                scope.Project.RepositoryFolder);
+                JobDefaults.WorkingDirectory(scope.Workspace));
         }
 
         JobRecord? job = null;

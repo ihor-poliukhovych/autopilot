@@ -149,7 +149,8 @@ A change that sets a new rule for the code adds it here, with the reason.
   or `.Now` directly; its exception list (with a reason per file) only shrinks.
 - **Programs start through `ProcessStarter` (or `ProcessRunner`).** Do not write `Process.Start` or `new Process` in
   another file; prepare the `ProcessStartInfo` (timeout, redirection, encoding, environment stay with the caller) and
-  call `Autopilot.Core.Process.ProcessStarter.Start`. Why: a change to how programs start is made in one place. The
+  call `Autopilot.Core.Process.ProcessStarter.Start`. Both find a program given by name in the full-path folders of the PATH
+  (`ProgramPath`, ADR 0338). Why: a change to how programs start is made in one place. The
   convention test `ProcessStartConventionTests` fails and names a file that starts one directly; its exception list
   (with a reason per file) only shrinks.
 - **The workspace database is SQLite, with hand-written, forward-only migrations** in `Workspace/Migrations/` (ADR 0201).

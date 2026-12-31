@@ -7,7 +7,7 @@ namespace Autopilot.Core.Process;
 /// <c>Git\mingw64\bin\git.exe</c>, so every call made two processes (ADR 0265, D-126, issue #907). This finds the real
 /// executable once per process. The child then gets what the wrapper set up for hooks and credential helpers:
 /// <c>MSYSTEM=MINGW64</c>, and a PATH that starts with that install's <c>mingw64\bin</c> and <c>usr\bin</c> and the
-/// user's <c>bin</c> folder. When it is not found, or off Windows, <c>git</c> from the PATH is started as before.
+/// user's <c>bin</c> folder. When it is not found, or off Windows, <see cref="ProgramPath"/> finds <c>git</c> on the PATH.
 /// </summary>
 public static class GitExecutable
 {

@@ -19,6 +19,7 @@ public sealed class AzureCliLauncherTests
     {
         Assert.Null(AzureCliLauncher.Resolve(false, "/usr/bin:/bin", _ => false));
         Assert.Null(AzureCliLauncher.Resolve(true, null, _ => true));
+        Assert.Null(AzureCliLauncher.Resolve(false, ".:rel", _ => true));   // only full paths count
     }
 
     [Fact]

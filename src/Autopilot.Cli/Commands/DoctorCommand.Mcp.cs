@@ -95,7 +95,7 @@ public static partial class DoctorCommand
     /// Finds the file a command name starts: a name with a folder is taken as it is; any other name is looked up in
     /// <paramref name="path"/>, on Windows with each of <paramref name="pathExt"/> added (so <c>npx</c> finds <c>npx.cmd</c>). Null when not found.
     /// </summary>
-    public static string? ResolveMcpCommand(string command, string workingDirectory, string? path, string? pathExt, bool windows)
+    public static string? ResolveMcpCommand(string command, string? path, string? pathExt, bool windows)
     {
         if (command.Contains('/', StringComparison.Ordinal) || command.Contains('\\', StringComparison.Ordinal))
         {
@@ -110,14 +110,8 @@ public static partial class DoctorCommand
             extensions = Path.HasExtension(command) ? [string.Empty, .. listedExt] : [.. listedExt, string.Empty];
         }
 
-        var folders = new List<string>();
-        if (windows)
-        {
-            folders.Add(workingDirectory);
-        }
-
-        folders.AddRange((path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        foreach (var folder in folders)
+        // Only full paths: which file a plain name starts must not depend on the current folder or the repository (ADR 0338).
+        foreach (var folder in (path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(Path.IsPathFullyQualified))
         {
             foreach (var ext in extensions)
             {
@@ -143,7 +137,7 @@ public static partial class DoctorCommand
     /// It gets the environment of a claude process without the run's own variables, not the one of this process (ADR 0337).</summary>
     private static async Task<McpProbeResult?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, string workingDirectory, IReadOnlyList<string> passEnvironment, CancellationToken ct)
     {
-        var resolved = ResolveMcpCommand(spec.Command, workingDirectory, Environment.GetEnvironmentVariable("PATH"),
+        var resolved = ResolveMcpCommand(spec.Command, Environment.GetEnvironmentVariable("PATH"),
             Environment.GetEnvironmentVariable("PATHEXT"), OperatingSystem.IsWindows());
         if (resolved is null)
         {
