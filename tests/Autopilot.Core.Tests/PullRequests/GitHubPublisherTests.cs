@@ -99,7 +99,7 @@ public sealed class GitHubPublisherTests
         var item = new WorkItem("42", "Return 404 for unknown products", "The endpoint returns 500.", ["autopilot"], url);
         var triage = new TriageResult(TriageLabel.AgentReady, "Small.", ["GET /products/999 returns 404"], RiskLevel.Low);
         var evidence = new Evidence("42", triage, new SelfReview("Return NotFound.", ["ProductsTests.Unknown_id_returns_404"], []), new ReviewResult(ReviewVerdict.Approve, [], Win: new ChangeRating("high", "Runs on every request."), ShippingRisk: new ChangeRating("low", "Small and covered.")));
-        return new PublishRequest(item, branch, "diff --git a/x b/x", new GateDecision(outcome, []), evidence, Title: title);
+        return new PublishRequest(item, branch, "diff --git a/x b/x", new GateDecision(outcome, []), evidence, Title: title, ChangedPaths: ["x"]);
     }
 
     private static GitHubPublisher Publisher(FakeRun run, bool draft = true, Func<string, string?>? externalId = null) =>
@@ -108,7 +108,7 @@ public sealed class GitHubPublisherTests
     private static GitHubPublisher AutoMergePublisher(FakeRun run, IReadOnlyList<string>? risk = null, IReadOnlyList<string>? leak = null, bool pending = false, bool on = true) =>
         new("C:/work/shop", "origin", "main", "autopilot/", true, null, run.Run, new AutoMergeOptions(on, risk ?? [], leak ?? [], _ => pending));
 
-    private static PublishRequest RequestWithDiff(string diff) => Request() with { Diff = diff };
+    private static PublishRequest RequestWithDiff(string diff, params string[] paths) => Request() with { Diff = diff, ChangedPaths = paths.Length == 0 ? ["src/Api/Products.cs"] : paths };
 
     private const string CleanDiff = "diff --git a/src/Api/Products.cs b/src/Api/Products.cs\n--- a/src/Api/Products.cs\n+++ b/src/Api/Products.cs\n+return NotFound();";
 
@@ -378,7 +378,7 @@ public sealed class GitHubPublisherTests
     {
         // ADR 0335: the project lists no risk path, so only the built-in list can hold the change.
         var run = new FakeRun();
-        var request = RequestWithDiff($"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n");
+        var request = RequestWithDiff($"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n", path);
         Assert.Equal("low", request.Evidence.Review!.ShippingRisk!.Level);
 
         var result = await AutoMergePublisher(run).PublishAsync(request, default);
@@ -387,6 +387,46 @@ public sealed class GitHubPublisherTests
         Assert.False(result.AutoMerge!.On);
         Assert.Contains(path, result.AutoMerge.Reason, StringComparison.Ordinal);
         Assert.Contains("--draft", run.Gh("create"));
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
+    }
+
+    [Fact]
+    public async Task A_change_the_gate_left_to_a_person_for_its_paths_is_not_auto_merged_whatever_its_path_list_says()
+    {
+        var run = new FakeRun();
+        var request = RequestWithDiff(CleanDiff) with
+        {
+            Decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("paths.needs-person", "Changed files that always need a person to review: CLAUDE.md.")] },
+        };
+
+        var result = await AutoMergePublisher(run).PublishAsync(request, default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("CLAUDE.md", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
+    }
+
+    [Fact]
+    public async Task The_paths_are_read_from_the_list_and_not_from_the_diff_text()
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff, ".github/workflows/ci.yml"), default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains(".github/workflows/ci.yml", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_change_whose_files_are_not_known_is_not_auto_merged()
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff) with { ChangedPaths = null }, default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("the list of changed files is not known", result.AutoMerge.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
     }
 
@@ -568,7 +608,7 @@ public sealed class GitHubPublisherTests
     {
         var risk = new FakeRun();
         var diff = CleanDiff + "\ndiff --git a/src/Security/Token.cs b/src/Security/Token.cs\n--- a/src/Security/Token.cs\n+++ b/src/Security/Token.cs\n+x";
-        var riskResult = await AutoMergePublisher(risk, ["src/Security/**"]).PublishAsync(RequestWithDiff(diff), default);
+        var riskResult = await AutoMergePublisher(risk, ["src/Security/**"]).PublishAsync(RequestWithDiff(diff, "src/Api/Products.cs", "src/Security/Token.cs"), default);
 
         Assert.False(riskResult.AutoMerge!.On);
         Assert.Contains("src/Security/Token.cs", riskResult.AutoMerge.Reason, StringComparison.Ordinal);

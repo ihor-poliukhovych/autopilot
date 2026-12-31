@@ -1116,14 +1116,17 @@ public sealed class GitClient
         return (await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
 
-    /// <summary>Unified diff between two revisions, with rename detection.</summary>
+    // The readers of the diff text know the file names by "a/" and "b/": the owner's diff.noprefix, diff.srcPrefix and diff.dstPrefix do not change them.
+    private static readonly string[] DiffPrefixes = ["--src-prefix=a/", "--dst-prefix=b/"];
+
+    /// <summary>Unified diff between two revisions, with rename detection. The names carry the prefixes <c>a/</c> and <c>b/</c>, whatever the owner's git settings say.</summary>
     public Task<string> GetDiffAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
-        RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "-M", baseRevision, headRevision], ct);
+        RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", .. DiffPrefixes, "-M", baseRevision, headRevision], ct);
 
     /// <summary>The diff between two revisions, limited to <paramref name="paths"/> (exact paths, not patterns).</summary>
     public Task<string> GetDiffAsync(string baseRevision, string headRevision, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath,
-            ["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", baseRevision, headRevision, "--", .. paths], ct);
+            ["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", .. DiffPrefixes, baseRevision, headRevision, "--", .. paths], ct);
 
     /// <summary>Every changed file between two revisions with added and removed line counts.</summary>
     public async Task<IReadOnlyList<FileChange>> GetChangesAsync(string baseRevision, string headRevision, CancellationToken ct = default)

@@ -127,10 +127,10 @@ public sealed class LocalPublisherTests
         const string Safe = "diff --git a/src/Api/A.cs b/src/Api/A.cs\n+++ b/src/Api/A.cs\n+x";
         const string Risk = "diff --git a/src/Security/T.cs b/src/Security/T.cs\n+++ b/src/Security/T.cs\n+x";
 
-        var first = await publisher.PublishAsync(new PublishRequest(new WorkItem(clean.Id, "Clean change", "b", []), "autopilot/" + clean.Id, Safe, decision, evidence), CancellationToken.None);
-        var second = await publisher.PublishAsync(new PublishRequest(new WorkItem(risky.Id, "Risky change", "b", []), "autopilot/" + risky.Id, Risk, decision, evidence), CancellationToken.None);
+        var first = await publisher.PublishAsync(new PublishRequest(new WorkItem(clean.Id, "Clean change", "b", []), "autopilot/" + clean.Id, Safe, decision, evidence, ChangedPaths: ["src/Api/A.cs"]), CancellationToken.None);
+        var second = await publisher.PublishAsync(new PublishRequest(new WorkItem(risky.Id, "Risky change", "b", []), "autopilot/" + risky.Id, Risk, decision, evidence, ChangedPaths: ["src/Security/T.cs"]), CancellationToken.None);
 
-        var third = await publisher.PublishAsync(new PublishRequest(new WorkItem(medium.Id, "Medium change", "b", []), "autopilot/" + medium.Id, Safe, decision, mediumEvidence), CancellationToken.None);
+        var third = await publisher.PublishAsync(new PublishRequest(new WorkItem(medium.Id, "Medium change", "b", []), "autopilot/" + medium.Id, Safe, decision, mediumEvidence, ChangedPaths: ["src/Api/A.cs"]), CancellationToken.None);
 
         Assert.True(first.Succeeded, first.Error);
         Assert.True(second.Succeeded, second.Error);

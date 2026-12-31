@@ -438,7 +438,9 @@ public sealed record PublishRequest(
     /// <summary>The configured risk paths; the review guide lists files that match them first. Null: none.</summary>
     IReadOnlyList<string>? RiskPaths = null,
     /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
-    IReadOnlyList<string>? TestPaths = null);
+    IReadOnlyList<string>? TestPaths = null,
+    /// <summary>Every path the change touches, old names of renamed files included, as the gate read them from git. Null: not known, and the change is never auto-merged.</summary>
+    IReadOnlyList<string>? ChangedPaths = null);
 
 /// <summary>
 /// The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).

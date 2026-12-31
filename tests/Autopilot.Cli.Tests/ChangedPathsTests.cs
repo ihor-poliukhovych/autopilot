@@ -1,0 +1,141 @@
+using Autopilot.Core;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Gate.Detectors;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.PullRequests;
+
+namespace Autopilot.Cli.Tests;
+
+/// <summary>The files a change touches are the same for the gate, the auto-merge rules and the readers of the diff text, whatever git settings the owner has.</summary>
+public sealed class ChangedPathsTests
+{
+    private static readonly AutoMergeOptions On = new(true, [], []);
+    private static readonly ChangeRating Low = new(ChangeRating.Low, "small");
+
+    private static async Task<(TestRepo Repo, string Base)> ChangedAsync(string path, string content, params string[] settings)
+    {
+        var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["README.md"] = "hello\n", ["CLAUDE.md"] = "rules\n", [".github/workflows/ci.yml"] = "on: push\n" });
+        for (var i = 0; i < settings.Length; i += 2)
+        {
+            await repo.GitAsync("config", settings[i], settings[i + 1]);
+        }
+
+        var from = await repo.Git.GetCommitAsync("main");
+        repo.Write(path, content);
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "change");
+        return (repo, from);
+    }
+
+    private static async Task<string?> WhyNotAsync(TestRepo repo, string from) =>
+        AutoMergeRules.WhyNotRated(On, "1", await repo.Git.GetDiffAsync(from, "main"), AutoMergeRules.PathsOf(await repo.Git.GetChangesAsync(from, "main")), string.Empty, string.Empty, Low);
+
+    [Theory]
+    [InlineData(".github/workflows/ci.yml", "diff.noprefix", "true")]
+    [InlineData("CLAUDE.md", "diff.noprefix", "true")]
+    [InlineData("CLAUDE.md", "diff.srcPrefix", "old/", "diff.dstPrefix", "new/")]
+    [InlineData(".github/workflows/ci.yml")]
+    public async Task A_path_that_needs_a_person_keeps_auto_merge_off_whatever_the_owners_diff_settings_say(string path, params string[] settings)
+    {
+        var (repo, from) = await ChangedAsync(path, "changed\n", settings);
+        using var _ = repo;
+
+        Assert.Contains(path, await WhyNotAsync(repo, from), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_workflow_file_with_a_quote_in_its_name_needs_a_person()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // A file name cannot hold a quote there.
+        }
+
+        var (repo, from) = await ChangedAsync(".github/workflows/x\"y.yml", "on: push\n");
+        using var _ = repo;
+
+        Assert.Contains("x\"y.yml", await WhyNotAsync(repo, from), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_old_name_of_a_moved_file_counts()
+    {
+        var (repo, from) = await ChangedAsync("README.md", "hello again\n");
+        using var _ = repo;
+        Directory.CreateDirectory(Path.Combine(repo.Root, "docs"));
+        await repo.GitAsync("mv", ".github/workflows/ci.yml", "docs/ci.yml");
+        await repo.GitAsync("commit", "--quiet", "-m", "move");
+
+        Assert.Contains(".github/workflows/ci.yml", await WhyNotAsync(repo, from), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("diff.noprefix", "true")]
+    public async Task A_low_risk_change_to_another_file_is_still_auto_merged(params string[] settings)
+    {
+        var (repo, from) = await ChangedAsync("README.md", "hello again\n", settings);
+        using var _ = repo;
+
+        Assert.Null(await WhyNotAsync(repo, from));
+    }
+
+    [Theory]
+    [InlineData("diff.noprefix", "true")]
+    [InlineData("diff.srcPrefix", "old/", "diff.dstPrefix", "new/")]
+    public async Task The_diff_text_names_the_files_the_same_way_whatever_the_owners_diff_settings_say(params string[] settings)
+    {
+        var (repo, from) = await ChangedAsync("src/Keys.cs", "var key = \"AKIA" + "IOSFODNN7EXAMPLQ\";\n", settings);
+        using var _ = repo;
+
+        var whole = await repo.Git.GetDiffAsync(from, "main");
+        Assert.Contains("diff --git a/src/Keys.cs b/src/Keys.cs", whole, StringComparison.Ordinal);
+        Assert.Contains("+++ b/src/Keys.cs", await repo.Git.GetDiffAsync(from, "main", ["src/Keys.cs"]), StringComparison.Ordinal);
+        Assert.Equal("src/Keys.cs", Assert.Single(SecurityDetectorGate.InputOf(whole).Files).Path);
+    }
+
+    private sealed class Facts(TestRepo repo) : IGateFactsCollector
+    {
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            new(await repo.Git.GetChangesAsync(baseCommit, headCommit, ct), new TestFacts(true, true, 1, 2, 0, "fake log"), evidence);
+    }
+
+    private sealed class Publisher(IPublisher inner) : IPublisher
+    {
+        public PublishRequest? Request { get; private set; }
+
+        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
+        {
+            Request = request;
+            return inner.PublishAsync(request, ct);
+        }
+    }
+
+    [Fact]
+    public async Task The_publisher_gets_the_files_the_gate_judged()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        await repo.GitAsync("config", "diff.noprefix", "true");
+        var publisher = new Publisher(new LocalPublisher(repo.Root));
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = PipelineTests.Config,
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = PipelineTests.ScriptedRunner(reviewerAsksForChanges: false),
+            Publisher = publisher,
+            Git = repo.Git,
+            Facts = new Facts(repo),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+        });
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
+        Assert.Equal(["src/Calc.cs", "tests/CalcTests.cs"], publisher.Request!.ChangedPaths!.Order());
+    }
+}
