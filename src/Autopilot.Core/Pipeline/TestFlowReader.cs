@@ -13,19 +13,23 @@ internal sealed partial class TestFlowReader
         "if", "for", "foreach", "while", "switch", "using", "lock", "fixed", "catch", "when", "synchronized", "with", "await", "try",
     };
 
+    private const int DeepestNesting = 50;
+
     private readonly string _text;
     private readonly char[] _mask;
     private readonly string _code;
     private readonly int[] _close;
     private readonly bool _script;
-    private readonly TestFlow _flow = new([], [], []);
+    private readonly TestFlow _flow = new([], [], [], []);
+    // Each "if" that an earlier "if ... else" was read with.
+    private readonly HashSet<int> _chained = [];
 
     private TestFlowReader(string text, char[] mask, string path)
     {
         (_text, _mask, _script) = (text, mask, AssertionStatements.IsScript(path));
         if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
         {
-            ReadDirectives();
+            DirectiveReader.Take(_text, _mask, _flow.Regions);
         }
 
         _code = new string(_mask);
@@ -35,21 +39,26 @@ internal sealed partial class TestFlowReader
     [GeneratedRegex(@"(?<![\w$.@#])(?<word>if|try|return|throw)(?![\w$])", RegexOptions.CultureInvariant)]
     private static partial Regex FlowWord();
 
+    // The calls of the test frameworks that end a test without a failure. Of the last group the argument decides.
+    [GeneratedRegex(@"(?<![\w$.])(?:\w+\s*\.\s*){0,5}?(?:(?<call>Assert\s*\.\s*(?:Pass|Ignore|Inconclusive|Skip))|(?<call>(?:Assert\s*\.\s*Skip(?:When|Unless)|(?:Assume|Assumptions)\s*\.\s*\w+)))\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex EndingCall();
+
+    [GeneratedRegex(@"(?<![\w$.])(?<call>(?:this|ctx)\s*\.\s*skip)\s*(?=\()", RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptEndingCall();
+
     [GeneratedRegex(@"\G[A-Za-z_]\w*", RegexOptions.CultureInvariant)]
     private static partial Regex Word();
 
     [GeneratedRegex(@"(?:=>|->|\bdelegate)\s*(?=\{)", RegexOptions.CultureInvariant)]
     private static partial Regex LambdaBody();
 
-    // The brace of a body after a parameter list: a constraint or a return type may stand between them.
-    [GeneratedRegex(@"\G\s*(?:(?:where|throws)\b[^{;=]*)?(?=\{)", RegexOptions.CultureInvariant)]
+    // The brace of a body after a parameter list: a constraint or a return type may stand between them. Without a match a
+    // "return" there counts for the function around it, so the bound only holds more.
+    [GeneratedRegex(@"\G(?>\s*)(?:(?:where|throws)\b[^{;=]{0,500})?(?=\{)", RegexOptions.CultureInvariant)]
     private static partial Regex MethodBody();
 
-    [GeneratedRegex(@"\G\s*(?::[^{;=]*)?(?=\{)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G(?>\s*)(?::[^{;=]{0,500})?(?=\{)", RegexOptions.CultureInvariant)]
     private static partial Regex ScriptMethodBody();
-
-    [GeneratedRegex(@"^#\s*(?<word>if|elif|else|endif)\b", RegexOptions.CultureInvariant)]
-    private static partial Regex Directive();
 
     public static TestFlow Read(string content, string path, AssertionStatements.Reading reading)
     {
@@ -80,89 +89,62 @@ internal sealed partial class TestFlowReader
             var after = word.Index + word.Length;
             switch (word.Value)
             {
-                case "if":
-                    ReadIf(word.Index, after);
+                case "if" when !_chained.Contains(word.Index):
+                    ReadIf(word.Index);
                     break;
                 case "try":
                     ReadTry(word.Index, after);
                     break;
                 case "return" when WordBefore(word.Index) != "yield" && CharAt(Next(after)) != ':':
-                    AddJump(word.Index, after, throws: false);
+                    AddJump(word.Index, after, "return");
                     break;
                 case "throw" when IsStatement(word.Index):
-                    AddJump(word.Index, after, throws: true);
+                    AddJump(word.Index, after, "throw");
                     break;
             }
+        }
+
+        foreach (Match call in (_script ? ScriptEndingCall() : EndingCall()).Matches(_code))
+        {
+            var name = Item(call.Groups["call"].Index, call.Index + call.Length).Key;
+            AddJump(call.Index, call.Index + call.Length, name.Contains("Assum", StringComparison.Ordinal) || name.EndsWith("When", StringComparison.Ordinal) || name.EndsWith("Unless", StringComparison.Ordinal) ? null : name);
         }
 
         return _flow;
     }
 
-    // The "#if" regions. Their lines are blank for the rest of the reading: "#if (X)" is no "if (X)".
-    private void ReadDirectives()
+    // One "if" with its whole "else" chain. The branches are read side by side, however long the chain is.
+    private void ReadIf(int at)
     {
-        var open = new Stack<(int From, FlowItem First, FlowItem Item, int Group)>();
-        void Close(int to)
+        FlowItem? chain = null;
+        var branch = at;
+        while (true)
         {
-            var (from, _, item, group) = open.Pop();
-            _flow.Regions.Add(new FlowRegion(from, to, group, item));
-        }
-
-        for (var start = 0; start < _text.Length;)
-        {
-            var end = _text.IndexOf('\n', start);
-            end = end < 0 ? _text.Length : end;
-            var at = start;
-            while (at < end && char.IsWhiteSpace(_mask[at]))
+            var open = Next(branch + 2);
+            if (CharAt(open) != '(' || _close[open] < 0)
             {
-                at++;
+                return;
             }
 
-            if (at < end && _mask[at] == '#')
+            var header = Item(branch, _close[open] + 1);
+            var end = StatementEnd(_close[open] + 1);
+            var item = chain is { } earlier ? earlier.Then(new FlowItem(header.Key, "else " + header.Shown), " \u2026 ") : header;
+            _flow.Regions.Add(new FlowRegion(_close[open], end, at, item));
+            chain = item;
+            var other = Next(end);
+            if (WordAt(other) != "else")
             {
-                var (key, shown) = AssertionStatements.Compact(_text, _mask, at, end);
-                var word = Directive().Match(shown).Groups["word"].Value;
-                if (word == "if")
-                {
-                    open.Push((end, new FlowItem(key, shown), new FlowItem(key, shown), -1 - at));
-                }
-                else if (word.Length > 0 && open.Count > 0)
-                {
-                    var (_, first, _, group) = open.Peek();
-                    Close(at);
-                    if (word != "endif")
-                    {
-                        open.Push((end, first, new FlowItem($"{first.Key} {key}", $"{first.Shown} \u2026 {shown}"), group));
-                    }
-                }
-
-                Array.Fill(_mask, ' ', start, end - start);
+                return;
             }
 
-            start = end + 1;
-        }
+            branch = Next(other + 4);
+            if (WordAt(branch) != "if")
+            {
+                _flow.Regions.Add(new FlowRegion(other, StatementEnd(branch), at, item.Then(new FlowItem("else", "else"), " \u2026 ")));
+                return;
+            }
 
-        while (open.Count > 0)
-        {
-            Close(_text.Length + 1);
-        }
-    }
-
-    private void ReadIf(int at, int after)
-    {
-        var open = Next(after);
-        if (CharAt(open) != '(' || _close[open] < 0)
-        {
-            return;
-        }
-
-        var header = Item(at, _close[open] + 1);
-        var end = StatementEnd(_close[open] + 1);
-        _flow.Regions.Add(new FlowRegion(_close[open], end, at, header));
-        var other = Next(end);
-        if (WordAt(other) == "else")
-        {
-            _flow.Regions.Add(new FlowRegion(other, StatementEnd(other + 4), at, new FlowItem("else " + header.Key, header.Shown + " \u2026 else")));
+            _chained.Add(branch);
         }
     }
 
@@ -176,7 +158,8 @@ internal sealed partial class TestFlowReader
             return;
         }
 
-        for (var next = Next(_close[open] + 1); WordAt(next) == "catch";)
+        var next = Next(_close[open] + 1);
+        while (WordAt(next) == "catch")
         {
             var (type, caught, end) = ("", "", next + 5);
             var bracket = Next(end);
@@ -189,11 +172,14 @@ internal sealed partial class TestFlowReader
                 type = _script ? "" : space > 0 ? declared[..space] : declared;
             }
 
+            // Only a clause for every exception, with no filter, surely takes what is thrown.
+            var takesAll = type is "" or "Exception" or "System.Exception" or "Throwable" or "final Exception" or "final Throwable";
             var filter = Next(end);
             if (WordAt(filter) == "when" && CharAt(Next(filter + 4)) == '(' && _close[Next(filter + 4)] is var filterEnd && filterEnd > 0)
             {
                 type += " " + Item(filter, filterEnd + 1).Key;
                 end = filterEnd + 1;
+                takesAll = false;
             }
 
             var body = Next(end);
@@ -206,10 +192,16 @@ internal sealed partial class TestFlowReader
             _flow.Regions.Add(new FlowRegion(body, _close[body], at, new FlowItem("catch " + type, shown)));
             if (!Rethrows(body, caught))
             {
-                _flow.Regions.Add(new FlowRegion(open, _close[open], at, new FlowItem("try catch " + type, "try \u2026 " + shown), Guarded: true));
+                _flow.Regions.Add(new FlowRegion(open, _close[open], at, new FlowItem("try catch " + type, "try \u2026 " + shown), Guarded: true, TakesAll: takesAll));
             }
 
             next = Next(_close[body] + 1);
+        }
+
+        var last = Next(next + 7);
+        if (WordAt(next) == "finally" && CharAt(last) == '{' && _close[last] > 0)
+        {
+            _flow.Finals.Add((new FlowRegion(open, next, at, new FlowItem("try finally", "try \u2026 finally")), new FlowRegion(last, _close[last], at, default)));
         }
     }
 
@@ -230,7 +222,8 @@ internal sealed partial class TestFlowReader
         }
     }
 
-    private void AddJump(int at, int after, bool throws)
+    /// <param name="key">What two spellings of the jump share; null when all of its text counts.</param>
+    private void AddJump(int at, int after, string? key)
     {
         // A script ends a "return" at the end of its line.
         var line = after;
@@ -239,8 +232,9 @@ internal sealed partial class TestFlowReader
             line++;
         }
 
-        var end = _script && !throws && CharAt(line) == '\n' ? after : PlainEnd(after);
-        _flow.Jumps.Add(new FlowJump(at, end, new FlowItem(throws ? "throw" : "return", Item(at, end).Shown), throws));
+        var end = _script && key == "return" && CharAt(line) == '\n' ? after : PlainEnd(after);
+        var item = Item(at, end);
+        _flow.Jumps.Add(new FlowJump(at, end, item with { Key = key ?? item.Key }, key == "throw"));
     }
 
     // "x ?? throw ..." and "_ => throw ..." are values, not statements.
@@ -253,12 +247,18 @@ internal sealed partial class TestFlowReader
         }
 
         return before < 0 || _mask[before] is ';' or '{' or '}' or ')' || WordBefore(at) is "else" or "do"
-            || (_script && _code.IndexOf('\n', before, at - before) >= 0 && !AssertionStatements.Continues(_code[..(before + 1)], python: false));
+            || (_script && _code.IndexOf('\n', before, at - before) >= 0 && !AssertionStatements.Continues(_code[Math.Max(0, before - 2)..(before + 1)], python: false));
     }
 
-    // The position after the statement that starts at or after the position.
-    private int StatementEnd(int from)
+    // The position after the statement that starts at or after the position. Past the deepest nesting that a test file has, the
+    // rest of the file counts as one statement: an odd file must not use up the stack.
+    private int StatementEnd(int from, int depth = 0)
     {
+        if (depth > DeepestNesting)
+        {
+            return _mask.Length;
+        }
+
         var at = Next(from);
         if (CharAt(at) == '{')
         {
@@ -269,7 +269,7 @@ internal sealed partial class TestFlowReader
         var next = Next(at + word.Length);
         if (word == "await" && WordAt(next) is "foreach" or "using")
         {
-            return StatementEnd(next);
+            return StatementEnd(next, depth + 1);
         }
 
         if (word == "for" && WordAt(next) == "await")
@@ -279,18 +279,30 @@ internal sealed partial class TestFlowReader
 
         if (word is "if" or "for" or "foreach" or "while" or "switch" or "using" or "lock" or "fixed" or "synchronized" && CharAt(next) == '(' && _close[next] > 0)
         {
-            var end = StatementEnd(_close[next] + 1);
-            return word == "if" && WordAt(Next(end)) == "else" ? StatementEnd(Next(end) + 4) : end;
+            var end = StatementEnd(_close[next] + 1, depth + 1);
+            while (word == "if" && WordAt(Next(end)) == "else")
+            {
+                var branch = Next(Next(end) + 4);
+                var open = Next(branch + 2);
+                if (WordAt(branch) != "if" || CharAt(open) != '(' || _close[open] < 0)
+                {
+                    return StatementEnd(branch, depth + 1);
+                }
+
+                end = StatementEnd(_close[open] + 1, depth + 1);
+            }
+
+            return end;
         }
 
         if (word == "do")
         {
-            return PlainEnd(StatementEnd(next));
+            return PlainEnd(StatementEnd(next, depth + 1));
         }
 
         if (word == "try")
         {
-            var end = StatementEnd(CharAt(next) == '(' && _close[next] > 0 ? _close[next] + 1 : next);
+            var end = StatementEnd(CharAt(next) == '(' && _close[next] > 0 ? _close[next] + 1 : next, depth + 1);
             while (WordAt(Next(end)) is "catch" or "finally")
             {
                 var body = _code.IndexOf('{', Next(end));
@@ -306,8 +318,15 @@ internal sealed partial class TestFlowReader
     // The position after the ";", before the bracket that closes the block, or in a script the end of the last line.
     private int PlainEnd(int from)
     {
+        // The last character of the statement so far, for a script whose statements end with their line.
+        var last = -1;
         for (var i = from; i < _mask.Length; i++)
         {
+            if (!char.IsWhiteSpace(_mask[i]))
+            {
+                last = i;
+            }
+
             switch (_mask[i])
             {
                 case ';':
@@ -320,9 +339,9 @@ internal sealed partial class TestFlowReader
                         return _mask.Length;
                     }
 
-                    i = _close[i];
+                    last = i = _close[i];
                     break;
-                case '\n' when _script && _code[from..i].Trim() is { Length: > 0 } line && !AssertionStatements.Continues(line, python: false)
+                case '\n' when _script && last >= 0 && !AssertionStatements.Continues(_code[Math.Max(from, last - 2)..(last + 1)], python: false)
                     && Next(i) is var next && !AssertionStatements.Continuation(_code.Substring(next, Math.Min(2, _mask.Length - next))):
                     return i;
             }

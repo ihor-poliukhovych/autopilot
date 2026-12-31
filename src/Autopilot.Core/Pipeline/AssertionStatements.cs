@@ -291,7 +291,10 @@ internal static partial class AssertionStatements
         Regex[] shapes = python ? [PythonDeclaration()]
             : IsScript(path) ? [FunctionDeclaration(), AssignedDeclaration(), MethodDeclaration()]
             : [TypedDeclaration(), AssignedDeclaration()];
-        for (var i = 0; i < lines.Count; i++)
+        // Joined once: a file can declare hundreds of methods.
+        var code = string.Join('\n', lines.Select(l => l.Code));
+        var start = 0;
+        for (var i = 0; i < lines.Count; start += lines[i].Code.Length + 1, i++)
         {
             if (lines[i].Inside)
             {
@@ -306,7 +309,7 @@ internal static partial class AssertionStatements
                     continue;
                 }
 
-                var body = python ? IndentedBody(lines, i) : Body(lines, i, match.Index + match.Length);
+                var body = python ? IndentedBody(lines, i) : Body(code, start + match.Index + match.Length);
                 if (body is not null)
                 {
                     result.Add((i, name, body));
@@ -326,11 +329,10 @@ internal static partial class AssertionStatements
             .Select(l => l.Code)];
     }
 
-    // The code after the parameter list that starts at or after the column: the braces, or the expression of an arrow. Null without a body.
-    private static List<string>? Body(List<SourceLine> lines, int at, int column)
+    // The code after the parameter list that starts at or after the position: the braces, or the expression of an arrow. Null without a body.
+    private static List<string>? Body(string text, int at)
     {
-        var text = string.Join('\n', lines.Skip(at).Select(l => l.Code));
-        var i = column;
+        var i = at;
         if (i < text.Length && text[i] == '(')
         {
             var depth = 0;
@@ -361,7 +363,7 @@ internal static partial class AssertionStatements
 
         var from = open.Groups["open"].Index + open.Groups["open"].Length;
         var arrow = open.Groups["open"].Value == "=>";
-        if (arrow && text[from..].TrimStart().StartsWith('{'))
+        if (arrow && text.AsSpan(from).TrimStart().StartsWith("{"))
         {
             from = text.IndexOf('{', from) + 1;
             arrow = false;

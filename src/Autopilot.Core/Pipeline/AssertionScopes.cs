@@ -45,14 +45,14 @@ internal static partial class AssertionStatements
             .Select(a => ((Owner?)methods.FirstOrDefault(m => m.From <= a.At && a.At <= m.To).Owner, a.Assertion, a.Lines))];
     }
 
-    /// <summary>Each assertion of <see cref="Of"/> that stands in a method, with the first line of that method and its own line.</summary>
-    public static List<(Owner Owner, int From, int At, Assertion Assertion)> Located(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed)
+    /// <summary>Each assertion of <see cref="Of"/> that stands in a method, with the first line of that method and its own line; and the methods.</summary>
+    public static (List<(Owner Owner, int From, int At, Assertion Assertion)> Assertions, List<Owner> Methods) Located(string content, string path, Reading reading, IReadOnlySet<string> helpers, Regex? followed)
     {
         var methods = Scopes(Read(content, path, reading.Extended, reading.Holes), path);
-        return [.. from a in Of(content, path, reading, helpers, followed)
+        return ([.. from a in Of(content, path, reading, helpers, followed)
             from m in methods
             where m.From <= a.At && a.At <= m.To
-            select (m.Owner, m.From, a.At, a.Assertion)];
+            select (m.Owner, m.From, a.At, a.Assertion)], [.. methods.Select(m => m.Owner)]);
     }
 
     /// <summary>The content with LF line ends, and its mask as <see cref="Read"/> fills it.</summary>

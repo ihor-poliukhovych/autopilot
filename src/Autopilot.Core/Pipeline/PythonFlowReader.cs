@@ -7,15 +7,15 @@ internal sealed partial class PythonFlowReader(string text, char[] mask)
 {
     private sealed record Statement(int Indent, int From, int To);
 
-    private sealed record Chain(string Word, int Group, FlowItem First, int From, int To);
+    private sealed record Chain(string Word, int Group, FlowItem Item, int From, int To);
 
     private readonly string _code = new(mask);
-    private readonly TestFlow _flow = new([], [], []);
+    private readonly TestFlow _flow = new([], [], [], []);
 
     [GeneratedRegex(@"\G(?:async\s+)?(?<word>if|elif|else|try|except|finally|def)\b", RegexOptions.CultureInvariant)]
     private static partial Regex Header();
 
-    [GeneratedRegex(@"\G(?:(?<word>return|raise)\b|(?:pytest\.skip|self\.skipTest)\s*\()", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G(?:(?<word>return|raise)\b|(?:pytest\.(?:skip|xfail)|self\.skipTest)\s*\()", RegexOptions.CultureInvariant)]
     private static partial Regex Jump();
 
     [GeneratedRegex(@"\s+as\s+\w+$", RegexOptions.CultureInvariant)]
@@ -68,16 +68,21 @@ internal sealed partial class PythonFlowReader(string text, char[] mask)
 
                     break;
                 case "elif" or "else" when chain?.Word == "if":
-                    _flow.Regions.Add(new FlowRegion(colon, end, chain.Group, new FlowItem($"{chain.First.Key} {key}", $"{chain.First.Shown} \u2026 {shown}")));
+                    chains[indent] = chain with { Item = chain.Item.Then(item, " \u2026 ") };
+                    _flow.Regions.Add(new FlowRegion(colon, end, chain.Group, chains[indent].Item));
                     break;
                 case "except" when chain?.Word == "try":
                     var type = Alias().Replace(shown, string.Empty);
                     _flow.Regions.Add(new FlowRegion(colon, end, chain.Group, new FlowItem(type, shown)));
                     if (inline || !Rethrows(statements[(k + 1)..last]))
                     {
-                        _flow.Regions.Add(new FlowRegion(chain.From, chain.To, chain.Group, new FlowItem("try " + type, "try \u2026 " + shown), Guarded: true));
+                        _flow.Regions.Add(new FlowRegion(chain.From, chain.To, chain.Group, new FlowItem("try " + type, "try \u2026 " + shown), Guarded: true,
+                            TakesAll: type is "except" or "except Exception" or "except BaseException"));
                     }
 
+                    break;
+                case "finally" when chain?.Word == "try":
+                    _flow.Finals.Add((new FlowRegion(chain.From, from, chain.Group, new FlowItem("try finally", "try \u2026 finally")), new FlowRegion(colon, end, chain.Group, default)));
                     break;
             }
 
@@ -95,7 +100,7 @@ internal sealed partial class PythonFlowReader(string text, char[] mask)
         if (Jump().Match(_code, from) is { Success: true } jump)
         {
             var word = jump.Groups["word"].Value;
-            _flow.Jumps.Add(new FlowJump(from, to, new FlowItem(word.Length > 0 ? word : "skip", AssertionStatements.Compact(text, mask, from, to).Shown), word != "return"));
+            _flow.Jumps.Add(new FlowJump(from, to, new FlowItem(word.Length > 0 ? word : "skip", AssertionStatements.Compact(text, mask, from, to).Shown), word == "raise"));
         }
     }
 

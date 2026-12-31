@@ -172,7 +172,7 @@ public static partial class RedTestGuard
             var now = File.ReadAllText(full);
             var before = snapshot.ContentOf(path);
             var (wholeBefore, wholeNow) = (before, now);
-            string? older = null;
+            Func<AssertionStatements.Owner, bool>? older = null;
             if (baseFiles is not null && baseFiles.Paths.Contains(path.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
             {
                 var baseKeys = Blocks(baseFiles.ContentOf(path)).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
@@ -182,7 +182,9 @@ public static partial class RedTestGuard
                 {
                     before = JoinBlocks(before, addedKeys);
                     now = JoinBlocks(now, addedKeys);
-                    older = baseFiles.ContentOf(path);
+                    // The same tests as above: an older one the red step gave another signature is protected too.
+                    var known = AssertionStatements.Methods(baseFiles.ContentOf(path), path).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+                    older = m => known.Contains(m.Id) && !addedKeys.Contains(m.Signature);
                 }
             }
 
@@ -320,7 +322,7 @@ public static partial class RedTestGuard
 
     // The tests whose assertions new code before or around them can switch off, one finding per test (ADR 0340).
     private static (List<GateFinding> Findings, List<AssertionChange> Changes) SwitchedOff(string path, string before, string now, string worktree,
-        ProjectHelpers projects, string? older = null, bool existing = false)
+        ProjectHelpers projects, Func<AssertionStatements.Owner, bool>? older = null, bool existing = false)
     {
         if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
         {

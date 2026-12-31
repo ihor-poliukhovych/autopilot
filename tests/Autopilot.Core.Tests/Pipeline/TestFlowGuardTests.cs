@@ -54,6 +54,13 @@ public sealed class TestFlowGuardTests : IDisposable
         { "#if NEVER\n" + Body + "\n#endif", "#if NEVER" },
         { "#if NEVER\nLog();\n#else\n" + Body + "\n#endif", "#if NEVER \u2026 #else" },
         { "try\n{\n    Act();\n}\ncatch (Exception)\n{\n    return;\n}\n" + Body, "catch (Exception) return;" },
+        // Thrown where the clause need not catch it.
+        { "try { throw new EndException(); } catch (ArgumentException) { }\n" + Body, "throw new EndException();" },
+        { "try { throw new EndException(); } catch (Exception) when (Never) { }\n" + Body, "throw new EndException();" },
+        { "Assert.Inconclusive(\"later\");\n" + Body, "Assert.Inconclusive(\"later\");" },
+        { "NUnit.Framework.Assert.Pass();\n" + Body, "NUnit.Framework.Assert.Pass();" },
+        { "Assert.SkipWhen(Slow, \"later\");\n" + Body, "Assert.SkipWhen(Slow, \"later\");" },
+        { "if (a) { Log(); } else if (b) { return; }\n" + Body, "if (a) \u2026 else if (b) return;" },
         { "/* { */ var s = \"}\";\nreturn;\n" + Body, "return;" },
     };
 
@@ -91,7 +98,7 @@ public sealed class TestFlowGuardTests : IDisposable
         "Func<int> f = delegate { return 1; };\n" + Body,
         // The assertion runs whatever happens before it.
         "if (Slow)\n{\n    Warm();\n}\n" + Body,
-        "try { Warm(); throw new InvalidOperationException(); } catch (InvalidOperationException) { }\n" + Body,
+        "try { Warm(); throw new InvalidOperationException(); } catch (Exception) { }\n" + Body,
         "var y = Find() ?? throw new InvalidOperationException();\n" + Body,
         "try\n{\n    var x = Act();\n    Assert.Equal(1, x);\n    Assert.True(Done);\n}\nfinally\n{\n    End();\n}",
         "try\n{\n    var x = Act();\n    Assert.Equal(1, x);\n    Assert.True(Done);\n}\ncatch (Exception ex)\n{\n    Log(ex);\n    throw;\n}",
@@ -229,6 +236,29 @@ public sealed class TestFlowGuardTests : IDisposable
         Assert.Equal(1, Open(With("var x = Act();\nif (Slow) return;\nAssert.Equal(1, x);\nAssert.True(Done);")));
     }
 
+    [Fact]
+    public void A_very_long_chain_and_very_deep_nesting_are_read_to_their_end()
+    {
+        var chain = string.Join("\nelse ", Enumerable.Range(0, 20_000).Select(n => $"if (x == {n}) {{ Log(); }}"));
+        var nested = string.Concat(Enumerable.Range(0, 20_000).Select(n => $"if (x == {n})\n"));
+        var before = Class(Test("One", Body));
+
+        Assert.True(Existing(before, Class(Test("One", chain + "\n" + Body))).Passed);
+        Assert.NotEmpty(Existing(before, Class(Test("One", chain + " else { return; }\n" + Body))).Changes);
+        Assert.NotEmpty(Existing(before, Class(Test("One", nested + "return;\n" + Body))).Changes);
+    }
+
+    [Fact]
+    public void An_older_test_that_the_red_step_gave_another_signature_is_red_too()
+    {
+        var baseText = Class(Test("One", Body));
+        var red = Class(Test("One", Body).Replace("void One", "async Task One", StringComparison.Ordinal), Test("Two", Body));
+
+        var check = Red(red, red.Replace("One()\n    {\n", "One()\n    {\n        return;\n", StringComparison.Ordinal), baseText);
+
+        Assert.Equal([RedTestGuard.LoosenedRule], check.Findings.Select(f => f.RuleId));
+    }
+
     private const string Js = "describe('math', () => {\n  it('adds', async () => {\n    const x = act()\n    expect(x).toBe(1)\n  })\n\n  function pick(n) {\n    return n\n  }\n})\n";
 
     [Theory]
@@ -236,6 +266,9 @@ public sealed class TestFlowGuardTests : IDisposable
     [InlineData("    expect(x).toBe(1)\n", "    if (x > 5)\n      expect(x).toBe(1)\n", true)]
     [InlineData("    expect(x).toBe(1)\n", "    return\n    expect(x).toBe(1)\n", true)]
     [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } catch (e) {}\n", true)]
+    [InlineData("    const x = act()\n", "    this.skip()\n    const x = act()\n", true)]
+    [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } finally {\n      return\n    }\n", true)]
+    [InlineData("    expect(x).toBe(1)\n", "    try {\n      expect(x).toBe(1)\n    } finally {\n      list.forEach(n => { return })\n    }\n", false)]
     [InlineData("  it('adds'", "  if (never) it('adds'", false)]
     [InlineData("    const x = act()\n", "    const x = act()\n    if (x > 5)\n      log(x)\n    list.map(n => { return n }).catch(() => { throw 1 })\n", false)]
     [InlineData("    return n\n", "    if (n) return 1\n    return n\n", false)]
@@ -257,6 +290,10 @@ public sealed class TestFlowGuardTests : IDisposable
     [InlineData("    assert x == 1\n", "    if x > 5:\n        assert x == 1\n", "if x > 5")]
     [InlineData("    assert x == 1\n", "    if x > 5:\n        pass\n    else:\n        assert x == 1\n", "if x > 5 \u2026 else")]
     [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    except Exception as e:\n        pass\n", "try \u2026 except Exception as e")]
+    [InlineData("    x = act()\n", "    pytest.xfail('later')\n    x = act()\n", "pytest.xfail('later')")]
+    [InlineData("    x = act()\n", "    try:\n        raise End()\n    except KeyError:\n        pass\n    x = act()\n", "raise End()")]
+    [InlineData("    x = act()\n", "    try:\n        raise End()\n    except:\n        pass\n    x = act()\n", null)]
+    [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    finally:\n        if slow:\n            return\n", "try \u2026 finally if slow return")]
     [InlineData("    assert x == 1\n", "    try:\n        assert x == 1\n    except Exception:\n        log()\n        raise\n", null)]
     [InlineData("    x = act()\n", "    def f(n):\n        return n\n    if slow:\n        warm()\n    x = act()\n", null)]
     [InlineData("    assert x == 1\n", "    assert x == 1\n    return\n", null)]

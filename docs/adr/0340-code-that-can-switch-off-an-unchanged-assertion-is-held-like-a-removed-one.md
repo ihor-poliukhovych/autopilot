@@ -21,21 +21,24 @@ This extends ADR 0203, 0285, 0303 and 0313.
 
 - In each test method the guard recognises, each assertion is compared with itself in the old version of the test. New flow
   counts when it is one of these:
-  - a `return` or a `throw` statement that comes before the assertion, in the test or in a function that holds the assertion,
-    together with the conditions around it;
+  - a `return`, a `throw` statement or a call of a test framework that ends or skips the test, before the assertion, in the test
+    or in a function that holds the assertion, together with the conditions around it;
   - an `if`, `else`, `#if`, `#else` or `catch` block that the assertion now stands in;
-  - a `catch` of a `try` that the assertion now stands in, unless the clause ends by throwing the same exception again.
+  - a `catch` of a `try` that the assertion now stands in, unless the clause ends by throwing the same exception again;
+  - a `return` in the `finally` of a `try` that the assertion now stands in.
+- A `throw` inside a `try` is left out only when a clause without a filter takes every exception.
 - A changed condition counts as a new one. Layout and comments do not count.
 - For an existing test this is the finding `existingtest.loosened`, approvable, with one `AssertionChange` per assertion: its
   text, and the added code with the assertion after it. An approval so covers that code, at that assertion, in that test, and
-  nothing else. Like a removed assertion, only a person approves it; the line `Allowed assertion changes:` does not.
+  nothing else. Like a removed assertion, only a person approves it; the line `Allowed assertion changes:` does not. As with
+  a removed assertion, that then holds for every assertion change of the file.
 - For a red test it is `redtest.loosened`, which refuses the change, also when the doubts name the file. Any other setup or
   compile fix of a red test file (a missing `using`, a changed preparation) stays allowed when the doubts name the file.
 - The finding takes no other one away. A file in which nothing else was found still has to be named by the implementer
   (`existingtest.unreported`), and in the gate that stays a warning.
 - A renamed test is compared by its assertions, as a gone test and a new one.
-- C#, Java and scripts are read by brackets and words, Python by indentation (also `raise`, `except`, `pytest.skip(...)`,
-  `self.skipTest(...)`), on the text without comments and strings that the reading of the assertions gives.
+- C#, Java and scripts are read by brackets and words, Python by indentation (also `raise` and `except`), on
+  the text without comments and strings that the reading of the assertions gives.
 
 ### What does not count
 
@@ -43,14 +46,11 @@ New test methods, helper methods, code after the last assertion, a `return` that
 `if`, `#if` or `try` that ends before the assertion and holds no `return` or `throw` that can leave the test, and
 `x ?? throw ...`.
 
-### Not covered
+### Limits
 
-- Loops, `switch`, `continue`, `break`, `goto`, a condition inside an expression, a call that ends the test
-  (`Assert.Skip(...)`), an assertion moved into a function that nothing calls, a promise's `.catch(...)`, a Python `with` that
-  suppresses exceptions.
-- New flow inside an asserting helper, also one of a red test file.
-- Changed input data of a test.
-- A test the guard does not recognise by its marker, and a script test inside another function.
+The guard reads the statements named above inside the test methods it recognises. Loops and other control flow, code moved out
+of the test method, helpers, input data, and configuration outside the test body are not judged by this rule. The review of the
+change stays the check for them. In a file with an extreme nesting depth, the rest of the file counts as one statement.
 
 ## Consequences
 

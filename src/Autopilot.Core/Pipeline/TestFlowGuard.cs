@@ -17,19 +17,19 @@ internal static class TestFlowGuard
     private const string Renamed = "\0renamed";
 
     /// <summary>What was added, per assertion of a test of the old version, in the order of its lines.</summary>
-    /// <param name="older">A still older version, or null: the tests it holds are left out.</param>
-    public static List<(AssertionChange Change, string Added)> Compare(string path, string before, string now, IEnumerable<RedTestGuard.FileReading> readings, string? older = null)
+    /// <param name="ofOthers">Says for a test of the old version that it is not to be looked at.</param>
+    public static List<(AssertionChange Change, string Added)> Compare(string path, string before, string now, IEnumerable<RedTestGuard.FileReading> readings, Func<AssertionStatements.Owner, bool>? ofOthers = null)
     {
         var found = new SortedDictionary<int, Found>();
         foreach (var reading in readings)
         {
-            CompareIn(reading, path, before, now, older, found);
+            CompareIn(reading, path, before, now, ofOthers, found);
         }
 
         return [.. found.Values.Select(f => (f.Change, f.Added))];
     }
 
-    private static void CompareIn(RedTestGuard.FileReading reading, string path, string before, string now, string? older, SortedDictionary<int, Found> found)
+    private static void CompareIn(RedTestGuard.FileReading reading, string path, string before, string now, Func<AssertionStatements.Owner, bool>? ofOthers, SortedDictionary<int, Found> found)
     {
         var flow = TestFlowReader.Read(now, path, reading.Reading);
         if (flow.Regions.Count == 0 && flow.Jumps.Count == 0)
@@ -37,18 +37,16 @@ internal static class TestFlowGuard
             return;
         }
 
-        List<AssertionStatements.Owner> Methods(string content) => AssertionStatements.Methods(content, path, reading.Reading.Extended, reading.Reading.Holes);
-        var methods = Methods(before);
-        var after = Methods(now);
+        var (asserted, methods) = AssertionStatements.Located(before, path, reading.Reading, reading.Helpers, reading.Followed);
+        var (assertedNow, after) = AssertionStatements.Located(now, path, reading.Reading, reading.Helpers, reading.Followed);
         var renamed = RedTestGuard.SameTests(methods, after);
         string Known(AssertionStatements.Owner owner) => renamed.GetValueOrDefault(owner.Id, owner.Id);
         var existed = methods.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         var present = after.Select(Known).ToHashSet(StringComparer.Ordinal);
-        var skipped = older is null ? [] : Methods(older).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
 
-        var old = Places(before, path, reading, TestFlowReader.Read(before, path, reading.Reading), testsOnly: true, o => present.Contains(o.Id) ? o.Id : Renamed)
-            .Where(p => !skipped.Contains(p.Owner.Id)).ToList();
-        var current = Places(now, path, reading, flow, testsOnly: false, o => existed.Contains(Known(o)) ? Known(o) : Renamed)
+        var old = Places(asserted, before, path, reading, TestFlowReader.Read(before, path, reading.Reading), testsOnly: true, o => present.Contains(o.Id) ? o.Id : Renamed)
+            .Where(p => ofOthers?.Invoke(p.Owner) != true).ToList();
+        var current = Places(assertedNow, now, path, reading, flow, testsOnly: false, o => existed.Contains(Known(o)) ? Known(o) : Renamed)
             .ToLookup(p => p.Test, StringComparer.Ordinal);
         var nameOf = RedTestGuard.Namer(methods);
         var state = RedTestSnapshot.Hash(before + "\0" + now);
@@ -76,7 +74,7 @@ internal static class TestFlowGuard
         }
     }
 
-    private static List<Place> Places(string content, string path, RedTestGuard.FileReading reading, TestFlow flow, bool testsOnly, Func<AssertionStatements.Owner, string> testOf)
+    private static List<Place> Places(List<(AssertionStatements.Owner Owner, int From, int At, AssertionStatements.Assertion Assertion)> asserted, string content, string path, RedTestGuard.FileReading reading, TestFlow flow, bool testsOnly, Func<AssertionStatements.Owner, string> testOf)
     {
         var (text, mask) = AssertionStatements.Masked(content, path, reading.Reading);
         var lines = text.Split('\n');
@@ -127,7 +125,7 @@ internal static class TestFlowGuard
             return false;
         }
 
-        return [.. AssertionStatements.Located(content, path, reading.Reading, reading.Helpers, reading.Followed)
+        return [.. asserted
             .Where(a => !testsOnly || IsTest(a.From))
             .Select(a => new Place(testOf(a.Owner), a.Owner, a.At, a.Assertion, flow.At(PositionOf(a.At))))];
     }
