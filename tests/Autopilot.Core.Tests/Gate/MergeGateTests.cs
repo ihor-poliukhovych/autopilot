@@ -257,7 +257,13 @@ public class MergeGateTests
     {
         string[] expected =
             ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md",
-             "src/Autopilot.Core/Prompts/*.schema.json", "src/Autopilot.Core/Prompts/PromptLibrary.cs"];
+             "src/Autopilot.Core/Prompts/*.schema.json", "src/Autopilot.Core/Prompts/PromptLibrary.cs",
+             "src/Autopilot.Core/Policy/**", "src/Autopilot.Core/Gate/**",
+             "src/Autopilot.Core/Facts/**", "src/Autopilot.Core/Paths/GlobMatcher.cs",
+             "src/Autopilot.Core/Process/**", "src/Autopilot.Core/PullRequests/AutoMerge.cs",
+             "src/Autopilot.Core/PullRequests/GitHubPublisher.cs", "src/Autopilot.Core/Pipeline/NeedsPersonHold.cs",
+             "src/Autopilot.Core/Pool/PoolMaster*.cs", "src/Autopilot.Core/Pool/MasterAnswering.cs",
+             "src/Autopilot.Core/Pool/DeferRules.cs", "src/Autopilot.ClaudeCode/**"];
         Assert.Equal(expected, MergeGate.NeedsPersonPaths);
     }
 
@@ -270,6 +276,20 @@ public class MergeGateTests
     [InlineData(".gitattributes")]
     [InlineData("src/Autopilot.Core/Prompts/triage.schema.json")]
     [InlineData("src/Autopilot.Core/Prompts/PromptLibrary.cs")]
+    [InlineData("src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs")]
+    [InlineData("src/Autopilot.Core/Gate/MergeGate.cs")]
+    [InlineData("src/Autopilot.Core/Facts/GateFactsCollector.cs")]
+    [InlineData("src/Autopilot.Core/Paths/GlobMatcher.cs")]
+    [InlineData("src/Autopilot.Core/Process/ChildEnvironment.cs")]
+    [InlineData("src/Autopilot.Core/PullRequests/AutoMerge.cs")]
+    [InlineData("src/Autopilot.Core/PullRequests/GitHubPublisher.cs")]
+    [InlineData("src/Autopilot.Core/Pipeline/NeedsPersonHold.cs")]
+    [InlineData("src/Autopilot.Core/Pool/PoolMaster.cs")]
+    [InlineData("src/Autopilot.Core/Pool/PoolMasterReview.cs")]
+    [InlineData("src/Autopilot.Core/Pool/MasterAnswering.cs")]
+    [InlineData("src/Autopilot.Core/Pool/DeferRules.cs")]
+    [InlineData("src/Autopilot.ClaudeCode/ClaudeArgumentBuilder.cs")]
+    [InlineData("src/Autopilot.ClaudeCode/Hooks/AnyFile.cs")]
     [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
     [InlineData("claude.MD")]
     public void Needs_person_path_gets_a_high_risk_finding(string path)
