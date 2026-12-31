@@ -104,7 +104,7 @@ public sealed class TaskPoolRunTests
         Assert.Equal("queued", job.GetProperty("status").GetString());
         var launched = Assert.Single(ui.Launcher.Launched);
         Assert.Equal(["implement", "1", "--job", job.GetProperty("id").GetString()!, "--project", "demo", "--workspace", ui.Workspace.Root], launched.Arguments);
-        Assert.Equal(ui.RepoFolder, launched.Folder);
+        Assert.Equal(ui.Workspace.Root, launched.Folder);   // not the repository (ADR 0338)
 
         // Another process now holds the project's lock.
         ui.AliveProcesses.Add(777);
@@ -177,6 +177,7 @@ public sealed class TaskPoolRunTests
         var (_, run) = await ui.PostAsync("/api/projects/demo/pool/run", new { limit = 2 });
         Assert.True(run.GetProperty("pid").GetInt32() > 0);
         Assert.Equal(["pool", "run", "--project", "demo", "--workspace", ui.Workspace.Root, "--limit", "2"], ui.Launcher.Launched.Single().Arguments);
+        Assert.Equal(ui.Workspace.Root, ui.Launcher.Launched.Single().Folder);   // not the repository (ADR 0338)
 
         var (bad, _) = await ui.PostAsync("/api/projects/demo/pool/run", new { limit = 0 });
         Assert.Equal(HttpStatusCode.BadRequest, bad);

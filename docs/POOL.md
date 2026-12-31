@@ -1022,7 +1022,8 @@ is needed; the full list of settings is in [POOL.md](POOL.md)):
   }
   ```
 
-  - `args` is the executable and its arguments as a list (no shell); `timeoutSeconds` defaults to 300. The command starts in the
+  - `args` is the executable and its arguments as a list (no shell); `timeoutSeconds` defaults to 300. A plain name is looked up on
+    the PATH, a relative path is a file of the project folder ([ADR 0338](adr/0338-a-program-is-started-by-the-full-path-the-path-gives.md)). The command starts in the
     project folder with `AUTOPILOT_TASK_ID`, `AUTOPILOT_MERGE_COMMIT` and `AUTOPILOT_ENVIRONMENT`.
   - Labels on the task: `deployed:<env>` says the change is deployed to that environment (set by the deploy detection, whose
     setting is `verify.deployedCommitCommand`, or by hand). `schedule tick` then runs the check once, with no agent run. Exit code 0

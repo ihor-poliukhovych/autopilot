@@ -236,7 +236,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         Assert.Null(State.CurrentPause());
         var started = Assert.Single(_launched);
         Assert.Equal(["pool", "run", "--project", "shop", "--unattended"], started.Args);
-        Assert.Equal(Path.Combine(_temp, "repo"), started.Cwd);
+        Assert.Equal(_workspace.Root, started.Cwd);   // the run was recorded with the repository, as earlier versions did
         var pool = Assert.Single(outcome.Pools);
         Assert.True(pool.Restarted);
         var log = PoolUpdateCoordinator.ReadLog(Service());

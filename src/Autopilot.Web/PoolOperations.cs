@@ -149,7 +149,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
         new LinkPlanStore(scope.Workspace, scope.Project.Key).Begin(token);
         List<string> args = [.. options.Program.Arguments, "pool", "link-plan", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root,
             "--ids", string.Join(',', ids), "--token", token];
-        options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+        options.Launcher.Launch(options.Program.File, args, JobDefaults.WorkingDirectory(scope.Workspace));
         return new { token };
     }
 
@@ -230,7 +230,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
             args.AddRange(["--link-tasks", string.Join(',', linkTasks)]);
         }
 
-        return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+        return options.Launcher.Launch(options.Program.File, args, JobDefaults.WorkingDirectory(scope.Workspace));
     }
 
     /// <summary>The integration branch a run of this group uses: the stored one when the project has one, else the group's name. Null when integration is off.</summary>

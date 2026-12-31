@@ -151,7 +151,7 @@ public sealed partial class SetupService(WebUiOptions options)
         {
             try
             {
-                var result = await ShellRunner.RunAsync(command, analysis.Folder, TimeSpan.FromSeconds(10), null, ct).ConfigureAwait(false);
+                var result = await ToolVersion.RunAsync(command, analysis.Folder, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
                 var line = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
                 return result.Succeeded && line is not null && char.IsAsciiLetter(line[0]) ? line : null;
             }

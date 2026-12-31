@@ -351,7 +351,7 @@ public static class ClaudeAuth
                     };
                 }
 
-                using var process = Process.Start(start);
+                using var process = Autopilot.Core.Process.ProcessStarter.Start(start);
                 return process is null ? "The sign-in window could not be opened." : null;
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -372,7 +372,7 @@ public static class ClaudeAuth
                 start.ArgumentList.Add(script);
                 start.ArgumentList.Add("-e");
                 start.ArgumentList.Add("tell application \"Terminal\" to activate");
-                using var process = Process.Start(start);
+                using var process = Autopilot.Core.Process.ProcessStarter.Start(start);
                 if (process is null)
                 {
                     return "Terminal could not be opened.";

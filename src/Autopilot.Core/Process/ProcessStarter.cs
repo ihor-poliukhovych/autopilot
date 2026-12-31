@@ -4,7 +4,8 @@ namespace Autopilot.Core.Process;
 
 /// <summary>
 /// The one place that starts a prepared <see cref="ProcessStartInfo"/>. It adds no timeout, redirection, encoding or
-/// environment of its own: the caller sets those on the start info. A change to how programs are started is made here.
+/// environment of its own: the caller sets those on the start info. A program given by name is started by its full path
+/// (<see cref="ProgramPath"/>). A change to how programs are started is made here.
 /// </summary>
 public static class ProcessStarter
 {
@@ -12,6 +13,7 @@ public static class ProcessStarter
     public static System.Diagnostics.Process? Start(ProcessStartInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
+        ProgramPath.Apply(info);
         return System.Diagnostics.Process.Start(info);
     }
 }

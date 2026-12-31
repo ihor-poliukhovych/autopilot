@@ -3,6 +3,7 @@ using Autopilot.Core.Diff;
 using Autopilot.Core.Git;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
+using Autopilot.Core.Scheduling;
 
 namespace Autopilot.Web;
 
@@ -210,7 +211,7 @@ public static class DiffLineOperations
                 options.Launcher,
                 options.Program.File,
                 jobId => [.. options.Program.Arguments, "implement", taskId, "--job", jobId, "--rework-file", file, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
-                scope.Project.RepositoryFolder);
+                JobDefaults.WorkingDirectory(scope.Workspace));
             store.MarkSent(chosen.Select(c => c.Id), job.Id);
             return job;
         }

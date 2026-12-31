@@ -33,7 +33,7 @@ public sealed class ScheduleEventWatcher(WebUiOptions options, Func<string, ISch
             }
 
             List<string> args = [.. options.Program.Arguments, "schedule", "tick", "--project", project.Key, "--workspace", options.Workspace.Root];
-            options.Launcher.Launch(options.Program.File, args, project.RepositoryFolder);
+            options.Launcher.Launch(options.Program.File, args, JobDefaults.WorkingDirectory(options.Workspace));
             _releaseTicks[project.Key] = now;
             started.Add(project.Key);
         }

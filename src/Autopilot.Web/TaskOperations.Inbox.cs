@@ -317,7 +317,7 @@ public sealed partial class TaskOperations
                 args.Add("--arrivals");
             }
 
-            store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder));
+            store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, JobDefaults.WorkingDirectory(scope.Workspace)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -99,6 +99,7 @@ public static class ProcessRunner
         var extra = containCommand && (commandBackend is not null || OperatingSystem.IsWindows() || containment is null) ? commandScope : null;
         try
         {
+            ProgramPath.Apply(startInfo);
             containment?.Prepare(startInfo);
             if (containment is null)
             {

@@ -30,17 +30,12 @@ public static class ClaudeExecutableResolver
             return null;
         }
 
-        char separator = isWindows ? ';' : ':';
-
         if (IsPath(configured, isWindows))
         {
             return ResolveFile(configured, isWindows, fileExists);
         }
 
-        string[] directories = (pathVariable ?? string.Empty)
-            .Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.Trim('"'))
-            .ToArray();
+        string[] directories = [.. Autopilot.Core.Process.ProgramPath.Folders(pathVariable, isWindows)];
 
         if (!isWindows)
         {

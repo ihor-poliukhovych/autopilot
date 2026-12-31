@@ -1163,7 +1163,7 @@ public static partial class DoctorCommand
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)
     {
-        var result = await ShellRunner.RunAsync(command, workingDirectory, VersionTimeout, null, ct).ConfigureAwait(false);
+        var result = await ToolVersion.RunAsync(command, workingDirectory, VersionTimeout, ct).ConfigureAwait(false);
         var firstLine = result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         return result.Succeeded
             ? new CheckResult(CheckStatus.Ok, name, firstLine ?? "installed")

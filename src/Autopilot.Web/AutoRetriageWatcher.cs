@@ -1,5 +1,6 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Jobs;
+using Autopilot.Core.Scheduling;
 using Autopilot.Core.Triage;
 using Autopilot.Core.Workspace;
 
@@ -35,7 +36,7 @@ public sealed class AutoRetriageWatcher(WebUiOptions options, ProjectScopes scop
                     options.Launcher,
                     options.Program.File,
                     jobId => [.. options.Program.Arguments, "inbox", "retriage-stale", "--job", jobId, "--project", project.Key, "--workspace", options.Workspace.Root],
-                    project.RepositoryFolder,
+                    JobDefaults.WorkingDirectory(options.Workspace),
                     JobKinds.RetriageStale);
                 started.Add(project.Key);
             }

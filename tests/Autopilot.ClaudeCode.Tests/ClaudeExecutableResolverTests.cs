@@ -9,6 +9,13 @@ public class ClaudeExecutableResolverTests
         path => files.Contains(path, StringComparer.OrdinalIgnoreCase);
 
     [Fact]
+    public void Only_folders_of_the_path_that_are_full_paths_are_searched()
+    {
+        Assert.Equal("/b/claude", ClaudeExecutableResolver.Resolve("claude", ":.:rel:/b", isWindows: false, Exists("./claude", "rel/claude", "/b/claude")));
+        Assert.Null(ClaudeExecutableResolver.Resolve("claude", ".;rel", isWindows: true, Exists(@".\claude.exe", @"rel\claude.exe")));
+    }
+
+    [Fact]
     public void Outside_Windows_the_local_bin_of_home_is_the_last_place_tried()
     {
         const string local = "/home/u/.local/bin/claude";

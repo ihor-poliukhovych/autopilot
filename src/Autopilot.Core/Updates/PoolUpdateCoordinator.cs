@@ -29,7 +29,11 @@ public static class PoolRunCommandStore
 
         try
         {
-            return JsonSerializer.Deserialize<PoolRunCommand>(json);
+            // A run recorded by an earlier version has the repository here; every pool run starts in the workspace folder now (ADR 0338).
+            var run = JsonSerializer.Deserialize<PoolRunCommand>(json);
+            return run is { IsStartScript: false }
+                ? run with { WorkingDirectory = Scheduling.JobDefaults.WorkingDirectory(workspace) }
+                : run;
         }
         catch (JsonException)
         {

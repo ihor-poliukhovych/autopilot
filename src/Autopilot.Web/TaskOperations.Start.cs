@@ -31,7 +31,7 @@ public sealed partial class TaskOperations
             options.Launcher,
             options.Program.File,
             jobId => [.. options.Program.Arguments, "implement", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, .. (noPublish ? new[] { "--no-publish" } : [])],
-            scope.Project.RepositoryFolder);
+            JobDefaults.WorkingDirectory(scope.Workspace));
     }
 
     /// <summary>
@@ -64,7 +64,7 @@ public sealed partial class TaskOperations
             options.Launcher,
             options.Program.File,
             jobId => [.. options.Program.Arguments, "triage", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, .. (recordLocal ? new[] { "--record", "local" } : [])],
-            scope.Project.RepositoryFolder,
+            JobDefaults.WorkingDirectory(scope.Workspace),
             JobKinds.Triage);
     }
 
@@ -96,7 +96,7 @@ public sealed partial class TaskOperations
             options.Launcher,
             options.Program.File,
             jobId => [.. options.Program.Arguments, "investigate", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
-            scope.Project.RepositoryFolder,
+            JobDefaults.WorkingDirectory(scope.Workspace),
             JobKinds.Investigate);
     }
 }

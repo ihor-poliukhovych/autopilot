@@ -264,7 +264,7 @@ internal static class PoolUnattendedCommands
                 if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
                 if (scope is not null) { again.AddRange(["--release", scope]); }
                 if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
-                PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot, Deadline: deadline));
+                PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, Autopilot.Core.Scheduling.JobDefaults.WorkingDirectory(workspace), Deadline: deadline));
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
             {

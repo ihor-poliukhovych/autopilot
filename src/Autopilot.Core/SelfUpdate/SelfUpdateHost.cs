@@ -232,7 +232,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
     }
 
     public StartedProcess StartUi(string exe, Action<string> log) =>
-        Start(exe, ["ui", "--port", options.UiPort.ToString(CultureInfo.InvariantCulture), "--no-open", "--quiet", "--workspace", workspace.Root], options.Repository, "ui", log);
+        Start(exe, ["ui", "--port", options.UiPort.ToString(CultureInfo.InvariantCulture), "--no-open", "--quiet", "--workspace", workspace.Root], workspace.Root, "ui", log);
 
     private StartedProcess Start(string exe, IReadOnlyList<string> args, string cwd, string what, Action<string> log)
     {

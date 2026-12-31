@@ -160,7 +160,7 @@ public static class InboxCommand
             var job = new JobService(workspace, project.Key, context.IsProcessAlive).Start(
                 "stale", context.JobLauncher ?? new DetachedProcessLauncher(), file,
                 jobId => [.. leading, "inbox", "retriage-stale", "--job", jobId, "--project", project.Key, "--workspace", workspace.Root],
-                target.RepoRoot, JobKinds.RetriageStale);
+                Autopilot.Core.Scheduling.JobDefaults.WorkingDirectory(workspace), JobKinds.RetriageStale);
             await context.Out.WriteLineAsync($"The triage rules changed: job {job.Id} triages the stale questions again.").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

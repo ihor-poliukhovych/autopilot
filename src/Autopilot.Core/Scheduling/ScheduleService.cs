@@ -32,7 +32,7 @@ public static class JobDefaults
     public static string CommandLine(string file, IEnumerable<string> leading, string projectKey, string workspaceRoot) =>
         string.Join(' ', new[] { file }.Concat(leading).Concat(["--project", projectKey, "--workspace", workspaceRoot]).Select(SharedFormats.QuoteCommandPart));
 
-    /// <summary>The folder every job starts in: the workspace folder, which exists whenever the job can run.</summary>
+    /// <summary>The folder every scheduled job, pool run and background job starts in: the workspace folder, which exists whenever the job can run.</summary>
     public static string WorkingDirectory(Workspace.Workspace workspace) => workspace.Root;
 }
 
