@@ -257,7 +257,7 @@ public class MergeGateTests
     public void Needs_person_list_has_the_built_in_patterns()
     {
         string[] expected =
-            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md",
+            ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/**", ".github/workflows/**", "**/.gitattributes", "src/Autopilot.Core/Prompts/*.md",
              "src/Autopilot.Core/Prompts/*.schema.json", "src/Autopilot.Core/Prompts/PromptLibrary.cs",
              "src/Autopilot.Core/Policy/**", "src/Autopilot.Core/Gate/**",
              "src/Autopilot.Core/Facts/**", "src/Autopilot.Core/Paths/GlobMatcher.cs",
@@ -278,6 +278,11 @@ public class MergeGateTests
     [InlineData(".claude/agents/deep/x.md")]
     [InlineData(".github/workflows/ci.yml")]
     [InlineData(".gitattributes")]
+    [InlineData("src/api/CLAUDE.md")]
+    [InlineData("src/AGENTS.md")]
+    [InlineData("CLAUDE.local.md")]
+    [InlineData("apps/web/.claude/settings.json")]
+    [InlineData("src/.gitattributes")]
     [InlineData("src/Autopilot.Core/Prompts/triage.schema.json")]
     [InlineData("src/Autopilot.Core/Prompts/PromptLibrary.cs")]
     [InlineData("src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs")]
@@ -351,7 +356,8 @@ public class MergeGateTests
     [InlineData("src/Other/prompts.md")]
     [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
     [InlineData("src/Autopilot.Core/Prompts/x.txt")]
-    [InlineData("docs/AGENTS.md")]
+    [InlineData("docs/AGENTS.md.bak")]
+    [InlineData("docs/MY-AGENTS.md")]
     [InlineData("src/Autopilot.Core/Pool/PoolRunner.cs")]
     [InlineData("src/Autopilot.Core/PullRequests/PrWatcher.cs")]
     [InlineData("src/Autopilot.Core/Paths/SamePathComparer.cs")]

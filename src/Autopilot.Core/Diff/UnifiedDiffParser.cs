@@ -17,6 +17,14 @@ public static partial class UnifiedDiffParser
     [GeneratedRegex(@"^@@ -(?<os>\d+)(?:,\d+)? \+(?<ns>\d+)(?:,\d+)? @@")]
     private static partial Regex HunkHeader();
 
+    // "a/<name> b/<name>": both halves are the same, so a name that itself holds " b/" is read right. Null for a rename.
+    private static string? SameName(string header)
+    {
+        var length = (header.Length - "a/ b/".Length) / 2;
+        return length > 0 && header.Length == (2 * length) + "a/ b/".Length && header.StartsWith("a/", StringComparison.Ordinal)
+            && header[(2 + length)..] == " b/" + header[2..(2 + length)] ? header[2..(2 + length)] : null;
+    }
+
     public static IReadOnlyList<DiffFileView> Parse(string diff)
     {
         var files = new List<DiffFileView>();
@@ -59,7 +67,11 @@ public static partial class UnifiedDiffParser
                 hunks = [];
                 var rest = line["diff --git ".Length..];
                 var split = rest.LastIndexOf(" b/", StringComparison.Ordinal);
-                if (split > 0)
+                if (SameName(rest) is { } name)
+                {
+                    path = oldPath = name;
+                }
+                else if (split > 0)
                 {
                     oldPath = rest[..split].StartsWith("a/", StringComparison.Ordinal) ? rest[2..split] : rest[..split];
                     path = rest[(split + 3)..];

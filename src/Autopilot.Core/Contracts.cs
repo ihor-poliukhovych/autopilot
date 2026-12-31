@@ -440,7 +440,9 @@ public sealed record PublishRequest(
     /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
     IReadOnlyList<string>? TestPaths = null,
     /// <summary>Every path the change touches, old names of renamed files included, as the gate read them from git. Null: not known, and the change is never auto-merged.</summary>
-    IReadOnlyList<string>? ChangedPaths = null);
+    IReadOnlyList<string>? ChangedPaths = null,
+    /// <summary>The commit the gate judged (with a renumbered decision record on top, when there is one). Null: not known. A pushed head that is not this commit is never auto-merged.</summary>
+    string? HeadCommit = null);
 
 /// <summary>
 /// The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).

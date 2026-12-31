@@ -13,16 +13,18 @@ public static class MergeGate
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**", ".mcp.json"];
 
     /// <summary>
-    /// Built-in paths that always need a person to review (ADR 0252, ADR 0335). Agents may still change them;
+    /// Built-in paths that always need a person to review (ADR 0252, ADR 0335, ADR 0341). Agents may still change them;
     /// the gate only adds a high-risk finding. This is the one place to change the list.
     /// </summary>
     public static IReadOnlyList<string> NeedsPersonPaths { get; } =
     [
-        "CLAUDE.md",
-        "AGENTS.md",
-        ".claude/**",
+        // An agent and git read these in every folder (ADR 0341).
+        "**/CLAUDE.md",
+        "**/CLAUDE.local.md",
+        "**/AGENTS.md",
+        "**/.claude/**",
         ".github/workflows/**",
-        ".gitattributes",
+        "**/.gitattributes",
         "src/Autopilot.Core/Prompts/*.md",
         "src/Autopilot.Core/Prompts/*.schema.json",
         "src/Autopilot.Core/Prompts/PromptLibrary.cs",

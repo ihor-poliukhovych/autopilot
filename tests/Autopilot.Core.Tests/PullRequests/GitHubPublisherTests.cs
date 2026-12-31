@@ -99,7 +99,7 @@ public sealed class GitHubPublisherTests
         var item = new WorkItem("42", "Return 404 for unknown products", "The endpoint returns 500.", ["autopilot"], url);
         var triage = new TriageResult(TriageLabel.AgentReady, "Small.", ["GET /products/999 returns 404"], RiskLevel.Low);
         var evidence = new Evidence("42", triage, new SelfReview("Return NotFound.", ["ProductsTests.Unknown_id_returns_404"], []), new ReviewResult(ReviewVerdict.Approve, [], Win: new ChangeRating("high", "Runs on every request."), ShippingRisk: new ChangeRating("low", "Small and covered.")));
-        return new PublishRequest(item, branch, "diff --git a/x b/x", new GateDecision(outcome, []), evidence, Title: title, ChangedPaths: ["x"]);
+        return new PublishRequest(item, branch, "diff --git a/x b/x", new GateDecision(outcome, []), evidence, Title: title, ChangedPaths: ["x"], HeadCommit: "9f3c0de1");
     }
 
     private static GitHubPublisher Publisher(FakeRun run, bool draft = true, Func<string, string?>? externalId = null) =>
@@ -427,6 +427,21 @@ public sealed class GitHubPublisherTests
 
         Assert.False(result.AutoMerge!.On);
         Assert.Contains("the list of changed files is not known", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
+    }
+
+    [Theory]
+    [InlineData("1a2b3c4d", "the gate judged commit 1a2b3c4d, but the pushed head is 9f3c0de1")]
+    [InlineData(null, "the commit the gate judged is not known")]
+    public async Task A_pushed_head_that_is_not_the_commit_the_gate_judged_is_published_but_not_auto_merged(string? judged, string reason)
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff) with { HeadCommit = judged }, default);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains(reason, result.AutoMerge.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain(run.Calls, c => c.File == "gh" && (c.Args[1] == "ready" || c.Args.Contains("--auto")));
     }
 
