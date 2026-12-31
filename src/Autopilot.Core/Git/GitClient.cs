@@ -928,6 +928,16 @@ public sealed class GitClient
             throw LockedFolderRetry.LooksLocked(result.StandardError) ? new IOException(message) : new GitException(message);
         }, ct);
 
+    /// <summary>
+    /// Puts a worktree back to a commit and deletes the files git does not track. Ignored files and the install folders of
+    /// <c>commands.setup</c> stay; what is ignored is decided by the ignore files of that commit.
+    /// </summary>
+    public async Task DiscardChangesAsync(string worktreePath, string commit, CancellationToken ct = default)
+    {
+        await ResetHardAsync(worktreePath, commit, ct).ConfigureAwait(false);
+        await RunCheckedAsync(worktreePath, ["clean", "--quiet", "--force", "-d", "--exclude=node_modules", "--exclude=.venv"], ct).ConfigureAwait(false);
+    }
+
     /// <summary>Runs git in any folder and returns the result without throwing on a non-zero exit code.</summary>
     public static Task<ProcessResult> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken ct = default) =>
         RunGitAsync(workingDirectory, arguments, ct);

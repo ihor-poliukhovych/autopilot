@@ -64,9 +64,8 @@ public sealed partial class AutopilotPipeline
 
         // Not resolved: the branch stays on the old base, and the merge into the base branch shows the conflict later.
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
-        // The agent may have changed files the merge did not touch. They go with the merge: no reviewer reads them.
-        await _git.CommitAllAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
-        await _git.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
+        // The agent may have changed files the merge did not touch. They are dropped with the merge, so nothing unread stays in the worktree.
+        await _git.DiscardChangesAsync(worktree, before, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
         return (baseCommit, false);
     }

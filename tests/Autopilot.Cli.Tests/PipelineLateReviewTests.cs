@@ -33,6 +33,10 @@ public sealed class PipelineLateReviewTests
         /// <summary>What git says is not committed in the task's worktree when the gate starts.</summary>
         public string? LeftInWorktree { get; set; }
         public string? Worktree { get; set; }
+        public string? BaseOfGate { get; set; }
+
+        /// <summary>Whether the files an unresolved conflict left are there when the gate starts: src/Stray.cs, src/Hidden.cs, node_modules/x/index.js.</summary>
+        public bool[] StrayHiddenInstalled { get; set; } = [];
         public int ImplementerRuns { get; set; }
         public int ReviewerRuns { get; set; }
     }
@@ -55,6 +59,8 @@ public sealed class PipelineLateReviewTests
             world.Events.Add("gate");
             world.Gates.Add(evidence);
             world.GateHeads.Add(headCommit);
+            world.BaseOfGate = baseCommit;
+            world.StrayHiddenInstalled = [.. new[] { "src/Stray.cs", "src/Hidden.cs", "node_modules/x/index.js" }.Select(f => File.Exists(Path.Combine(world.Worktree!, f)))];
             var passed = !world.FirstGateFails || world.Gates.Count > 1;
             return new GateInput([], new TestFacts(true, passed, 1, 2, 0, passed ? "ok" : "FAILED Calc.Tests.Add"), evidence);
         }
@@ -227,6 +233,11 @@ public sealed class PipelineLateReviewTests
         {
             File.WriteAllText(Path.Combine(worktree!, "src", "Stray.cs"), "class Stray { }\n");
             File.AppendAllText(Path.Combine(worktree!, "tests", "Kept.cs"), "// stray\n");
+            // A file the agent also tells git to ignore goes too; an install folder stays.
+            File.WriteAllText(Path.Combine(worktree!, "src", "Hidden.cs"), "class Hidden { }\n");
+            File.AppendAllText(Path.Combine(worktree!, ".gitignore"), "\nsrc/Hidden.cs\n");
+            Directory.CreateDirectory(Path.Combine(worktree!, "node_modules", "x"));
+            File.WriteAllText(Path.Combine(worktree!, "node_modules", "x", "index.js"), "x\n");
             return text; // The markers stay.
         };
         LandOnMain(repo, "tests/Kept.cs", "// kept\n");
@@ -235,8 +246,10 @@ public sealed class PipelineLateReviewTests
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "gate"], world.Events);
-        Assert.NotNull(worktree);
-        Assert.True(world.LeftInWorktree is { Length: 0 }, world.LeftInWorktree);
+        Assert.Equal(string.Empty, world.LeftInWorktree);
+        Assert.Equal([false, false, true], world.StrayHiddenInstalled);
+        var published = (await repo.Git.GetChangesAsync(world.BaseOfGate!, world.GateHeads[0])).Select(c => c.Path);
+        Assert.Equal(["src/Calc.cs"], published);
     }
 
     [Fact]
