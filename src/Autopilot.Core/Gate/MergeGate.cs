@@ -49,6 +49,12 @@ public static class MergeGate
     /// <summary>The warning that names red tests the task's paths do not cover (ADR 0317).</summary>
     public const string RedTestPathsRule = "scope.red-test";
 
+    /// <summary>
+    /// The warning that holds a change for a person because its added tests are in a language the .NET test command does not
+    /// run (ADR 0336). The change is published as a draft, uses no retry and is never auto-merged.
+    /// </summary>
+    public const string TestsNotRunRule = "evidence.tests-not-run";
+
     public static GateDecision Evaluate(GateInput input, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -372,6 +378,12 @@ public static class MergeGate
                     findings.Add(new(TestChangeRule,
                         $"Code outside tests changed but no added or changed test fails on the base; these test classes pass there too: {names}. A test that also passes without the change proves nothing."));
                 }
+            }
+            else if (sourceChanged && tests?.NotRun is null
+                && OtherLanguageTests.HeldForPerson(changes, gate.TestPaths, config.Commands.Test) is { Count: > 0 } notRun)
+            {
+                warnings.Add(new(TestsNotRunRule,
+                    $"The added tests were not run, neither on the base nor on the branch, because the test command is .NET: {Names(notRun)}. A person must review this change; it is not auto-merged."));
             }
             else if (sourceChanged && tests is not null && tests.NotRun is null)
             {

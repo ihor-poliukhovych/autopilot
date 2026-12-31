@@ -88,10 +88,10 @@ public sealed record ImplementResult(
 
     /// <summary>
     /// The warning that holds a published change for a person: <c>paths.needs-person</c> (ADR 0258: it touches a path that always
-    /// needs one) or <c>security.answered-hold</c> (ADR 0307), so its pull request waits for a person's review. Null for any other result.
+    /// needs one), <c>security.answered-hold</c> (ADR 0307) or <c>evidence.tests-not-run</c> (ADR 0336), so its pull request waits for a person's review. Null for any other result.
     /// </summary>
     public GateFinding? NeedsPersonHold =>
-        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId is "paths.needs-person" or PullRequests.AutoMergeRules.AnsweredSecurityRule) : null;
+        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId is "paths.needs-person" or PullRequests.AutoMergeRules.AnsweredSecurityRule or MergeGate.TestsNotRunRule) : null;
 }
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>

@@ -222,7 +222,7 @@ public sealed partial class GitHubPublisher : IPublisher
         }
 
         if (AutoMergeRules.WhyNotRated(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput, request.Evidence.Review?.ShippingRisk, request.Evidence.SecondOpinionNotRun, request.Evidence.Review?.ContradictsPerson,
-                request.Decision.Warnings.FirstOrDefault(w => w.RuleId == AutoMergeRules.AnsweredSecurityRule)?.Message) is { } why)
+                request.Decision.Warnings.FirstOrDefault(w => w.RuleId is AutoMergeRules.AnsweredSecurityRule or MergeGate.TestsNotRunRule)?.Message) is { } why)
         {
             return new AutoMergeDecision(false, why);
         }

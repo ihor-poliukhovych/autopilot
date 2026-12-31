@@ -426,7 +426,9 @@ request link and says why:
 
 - the change touches a path that always needs a person ([ADR 0258](adr/0258-a-change-to-a-needs-person-path-is-held-as-a-draft-not-rejected.md));
 - the task is about security or authentication and a person answered or commented on it, or that could not be read
-  ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)).
+  ([ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md));
+- its added tests are Python and the test command is .NET, so nothing ran them
+  ([ADR 0336](adr/0336-python-tests-in-a-dotnet-project-hold-the-change-for-a-person.md)).
 
 The pull request is a draft when `publisher.draft` is on (the default).
 

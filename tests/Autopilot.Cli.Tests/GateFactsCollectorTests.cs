@@ -1897,8 +1897,29 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(mixed.Tests.NewTestsOnBase);
     }
 
+    [Fact]
+    public async Task A_python_test_file_alone_gives_null_for_dotnet()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("tests/tools/test_report.py", "def test_report():\n    assert True\n");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "python test"))!;
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Null(input.Tests.NewTestsOnBase);
+    }
+
     [Theory]
     [InlineData("tests/Demo.Tests/data.json")]
+    [InlineData("tests/Demo.Tests/data.json", "tests/tools/test_report.py")]
     [InlineData("tests/Demo.Tests/Helpers.fs")]
     [InlineData("tests/Demo.Tests/data.json", "web/src/App.test.tsx")]
     public async Task A_source_change_with_a_test_file_that_is_not_web_code_and_has_no_class_gives_an_empty_list(params string[] testFiles)

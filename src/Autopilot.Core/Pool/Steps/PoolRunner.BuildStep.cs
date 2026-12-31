@@ -119,11 +119,11 @@ public sealed partial class PoolRunner
         {
             case ImplementOutcome.Published when result.NeedsPersonHold is not null:
             {
-                // ADR 0258, ADR 0307: the gate passed and the draft waits for a person (a path that always needs one, or a security
-                // task a person answered). It is not merged into the integration branch, no failure or retry is counted, and the park names the pull request.
+                // ADR 0258, ADR 0307: the gate passed and the draft waits for a person (a path that always needs one, a security
+                // task a person answered, or tests that did not run, ADR 0336). It is not merged into the integration branch, no failure or retry is counted, and the park names the pull request.
                 var link = string.IsNullOrWhiteSpace(result.Location) ? $"branch {result.BranchName}" : result.Location;
-                // The security warning carries its own reason and says that it is not auto-merged.
-                var why = result.NeedsPersonHold.RuleId == PullRequests.AutoMergeRules.AnsweredSecurityRule
+                // The security warning and the one about tests that did not run carry their own reason and say that it is not auto-merged.
+                var why = result.NeedsPersonHold.RuleId is PullRequests.AutoMergeRules.AnsweredSecurityRule or Gate.MergeGate.TestsNotRunRule
                     ? result.NeedsPersonHold.Message
                     : "It touches a path that always needs a person; it is not auto-merged.";
                 var holdText = $"{link} waits for a person's review. {why}";

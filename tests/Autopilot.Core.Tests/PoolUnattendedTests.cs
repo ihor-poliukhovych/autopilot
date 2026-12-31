@@ -1608,6 +1608,25 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_published_change_whose_tests_did_not_run_waits_for_a_persons_review_and_is_not_merged()
+    {
+        // ADR 0336: the gate passed with a hold; the reason names the tests, not a path that always needs a person.
+        Add("1");
+        const string link = "https://example.test/pr/1339";
+        var hold = new GateFinding(MergeGate.TestsNotRunRule, "The added tests were not run: tests/test_report.py.");
+
+        var result = await RunAsync(id => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "The gate passed.", "autopilot/" + id, link, new GateDecision(GateOutcome.Passed, []) { Warnings = [hold] })));
+
+        Assert.Empty(result.Done);
+        Assert.Empty(_tasks.Retried);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.NeedsPersonReview), parked.Code);
+        Assert.Contains(link, parked.Reason, StringComparison.Ordinal);
+        Assert.Contains("tests/test_report.py", parked.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("path that always needs a person", parked.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_refused_pull_request_text_parks_the_task_at_once_and_uses_no_retry_and_no_master_run()
     {
         // ADR 0325: the publisher refused a secret in the text; another attempt would build the same text.
