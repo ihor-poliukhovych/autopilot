@@ -42,6 +42,40 @@ public class ToolPolicyEvaluatorTests
         Assert.Equal(allowed, Eval(Call("Bash", new { command })).Allowed);
     }
 
+    [Theory]
+    [InlineData("~")]
+    [InlineData("~/.ssh")]
+    [InlineData("~\\.ssh")]
+    [InlineData("~someone/.ssh")]
+    [InlineData(" ~/.ssh")]
+    [InlineData("\uFEFF~/.ssh")]
+    [InlineData(" /etc")]
+    [InlineData("/etc\n")]
+    [InlineData("src ")]
+    public void A_path_the_tool_may_read_as_another_one_is_denied(string path)
+    {
+        foreach (var call in new[]
+        {
+            Call("Grep", new { pattern = "", path, output_mode = "content" }),
+            Call("Glob", new { pattern = "*", path }),
+            Call("Glob", new { pattern = path }),
+            Call("Read", new { file_path = path }),
+            Call("Write", new { file_path = path, content = "x" }),
+        })
+        {
+            Assert.False(Eval(call, Policy(writable: ["**"])).Allowed, call.ToolName + " " + call.ToolInput);
+        }
+    }
+
+    [Fact]
+    public void A_tilde_inside_a_path_and_in_the_text_to_find_stays_allowed()
+    {
+        Assert.True(Eval(Call("Grep", new { pattern = "~/.ssh", path = "src" })).Allowed);
+        Assert.True(Eval(Call("Read", new { file_path = "./~notes.txt" })).Allowed);
+        Assert.True(Eval(Call("Read", new { file_path = "src/a~b.cs" })).Allowed);
+        Assert.True(Eval(Call("Glob", new { pattern = "**/*~" })).Allowed);
+    }
+
     [Fact]
     public void An_exclusion_never_widens_what_may_be_written()
     {

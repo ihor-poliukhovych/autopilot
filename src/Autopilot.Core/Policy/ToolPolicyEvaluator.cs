@@ -494,6 +494,11 @@ public static class ToolPolicyEvaluator
             {
                 return PolicyDecision.Deny($"glob pattern '{pattern.GetString()}' may reach outside the worktree");
             }
+
+            if (NotAsWritten(pattern.GetString()!) is { } changed)
+            {
+                return PolicyDecision.Deny($"glob pattern '{pattern.GetString()}' {changed}");
+            }
         }
 
         if (tool == "Bash")
@@ -1244,6 +1249,22 @@ public static class ToolPolicyEvaluator
 
     private readonly record struct PathCheck(string? Relative, string? Error);
 
+    /// <summary>
+    /// Why a path or pattern may name another place for the tool than it does as text, or null: a tool can expand a leading <c>~</c> to
+    /// the home folder and drop white space (or a byte order mark) around the text before it opens the path.
+    /// </summary>
+    private static string? NotAsWritten(string text)
+    {
+        if (text.Length > 0 && (IsDropped(text[0]) || IsDropped(text[^1])))
+        {
+            return "starts or ends with white space";
+        }
+
+        return text.StartsWith('~') ? "starts with '~', which can mean the home folder; write ./ before a file of that name" : null;
+
+        static bool IsDropped(char c) => char.IsWhiteSpace(c) || c == '\uFEFF';
+    }
+
     private static PathCheck ResolveInsideWorktree(string rawPath, string worktreeRoot)
     {
         if (string.IsNullOrWhiteSpace(rawPath))
@@ -1254,6 +1275,11 @@ public static class ToolPolicyEvaluator
         if (rawPath.Contains('\0'))
         {
             return new(null, "path contains a null character");
+        }
+
+        if (NotAsWritten(rawPath) is { } changed)
+        {
+            return new(null, changed);
         }
 
         var path = rawPath.Replace('\\', '/');
