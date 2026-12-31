@@ -566,6 +566,27 @@ public sealed class ExistingTestGuardTests
         Assert.Equal(ImplementOutcome.Published, approved.Outcome);
     }
 
+    [Theory]
+    [InlineData("return;\n        Assert.Equal(2, Old.Two());", "return;")]
+    [InlineData("try\n        {\n            Assert.Equal(2, Old.Two());\n        }\n        catch { }", "try \u2026 catch")]
+    [InlineData("if (Old.Slow)\n            Assert.Equal(2, Old.Two());", "if (Old.Slow)")]
+    [InlineData("\n#if NEVER\n        Assert.Equal(2, Old.Two());\n#endif", "#if NEVER")]
+    public async Task Code_that_can_switch_off_an_unchanged_assertion_is_held_and_passes_only_after_a_person_approves_it(string to, string added)
+    {
+        var store = NewStore();
+        void Add(string worktree) => Loosen(worktree, "Assert.Equal(2, Old.Two());", to);
+
+        // The task line does not approve it, as it does not approve a removed assertion.
+        var result = await RunFixAsync(Add, defaultPipeline: true, approvals: store, taskText: $"\nAllowed assertion changes: {OldPath}\n");
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains($"{OldPath}: `Assert.Equal(2, Old.Two());` -> `{added} \u2026 Assert.Equal(2, Old.Two());` in `public void Two()`: with the added code the assertion may no longer run or fail",
+            result.AssertionChangeReason, StringComparison.Ordinal);
+
+        Assert.True(store.Approve("001", DateTimeOffset.UtcNow));
+        Assert.Equal(ImplementOutcome.Published, (await RunFixAsync(Add, defaultPipeline: true, approvals: store)).Outcome);
+    }
+
     [Fact]
     public async Task An_approved_removal_does_not_cover_a_further_removal()
     {

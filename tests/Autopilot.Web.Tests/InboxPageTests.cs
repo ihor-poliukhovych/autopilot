@@ -566,7 +566,8 @@ public sealed class InboxPageTests
         export const calls = [];
         const removal = (test, testGone) => [{ file: 'tests/T.cs', old: 'Assert.True(x);', new: '', test, testGone }];
         const parked = (id, changes) => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z', parkReason: 'Held.', leftover: 'Held.', question: null, assertionChanges: changes });
-        let items = [parked('30', removal('public void A()')), parked('31', removal('public void B()', true))];
+        let items = [parked('30', removal('public void A()')), parked('31', removal('public void B()', true)),
+          parked('32', [{ file: 'tests/T.cs', old: 'Assert.True(y);', new: 'return; … Assert.True(y);', test: 'public void C()', switchedOff: true }])];
         export const get = async url => (url.includes('/inbox/') ? [] : url.endsWith('/inbox') ? items : {});
         export const post = async () => ({});
         export const put = async () => ({});
@@ -587,6 +588,7 @@ public sealed class InboxPageTests
         var lists = string.Join('\n', v.GetProperty("lists").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("(removed) in public void A()", lists, StringComparison.Ordinal);
         Assert.Contains("in public void B(): this test method no longer exists", lists, StringComparison.Ordinal);
+        Assert.Contains("in public void C(): with the added code the assertion may no longer run or fail", lists, StringComparison.Ordinal);
         Assert.Contains("A removed assertion counts as an edit.", v.GetProperty("sentences")[0].GetString(), StringComparison.Ordinal);
     }
 

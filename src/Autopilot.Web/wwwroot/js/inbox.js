@@ -201,7 +201,7 @@ export function shortReason(item) {
 export function decideLine(item) {
   if (item.kind === 'parked') {
     if (item.assertionChanges?.length) {
-      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. Decide whether this change is wanted: approve it, or send the task back with a note.`;
+      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. So does added code that can keep one from running or failing. Decide whether this change is wanted: approve it, or send the task back with a note.`;
     }
     const why = shortReason(item);
     if (why) return `#${item.id}: ${why}`;
@@ -230,7 +230,7 @@ const decideP = item => {
 
 /** The same changed assertions in several tasks: one key, null for a task without held changes. */
 const changeKey = item => (item.kind === 'parked' && item.assertionChanges?.length
-  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new, c.test ?? '', !!c.testGone, c.unidentified ?? '', !!c.changedSinceApproval]).sort()) : null);
+  ? JSON.stringify(item.assertionChanges.map(c => [c.file, c.old, c.new, c.test ?? '', !!c.testGone, !!c.switchedOff, c.unidentified ?? '', !!c.changedSinceApproval]).sort()) : null);
 
 const testNames = changes => [...new Set(changes.map(c => String(c.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')))].join(', ');
 
@@ -244,7 +244,8 @@ const testOf = c => {
 
 const assertionList = changes => h('ul', { class: 'w-why wrap', 'data-part': 'assertion-changes' }, ...changes.map(c =>
   h('li', {}, `${c.file}: `, h('code', { class: 'ac-old' }, c.old), ...(c.new ? [' → ', h('code', { class: 'ac-new' }, c.new)] : [' (removed)']),
-    ...testOf(c), ...(c.testGone ? [': this test method no longer exists'] : []))));
+    ...testOf(c), ...(c.testGone ? [': this test method no longer exists'] : []),
+    ...(c.switchedOff ? [': with the added code the assertion may no longer run or fail'] : []))));
 
 /** What the pool is doing, from GET pool/status: the dot (none when unknown), the state's words and the count. */
 function poolLineOf(status) {

@@ -269,7 +269,7 @@ internal static partial class AssertionStatements
     }
 
     // For each opening bracket the index of the one that closes it, or -1. One that nothing closes does not take the bracket of another.
-    private static int[] Closings(char[] mask)
+    internal static int[] Closings(char[] mask)
     {
         var close = new int[mask.Length];
         Array.Fill(close, -1);
@@ -302,7 +302,7 @@ internal static partial class AssertionStatements
 
     // A part of the file without its comments: the key has no whitespace outside strings and no trailing comma, the shown text
     // one space where there was whitespace.
-    private static (string Key, string Shown) Compact(string text, char[] mask, int from, int to)
+    internal static (string Key, string Shown) Compact(string text, char[] mask, int from, int to)
     {
         var key = new StringBuilder();
         var shown = new StringBuilder();
