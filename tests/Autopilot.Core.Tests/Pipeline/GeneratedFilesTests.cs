@@ -83,6 +83,60 @@ public sealed class GeneratedFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task What_was_uncommitted_before_the_commands_is_left_out_of_the_commit()
+    {
+        var git = await CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(_repo, "stray [1].cs"), "stray\n");
+        Directory.CreateDirectory(Path.Combine(_repo, "extra"));
+        await File.WriteAllTextAsync(Path.Combine(_repo, "extra", "b.cs"), "stray\n");
+
+        var none = await GeneratedFiles.RunAsync(git, ["gen docs"], _repo, NoEnvironment, (_, _, _, _, _) => Task.FromResult(Done(0)));
+        var some = await GeneratedFiles.RunAsync(git, ["gen docs"], _repo, NoEnvironment, (_, dir, _, _, _) =>
+        {
+            File.WriteAllText(Path.Combine(dir, "SETTINGS.md"), "new\n");
+            File.WriteAllText(Path.Combine(dir, "NEW.md"), "new\n");
+            return Task.FromResult(Done(0));
+        });
+
+        Assert.Null(none.Commit);
+        Assert.NotNull(some.Commit);
+        Assert.Equal(["NEW.md", "SETTINGS.md"], (await GitAsync("show", "--format=", "--name-only", "HEAD")).Split('\n', StringSplitOptions.TrimEntries));
+        Assert.True(File.Exists(Path.Combine(_repo, "stray [1].cs")));
+    }
+
+    [Fact]
+    public async Task Discarded_changes_leave_nothing_behind_that_a_new_ignore_file_hides()
+    {
+        var git = await CreateAsync();
+        var head = await GitAsync("rev-parse", "HEAD");
+        void Write(string path, string text)
+        {
+            var full = Path.Combine(_repo, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+
+        Write(".git/info/exclude", "obj/\n");
+        Write("SETTINGS.md", "changed\n");
+        Write("src/.gitignore", "Hidden.cs\ndeep/.gitignore\n");
+        Write("src/Hidden.cs", "x\n");
+        Write("src/deep/.gitignore", "Deeper.cs\n");
+        Write("src/deep/Deeper.cs", "x\n");
+        Write("obj/kept.txt", "x\n");
+        Write("node_modules/x/index.js", "x\n");
+        Directory.CreateDirectory(Path.Combine(_repo, "inner"));
+        await GitClient.RunAsync(Path.Combine(_repo, "inner"), ["init", "-q"]);
+
+        await git.DiscardChangesAsync(_repo, head);
+
+        Assert.Equal("old\n", await File.ReadAllTextAsync(Path.Combine(_repo, "SETTINGS.md")));
+        Assert.False(Directory.Exists(Path.Combine(_repo, "src")));
+        Assert.False(Directory.Exists(Path.Combine(_repo, "inner")));
+        Assert.True(File.Exists(Path.Combine(_repo, "obj", "kept.txt")));
+        Assert.True(File.Exists(Path.Combine(_repo, "node_modules", "x", "index.js")));
+    }
+
+    [Fact]
     public async Task A_failed_command_is_named_in_a_failure_and_the_other_commands_still_run()
     {
         var git = await CreateAsync();

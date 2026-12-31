@@ -12,8 +12,8 @@ public sealed record RegenerateOutcome(string? Commit, IReadOnlyList<string> Fai
 
 /// <summary>
 /// Regenerates the reference files a project generates from its code (<c>commands.regenerate</c>, #659), so a draft never
-/// needs a person to regenerate them after the base moved. Every command runs in the worktree; files that changed are
-/// committed on their own as <see cref="CommitMessage"/>. A command that fails is not a reason to stop: it becomes
+/// needs a person to regenerate them after the base moved. Every command runs in the worktree; files the commands changed are
+/// committed on their own as <see cref="CommitMessage"/>; a file that was uncommitted before them is left out. A command that fails is not a reason to stop: it becomes
 /// a finding of the gate that names the command.
 /// </summary>
 public static partial class GeneratedFiles
@@ -30,6 +30,8 @@ public static partial class GeneratedFiles
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(run);
+        // What was already uncommitted is not the work of a command: no reviewer reads this commit, so it stays out.
+        var before = await git.UncommittedPathsAsync(worktree, ct).ConfigureAwait(false);
         var failures = new List<string>();
         foreach (var raw in commands ?? [])
         {
@@ -56,7 +58,7 @@ public static partial class GeneratedFiles
             }
         }
 
-        var commit = await git.CommitAllAsync(worktree, CommitMessage, ct, dropRunOutput: true).ConfigureAwait(false);
+        var commit = await git.CommitAllAsync(worktree, CommitMessage, ct, dropRunOutput: true, leaveOut: before).ConfigureAwait(false);
         return new RegenerateOutcome(commit, failures);
     }
 

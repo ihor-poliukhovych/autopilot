@@ -55,7 +55,10 @@ public sealed partial class AutopilotPipeline
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
             // Also when the agent kept only this task's version, which changes no file: the merge is recorded, and the reviewer reads what it drops.
-            await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
+            // An agent that committed the merge itself leaves nothing to record.
+            _ = await GitClient.MergeInProgressAsync(worktree, ct).ConfigureAwait(false)
+                ? await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false)
+                : await _git.CommitAllAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
             if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
             {
                 return (current, true);

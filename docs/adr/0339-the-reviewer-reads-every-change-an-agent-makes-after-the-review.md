@@ -29,7 +29,8 @@ Whatever an agent commits after the review step is read before the gate builds i
   the earlier one is not shown and auto-merge is held (ADR 0247).
 
 A round in which the implementer says that the check still fails is rejected on the facts the gate has (ADR 0052), so nobody reads it. A
-merge that git makes without an agent, a renumbered decision record (ADR 0053) and regenerated files need no new review.
+merge that git makes without an agent, a renumbered decision record (ADR 0053) and regenerated files need no new
+review. The commit of regenerated files holds only what the commands changed.
 
 ## Consequences
 
