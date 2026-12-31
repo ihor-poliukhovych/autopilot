@@ -1120,16 +1120,16 @@ public sealed class GitClient
     internal static readonly string[] DiffPrefixes = ["--src-prefix=a/", "--dst-prefix=b/"];
 
     // Between two commits every change counts, a moved submodule too: diff.ignoreSubmodules and the "ignore" of .gitmodules do not leave it out.
-    private const string AllSubmodules = "--ignore-submodules=none";
+    internal const string AllSubmodules = "--ignore-submodules=none";
 
     /// <summary>Unified diff between two revisions, with rename detection. The names carry the prefixes <c>a/</c> and <c>b/</c>, whatever the owner's git settings say.</summary>
     public Task<string> GetDiffAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
-        RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", AllSubmodules, .. DiffPrefixes, "-M", baseRevision, headRevision], ct);
+        RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", AllSubmodules, .. DiffPrefixes, "-M", baseRevision, headRevision], ct);
 
     /// <summary>The diff between two revisions, limited to <paramref name="paths"/> (exact paths, not patterns).</summary>
     public Task<string> GetDiffAsync(string baseRevision, string headRevision, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath,
-            ["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", AllSubmodules, .. DiffPrefixes, baseRevision, headRevision, "--", .. paths], ct);
+            ["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", AllSubmodules, .. DiffPrefixes, baseRevision, headRevision, "--", .. paths], ct);
 
     /// <summary>Every changed file between two revisions with added and removed line counts.</summary>
     public async Task<IReadOnlyList<FileChange>> GetChangesAsync(string baseRevision, string headRevision, CancellationToken ct = default)
@@ -1340,7 +1340,7 @@ public sealed class GitClient
         {
             ["GIT_TERMINAL_PROMPT"] = "0",
             ["LC_ALL"] = "C",
-            // A diff reads the objects a push sends, not local replacements of them (refs/replace).
+            // Every git command reads the objects a push sends, not local replacements of them (refs/replace).
             ["GIT_NO_REPLACE_OBJECTS"] = "1",
         };
         if (environment is not null)

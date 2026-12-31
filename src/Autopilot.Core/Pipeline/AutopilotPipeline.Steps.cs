@@ -1138,7 +1138,7 @@ public sealed partial class AutopilotPipeline
             await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
             if (run.HeadCommit != gatedHead)
             {
-                run.ChangedPaths = PullRequests.AutoMergeRules.PathsOf(await p._git.GetChangesAsync(run.BaseCommit, run.HeadCommit, ct).ConfigureAwait(false));
+                run.ChangedPaths = await p.ChangedPathsAsync(run, ct).ConfigureAwait(false);
             }
 
             p.Write($"{id}: gate passed, publishing");

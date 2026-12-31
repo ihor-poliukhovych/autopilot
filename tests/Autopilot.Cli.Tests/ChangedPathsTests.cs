@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Gate.Detectors;
@@ -129,10 +130,14 @@ public sealed class ChangedPathsTests
         Assert.Contains("CLAUDE.md", await WhyNotAsync(repo, from), StringComparison.Ordinal);
     }
 
-    private sealed class Facts(TestRepo repo) : IGateFactsCollector
+    private sealed class Facts(TestRepo repo, Action? collected = null) : IGateFactsCollector
     {
-        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
-            new(await repo.Git.GetChangesAsync(baseCommit, headCommit, ct), new TestFacts(true, true, 1, 2, 0, "fake log"), evidence);
+        public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            var changes = await repo.Git.GetChangesAsync(baseCommit, headCommit, ct);
+            collected?.Invoke();
+            return new(changes, new TestFacts(true, true, 1, 2, 0, "fake log"), evidence);
+        }
     }
 
     private sealed class Publisher(IPublisher inner) : IPublisher
@@ -150,7 +155,6 @@ public sealed class ChangedPathsTests
     public async Task The_publisher_gets_the_files_the_gate_judged()
     {
         using var repo = await PipelineTests.CreateProjectAsync();
-        await repo.GitAsync("config", "diff.noprefix", "true");
         var publisher = new Publisher(new LocalPublisher(repo.Root));
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -170,5 +174,49 @@ public sealed class ChangedPathsTests
 
         Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
         Assert.Equal(["src/Calc.cs", "tests/CalcTests.cs"], publisher.Request!.ChangedPaths!.Order());
+    }
+
+    [Fact]
+    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name()
+    {
+        using var repo = await PipelineTests.CreateProjectAsync();
+        var publisher = new Publisher(new LocalPublisher(repo.Root));
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = PipelineTests.Config with { WritablePaths = ["src/**", "docs/**"] },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = new FakeAgentRunner((request, _) =>
+            {
+                switch (request.Role)
+                {
+                    case AgentRole.Triage:
+                        return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "A record" }, risk = "low" });
+                    case AgentRole.Implementer:
+                        Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "docs", "adr"));
+                        File.WriteAllText(Path.Combine(request.WorkingDirectory, "docs", "adr", "0001-mine.md"), "# 0001. Mine\n");
+                        return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "none" }, doubts = Array.Empty<string>() });
+                    default:
+                        return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+                }
+            }),
+            Publisher = publisher,
+            Git = repo.Git,
+            Facts = new Facts(repo, () =>
+            {
+                // Another task takes the number on the base branch while the gate builds.
+                repo.Write("docs/adr/0001-theirs.md", "# 0001. Theirs\n");
+                repo.GitAsync("add", "-A").GetAwaiter().GetResult();
+                repo.GitAsync("commit", "--quiet", "-m", "other task").GetAwaiter().GetResult();
+            }),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+        });
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
+        Assert.Equal(["docs/adr/0002-mine.md"], publisher.Request!.ChangedPaths);
     }
 }
