@@ -251,7 +251,7 @@ public sealed class PipelineGateFixTests
     }
 
     [Fact]
-    public async Task A_test_failure_at_the_gate_gives_a_fix_round_with_the_failing_output_and_the_reviewer_is_not_run_again()
+    public async Task A_test_failure_at_the_gate_gives_a_fix_round_with_the_failing_output_and_the_reviewer_reads_the_fix()
     {
         var (repo, pipeline, world, store) = await SetupAsync(new World { TestsFailUntilImplementerRun = 2 });
         using var _ = repo;
@@ -259,7 +259,7 @@ public sealed class PipelineGateFixTests
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
-        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "gate"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
         Assert.Contains("The test command failed", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Contains("expected 5 but got 4", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Equal("fixed-after-tests", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve).Outcome);
@@ -273,7 +273,7 @@ public sealed class PipelineGateFixTests
 
         await pipeline.ImplementAsync("001", CancellationToken.None);
 
-        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "gate"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
         Assert.Contains("Calc.Tests.Add", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.DoesNotContain("Old.Tests.AlreadyBroken", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Contains("out of scope", world.ImplementerPrompts[1], StringComparison.Ordinal);
