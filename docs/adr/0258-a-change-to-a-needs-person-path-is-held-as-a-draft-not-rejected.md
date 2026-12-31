@@ -32,7 +32,7 @@ therefore a failed attempt: the agent ran again, the retries were used up and th
   pull request link, the page shows "waiting for your review", no failure or retry is counted and the re-check leaves it.
 - With other findings the rules are unchanged: a fix round for those findings only, a rejection when they cannot be fixed.
   After a fix round the change ends as a draft waiting for a person.
-- `AutoMergeRules.WhyNot` refuses auto-merge when the diff touches a `MergeGate.NeedsPersonPaths` path, whatever the project's
+- `AutoMergeRules.WhyNot` refuses auto-merge when the gate's list of changed files has a `MergeGate.NeedsPersonPaths` path, whatever the project's
   `riskPaths` say. No such change merges without a person.
 
 ## Consequences

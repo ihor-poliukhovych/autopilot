@@ -21,7 +21,8 @@ With `modules.publisher.type` set to `github`, a task that passes the gate becom
 By default it never marks the pull request ready, approves it, merges it or sets auto-merge. A person reviews and merges.
 
 **Opt-in auto-merge (ADR 0235).** With `publisher.autoMerge: true` (default `false`) the publisher marks the pull request ready
-and runs `gh pr merge --auto --squash --delete-branch` when the change touches no `riskPaths`, the task has no held assertion
+and runs `gh pr merge --auto --squash --delete-branch` when the change touches no `riskPaths` and no path that always needs a person (`paths.needs-person`; the changed files are the
+gate's own list from git, and a change whose files are not known is not auto-merged), the task has no held assertion
 changes, is not held for a person as an answered security task (`security.answered-hold`,
 [ADR 0307](adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md))
 or because its Python tests were not run (`evidence.tests-not-run`,

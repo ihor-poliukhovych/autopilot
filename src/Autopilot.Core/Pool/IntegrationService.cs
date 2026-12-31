@@ -1136,9 +1136,9 @@ public sealed class IntegrationService(
             return null;
         }
 
-        var diff = await GitClient.RunAsync(git.RepositoryPath, ["diff", "--name-only", "--no-renames", $"{baseRef.Commit}...refs/heads/{info.Branch}"], ct).ConfigureAwait(false);
+        var diff = await GitClient.RunAsync(git.RepositoryPath, ["diff", "--name-only", "--no-renames", "-z", $"{baseRef.Commit}...refs/heads/{info.Branch}"], ct).ConfigureAwait(false);
         return diff.Succeeded
-            ? [.. diff.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]
+            ? [.. diff.StandardOutput.TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries)]
             : null;
     }
 

@@ -126,13 +126,13 @@ public sealed class PromptAndParserTests
 
             var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
             var low = new ChangeRating(ChangeRating.Low, "small");
-            var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, string.Empty, string.Empty, low, answeredSecurity: warning.Message);
+            var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, [], string.Empty, string.Empty, low, personHold: warning.Message);
             Assert.Contains("a person reviews the pull request", why, StringComparison.Ordinal);
-            Assert.Contains("made agent-ready by a person's answer", Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, string.Empty, string.Empty, answeredSecurity: warning.Message), StringComparison.Ordinal);
+            Assert.Contains("made agent-ready by a person's answer", Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, [], string.Empty, string.Empty, personHold: warning.Message), StringComparison.Ordinal);
 
             // Without the hold the result is the same as before.
-            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, string.Empty, string.Empty, low));
-            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, string.Empty, string.Empty));
+            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNotRated(options, "1", string.Empty, [], string.Empty, string.Empty, low));
+            Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "1", string.Empty, [], string.Empty, string.Empty));
         }
         finally
         {
@@ -517,14 +517,14 @@ public sealed class PromptAndParserTests
         Assert.Contains("design B", Assert.Single(review.Findings), StringComparison.Ordinal);
         Assert.Equal("the note asks for design B, the change builds design A", review.ContradictsPerson);
         var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
-        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, review.ContradictsPerson);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, [], string.Empty, string.Empty, null, review.ContradictsPerson);
         Assert.Contains("person's note", why, StringComparison.Ordinal);
 
         // Not set (flag false or absent): the verdict and auto-merge behave as before.
         Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": false, \"reason\": \"\"}}"), out var ok, out _));
         Assert.Equal(ReviewVerdict.Approve, ok.Verdict);
         Assert.Null(ok.ContradictsPerson);
-        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, ok.ContradictsPerson));
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, [], string.Empty, string.Empty, null, ok.ContradictsPerson));
     }
 
     [Fact]
@@ -532,12 +532,12 @@ public sealed class PromptAndParserTests
     {
         var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
         var diff = "diff --git a/src/Autopilot.Core/Prompts/reviewer.md b/src/Autopilot.Core/Prompts/reviewer.md\n--- a/src/Autopilot.Core/Prompts/reviewer.md\n+++ b/src/Autopilot.Core/Prompts/reviewer.md\n@@ -1 +1 @@\n-a\n+b\n";
-        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, string.Empty, string.Empty);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, ["src/Autopilot.Core/Prompts/reviewer.md"], string.Empty, string.Empty);
         Assert.StartsWith("not auto-merged:", why, StringComparison.Ordinal);
         Assert.Contains("reviewer.md", why, StringComparison.Ordinal);
 
         var other = diff.Replace("src/Autopilot.Core/Prompts/reviewer.md", "src/Other.cs", StringComparison.Ordinal);
-        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, string.Empty, string.Empty));
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, ["src/Other.cs"], string.Empty, string.Empty));
     }
 
     [Fact]

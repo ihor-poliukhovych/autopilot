@@ -34,4 +34,18 @@ public sealed partial class AutopilotPipeline
             Write($"{id}: the ADR numbers could not be checked before publishing: {ex.Message}");
         }
     }
+
+    // The files of the renumbered head. Not known when git fails: the change is published and waits for a person.
+    private async Task<IReadOnlyList<string>?> ChangedPathsAsync(StepRun run, CancellationToken ct)
+    {
+        try
+        {
+            return PullRequests.AutoMergeRules.PathsOf(await _git.GetChangesAsync(run.BaseCommit, run.HeadCommit, ct).ConfigureAwait(false));
+        }
+        catch (GitException ex)
+        {
+            Write($"{run.Id}: the changed files could not be read again: {ex.Message}");
+            return null;
+        }
+    }
 }

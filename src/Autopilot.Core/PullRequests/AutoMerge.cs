@@ -41,53 +41,40 @@ public sealed record AutoMergeOptions(
 /// <summary>The rules that decide whether a pull request may be merged without a person (ADR 0235). Plain code, no model.</summary>
 public static class AutoMergeRules
 {
-    /// <summary>The files a unified diff touches (new paths, and old paths of renames and deletions).</summary>
-    public static IReadOnlyList<string> TouchedPaths(string? diff)
+    /// <summary>The paths of the gate's own change list: every changed file, and the old name of a renamed one.</summary>
+    public static IReadOnlyList<string> PathsOf(IReadOnlyList<FileChange> changes)
     {
-        var paths = new List<string>();
-        foreach (var raw in (diff ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
-        {
-            string? path = null;
-            if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                var m = Regex.Match(raw, @"^diff --git a/(?<a>.+) b/(?<b>.+)$");
-                if (m.Success)
-                {
-                    paths.Add(m.Groups["a"].Value);
-                    path = m.Groups["b"].Value;
-                }
-            }
-            else if (raw.StartsWith("+++ b/", StringComparison.Ordinal) || raw.StartsWith("--- a/", StringComparison.Ordinal))
-            {
-                path = raw[6..];
-            }
-
-            if (path is { Length: > 0 })
-            {
-                paths.Add(path);
-            }
-        }
-
-        return [.. paths.Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
+        ArgumentNullException.ThrowIfNull(changes);
+        return [.. changes.SelectMany(c => new[] { c.Path, c.OldPath }).OfType<string>().Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
+
+    /// <summary>
+    /// The gate warnings that leave a published change to a person: <c>paths.needs-person</c> (ADR 0258), <c>security.answered-hold</c>
+    /// (ADR 0307) and <c>evidence.tests-not-run</c> (ADR 0336). None of them is ever auto-merged. Null when the decision has none.
+    /// </summary>
+    public static GateFinding? PersonHold(GateDecision? decision) =>
+        decision?.Warnings.FirstOrDefault(w => w.RuleId is Pipeline.NeedsPersonHold.Rule or AnsweredSecurityRule or MergeGate.TestsNotRunRule);
 
     /// <summary>The warning rule of a security task a person answered or commented on (ADR 0307): a person reviews its pull request.</summary>
     public const string AnsweredSecurityRule = "security.answered-hold";
 
-    /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson, answeredSecurity);
+    /// <summary>
+    /// Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.
+    /// <paramref name="changedPaths"/> is what <see cref="PathsOf"/> gives; null (not known) is never auto-merged.
+    /// </summary>
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, IReadOnlyList<string>? changedPaths, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? personHold = null)
+        => Decide(options, taskId, diff, changedPaths, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson, personHold);
 
     /// <summary>The same decision plus ADR 0246: only a change rated low shipping risk is merged without a person; a missing, medium or high rating names itself in the reason.</summary>
-    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? answeredSecurity = null)
-        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson, answeredSecurity);
+    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, IReadOnlyList<string>? changedPaths, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null, string? personHold = null)
+        => Decide(options, taskId, diff, changedPaths, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson, personHold);
 
-    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson, string? answeredSecurity)
+    private static string? Decide(AutoMergeOptions options, string taskId, string diff, IReadOnlyList<string>? changedPaths, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson, string? personHold)
     {
-        // ADR 0307: a held security task waits for a person's review, never auto-merged.
-        if (!string.IsNullOrWhiteSpace(answeredSecurity))
+        // The gate left the change to a person (see PersonHold): never auto-merged, whatever the rules below find.
+        if (!string.IsNullOrWhiteSpace(personHold))
         {
-            return $"not auto-merged, a person reviews the pull request: {answeredSecurity}";
+            return $"not auto-merged, a person reviews the pull request: {personHold}";
         }
 
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
@@ -96,14 +83,20 @@ public static class AutoMergeRules
             return $"not auto-merged: the change contradicts a person's note or recorded answer ({contradictsPerson}); a person decides";
         }
 
+        // The paths come from git as a list, not from the diff text, which follows the owner's git settings and quotes some names.
+        if (changedPaths is null)
+        {
+            return "not auto-merged: the list of changed files is not known, a person reviews it";
+        }
+
         // ADR 0252: a change to a built-in needs-person path is held for a person, whatever the project's risk paths say.
-        var needsPerson = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, MergeGate.NeedsPersonPaths)).ToList();
+        var needsPerson = changedPaths.Where(p => GlobMatcher.IsMatch(p, MergeGate.NeedsPersonPaths)).ToList();
         if (needsPerson.Count > 0)
         {
             return $"not auto-merged: the change touches a path that always needs a person ({string.Join(", ", needsPerson.Take(5))}{(needsPerson.Count > 5 ? ", ..." : string.Empty)}), a person reviews it";
         }
 
-        var risk = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
+        var risk = changedPaths.Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
         if (risk.Count > 0)
         {
             return $"not auto-merged: the change touches a risk path ({string.Join(", ", risk.Take(5))}{(risk.Count > 5 ? ", ..." : string.Empty)}), a person reviews it";
