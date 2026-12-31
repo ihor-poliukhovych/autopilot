@@ -91,7 +91,8 @@ public static partial class AdrNumberRepair
     }
 
     // Moves the records, rewrites what refers to them on the lines the task added (lines that <lineBase> does not have) and commits.
-    private static async Task ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, CancellationToken ct)
+    // False when the commit holds something else: a hook of the repository changed it.
+    private static async Task<bool> ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, CancellationToken ct)
     {
         // The files that differ from the line base are the only ones that can hold a line of the task.
         var changed = (await OutputAsync(worktree, ["-c", "core.quotepath=false", "diff", "--name-only", lineBase, "HEAD"], ct).ConfigureAwait(false) ?? string.Empty)
@@ -120,6 +121,7 @@ public static partial class AdrNumberRepair
         }
 
         await CheckedAsync(worktree, ["add", "--", .. touched], ct).ConfigureAwait(false);
+        var intended = await OutputAsync(worktree, ["write-tree"], ct).ConfigureAwait(false);
         var message = "docs(adr): renumber " + string.Join(", ", moves.Select(m => $"{m.OldNumber} to {m.NewNumber}"));
         // The commit is a commit like any other: its hooks check it, with the narrow environment (ADR 0327).
         var commit = await git.RunCommitAsync(worktree,
@@ -128,6 +130,8 @@ public static partial class AdrNumberRepair
         {
             throw new GitException($"git commit failed while renumbering an ADR: {commit.StandardError.Trim()}");
         }
+
+        return intended is { Length: > 0 } && await OutputAsync(worktree, ["rev-parse", "HEAD^{tree}"], ct).ConfigureAwait(false) == intended;
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);

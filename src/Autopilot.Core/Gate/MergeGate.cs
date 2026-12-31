@@ -20,6 +20,7 @@ public static class MergeGate
     [
         // An agent and git read these in every folder (ADR 0341).
         "**/CLAUDE.md",
+        "**/CLAUDE.local.md",
         "**/AGENTS.md",
         "**/.claude/**",
         ".github/workflows/**",

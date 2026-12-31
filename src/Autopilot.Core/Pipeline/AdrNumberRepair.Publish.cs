@@ -45,9 +45,10 @@ public static partial class AdrNumberRepair
     /// run (<paramref name="reserved"/>), move to the next free number and are committed on their own as
     /// <c>docs(adr): renumber NNNN to MMMM</c>. File name, heading, index row and the references in the files the
     /// branch changed follow. A project without the folder, or a branch that added no record, changes nothing.
-    /// Returns the numbers the branch's records hold afterwards.
+    /// Returns the numbers the branch's records hold afterwards, and whether the new commit holds something else than the
+    /// renumbering, because a commit hook of the repository changed or added a file.
     /// </summary>
-    public static async Task<(IReadOnlyList<AdrRenumbering> Moved, IReadOnlyList<string> Held)> EnsureFreeAsync(
+    public static async Task<(IReadOnlyList<AdrRenumbering> Moved, IReadOnlyList<string> Held, bool ChangedByHook)> EnsureFreeAsync(
         GitClient git, string worktree, string adrPath, string baseRevision, IReadOnlySet<string> reserved, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(git);
@@ -55,14 +56,14 @@ public static partial class AdrNumberRepair
         var folder = (adrPath ?? string.Empty).Replace('\\', '/').Trim('/');
         if (folder.Length == 0 || !Directory.Exists(Path.Combine(worktree, folder)))
         {
-            return ([], []);
+            return ([], [], false);
         }
 
         var baseCommit = await ResolveAsync(worktree, baseRevision, ct).ConfigureAwait(false);
         var head = await ResolveAsync(worktree, "HEAD", ct).ConfigureAwait(false);
         if (baseCommit is null || head is null)
         {
-            return ([], []);
+            return ([], [], false);
         }
 
         var mergeBase = await OutputAsync(worktree, ["merge-base", head, baseCommit], ct).ConfigureAwait(false) is { Length: > 0 } found ? found : null;
@@ -72,7 +73,7 @@ public static partial class AdrNumberRepair
         var mine = onDisk.Where(n => !atBase.Contains(n) && !atMergeBase.Contains(n)).ToList();
         if (mine.Count == 0)
         {
-            return ([], []);
+            return ([], [], false);
         }
 
         var takenOnBase = atBase.Select(Number).ToHashSet(StringComparer.Ordinal);
@@ -99,10 +100,10 @@ public static partial class AdrNumberRepair
 
         if (moves.Count == 0)
         {
-            return ([], held);
+            return ([], held, false);
         }
 
-        await ApplyAsync(git, worktree, folder, moves, mergeBase ?? baseCommit, ct).ConfigureAwait(false);
-        return (moves.Select(m => new AdrRenumbering($"{folder}/{m.OldName}", $"{folder}/{m.NewName}", m.OldNumber, m.NewNumber)).ToList(), held);
+        var asIntended = await ApplyAsync(git, worktree, folder, moves, mergeBase ?? baseCommit, ct).ConfigureAwait(false);
+        return (moves.Select(m => new AdrRenumbering($"{folder}/{m.OldName}", $"{folder}/{m.NewName}", m.OldNumber, m.NewNumber)).ToList(), held, !asIntended);
     }
 }

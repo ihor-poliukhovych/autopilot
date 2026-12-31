@@ -1113,10 +1113,10 @@ public sealed partial class AutopilotPipeline
             }
 
             var gatedHead = run.HeadCommit;
-            await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
+            var judged = await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
             if (run.HeadCommit != gatedHead)
             {
-                run.ChangedPaths = await p.ChangedPathsAsync(run, ct).ConfigureAwait(false);
+                run.ChangedPaths = judged ? await p.ChangedPathsAsync(run, ct).ConfigureAwait(false) : null;
             }
 
             p.Write($"{id}: gate passed, publishing");

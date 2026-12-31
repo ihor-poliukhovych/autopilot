@@ -177,16 +177,17 @@ public sealed class ChangedPathsTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(bool hookAddsAFile)
+    [InlineData(null)]
+    [InlineData("src/Added.cs")]
+    [InlineData("docs/adr/0002-mine.md")]
+    public async Task A_record_renumbered_after_the_gate_is_in_the_list_under_its_new_name(string? changedByHook)
     {
         using var repo = await PipelineTests.CreateProjectAsync();
-        if (hookAddsAFile)
+        if (changedByHook is not null)
         {
             var hook = Path.Combine(repo.Root, ".git", "hooks", "pre-commit");
             Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
-            File.WriteAllText(hook, "#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x > src/Added.cs; git add src/Added.cs; fi\n");
+            File.WriteAllText(hook, $"#!/bin/sh\nif [ -f docs/adr/0002-mine.md ]; then echo x >> {changedByHook}; git add {changedByHook}; fi\n");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -231,7 +232,7 @@ public sealed class ChangedPathsTests
 
         Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
         Assert.Equal(await repo.Git.GetCommitAsync(result.BranchName!), publisher.Request!.HeadCommit);
-        // A file the gate did not see: the list counts as not known, so the change is not auto-merged.
-        Assert.Equal(hookAddsAFile ? null : ["docs/adr/0002-mine.md"], publisher.Request.ChangedPaths);
+        // Something the gate did not see: the list counts as not known, so the change is not auto-merged.
+        Assert.Equal(changedByHook is null ? ["docs/adr/0002-mine.md"] : null, publisher.Request.ChangedPaths);
     }
 }

@@ -269,7 +269,7 @@ public sealed class AdrNumberRepairTests : IDisposable
         await GitAsync(repo, "checkout", "-q", "task");
         var git = new GitClient(repo);
 
-        var (moved, held) = await AdrNumberRepair.EnsureFreeAsync(git, repo, Adr, "main", new HashSet<string>());
+        var (moved, held, _) = await AdrNumberRepair.EnsureFreeAsync(git, repo, Adr, "main", new HashSet<string>());
 
         var one = Assert.Single(moved);
         Assert.Equal(("docs/adr/0047-x.md", "docs/adr/0048-x.md"), (one.From, one.To));

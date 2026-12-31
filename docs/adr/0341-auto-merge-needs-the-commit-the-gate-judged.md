@@ -19,9 +19,10 @@ folder.
 
 - `PublishRequest.HeadCommit` carries the commit the gate judged. When the pushed head is another commit, or the judged one is not
   known, `GitHubPublisher` does not turn auto-merge on and the reason names both. The pull request is published as usual.
-- A commit that renumbers a decision record becomes the judged one. The list of changed files is read again from it. When it holds a
-  file outside `adr.path` that the gate did not see, or the list cannot be read, the change waits for a person.
-- `MergeGate.NeedsPersonPaths` has `**/CLAUDE.md`, `**/AGENTS.md`, `**/.claude/**` and `**/.gitattributes`. This amends ADR 0252 and
+- A commit that renumbers a decision record becomes the judged one. The list of changed files is read again from it. When the
+  commit is not exactly the renumbering Autopilot staged (a commit hook changed it), or the list cannot be read, the change waits for a
+  person.
+- `MergeGate.NeedsPersonPaths` has `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/.claude/**` and `**/.gitattributes`. This amends ADR 0252 and
   ADR 0335; the effect stays the one of ADR 0258.
 
 Git commands of Autopilot ignore local replacements of commits (`git replace`), so the files and the diff are the ones that are pushed.
@@ -31,8 +32,7 @@ Git commands of Autopilot ignore local replacements of commits (`git replace`), 
 Good: a pull request that merges without a person holds the commit the gate judged.
 
 Bad: a project with agent instructions in subfolders gets a draft for a person when a task changes them.
-
-A commit hook that rewrites a file the gate already saw, in the commit that renumbers a record, is not noticed.
+A project whose commit hook reformats files gets a draft for a person when a renumbered record is reformatted.
 
 ## Alternatives considered
 
