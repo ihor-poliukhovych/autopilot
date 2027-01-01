@@ -28,7 +28,7 @@ class FakeElement extends FakeNode {
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
-  focus() {}
+  focus() { globalThis.__focused = this; }
   append(...items) {
     for (const item of items) {
       if (item instanceof FakeFragment) { const moved = [...item.children]; item.children = []; for (const m of moved) this.append(m); continue; }
@@ -227,6 +227,57 @@ switch (scenario) {
     stop();
     result = { openDetail: open.detail, openPanels: open.panels, rows: open.rows, clickedDetail: clicked.detail, clickedPanels: clicked.panels,
       selected: clicked.selected, closedDetail: closed.detail, closedPanels: closed.panels, closeLinks, lists: lists() };
+    break;
+  }
+  case 'phone': {
+    // Up to 900px an open task is its own history entry; "All tasks" and the back button show the list as it was left.
+    globalThis.matchMedia = q => ({ matches: q === '(max-width: 900px)' });
+    const entries = ['#/p/k/tasks'];
+    const win = { hash: '#/p/k/tasks' };
+    const handlers = [];
+    const scrolls = [];
+    globalThis.location = win;
+    let list = null; // a hidden list shortens the page, so the browser moves it to the top
+    Object.defineProperty(globalThis, 'scrollY', { configurable: true, get: () => (list?.hasClass('has-detail') ? 0 : 500) });
+    globalThis.scrollTo = (x, y) => scrolls.push(y);
+    globalThis.addEventListener = (t, fn) => { if (t === 'hashchange') handlers.push(fn); };
+    globalThis.removeEventListener = (t, fn) => { const i = handlers.indexOf(fn); if (i >= 0) handlers.splice(i, 1); };
+    let routed = 0;
+    globalThis.history = {
+      pushState: (_s, _t, hash) => { entries.push(hash); win.hash = hash; },
+      replaceState: (_s, _t, hash) => { entries[entries.length - 1] = hash; win.hash = hash; },
+      back: () => { entries.pop(); win.hash = entries[entries.length - 1]; let stopped = false; for (const fn of handlers) fn({ stopImmediatePropagation() { stopped = true; } }); if (!stopped) routed++; },
+    };
+    state.rich = true;
+    const { view, stop } = await mount([]);
+    const chip = key => view.querySelectorAll('.dd').find(d => d.getAttribute('data-filter') === key);
+    tick(chip('triage'), 'needs-human'); await settle();
+    const filtered = ids(view);
+    list = view.querySelectorAll('.tasks-layout')[0];
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
+    const layout = view.querySelectorAll('.tasks-layout')[0];
+    const top = view.querySelectorAll('.tasks-top')[0];
+    const open = { detail: layout.hasClass('has-detail'), topHidden: top.hasClass('has-detail'), links: view.querySelectorAll('.back-to-list').length, entries: entries.length, hash: win.hash };
+    view.querySelectorAll('.back-to-list')[0].fire('click'); await settle();
+    const back = { detail: layout.hasClass('has-detail'), ids: ids(view), entries: entries.length, routed, scrolls: [...scrolls] };
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
+    entries.pop(); win.hash = entries[entries.length - 1];
+    for (const fn of handlers) fn({ stopImmediatePropagation() {} }); await settle();     // the browser's back button
+    const button = { detail: layout.hasClass('has-detail'), ids: ids(view), scrolls: [...scrolls] };
+    // The panel's ✕ leaves no second list entry behind, and a double tap goes back once. Back is asynchronous in a browser.
+    const goBack = globalThis.history.back;
+    let backs = 0;
+    globalThis.history.back = () => { backs++; };
+    const first = view.querySelectorAll('.tt-item')[0];
+    const openedId = first.dataset.id;
+    first.fire('click'); await settle();
+    const focusOpen = globalThis.__focused?.hasClass('back-to-list') ?? false;
+    const cross = walk(view).find(e => e.getAttribute('data-action') === 'close-panel');
+    cross.fire('click'); cross.fire('click');
+    goBack(); await settle();
+    const closed = { detail: layout.hasClass('has-detail'), entries: entries.length, backs, focusOpen, focusRow: globalThis.__focused?.dataset.id === openedId && globalThis.__focused?.hasClass('tt-item') };
+    stop();
+    result = { filtered, open, back, button, closed, handlersAfterStop: handlers.length };
     break;
   }
   case 'panel-missing': {

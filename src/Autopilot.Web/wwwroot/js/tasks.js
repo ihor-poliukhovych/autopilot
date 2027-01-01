@@ -10,7 +10,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions
 import { expandedStore, findNode, isUngrouped } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth, listNavigation, allTasksLink } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -42,28 +42,33 @@ export async function render(ctx) {
   const editing = parseEditRoute(ctx.rest).edit;
   const layout = h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right);
   if (editing) layout.className += ' split';
-  const paintLayout = () => layout.classList.toggle('has-detail', !!sel.id);
-  paintLayout();
   // The stats and the filter row span the page above the list and the panel.
   const top = h('div', { class: 'tasks-top', 'data-part': 'tasks-top' });
+  const paintLayout = () => { layout.classList.toggle('has-detail', !!sel.id); top.classList.toggle('has-detail', !!sel.id); };
+  paintLayout();
   ctx.view.append(top, layout);
+  const listHash = `#/p/${encodeURIComponent(ctx.key)}/tasks`;
+  // Up to 900px the open task is its own history entry: back and "All tasks" show the same list where it was left.
+  const nav = listNavigation({ listHash, onList: () => select(null) });
 
   const select = async id => {
     const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
+    // Before the layout changes: hiding the list moves the page, and the place to come back to would be lost.
+    if (sel.id) nav.open(`${listHash}/${encodeURIComponent(sel.id)}`, sel.id); else replaceHash(listHash);
     paintLayout();
-    replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
     // The narrow list has other rows than the table: draw them again when the list changes shape.
     if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The panel shows at the top of its column; a task picked far down the list scrolls the page up to it (D-083).
-    if (sel.id) revealPanel(right);
+    if (sel.id) { revealPanel(right); nav.shown(right); } else nav.closed(() => left.querySelectorAll('.tt-item'));
   };
   sel.loadDetail = async () => {
     clear(right);
     if (!sel.id) return;
+    right.append(allTasksLink(listHash, () => nav.back()));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
-      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => nav.back() });
       right.append(renderShell(sel.id, opts));
       return;
     }
@@ -72,9 +77,10 @@ export async function render(ctx) {
     await renderTaskPanel({ ...ctx, view: box }, sel, () => sel.reloadList?.());
   };
   sel.open = select;
+  sel.close = () => nav.back();
   const stop = await renderList({ ...ctx, view: left, head: top }, sel, select);
   await sel.loadDetail();
-  return stop;
+  return () => { nav.stop(); if (typeof stop === 'function') stop(); };
 }
 
 function descendantIds(node, out = new Set()) {
@@ -768,7 +774,7 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.close(), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   // The panel is already drawn from the list item; a failed refresh keeps that first view.

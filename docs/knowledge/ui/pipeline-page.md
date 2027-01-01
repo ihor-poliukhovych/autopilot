@@ -22,6 +22,8 @@ table row, the compact list item, the mini stepper and its label, the stats, the
 - **Table** (no task open): Work item, Next, Autopilot steps, Cost, Last. The header sorts by column and the choice is
   kept per project (`autopilot.pipeline.columns.<key>`); with no choice the activity order applies. A refresh keeps the
   row order; only a page load or a header click sorts again.
+- **At 900 px and below** an open task replaces the list and its filters; a link "← All tasks" stands above the panel and,
+  like the browser's back button, shows the list again with the same filters and scroll (see `tasks-page.md`).
 - **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen. Each item is
   the one-line tree row of the Tasks list (`treeTaskRow` in `js/task-row.js`, task 586, `listItem` calls it): `#id`, the
   title on up to 2 lines (D-068), the `Last` age (`ageText`, the head of the list says `Work item` and `Last`) and the status
