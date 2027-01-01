@@ -150,6 +150,15 @@ async function page(rest = []) {
 }
 
 let result;
+// A fixed today: 6 Dec 2026, local noon. Only the no-argument Date is replaced. Returns the undo.
+function fixToday() {
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(2026, 11, 6, 12, 0, 0); }
+  };
+  return () => { globalThis.Date = RealDate; };
+}
+
 switch (scenario) {
   case 'tree': {
     routes = baseRoutes();
@@ -336,6 +345,7 @@ switch (scenario) {
     break;
   }
   case 'reader': {
+    fixToday(); // the entry below must not become "not reviewed" as the real date moves on
     const reader = await import(url('knowledge-reader.js'));
     const entries = {
       'docs/knowledge/coding-style.md': {
@@ -1036,11 +1046,7 @@ switch (scenario) {
     break;
   }
   case 'recent': {
-    // A fixed today: 6 Dec 2026, local noon. Only the no-argument Date is replaced.
-    const RealDate = Date;
-    globalThis.Date = class extends RealDate {
-      constructor(...a) { if (a.length) super(...a); else super(2026, 11, 6, 12, 0, 0); }
-    };
+    const restoreDate = fixToday();
     const dated = (path, title, kind, updated) => ({ ...entry(path, title, kind), updated });
     const treeOf = items => ({ roots: [folder('docs/knowledge', items)] });
     const rowsText = view => rowsOf(part(view, 'kb-tree')).map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent);
@@ -1086,7 +1092,7 @@ switch (scenario) {
       weekHelper: kbTree.changedThisWeek([{ path: 'a', title: 'A', updated: '2026-12-06' }, { path: 'b', title: 'B', updated: '2026-11-30' }, { path: 'c', title: 'C', updated: '2026-11-29' }], new Date()).map(e => e.path),
       flat: kbTree.flattenEntries(treeOf([dated('docs/knowledge/x.md', 'X', 'note', '2026-12-01'), entry('docs/knowledge/y.md', 'Y', 'note')]).roots).map(e => e.updated),
     };
-    globalThis.Date = RealDate;
+    restoreDate();
     break;
   }
   case 'ask-row':
