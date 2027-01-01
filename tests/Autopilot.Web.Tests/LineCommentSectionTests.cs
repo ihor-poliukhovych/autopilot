@@ -152,6 +152,16 @@ public sealed class LineCommentSectionTests
         Assert.Equal(0, r.GetProperty("selecting").GetInt32());
         Assert.Equal(0, r.GetProperty("mouse").GetInt32());
         Assert.Equal(0, r.GetProperty("readOnly").GetInt32());
+        Assert.Equal(0, r.GetProperty("clearing").GetInt32());
+    }
+
+    [Fact]
+    public void A_tap_or_plus_on_another_line_keeps_the_open_editor_and_its_unsaved_text()
+    {
+        var typed = Run("tap").GetProperty("typed");
+        Assert.Equal("half typed", typed.GetProperty("afterTap").GetString());
+        Assert.Equal("half typed", typed.GetProperty("afterPlus").GetString());
+        Assert.Equal(1, typed.GetProperty("editors").GetInt32());
     }
 
     [Fact]

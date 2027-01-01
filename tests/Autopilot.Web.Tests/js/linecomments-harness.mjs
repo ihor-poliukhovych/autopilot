@@ -270,7 +270,33 @@ if (scenario === 'tap') {
     root.querySelectorAll('.lc-line')[0].fire('click', { target: code });
     return root.querySelectorAll('.lc-editor').length;
   };
-  console.log(JSON.stringify({ phone: await opens(true, ''), selecting: await opens(true, 'one'), mouse: await opens(false, ''), readOnly: await opens(true, '', { canComment: false }) }));
+  const typed = async () => {
+    globalThis.matchMedia = () => ({ matches: true });
+    globalThis.getSelection = () => ({ toString: () => '' });
+    const root = await draw({});
+    const hint = root.querySelector('[data-part="lc-empty"]')?.textContent ?? null;
+    root.querySelectorAll('.lc-plus')[0].click();
+    const area = root.querySelector('.lc-text');
+    area.value = 'half typed';
+    const lines = root.querySelectorAll('.lc-line');
+    lines[lines.length - 1].fire('click', { target: root.querySelectorAll('.lc-code')[lines.length - 1] });
+    const afterTap = root.querySelector('.lc-text') === area && area.value;
+    const pluses = root.querySelectorAll('.lc-plus');
+    pluses[pluses.length - 1].click();
+    return { afterTap, afterPlus: root.querySelector('.lc-text') === area && area.value, editors: root.querySelectorAll('.lc-editor').length, hint };
+  };
+  const clearing = async () => {
+    globalThis.matchMedia = () => ({ matches: true });
+    const root = await draw({});
+    const line = root.querySelectorAll('.lc-line')[0];
+    const code = root.querySelectorAll('.lc-code')[0];
+    globalThis.getSelection = () => ({ toString: () => 'one' });
+    line.fire('pointerdown', { target: code });
+    globalThis.getSelection = () => ({ toString: () => '' });
+    line.fire('click', { target: code });
+    return root.querySelectorAll('.lc-editor').length;
+  };
+  console.log(JSON.stringify({ phone: await opens(true, ''), selecting: await opens(true, 'one'), mouse: await opens(false, ''), readOnly: await opens(true, '', { canComment: false }), clearing: await clearing(), typed: await typed() }));
   process.exit(0);
 }
 

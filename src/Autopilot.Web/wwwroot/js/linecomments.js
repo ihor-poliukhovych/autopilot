@@ -82,6 +82,15 @@ export function changedLines(key, run, options = {}) {
 
   const busyEditing = () => editing !== null || editingComment !== null;
 
+  // Opening another editor replaces the open one. When that one holds text that is not saved, it takes the focus and stays.
+  const keepsUnsaved = () => {
+    const area = busyEditing() ? root.querySelector('.lc-text') : null;
+    const before = state.comments.find(c => c.id === editingComment)?.text ?? '';
+    if (!area || area.value === before || !area.value.trim()) return false;
+    area.focus();
+    return true;
+  };
+
   // The 10 s read: it updates the comments, the mirror and the run state, but never an open editor or dialog.
   const refresh = async () => {
     if (!diff) return;
@@ -152,15 +161,17 @@ export function changedLines(key, run, options = {}) {
     try {
       const saved = await post(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}/mirror`);
       upsert(saved);
+      focusAfter = [statusOf(saved) === 'bad' ? 'lc-resend' : 'lc-edit', comment.id];
       say(saved.mirrorStatus === 'sent' ? `Sent to PR !${saved.pullRequestId}.` : 'Still not sent to the pull request.');
     } catch (err) { toast(err.message || 'The comment was not sent.', true); }
-    if (busyEditing()) stale = true; else draw();
+    if (busyEditing()) { stale = true; focusAfter = null; } else draw();
   };
 
   const remove = async comment => {
     try {
       await del(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}`);
       state = { ...state, comments: state.comments.filter(c => c.id !== comment.id) };
+      focusAfter = ['lc-add', lineKey(comment.file, comment.side, comment.line)];
       say('Comment deleted.');
     } catch (err) { toast(err.message || 'The comment was not deleted.', true); }
     draw();
@@ -180,11 +191,12 @@ export function changedLines(key, run, options = {}) {
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
         status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', 'data-key': comment.id, onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { editingComment = comment.id; draw(); } }, '✎'),
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { if (keepsUnsaved()) return; editing = null; editingComment = comment.id; draw(); } }, '✎'),
         h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', 'data-key': comment.id, onclick: () => remove(comment) }, 'Delete')));
   };
 
   const touch = () => globalThis.matchMedia?.('(hover: none), (max-width: 640px)').matches === true;
+  const selecting = () => String(globalThis.getSelection?.() ?? '') !== '';
 
   const row = (file, line) => {
     const anchor = anchorOf(line);
@@ -194,11 +206,14 @@ export function changedLines(key, run, options = {}) {
     const open = canComment && editing && editing.key === id;
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
     const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
-      onclick: () => { editing = { key: id }; draw(); } }, '+') : null;
-    // Without a mouse the whole line is the target: a tap on it does what its "+" does, unless text is being selected.
-    const tap = layout === 'change' && canComment && !open ? { onclick: ev => {
-      if (ev.target !== plus && touch() && !String(globalThis.getSelection?.() ?? '')) plus.click();
-    } } : {};
+      onclick: () => { if (keepsUnsaved()) return; editingComment = null; editing = { key: id }; draw(); } }, '+') : null;
+    // Without a mouse the whole line is the target: a tap on it does what its "+" does. Not while an editor is open (the
+    // tap only puts the keyboard away) and not while text is selected, also when this tap is what clears the selection.
+    let selected = false;
+    const tap = layout === 'change' && canComment && !open ? {
+      onpointerdown: () => { selected = selecting(); },
+      onclick: ev => { if (ev.target !== plus && touch() && !busyEditing() && !selected && !selecting()) plus.click(); },
+    } : {};
     return h('div', { class: `lc-row ${line.kind}${open ? ' lc-on' : ''}` },
       h('div', { class: 'lc-line', ...tap },
         h('span', { class: 'lc-add' }, plus),
@@ -226,7 +241,7 @@ export function changedLines(key, run, options = {}) {
   const localNote = () => (state.mirror.enabled ? null
     : h('div', { class: 'banner info', 'data-part': 'lc-local-note' }, 'Comments stay here and are not mirrored to the pull request.'));
   const emptyHint = () => (state.comments.length ? null
-    : h('p', { class: 'empty', 'data-part': 'lc-empty' }, 'No comments yet. Hover a line and press +, or Tab to it.'));
+    : h('p', { class: 'empty', 'data-part': 'lc-empty' }, layout === 'change' && touch() ? 'No comments yet. Tap a line to comment on it.' : 'No comments yet. Hover a line and press +, or Tab to it.'));
 
   // A drawing replaces every control, so the one that had the focus is found again by its action and key.
   const nameOf = el => JSON.stringify([el.getAttribute('data-action'), el.getAttribute('data-key')]);

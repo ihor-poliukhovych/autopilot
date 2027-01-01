@@ -2882,7 +2882,7 @@ button.more { font-size: 12px; }
   .lc-change .lc-files:not(.open) .lc-files-list { display: none; }
   .lc-change .lc-file-link { min-height: var(--h-control); align-items: center; }
   .lc-change .lc-fold { min-height: var(--h-control); }
-  .lc-change .lc-no { width: 32px; padding-right: 4px; }
+  .lc-change .lc-no { padding-right: 4px; } /* five digits fit */
   .lc-change .lc-path { flex: 1 1 calc(100% - 24px); } /* beside the caret; the marks and counts go under it */
 }
 /* Without a mouse a tap on the line opens the comment, so the "+" is a quiet mark and the lines keep their height. */

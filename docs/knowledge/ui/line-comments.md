@@ -26,7 +26,8 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
 - **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
   `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
   many comments the box holds, so a folded box does not hide them. A long line wraps. Without a mouse a
-  tap on a line opens its comment, unless text is being selected. Boxes are kept by path and occurrence:
+  tap on a line opens its comment, unless text is being selected or an editor is open. An editor with unsaved text is
+  never replaced by another one: it takes the focus. Boxes are kept by path and occurrence:
   a step that changed a file in two commits has two entries for it.
 - **Files without lines**: the marks come from git's header lines (`new file mode`, `deleted file mode`, `old mode`,
   `new mode`, `Binary files`), not from the hunk header. The box has a one-line note: binary, mode change, rename without a
