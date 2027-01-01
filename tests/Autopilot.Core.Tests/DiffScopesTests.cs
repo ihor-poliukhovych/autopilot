@@ -79,6 +79,27 @@ public sealed class DiffScopesTests : IDisposable
     }
 
     [Fact]
+    public async Task Every_scope_returns_its_files_parsed_into_numbered_lines()
+    {
+        await CommitAsync("base.txt", "one\ntwo\n", "unrecorded");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("base.txt", "one\nTWO\n", DiffScopes.Implement);
+        await CommitAsync("New.cs", "a\n", DiffScopes.SelfReview);
+
+        var whole = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 100_000);
+        Assert.Equal(["New.cs", "base.txt"], whole.Files.Select(f => f.Path).Order(StringComparer.Ordinal));
+        var changed = whole.Files.Single(f => f.Path == "base.txt");
+        Assert.Equal((1, 1), (changed.Added, changed.Removed));
+        var lines = changed.Hunks.SelectMany(h => h.Lines).ToList();
+        Assert.Contains(lines, l => l is { Kind: "del", OldNumber: 2, NewNumber: null, Text: "two" });
+        Assert.Contains(lines, l => l is { Kind: "add", OldNumber: null, NewNumber: 2, Text: "TWO" });
+
+        var review = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", "selfreview", 100_000);
+        Assert.Equal(["New.cs"], review.Files.Select(f => f.Path));
+    }
+
+    [Fact]
     public async Task A_scope_with_no_commits_is_not_offered_and_an_unknown_scope_falls_back_to_the_whole_branch()
     {
         await CommitAsync("base.txt", "base", "unrecorded");

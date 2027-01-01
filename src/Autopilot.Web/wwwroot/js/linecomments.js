@@ -1,6 +1,7 @@
 import { get, post, put as putRequest, del } from './api.js';
 import { h, put, clear, badge, toast } from './dom.js';
 import { notifyPending } from './nextbar.js';
+import { marksOf, groupByFolder } from './diffchange.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -33,14 +34,23 @@ export const canStartRework = (comments, busy) => pendingOf(comments).length > 0
 export const whereOf = c => `${c.file}:${c.line}`;
 
 /**
- * The 'Changed lines' section under the explainer frame. The app draws it itself: the frame is sandboxed.
- * It reads the run's diff lines once and the comments, mirror and run state again every 10 s; an open editor or dialog is
- * never rebuilt, because a read that arrives meanwhile waits until it is closed. The pending count goes to the next-step
- * bar (notifyPending), which starts the rework.
+ * The 'Changed lines' section, or (layout 'change') the one coloured change of the System diff tab. The app draws it
+ * itself: the explainer frame is sandboxed. It reads the run's diff lines once and the comments, mirror and run state
+ * again every 10 s; an open editor or dialog is never rebuilt, because a read that arrives meanwhile waits until it is
+ * closed. The pending count goes to the next-step bar (notifyPending), which starts the rework.
+ *
+ * Options (all optional): `layout: 'change'` draws the list of files and one folding box per file; `data` is a diff the
+ * caller has read already ({ files }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
+ * under a line (the parts other than the whole branch cannot name a line of the branch).
  */
-export function changedLines(key, run) {
-  const root = h('section', { class: 'lc', 'data-part': 'changed-lines', 'aria-label': 'Changed lines' });
+export function changedLines(key, run, options = {}) {
+  const layout = options.layout === 'change' ? 'change' : 'section';
+  const canComment = options.canComment !== false;
+  const root = h('section', { class: layout === 'change' ? 'lc lc-change' : 'lc', 'data-part': 'changed-lines', 'aria-label': layout === 'change' ? 'Change' : 'Changed lines' });
   const taskId = run.workItemId;
+  const folds = new Map(); // path -> open, kept over drawings
+  const boxes = new Map(); // path -> { box, head, body }, filled by each drawing
+  let filesOpen = false; // the fold of the list of files on a phone
   let diff = null;
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
@@ -57,7 +67,7 @@ export function changedLines(key, run) {
   const reload = async () => {
     show(h('p', { class: 'muted', 'data-part': 'lc-loading' }, 'Loading the changed lines…'));
     try {
-      const [d] = await Promise.all([get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`), readState()]);
+      const [d] = await Promise.all([options.data ? Promise.resolve(options.data) : get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`), readState()]);
       diff = d;
       draw();
     } catch (err) {
@@ -174,11 +184,11 @@ export function changedLines(key, run) {
   const row = (file, line) => {
     const anchor = anchorOf(line);
     const id = lineKey(file, anchor.side, anchor.line);
-    const here = state.comments.filter(c => c.file === file && c.side === anchor.side && c.line === anchor.line);
-    const open = editing && editing.key === id;
+    const here = canComment ? state.comments.filter(c => c.file === file && c.side === anchor.side && c.line === anchor.line) : [];
+    const open = canComment && editing && editing.key === id;
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
-    const plus = h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
-      onclick: () => { editing = { key: id }; draw(); } }, '+');
+    const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
+      onclick: () => { editing = { key: id }; draw(); } }, '+') : null;
     return h('div', { class: `lc-row ${line.kind}${open ? ' lc-on' : ''}` },
       h('div', { class: 'lc-line' },
         h('span', { class: 'lc-add' }, plus),
@@ -203,9 +213,96 @@ export function changedLines(key, run) {
       state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null);
   };
 
-  const draw = () => {
+  // The new drawing: the top bar, the list of files on the left and one folding box per file on the right.
+  const startRework = async trigger => {
+    const job = await reworkDialog({ key, taskId, list: pendingOf(state.comments), trigger });
+    if (job) { await readState().catch(() => { /* the next 10 s read shows the run */ }); draw(); }
+  };
+
+  const goTo = path => {
+    const target = boxes.get(path);
+    if (!target) return;
+    setOpen(path, true);
+    filesOpen = false;
+    if (typeof target.box.scrollIntoView === 'function') target.box.scrollIntoView({ block: 'start' });
+    target.head.focus();
+  };
+
+  const setOpen = (path, open) => {
+    folds.set(path, open);
+    const target = boxes.get(path);
+    if (!target) return;
+    target.body.hidden = !open;
+    target.head.setAttribute('aria-expanded', String(open));
+    target.caret.textContent = open ? '▾' : '▸';
+  };
+
+  const chips = marks => [
+    marks.isNew ? h('span', { class: 'lc-mark-chip new' }, 'new') : null,
+    marks.isDeleted ? h('span', { class: 'lc-mark-chip deleted' }, 'deleted') : null,
+    marks.isRenamed ? h('span', { class: 'lc-mark-chip renamed' }, 'renamed') : null,
+    marks.isTest ? h('span', { class: 'lc-mark-chip test' }, 'test') : null,
+  ];
+
+  const fileBox = f => {
+    const marks = marksOf(f);
+    const open = folds.has(f.path) ? folds.get(f.path) : !marks.isTest; // files of tests start folded
+    const caret = h('span', { class: 'lc-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸');
+    const head = h('button', { type: 'button', class: 'lc-file-head lc-fold', 'data-action': 'lc-fold', 'aria-expanded': String(open),
+      onclick: () => setOpen(f.path, !folds.get(f.path)) },
+    caret, h('span', { class: 'lc-path' }, marks.isRenamed ? `${f.oldPath} → ${f.path}` : f.path), ...chips(marks),
+    h('span', { class: 'lc-counts' }, h('span', { class: 'lc-n add' }, `+${f.added}`), ' ', h('span', { class: 'lc-n del' }, `−${f.removed}`)));
+    const body = h('div', { class: 'lc-file-body', hidden: !open },
+      ...(f.hunks.length ? f.hunks : []).map(hunk => h('div', { class: 'lc-hunk' },
+        h('div', { class: 'lc-hunk-head' }, hunk.header),
+        ...hunk.lines.map(line => row(f.path, line)))));
+    folds.set(f.path, open);
+    const box = h('div', { class: 'lc-file lc-box', 'data-file': f.path, 'data-test': String(marks.isTest) }, head, body);
+    boxes.set(f.path, { box, head, body, caret });
+    return box;
+  };
+
+  const fileList = files => {
+    const toggle = h('button', { type: 'button', class: 'bt lc-files-toggle', 'data-action': 'lc-files-toggle', 'aria-expanded': String(filesOpen) }, `Files (${files.length})`);
+    const nav = h('nav', { class: `lc-files${filesOpen ? ' open' : ''}`, 'data-part': 'lc-files', 'aria-label': 'Files' }, toggle,
+      h('div', { class: 'lc-files-list' }, ...groupByFolder(files).map(g => h('div', { class: 'lc-group', 'data-dir': g.dir },
+        h('div', { class: 'lc-dir' }, g.dir === '' ? '/' : `${g.dir}/`),
+        ...g.files.map(f => h('button', { type: 'button', class: 'lc-file-link', 'data-action': 'lc-goto', 'data-file': f.path, onclick: () => goTo(f.path) },
+          h('span', { class: 'lc-name' }, f.path.slice(g.dir === '' ? 0 : g.dir.length + 1)),
+          h('span', { class: 'lc-counts' }, h('span', { class: 'lc-n add' }, `+${f.added}`), ' ', h('span', { class: 'lc-n del' }, `−${f.removed}`))))))));
+    toggle.addEventListener('click', () => { filesOpen = !filesOpen; toggle.setAttribute('aria-expanded', String(filesOpen)); nav.classList.toggle('open', filesOpen); });
+    return nav;
+  };
+
+  const changeBar = () => {
+    const pending = pendingOf(state.comments).length;
+    const rework = h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy) }, 'Start rework');
+    rework.addEventListener('click', () => startRework(rework));
+    return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
+      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), pending === 1 ? ' comment not sent yet' : ' comments not sent yet'),
+      state.mirror.enabled ? badge(`Mirrored to PR !${state.mirror.pullRequestId}`, 'ok') : null,
+      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null,
+      rework);
+  };
+
+  const drawChange = () => {
     const files = diff.files || [];
+    boxes.clear();
+    show(
+      changeBar(),
+      canComment ? null : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments can be added in Whole branch only: the other parts cannot name the line.'),
+      h('div', { class: 'lc-layout' }, fileList(files), h('div', { class: 'lc-boxes', 'data-part': 'lc-boxes' }, ...files.map(fileBox))));
+    if (focusAfter) {
+      const target = [...root.querySelectorAll('[data-action="lc-add"]')].find(b => b.getAttribute('data-key') === focusAfter);
+      focusAfter = null;
+      if (target) target.focus();
+    }
+  };
+
+  const draw = () => {
     notifyPending(taskId, state.busy ? [] : pendingOf(state.comments));
+    if (layout === 'change') { drawChange(); return; }
+    const files = diff.files || [];
     show(
       h('h4', { class: 'sec' }, 'Changed lines ', h('span', { class: 'c' }, `${files.length} files · +${diff.added} −${diff.removed}`)),
       bar(),

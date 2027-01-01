@@ -9,9 +9,28 @@ roles: [implementer, reviewer]
 ---
 # Line comments on a diff and the rework run
 
-Task 213 (D-081, ADR 0035). The System diff tab of the shared detail panel keeps the raw diff and the explainer frame,
-and adds a "Changed lines" section under them. The app draws it itself (`js/linecomments.js`), because the explainer
+Task 213 (D-081, ADR 0035). The app draws the change itself (`js/linecomments.js`), because the explainer
 frame is sandboxed and cannot host an editor. Styles: the `#213` block (`lc-` classes) in `app.css`.
+
+## The System diff tab draws one change (task 1423)
+
+The tab no longer prints raw git text and no longer has a second "Changed lines" section. `GET /runs/<id>/diff?scope=`
+returns, next to the scopes and the raw text, `files`: the same diff parsed by `UnifiedDiffParser` (`ScopedDiff.Files`),
+for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` in `pipeline.js` draws `files` with
+`changedLines(key, run, { layout: 'change', data, canComment })`:
+
+- **Left**: the list of files grouped by folder with `+added −removed`; a click opens the file's box (if folded),
+  scrolls to it and focuses its head. At 640 px and below the list is a fold ("Files (N)") above the change.
+- **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
+  `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw.
+- **Lines**: old number, new number, a `+` / `−` sign and the added/removed colour; the sign stays, so colour is not the
+  only mark.
+- **Top bar**: how many comments are not sent yet, the mirror badge, and "Start rework" (the confirm dialog below).
+- **Comments** stand under their line and can be added, edited, deleted and sent as before. They are anchored to lines of
+  the whole branch, so the other scopes draw no "+" and no comments and say so.
+- The raw text is shown only when the answer has no parsed files or the drawing module cannot load. The old
+  "Changed lines" drawing (`changedLines(key, run)` without options) stays for its own tests and is not used by the tab.
+- Tests: `LineCommentSectionTests` (`change` and `scopes` scenarios), `DiffScopesTests`.
 
 ## Parts
 

@@ -973,29 +973,43 @@ export function rawDiff(key, run) {
   const bar = h('div', { class: 'bt-seg', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes', hidden: true });
   const body = h('pre', { class: 'raw-diff', 'data-part': 'raw-diff' }, 'Loading the diff…');
   const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
-  const show = scope => get(rawDiffUrl(key, run.id, scope)).then(r => {
-    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
-      'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
-    bar.hidden = !(r.scopes || []).length;
-    body.replaceChildren(r.diff || 'No changes in this scope.');
-    note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
-  }).catch(e => { body.replaceChildren(`The diff could not be read: ${e.message}`); });
+  const block = h('div', { class: 'raw-diff-block' }, bar, body, note);
+  let latest = 0;
+  // The server returns the parsed files of every scope; they are drawn as one coloured change with a list of files. The raw
+  // text is only the fallback for an answer without files (or when the drawing cannot load).
+  const drawn = async (r, scope) => {
+    if (!Array.isArray(r.files) || !r.files.length) return null;
+    const m = await import('./linecomments.js');
+    const data = { files: r.files, added: r.files.reduce((n, f) => n + f.added, 0), removed: r.files.reduce((n, f) => n + f.removed, 0) };
+    return m.changedLines(key, run, { layout: 'change', data, canComment: scope === 'whole' });
+  };
+  const show = scope => {
+    const mine = ++latest;
+    return get(rawDiffUrl(key, run.id, scope)).then(async r => {
+      if (mine !== latest) return;
+      bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
+        'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
+      bar.hidden = !(r.scopes || []).length;
+      note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
+      let view = null;
+      try { view = await drawn(r, r.scope || 'whole'); } catch { view = null; }
+      if (mine !== latest) return;
+      if (view) { block.replaceChildren(bar, view, note); return; }
+      body.replaceChildren(r.diff || 'No changes in this scope.');
+      block.replaceChildren(bar, body, note);
+    }).catch(e => { if (mine === latest) { body.replaceChildren(`The diff could not be read: ${e.message}`); block.replaceChildren(bar, body, note); } });
+  };
   show(null);
-  return h('div', { class: 'raw-diff-block' }, bar, body, note);
+  return block;
 }
 
-/** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
+/** The System diff tab: the change by scope (one coloured change, a list of files); the explainer page (frame and link) when one was generated. */
 export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
-  // The 'Changed lines' section loads on demand, like the other parts that only some tasks need.
-  const lines = h('div', { 'data-part': 'changed-lines-slot' });
-  // The section is optional: if its module fails to load the diff is still shown without it.
-  import('./linecomments.js').then(m => lines.append(m.changedLines(key, run))).catch(() => {});
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
     rawDiff(key, run),
     hasPage ? h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')) : null,
-    hasPage ? diffFrame(src) : null,
-    lines);
+    hasPage ? diffFrame(src) : null);
 }
 
 /**

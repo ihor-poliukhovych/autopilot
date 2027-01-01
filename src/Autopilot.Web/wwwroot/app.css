@@ -2847,6 +2847,35 @@ button.more { font-size: 12px; }
   #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
 }
 
+/* The System diff tab draws one change: a list of files on the left, one folding box per file on the right. */
+.lc-change .lc-layout { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: var(--sp-12); align-items: start; }
+.lc-change .lc-boxes { min-width: 0; }
+.lc-change .lc-files { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: var(--sp-8); }
+.lc-change .lc-files-toggle { display: none; }
+.lc-change .lc-dir { margin-top: var(--sp-8); font: 600 11.5px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.lc-change .lc-file-link { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 0; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: 12px/1.4 var(--mono); text-align: left; cursor: pointer; }
+.lc-change .lc-file-link:hover { background: var(--raised); }
+.lc-change .lc-file-link:focus-visible, .lc-change .lc-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.lc-change .lc-name { min-width: 0; overflow-wrap: anywhere; }
+.lc-change .lc-counts { flex: none; white-space: nowrap; }
+.lc-change .lc-n.add { color: var(--green); }
+.lc-change .lc-n.del { color: var(--red); }
+.lc-change .lc-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-height: 0; border: 0; border-radius: 0; color: var(--text); text-align: left; cursor: pointer; }
+.lc-change .lc-path { min-width: 0; overflow-wrap: anywhere; }
+.lc-change .lc-fold .lc-counts { margin-left: auto; }
+.lc-change .lc-file-body[hidden] { display: none; }
+.lc-change .lc-file-body .lc-hunk-head + .lc-row, .lc-change .lc-file-body .lc-row { min-width: 0; }
+.lc-mark-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 11px/18px var(--sans); color: var(--muted); }
+.lc-mark-chip.new { color: var(--green); border-color: var(--green); }
+.lc-mark-chip.deleted { color: var(--red); border-color: var(--red); }
+@media (max-width: 640px) {
+  .lc-change .lc-layout { grid-template-columns: minmax(0, 1fr); }
+  .lc-change .lc-files-toggle { display: block; width: 100%; min-height: var(--h-control); }
+  .lc-change .lc-files:not(.open) .lc-files-list { display: none; }
+  .lc-change .lc-file-link { min-height: var(--h-control); align-items: center; }
+  .lc-change .lc-fold { min-height: var(--h-control); }
+}
+
 /* Links and state pills. Placed after every page rule, before the settings section, so the one pill rule wins over the older per-element state colours. */
 .pill, .pill.pill { --pc: var(--muted); display: inline-flex; align-items: center; gap: 0; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: default; color: var(--pc); background: color-mix(in srgb, var(--pf, var(--pc)) 14%, transparent); }
 /* Elements whose exact class strings existing tests pin draw the same pill through these selectors. */

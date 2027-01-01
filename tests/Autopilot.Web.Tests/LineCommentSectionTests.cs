@@ -145,6 +145,84 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void The_change_view_lists_files_by_folder_folds_boxes_marks_files_and_keeps_comments_under_their_lines()
+    {
+        var r = Run("change");
+        static string[] Strs(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+        // Files of tests start folded; the others are open.
+        var folded = r.GetProperty("foldedBefore").EnumerateArray().ToDictionary(x => x[0].GetString()!, x => x[1].GetBoolean());
+        Assert.True(folded["tests/ATests.cs"]);
+        Assert.False(folded["src/A.cs"]);
+        Assert.Equal(["src", "lib", "tests"], r.GetProperty("groups").EnumerateArray().Select(g => g[0].GetString()!));
+        Assert.Equal(["src/A.cs", "src/B.cs", "src/Old.cs"], Strs(r.GetProperty("groups")[0][1]));
+        Assert.Equal("A.cs+1 −1", r.GetProperty("linkText").GetString());
+
+        Assert.Equal(["new"], Strs(r.GetProperty("marksNew")));
+        Assert.Equal(["deleted"], Strs(r.GetProperty("marksDeleted")));
+        Assert.Equal(["renamed"], Strs(r.GetProperty("marksRenamed")));
+        Assert.Equal(["test"], Strs(r.GetProperty("marksTest")));
+        Assert.Empty(r.GetProperty("marksPlain").EnumerateArray());
+        Assert.Contains("src/Moved.cs → lib/Moved.cs", r.GetProperty("renamedHead").GetString());
+
+        // Each line: old number, new number, sign, text.
+        var rows = r.GetProperty("rowsA").EnumerateArray().ToArray();
+        Assert.Equal(3, rows.Length);
+        Assert.Equal(["1", "1"], Strs(rows[0].GetProperty("nums")));
+        Assert.Equal(["2", ""], Strs(rows[1].GetProperty("nums")));
+        Assert.Equal(["", "2"], Strs(rows[2].GetProperty("nums")));
+        Assert.Equal("−", rows[1].GetProperty("mark").GetString());
+        Assert.Equal("+", rows[2].GetProperty("mark").GetString());
+        Assert.Contains("del", rows[1].GetProperty("cls").GetString());
+        Assert.Contains("add", rows[2].GetProperty("cls").GetString());
+        Assert.Equal("TWO", rows[2].GetProperty("code").GetString());
+
+        // A click in the list opens a folded box and focuses it; the head folds a box; a redrawing keeps both choices.
+        var go = r.GetProperty("afterGoto");
+        Assert.False(go.GetProperty("hidden").GetBoolean());
+        Assert.True(go.GetProperty("focus").GetBoolean());
+        Assert.Equal("true", go.GetProperty("expanded").GetString());
+        Assert.True(r.GetProperty("foldedA").GetBoolean());
+        Assert.True(r.GetProperty("afterRedrawFoldedA").GetBoolean());
+        Assert.False(r.GetProperty("afterRedrawTestHidden").GetBoolean());
+
+        // The one change has no second 'Changed lines' section; the top bar counts what is not sent and starts the rework.
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("title").ValueKind);
+        Assert.Contains("comments not sent yet", r.GetProperty("barText").GetString());
+        Assert.Equal("Start rework", r.GetProperty("reworkLabel").GetString());
+        Assert.False(r.GetProperty("reworkDisabled").GetBoolean());
+        Assert.Equal(2, r.GetProperty("commentsUnder").GetInt32());
+        Assert.True(r.GetProperty("plus").GetInt32() > 0);
+        Assert.True(r.GetProperty("navOpen").GetBoolean());
+
+        // A part that cannot name the line of the branch draws no "+" and no comment, and says why.
+        Assert.Equal(0, r.GetProperty("readOnlyPlus").GetInt32());
+        Assert.Equal(0, r.GetProperty("readOnlyComments").GetInt32());
+        Assert.Contains("Whole branch only", r.GetProperty("readOnlyNote").GetString());
+        Assert.True(r.GetProperty("readOnlyRows").GetInt32() > 0);
+    }
+
+    [Fact]
+    public void The_scope_switch_draws_every_part_as_the_same_change_and_only_the_whole_branch_takes_comments()
+    {
+        var r = Run("scopes");
+        var whole = r.GetProperty("whole");
+        Assert.Equal(["src/A.cs"], whole.GetProperty("files").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, whole.GetProperty("raw").GetInt32());
+        Assert.False(whole.GetProperty("text").GetBoolean());
+        Assert.Equal(1, whole.GetProperty("sections").GetInt32());
+        Assert.True(whole.GetProperty("plus").GetInt32() > 0);
+
+        var part = r.GetProperty("implement");
+        Assert.Equal(["src/Step.cs"], part.GetProperty("files").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["implement"], part.GetProperty("pressed").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, part.GetProperty("raw").GetInt32());
+        Assert.Equal(1, part.GetProperty("sections").GetInt32());
+        Assert.Equal(0, part.GetProperty("plus").GetInt32());
+        Assert.EndsWith("/runs/7/diff?scope=implement", r.GetProperty("asked").EnumerateArray().Last().GetString());
+    }
+
+    [Fact]
     public void A_diff_that_cannot_be_read_shows_the_servers_reason_and_Try_again_instead_of_an_empty_list()
     {
         var r = Run("error");

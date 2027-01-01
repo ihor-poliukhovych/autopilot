@@ -9,8 +9,11 @@ public sealed record ScopedCommit(string Kind, string Commit);
 /// <summary>A diff scope a person can pick: its id and the label shown on the System diff tab.</summary>
 public sealed record DiffScope(string Id, string Label);
 
-/// <summary>The raw diff of one scope. <see cref="Scopes"/> lists the scopes this run has, the whole branch first.</summary>
-public sealed record ScopedDiff(string Scope, IReadOnlyList<DiffScope> Scopes, string Diff, bool Truncated);
+/// <summary>
+/// The diff of one scope. <see cref="Scopes"/> lists the scopes this run has, the whole branch first. <see cref="Files"/> is
+/// the same text parsed by <see cref="UnifiedDiffParser"/>: the System diff tab draws it the same way for every scope.
+/// </summary>
+public sealed record ScopedDiff(string Scope, IReadOnlyList<DiffScope> Scopes, string Diff, bool Truncated, IReadOnlyList<DiffFileView> Files);
 
 /// <summary>
 /// The commits of a run, stored by step, so the System diff tab can show the whole branch or only what one step changed
@@ -110,6 +113,7 @@ public static class DiffScopes
         }
 
         var truncated = text.Length > maxChars;
-        return new ScopedDiff(chosen, scopes, truncated ? text[..maxChars] : text, truncated);
+        var shown = truncated ? text[..maxChars] : text;
+        return new ScopedDiff(chosen, scopes, shown, truncated, UnifiedDiffParser.Parse(shown));
     }
 }
