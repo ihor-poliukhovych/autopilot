@@ -2857,6 +2857,7 @@ button.more { font-size: 12px; }
 @media (max-width: 900px) {
   .tasks-layout.has-detail > .app-left, .tasks-top.has-detail,
   .pipeline-page.pipe-open > .pipeline-filters, .pipeline-page.pipe-open > .app-layout > .app-left { display: none; }
+  .pipeline-page.pipe-open > .app-layout { grid-template-columns: minmax(0, 1fr); }
   .tasks-layout.has-detail > .app-right, .pipeline-page.pipe-open > .app-layout > .app-right { display: block; }
   .tasks-layout.has-detail .back-to-list, .pipeline-page.pipe-open .back-to-list { display: flex; align-items: center; min-height: var(--h-touch); margin-bottom: var(--s2); color: var(--link); text-decoration: none; font-weight: 600; }
 }
