@@ -37,8 +37,8 @@ let open = null;
 /** The window over the page: the path, "Open the file" and a close button over the drawing. Escape or a click outside closes it. */
 export function openFileWindow(path, url, opener) {
   if (open) open.close(false);
-  const closeButton = h('button', { type: 'button', class: 'rf-close', 'aria-label': 'Close the window', onclick: () => close() }, '×');
-  const original = h('a', { class: 'btn sm rf-original', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the file ↗');
+  const closeButton = h('button', { type: 'button', class: 'bt i rf-close', 'aria-label': 'Close the window', onclick: () => close() }, '×');
+  const original = h('a', { class: 'bt rf-original', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the file ↗');
   const stage = h('div', { class: 'rf-stage' }, drawing(path, url, isHtml(path) ? 'rf-frame' : 'rf-img'));
   const box = h('div', { class: 'rf-window', role: 'dialog', 'aria-modal': 'true', 'aria-label': path, 'data-part': 'repo-file-window' },
     h('div', { class: 'rf-top' }, h('code', { class: 'rf-path' }, path), h('span', { class: 'rf-tools' }, original, closeButton)), stage);
@@ -76,8 +76,8 @@ export function repoFilePreview(key, taskId, path, { check = defaultCheck } = {}
   const stage = h('div', { class: 'desc-file-stage' });
   const caption = h('figcaption', {}, h('code', { class: 'desc-file-path' }, path));
   const figure = h('figure', { class: 'desc-mockup desc-file', 'data-part': 'repo-file-preview' }, stage, caption);
-  const enlarge = h('button', { type: 'button', class: 'sm', 'data-action': 'enlarge-file', onclick: () => openFileWindow(path, url, enlarge) }, 'Enlarge');
-  const original = h('a', { class: 'btn sm', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the file ↗');
+  const enlarge = h('button', { type: 'button', class: 'bt', 'data-action': 'enlarge-file', onclick: () => openFileWindow(path, url, enlarge) }, 'Enlarge');
+  const original = h('a', { class: 'bt', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the file ↗');
   Promise.resolve(check(url)).then(found => {
     if (found === false) {
       stage.append(h('p', { class: 'desc-file-missing muted', 'data-part': 'repo-file-missing' }, 'This file is not in the repository.'));
