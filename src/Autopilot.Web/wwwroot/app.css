@@ -1064,7 +1064,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .pdetail-line .train { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; }
 .pdetail-line a { color: var(--blue); }
 .pdetail-line .train:hover { text-decoration: underline; }
-.details-dlg .details-meta { margin: 0; }
+.details-dlg .details-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); } /* the window is outside .rp while it is open */
 .details-dlg .details-facts { min-width: 0; }
 .rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
