@@ -351,17 +351,6 @@ export function barModel(f, state = decide(f)) {
   return m;
 }
 
-/** The short reason under the first step of the stepper, for the states that have one (the old banner's `reason`). */
-export function stepReason(model) {
-  switch (model.state) {
-    case 'not-triaged': return 'Waiting for triage';
-    case 'ready': return 'Not in the pool';
-    case 'queued-paused': return model.say.includes('stopped') ? 'The pool is stopped' : 'The pool is paused';
-    case 'failed': return model.say;
-    default: return null;
-  }
-}
-
 // ---- drawing ----
 
 /** A POST that answers 404 marks its route missing: the button is hidden from then on. */
