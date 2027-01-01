@@ -265,14 +265,22 @@ export function changedLines(key, run, options = {}) {
   };
 
   // The one change: the top bar, the comments no drawn line can hold, the list of files and one folding box per file.
-  const view = changeView(row, placed);
+  // Unchanged lines are read from the head commit, so only the whole branch can show them (the other parts use the numbers of their own commits).
+  const runUrl = tail => `${base(key)}/runs/${encodeURIComponent(run.id)}/${tail}`;
+  const more = layout === 'change' && canComment ? {
+    cache: new Map(),
+    load: (path, first, last) => get(`${runUrl('diff-context')}?path=${encodeURIComponent(path)}&first=${first}&last=${last}`),
+  } : null;
+  // A very big change lists its files only: the lines of one file are read when it is opened.
+  const loadFile = (file, fileKey) => get(`${runUrl('diff-file')}?scope=${encodeURIComponent(options.scope || 'whole')}&path=${encodeURIComponent(file.path)}&occurrence=${encodeURIComponent(fileKey.slice(fileKey.lastIndexOf('#') + 1))}`);
+  const view = changeView(row, placed, { more, loadFile });
   const drawChange = () => {
     const had = focused();
     const files = diff.files || [];
     const rework = h('button', { type: 'button', class: 'bt', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy) }, 'Start rework');
     rework.addEventListener('click', () => startRework(rework));
     placed.clear();
-    const change = files.length ? view(files) : null;
+    const change = files.length ? view(files, { large: diff.large === true }) : null;
     const lost = canComment ? pendingOf(state.comments).filter(c => !placed.has(c.id)) : [];
     show(
       bar('not sent yet', rework),

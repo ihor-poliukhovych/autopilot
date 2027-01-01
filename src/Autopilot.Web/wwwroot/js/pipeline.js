@@ -991,7 +991,7 @@ export function rawDiff(key, run) {
     const whole = scope === 'whole';
     if (!Array.isArray(r.files)) return null;
     if (whole && (r.truncated || !r.files.length)) return change();
-    return r.files.length ? change({ data: { files: r.files }, canComment: whole }) : null;
+    return r.files.length ? change({ data: { files: r.files, large: r.large === true }, canComment: whole, scope }) : null;
   };
   const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
   const show = scope => {

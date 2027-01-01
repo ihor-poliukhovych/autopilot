@@ -54,6 +54,20 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   "Changed lines" drawing (`changedLines(key, run)` without options) stays for its own tests and is not used by the tab.
 - Tests: `LineCommentSectionTests` (the scenarios from `change` on), `DiffScopesTests`.
 
+## A very big change and unchanged lines (task 1424)
+
+- **Very big change.** With more than 100 files or 5,000 changed lines (`DiffScopes.MaxFiles`, `MaxChangedLines`) the answer of
+  `GET /runs/<id>/diff` has `large: true`, the files with counts and marks (`folded: true`, no `hunks`) and an empty `diff`. The tab
+  folds the files into folders (two path levels) with counts, a "Find a file by name" field, and loads a file when it is opened:
+  `GET /runs/<id>/diff-file?scope=&path=&occurrence=` returns that file parsed. A binary file, or one over 2,000 changed lines
+  (`MaxFileLines`, `tooBig`), says so in place of its lines and is not loaded.
+- **Unchanged lines.** The whole-branch scope draws a row "Show N unchanged lines" before the first, between and after the last
+  hunk (`gapsOf` in `diffchange.js`; the length of the file comes from `newLineCount`). `GET /runs/<id>/diff-context?path=&first=&last=`
+  reads them from the head commit of the run's branch through git (`GitClient.ReadBlobsAtAsync`), at most 500 lines per answer; a
+  binary file or one over 1 MB answers with `kind` `binary` or `toobig` and no lines.
+- **Refused paths.** Both endpoints refuse a path that is not a file of the change (including `..`, an absolute path or a drive
+  letter) with 400 or 404 and no content.
+
 ## Parts
 
 - **Diff lines**: `GET /api/projects/<key>/runs/<id>/diff-lines` (`DiffLineOperations.DiffLinesAsync`, parser

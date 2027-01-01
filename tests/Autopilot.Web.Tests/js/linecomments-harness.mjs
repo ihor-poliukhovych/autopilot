@@ -57,6 +57,15 @@ globalThis.fetch = async (url, options) => {
     const only = id === 'whole' ? diff.files : [{ ...diff.files[0], path: 'src/Step.cs', oldPath: 'src/Step.cs' }];
     return reply({ scope: id, scopes: [{ id: 'whole', label: 'Whole branch' }, { id: 'implement', label: 'Implement/Fix' }], diff: 'RAW GIT TEXT', truncated: false, files: only });
   }
+  if (method === 'GET' && path.includes('/diff-context?')) {
+    const u = new URL(path, 'http://x').searchParams;
+    const first = Number(u.get('first')); const last = Number(u.get('last'));
+    return reply({ path: u.get('path'), from: first, kind: 'text', total: 60, lines: Array.from({ length: last - first + 1 }, (_, i) => `text ${first + i}`) });
+  }
+  if (method === 'GET' && path.includes('/diff-file?')) {
+    const u = new URL(path, 'http://x').searchParams;
+    return reply({ path: u.get('path'), oldPath: u.get('path'), added: 1, removed: 0, hunks: [{ header: '@@ -1,1 +1,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 2, text: 'loaded ' + u.get('path') }] }] });
+  }
   if (method === 'GET' && path.includes('/rework-state')) return reply(server.state);
   if (method === 'POST' && path.endsWith('/line-comments')) {
     const saved = comment({ file: body.file, side: body.side, line: body.line, text: body.text.trim() });
@@ -531,6 +540,60 @@ if (scenario === 'scope-fails') {
   linesFail = true;
   const branchGone = snap(await open());
   console.log(JSON.stringify({ noBase, bothFail, afterRetry, cut, nothingFits, wholeCut, wholeNothingFits, wholeCutFails, branchGone }));
+}
+
+if (scenario === 'unchanged-lines') {
+  const ln = (kind, o, n, text) => ({ kind, oldNumber: o, newNumber: n, text });
+  const two = { path: 'src/X.cs', oldPath: 'src/X.cs', added: 2, removed: 1, newLineCount: 60, hunks: [
+    { header: '@@ -10,3 +10,3 @@', lines: [ln('ctx', 10, 10, 'a'), ln('del', 11, null, 'b'), ln('add', null, 11, 'B'), ln('ctx', 12, 12, 'c')] },
+    { header: '@@ -48,2 +50,2 @@', lines: [ln('ctx', 48, 50, 'd'), ln('add', null, 51, 'e')] },
+  ] };
+  const root = await mountChange([two, oneLine('src/New.cs', { isNew: true })]);
+  const buttons = () => all(root, '[data-action="lc-more"]');
+  const before = buttons().map(b => b.textContent);
+  buttons()[1].click();
+  await wait();
+  const between = all(root, '.lc-row').filter(r => r.querySelector('.lc-code').textContent.startsWith('text ')).map(r => [...all(r, '.lc-no').map(t => t.textContent), r.querySelector('.lc-code').textContent]);
+  console.log(JSON.stringify({
+    before, between: [between[0], between.at(-1), between.length], afterLoad: buttons().map(b => b.textContent),
+    asked: server.calls.filter(c => c.path.includes('/diff-context')).map(c => c.path.split('?')[1]),
+  }));
+}
+
+if (scenario === 'big-change') {
+  const folded = (path, over = {}) => ({ path, oldPath: path, added: 2, removed: 1, hunks: [], folded: true, ...over });
+  const api = Array.from({ length: 24 }, (_, i) => folded(`src/Api/Controllers/C${String(i).padStart(2, '0')}.cs`));
+  const files = [folded('README.md'), folded('docs/guide.md'), ...api, folded('src/Api/logo.png', { isBinary: true }), folded('src/Api/Big.cs', { tooBig: true, added: 3000 })];
+  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files, large: true }, canComment: true, scope: 'whole' });
+  document.body.append(root);
+  await wait();
+  const dirs = () => all(root, '[data-action="lc-big-folder"]').map(b => [b.getAttribute('data-dir'), b.querySelector('.lc-big-dir').textContent, b.querySelector('.lc-big-count').textContent, b.querySelector('.lc-counts').textContent]);
+  const links = () => all(root, '[data-action="lc-big-file"]');
+  const folders = dirs();
+  const note = q(root, 'lc-big-note').textContent;
+  const fileCalls = () => server.calls.filter(c => c.path.includes('/diff-file')).map(c => c.path.split('?')[1]);
+  const asked0 = fileCalls().length;
+  all(root, '[data-action="lc-big-folder"]').find(b => b.getAttribute('data-dir') === 'src/Api').click();
+  const shown = links().length;
+  const moreButton = action(root, 'lc-big-more').textContent;
+  action(root, 'lc-big-more').click();
+  const shownAll = links().length;
+  const find = q(root, 'lc-find');
+  typeInto(find, 'c07');
+  const filtered = links().map(b => b.getAttribute('data-file'));
+  links()[0].click();
+  await wait();
+  const loaded = { calls: fileCalls(), rows: all(root, '.lc-code').map(c => c.textContent) };
+  const notes = [];
+  for (const name of ['logo', 'big.cs']) {
+    typeInto(find, name);
+    links()[0].click();
+    await wait();
+    notes.push(...all(root, '[data-part="lc-file-note"]').map(n => n.textContent));
+  }
+  typeInto(find, 'nothing-like-this');
+  const none = q(root, 'lc-big-none')?.textContent;
+  console.log(JSON.stringify({ note, folders, asked0, shown, moreButton, shownAll, filtered, loaded, callsAfter: fileCalls().length, notes, none }));
 }
 
 if (scenario === 'folds-of-another-list') {

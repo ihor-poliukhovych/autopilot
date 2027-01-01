@@ -31,6 +31,41 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void A_row_between_changed_parts_loads_the_unchanged_lines_with_their_old_and_new_numbers()
+    {
+        var r = Run("unchanged-lines");
+        Assert.Equal(["Show 9 unchanged lines", "Show 37 unchanged lines", "Show 9 unchanged lines"], r.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
+        var between = r.GetProperty("between");
+        Assert.Equal(["11", "13", "text 13"], between[0].EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["47", "49", "text 49"], between[1].EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(37, between[2].GetInt32());
+        Assert.Equal(["Show 9 unchanged lines", "Show 9 unchanged lines"], r.GetProperty("afterLoad").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["path=src%2FX.cs&first=13&last=49"], r.GetProperty("asked").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void A_very_big_change_shows_folders_with_counts_finds_a_file_by_name_and_loads_a_file_only_when_it_is_opened()
+    {
+        var r = Run("big-change");
+        Assert.Equal("This change is very big, so all files are folded. Open the ones you need: each file loads when you open it.", r.GetProperty("note").GetString());
+        var folders = r.GetProperty("folders").EnumerateArray().Select(f => string.Join('|', f.EnumerateArray().Select(x => x.GetString()))).ToList();
+        Assert.Equal(["|files in the root|1 file|+2 −1", "docs|docs|1 file|+2 −1", "src/Api|src/Api|26 files|+3050 −26"], folders);
+        Assert.Equal(0, r.GetProperty("asked0").GetInt32());
+        Assert.Equal(9, r.GetProperty("shown").GetInt32());
+        Assert.Equal("17 more files", r.GetProperty("moreButton").GetString());
+        Assert.Equal(26, r.GetProperty("shownAll").GetInt32());
+        Assert.Equal(["src/Api/Controllers/C07.cs"], r.GetProperty("filtered").EnumerateArray().Select(x => x.GetString()));
+        // Only the opened file is read, and a binary or too big file says so without a read.
+        Assert.Equal(["scope=whole&path=src%2FApi%2FControllers%2FC07.cs&occurrence=0"], r.GetProperty("loaded").GetProperty("calls").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["loaded src/Api/Controllers/C07.cs"], r.GetProperty("loaded").GetProperty("rows").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, r.GetProperty("callsAfter").GetInt32());
+        var notes = r.GetProperty("notes").EnumerateArray().Select(x => x.GetString()).ToList();
+        Assert.Contains("Binary file, its content is not shown", notes);
+        Assert.Contains(notes, n => n!.StartsWith("Too big to show", StringComparison.Ordinal));
+        Assert.Equal("No file has that name.", r.GetProperty("none").GetString());
+    }
+
+    [Fact]
     public void The_helpers_name_a_comments_status_and_when_a_rework_can_start()
     {
         var r = Run("helpers");

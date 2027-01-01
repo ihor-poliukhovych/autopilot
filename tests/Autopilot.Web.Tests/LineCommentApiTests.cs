@@ -170,6 +170,81 @@ public sealed class LineCommentApiTests
         }
     }
 
+    [Fact]
+    public async Task A_very_big_change_lists_its_files_only_and_loads_one_file_and_unchanged_lines_on_request()
+    {
+        var (ui, runId) = await WithRunAsync();
+        await using var owned = ui;
+        try
+        {
+            await GitAsync(ui.RepoFolder, "init", "-q", "-b", "main");
+            File.WriteAllText(Path.Combine(ui.RepoFolder, "outside.txt"), "not in the change");
+            File.WriteAllLines(Path.Combine(ui.RepoFolder, "long.txt"), Enumerable.Range(1, 1200).Select(n => $"line {n}"));
+            await GitAsync(ui.RepoFolder, "add", ".");
+            await GitAsync(ui.RepoFolder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+            var baseCommit = (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], ui.RepoFolder)).StandardOutput.Trim();
+            await GitAsync(ui.RepoFolder, "checkout", "-q", "-b", "autopilot/5");
+            File.WriteAllLines(Path.Combine(ui.RepoFolder, "long.txt"), Enumerable.Range(1, 1200).Select(n => n == 600 ? "changed" : $"line {n}"));
+            Directory.CreateDirectory(Path.Combine(ui.RepoFolder, "many"));
+            foreach (var n in Enumerable.Range(0, DiffScopes.MaxFiles))
+            {
+                File.WriteAllText(Path.Combine(ui.RepoFolder, "many", $"f{n:000}.txt"), $"file {n}");
+            }
+
+            await GitAsync(ui.RepoFolder, "add", ".");
+            await GitAsync(ui.RepoFolder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "work");
+            var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "5", ui.Workspace.ProjectFolder("demo"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, AutopilotPipeline.BaseFileName), baseCommit);
+            var api = $"/api/projects/demo/runs/{runId}";
+
+            // More than 100 files: the first answer has the files and their counts, and no line and no raw text.
+            var (status, list) = await ui.GetAsync($"{api}/diff");
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.True(list.GetProperty("large").GetBoolean());
+            Assert.Equal(string.Empty, list.GetProperty("diff").GetString());
+            var files = list.GetProperty("files").EnumerateArray().ToList();
+            Assert.Equal(DiffScopes.MaxFiles + 1, files.Count);
+            Assert.All(files, f => Assert.Equal(0, f.GetProperty("hunks").GetArrayLength()));
+            Assert.Equal(1, files.Single(f => f.GetProperty("path").GetString() == "long.txt").GetProperty("added").GetInt32());
+
+            // Opening a file loads only its lines.
+            var (fileStatus, one) = await ui.GetAsync($"{api}/diff-file?path=long.txt");
+            Assert.Equal(HttpStatusCode.OK, fileStatus);
+            Assert.Equal("long.txt", one.GetProperty("path").GetString());
+            Assert.Equal(1200, one.GetProperty("newLineCount").GetInt32());
+            Assert.Contains(one.GetProperty("hunks").EnumerateArray().SelectMany(h => h.GetProperty("lines").EnumerateArray()), l => l.GetProperty("text").GetString() == "changed");
+
+            // Unchanged lines come from the head commit, at most 500 in one answer.
+            var (contextStatus, context) = await ui.GetAsync($"{api}/diff-context?path=long.txt&first=2&last=1000");
+            Assert.Equal(HttpStatusCode.OK, contextStatus);
+            var lines = context.GetProperty("lines").EnumerateArray().Select(l => l.GetString()).ToList();
+            Assert.Equal(DiffScopes.MaxContextLines, lines.Count);
+            Assert.Equal("line 2", lines[0]);
+            Assert.Equal("line 501", lines[^1]);
+            var (_, tail) = await ui.GetAsync($"{api}/diff-context?path=long.txt&first=598&last=602");
+            Assert.Equal(["line 598", "line 599", "changed", "line 601", "line 602"], tail.GetProperty("lines").EnumerateArray().Select(l => l.GetString()));
+
+            // A path that is not a file of this change is refused, with no content.
+            foreach (var bad in new[] { "outside.txt", "../outside.txt", "many/../outside.txt", "/etc/passwd", "C:/Windows/win.ini", "" })
+            {
+                foreach (var route in new[] { "diff-file?path=", "diff-context?first=1&last=5&path=" })
+                {
+                    var (refused, body) = await ui.GetAsync($"{api}/{route}{Uri.EscapeDataString(bad)}");
+                    Assert.True(refused is HttpStatusCode.BadRequest or HttpStatusCode.NotFound, $"{route}{bad}: {refused}");
+                    Assert.False(body.TryGetProperty("lines", out _) || body.TryGetProperty("hunks", out _));
+                }
+            }
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(Path.Combine(ui.RepoFolder, ".git"), "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(f, FileAttributes.Normal);
+            }
+        }
+    }
+
     private static async Task GitAsync(string folder, params string[] args) =>
         Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, folder)).ExitCode);
 
