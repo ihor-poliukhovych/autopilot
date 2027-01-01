@@ -380,6 +380,102 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(1, r.GetProperty("lists").GetInt32());
     }
 
+    // Task 1421: the title alone in the head, one line of main facts under it, the Details window closed in the panel.
+    [Fact]
+    public void The_head_line_has_the_main_facts_and_Details_holds_the_rest_on_every_tab()
+    {
+        var r = RunPanel(Setup + """
+            const { detailSlots } = await import('./taskdetails.js');
+            const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' }, labels: ['depends-on:4'], triage: { label: 'agent-ready', risk: 'low', triagedAt: '2026-11-29T08:30:00Z' } };
+            const one = tab => {
+              const container = taskBody();
+              const s = detailSlots(container);
+              s.group.hidden = false; s.group.append(document.createTextNode('group #3'));
+              s.updated.append(document.createTextNode('updated now'));
+              const fact = document.createElement('dl'); fact.setAttribute('class', 'tfacts'); s.body.append(fact);
+              const c = card(); c.detail.meta = [{ text: 'Budget 2 runs' }];
+              const p = detailPanel('k', item, c, { tab }, () => {}, [], async () => {}, null, null, { from: 'tasks', taskTab: container });
+              const kids = p.kids.filter(k => k && k.tag);
+              const line = find(p, e => e.attrs['data-part'] === 'head-line')[0];
+              const dialog = find(p, e => e.tag === 'dialog')[0];
+              const link = find(p, e => e.attrs['data-part'] === 'open-details')[0];
+              return {
+                order: kids.map(k => [...k.set][0] || k.tag),
+                headTitle: text(find(p, e => has(e, 'rp-head'))[0]),
+                line: text(line),
+                lineLinks: find(line, e => e.tag === 'a').map(text),
+                inHead: find(find(p, e => has(e, 'rp-head'))[0], e => e.attrs['data-part'] === 'open-details').length,
+                inDialog: find(dialog, e => has(e, 'tfacts')).length,
+                dialogText: text(dialog),
+                linkText: text(link),
+              };
+            };
+            console.log(JSON.stringify({ task: one('task'), progress: one('progress'), diff: one('diff') }));
+            """);
+        if (r is not { } v) return;
+        foreach (var tab in new[] { "task", "progress", "diff" })
+        {
+            var t = v.GetProperty(tab);
+            var order = Strings(t.GetProperty("order"));
+            Assert.Equal(["tabs", "rp-head", "pdetail-line"], order.Take(3));
+            Assert.Equal("Seven✎", t.GetProperty("headTitle").GetString()); // the title and the edit button, no id
+            var line = t.GetProperty("line").GetString()!;
+            Assert.StartsWith("#7", line, StringComparison.Ordinal);
+            Assert.True(line.IndexOf("Agent-ready", StringComparison.Ordinal) < line.IndexOf("low risk", StringComparison.Ordinal));
+            Assert.True(line.IndexOf("low risk", StringComparison.Ordinal) < line.IndexOf("group #3", StringComparison.Ordinal));
+            Assert.True(line.IndexOf("group #3", StringComparison.Ordinal) < line.IndexOf("after #4", StringComparison.Ordinal));
+            Assert.True(line.IndexOf("after #4", StringComparison.Ordinal) < line.IndexOf("updated now", StringComparison.Ordinal));
+            Assert.EndsWith("Details", line, StringComparison.Ordinal);
+            Assert.Equal(["#7", "#4", "Details"], Strings(t.GetProperty("lineLinks")));
+            Assert.Equal(0, t.GetProperty("inHead").GetInt32());
+            Assert.Equal(1, t.GetProperty("inDialog").GetInt32());
+            Assert.Contains("Budget 2 runs", t.GetProperty("dialogText").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Details_closes_on_Escape_the_cross_and_a_click_outside_and_the_focus_goes_back_to_the_link()
+    {
+        var r = RunPanel(Setup + """
+            const { detailsDialog, openDetails, detailsOpenFor } = await import('./taskdetails.js');
+            document.body = document.createElement('body');
+            const dialog = detailsDialog(7, { meta: [], body: null });
+            dialog.showModal = () => { dialog.open = true; };
+            dialog.close = () => { dialog.open = false; dialog.listeners.close(); }; // what the browser does on Escape, too
+            const focused = [];
+            const link = document.createElement('a');
+            link.focus = () => focused.push('link');
+            const steps = [];
+            const round = (name, close) => {
+              openDetails(7, dialog, link);
+              steps.push({ name, open: dialog.open, tracked: detailsOpenFor(7) });
+              close();
+              steps.push({ name: name + '-closed', open: dialog.open, tracked: detailsOpenFor(7), focused: focused.length });
+            };
+            round('escape', () => dialog.close());
+            round('cross', () => find(dialog, e => e.attrs['data-part'] === 'close-details')[0].listeners.click());
+            round('outside', () => dialog.listeners.click({ target: dialog }));
+            openDetails(7, dialog, link);
+            dialog.listeners.click({ target: document.createElement('div') }); // a click inside keeps it open
+            steps.push({ name: 'inside', open: dialog.open });
+            console.log(JSON.stringify({ steps, focused }));
+            """);
+        if (r is not { } v) return;
+        var steps = v.GetProperty("steps").EnumerateArray().ToDictionary(s => s.GetProperty("name").GetString()!);
+        foreach (var name in new[] { "escape", "cross", "outside" })
+        {
+            Assert.True(steps[name].GetProperty("open").GetBoolean());
+            Assert.True(steps[name].GetProperty("tracked").GetBoolean());
+            Assert.False(steps[$"{name}-closed"].GetProperty("open").GetBoolean());
+            Assert.False(steps[$"{name}-closed"].GetProperty("tracked").GetBoolean());
+        }
+
+        Assert.Equal(1, steps["escape-closed"].GetProperty("focused").GetInt32());
+        Assert.Equal(2, steps["cross-closed"].GetProperty("focused").GetInt32());
+        Assert.Equal(3, steps["outside-closed"].GetProperty("focused").GetInt32());
+        Assert.True(steps["inside"].GetProperty("open").GetBoolean());
+    }
+
     [Fact]
     public void The_Tasks_page_draws_its_detail_in_the_shared_panel_on_the_Task_tab()
     {

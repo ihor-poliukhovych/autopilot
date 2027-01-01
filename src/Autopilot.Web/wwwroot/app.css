@@ -1059,6 +1059,15 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* The quiet icon buttons of the task panel: ✎ by the title and in Acceptance tests, ↗ and ✕ in the tab strip. */
 .bt.i.pico { border-color: transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 400; }
 .bt.i.pico:hover:not(:disabled), a.bt.i.pico:hover { background: var(--raised); color: var(--text); }
+/* The title is the largest text of the panel; one line under it holds the main facts, and Details holds the rest. */
+.pdetail-head { border-bottom: 0; padding-bottom: 6px; }
+.pdetail-head .title { font-size: 24px; font-weight: 700; line-height: 1.25; }
+.pdetail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.pdetail-line .train { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; }
+.pdetail-line a { color: var(--blue); }
+.pdetail-line .train:hover { text-decoration: underline; }
+.details-dlg .details-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); } /* the window is outside .rp while it is open */
+.details-dlg .details-facts { min-width: 0; }
 .rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .rp h4.sec .c { font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }

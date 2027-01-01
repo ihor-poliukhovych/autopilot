@@ -2,6 +2,7 @@ import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute } from './dom.js';
+import { closeDetails, detailSlots, detailsDialog, openDetails } from './taskdetails.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -1174,21 +1175,47 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     opts.secondOpinionNotRun ? h('p', { 'data-part': 'second-opinion-not-run' }, `Second opinion: not run: ${opts.secondOpinionNotRun.reason}`) : null,
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
-  // The tabs come first, then the head (D-055): the big task number and the title; then the next-step bar, the same on
-  // every tab. The run actions are only on the bar.
-  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+  // The line under the title says the main facts; the rest is in the Details window (taskdetails.js).
+  const slots = opts.taskTab ? detailSlots(opts.taskTab) : null;
+  const tri = item.triage;
+  const pill = !tri ? { text: 'Not triaged', cls: 'none' } : tri.label === 'agent-ready' ? { text: 'Agent-ready', cls: 'ready' } : { text: 'Needs a person', cls: 'human' };
+  const risk = tri && tri.risk;
+  const after = labelsOf(item, c).map(l => /^depends-on[:-](\S+)$/i.exec(l)).filter(Boolean).map(m => m[1]);
+  const detailsLink = h('a', { class: 'pdetail-details', href: taskHash(key, item.id, active), role: 'button', 'data-part': 'open-details', 'aria-haspopup': 'dialog' }, 'Details');
+  // Null when the window is open already (the panel is drawn again behind it): it comes back to this panel when it closes.
+  const detailsWindow = detailsDialog(item.id, { meta, body: slots ? slots.body : null });
+  const showDetails = ev => {
+    ev?.preventDefault?.();
+    const own = detailsWindow || detailsLink.closest?.('.pdetail')?.querySelector('[data-part="details-dialog"]');
+    if (own) openDetails(item.id, own, detailsLink);
+  };
+  detailsLink.addEventListener('click', showDetails);
+  // It is a button for a screen reader: Space works like on a button, on the way up, so it does not press ✕ in the window.
+  detailsLink.addEventListener('keydown', ev => { if (ev.key === ' ') ev.preventDefault(); });
+  detailsLink.addEventListener('keyup', ev => { if (ev.key === ' ') showDetails(ev); });
+  const headLine = h('div', { class: 'pdetail-line', 'data-part': 'head-line' },
+    h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
+    h('span', { class: `tt-tri ${pill.cls}`, 'data-part': 'triage-pill' }, h('i', { 'aria-hidden': 'true' }), pill.text),
+    risk ? h('span', { 'data-part': 'risk' }, `${risk} risk`) : null,
+    slots ? slots.group : null,
+    after.map(d => h('span', { 'data-part': 'after' }, 'after ', h('a', { href: taskHash(key, d, null), onclick: opts.open ? ev => { ev.preventDefault(); opts.open(String(d)); } : null }, `#${d}`))),
+    slots ? slots.updated : null,
+    isGroup && !meta.length ? null : detailsLink); // a group shows its facts in its own panel
+  // The tabs come first, then the head (D-055): the title and ✎; the line of main facts; then the next-step bar, the
+  // same on every tab. The run actions are only on the bar.
+  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-task': String(item.id), 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
       // The head has only icon buttons (rule 6 of panel-actions.md): ↗ opens the task in a new tab, ✕ closes the panel.
       h('div', { class: 'end' },
         h('a', { class: 'bt i pico', href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab', title: 'Open in a new tab', 'aria-label': 'Open in a new tab' }, '↗'),
         opts.onClose ? h('button', { type: 'button', class: 'bt i pico', title: 'Close the panel', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose }, '✕') : null)),
     h('div', { class: 'rp-head pdetail-head' },
-      h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
-        h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
+      h('h2', {}, h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
       // ✎ by the title on every tab opens the Task tab's edit form. Nothing to edit under a running agent, and a group has its own panel.
       !working && !isGroup && !readOnly ? h('div', { class: 'acts' },
         h('button', { type: 'button', class: 'bt i pico', 'data-action': 'edit-task', title: 'Edit the task', 'aria-label': 'Edit the task', onclick: edit }, '✎')) : null),
-    meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
+    headLine,
+    detailsWindow,
     bar,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
@@ -1374,7 +1401,7 @@ export async function render({ view, key, rest, go }) {
           if (question && question.id === id) { question = { id, ...q }; paintDetail(true); } else q.stop();
         }).catch(e => toast(e.message, true));
       }
-      if (sel && tab === 'task' && (!taskTab || taskTab.id !== String(sel.id))) {
+      if (sel && (tab === 'task' || !readOnly) && (!taskTab || taskTab.id !== String(sel.id))) {
         const id = String(sel.id);
         const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
         taskTab = { id, element: holder, sig };
@@ -1389,7 +1416,7 @@ export async function render({ view, key, rest, go }) {
         // A failed reload is ignored: the live refresh reads again, and the tab keeps what it shows.
         import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
-      } else if (sel && tab === 'task' && taskTab && taskTab.id === String(sel.id) && taskTab.sig !== sig && refreshTaskTab(taskTab.element)) {
+      } else if (sel && taskTab && taskTab.id === String(sel.id) && taskTab.sig !== sig && refreshTaskTab(taskTab.element)) {
         // The tab was drawn before the task changed: its facts (triage verdict, acceptance tests, state) are read again.
         taskTab.sig = sig;
       }
@@ -1397,7 +1424,7 @@ export async function render({ view, key, rest, go }) {
         question && question.id === String(sel.id) ? question.element : null,
         { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, place: queuePlace(tasks.items, sel.id), taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: () => nav.back(),
           tracker: tasks.localTasks === false, draftPr: tasks.draftPr, readOnly }));
-      else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
+      else { closeDetails(); detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task')); }
       if (sel && revealLog) {
         revealLog = false;
         requestAnimationFrame(() => {

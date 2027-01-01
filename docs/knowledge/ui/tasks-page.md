@@ -88,15 +88,16 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 Used by the Tasks page and, through the same panel, the Pipeline page. In order:
 1. `.task-acts` (`data-part="task-actions"`): Start now and Add to pool as links; on the right Edit
    (`data-action="edit-task"`), Triage again (or Triage), Close task / Reopen.
-2. `.tfacts`: State (state · triage pill, "stale" note), Labels (chips, depends-on left out), Parent and Depends on
+2. In the **Details** window of the panel (`panel-actions.md`), not on the page: `.tfacts`: State (state · triage pill, "stale" note), Labels (chips, depends-on left out), Parent and Depends on
    (`#n` links with the title from the tree; on the Tasks page they open the task in place), Created (author · date ·
    updated date).
-3. The triage reason with its risk and age, a running or failed triage.
+3. Also in Details: the triage reason with its risk and age, a running or failed triage; the models; History in a closed
+   `<details>`.
 4. The description (`.task-body`, raised box), or the edit form. A link to `docs/design/task-<id>-mockup.html` (the
    Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)
    from `GET tasks/{id}/mockup`, with a link to open it in a new tab (D-086). Tests: `TaskDescriptionUiTests`,
    `TaskMockupEndpointTests`.
-5. "Comments · N" with the add-comment box, then History in a closed `<details>`.
+5. "Comments · N" with the add-comment box.
 
 **Hook for task editing:** `editTaskForm({ key, task, onSaved, onCancel })` in `tasks.js` is the edit form Edit opens
 (title, description, labels, Save changes, Cancel). The task-edit tasks (#371, #378-#382, #379) replace this function;
