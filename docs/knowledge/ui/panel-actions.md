@@ -62,7 +62,7 @@ While closed, the dialog stays in the panel's DOM, so these elements (`.tfacts`,
 `modelPanel`, the history, the branch span) are still there.
 
 Code: `detailPanel` in `pipeline.js` draws the line and the dialog; `renderDetail` in `tasks.js` fills the slots
-(`detailSlots`, `detailsDialog`, `openDetails` in `dom.js`). The window moves to the body while open, so a redraw of the
+(`detailSlots`, `detailsDialog`, `openDetails` in `taskdetails.js`). The window moves to the body while open, so a redraw of the
 panel behind it does not close it. The Pipeline page reads the Task tab on every tab of an open task (not for a closed
 one) so that Details has its facts.
 

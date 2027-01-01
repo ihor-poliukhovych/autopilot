@@ -41,7 +41,7 @@ public sealed class UndoToastAndLogFoldTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const put = () => {}; export const post = (u, b) => globalThis.__post(u, b); export const del = u => globalThis.__del(u);");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "markdown.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "stepnames.js","taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "taskdetails.js", "markdown.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "stepnames.js","taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), PipelineRunStepsTests.FakeDom + Setup + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };

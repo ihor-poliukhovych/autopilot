@@ -385,7 +385,7 @@ public sealed class SharedTaskPanelTests
     public void The_head_line_has_the_main_facts_and_Details_holds_the_rest_on_every_tab()
     {
         var r = RunPanel(Setup + """
-            const { detailSlots } = await import('./dom.js');
+            const { detailSlots } = await import('./taskdetails.js');
             const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' }, labels: ['depends-on:4'], triage: { label: 'agent-ready', risk: 'low', triagedAt: '2026-11-29T08:30:00Z' } };
             const one = tab => {
               const container = taskBody();
@@ -437,7 +437,7 @@ public sealed class SharedTaskPanelTests
     public void Details_closes_on_Escape_the_cross_and_a_click_outside_and_the_focus_goes_back_to_the_link()
     {
         var r = RunPanel(Setup + """
-            const { detailsDialog, openDetails, detailsOpenFor } = await import('./dom.js');
+            const { detailsDialog, openDetails, detailsOpenFor } = await import('./taskdetails.js');
             document.body = document.createElement('body');
             const dialog = detailsDialog(7, { meta: [], body: null });
             dialog.showModal = () => { dialog.open = true; };

@@ -1,7 +1,8 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute, closeDetails, detailSlots, detailsDialog, openDetails } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute } from './dom.js';
+import { closeDetails, detailSlots, detailsDialog, openDetails } from './taskdetails.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -1174,7 +1175,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     opts.secondOpinionNotRun ? h('p', { 'data-part': 'second-opinion-not-run' }, `Second opinion: not run: ${opts.secondOpinionNotRun.reason}`) : null,
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
-  // The line under the title says the main facts; the rest is in the Details window (dom.js).
+  // The line under the title says the main facts; the rest is in the Details window (taskdetails.js).
   const slots = opts.taskTab ? detailSlots(opts.taskTab) : null;
   const tri = item.triage;
   const pill = !tri ? { text: 'Not triaged', cls: 'none' } : tri.label === 'agent-ready' ? { text: 'Agent-ready', cls: 'ready' } : { text: 'Needs a person', cls: 'human' };
