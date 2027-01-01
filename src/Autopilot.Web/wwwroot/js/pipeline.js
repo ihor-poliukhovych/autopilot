@@ -975,29 +975,48 @@ export function rawDiff(key, run) {
   const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
   const block = h('div', { class: 'raw-diff-block' }, bar, body, note);
   let latest = 0;
-  // The server returns the parsed files of every scope; they are drawn as one coloured change with a list of files. The raw
-  // text is only the fallback for an answer without files (or when the drawing cannot load).
-  const drawn = async (r, scope) => {
-    if (!Array.isArray(r.files) || !r.files.length) return null;
-    const m = await import('./linecomments.js');
-    const data = { files: r.files, added: r.files.reduce((n, f) => n + f.added, 0), removed: r.files.reduce((n, f) => n + f.removed, 0) };
-    return m.changedLines(key, run, { layout: 'change', data, canComment: scope === 'whole' });
+  let scopes = [];
+  const drawScopes = current => {
+    bar.replaceChildren(...scopes.map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
+      'aria-pressed': String(s.id === current), onclick: () => show(s.id) }, s.label)));
+    bar.hidden = !scopes.length;
   };
+  const change = async options => (await import('./linecomments.js')).changedLines(key, run, { layout: 'change', ...options });
+  // The server returns the parsed files of every scope; they are drawn as one coloured change with a list of files. The raw
+  // text is the fallback for an answer without files, or when the drawing cannot load. The whole branch is drawn without
+  // files too, because its comments must stay in reach; the diff-lines read then says why there is nothing to draw.
+  const drawn = async (r, scope) => {
+    const whole = scope === 'whole';
+    if (!Array.isArray(r.files) || (!r.files.length && !whole)) return null;
+    if (!r.files.length && !r.truncated) return change();
+    return change({ data: { files: r.files, omitted: r.omittedFiles || 0 }, canComment: whole });
+  };
+  const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
   const show = scope => {
     const mine = ++latest;
     return get(rawDiffUrl(key, run.id, scope)).then(async r => {
       if (mine !== latest) return;
-      bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
-        'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
-      bar.hidden = !(r.scopes || []).length;
-      note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
+      scopes = r.scopes || [];
+      drawScopes(r.scope);
+      note.replaceChildren(r.truncated ? cutNote(r.omittedFiles) : '');
       let view = null;
       try { view = await drawn(r, r.scope || 'whole'); } catch { view = null; }
       if (mine !== latest) return;
-      if (view) { block.replaceChildren(bar, view, note); return; }
+      if (view && (r.files.length || !r.truncated)) { block.replaceChildren(bar, view, note); return; }
       body.replaceChildren(r.diff || 'No changes in this scope.');
-      block.replaceChildren(bar, body, note);
-    }).catch(e => { if (mine === latest) { body.replaceChildren(`The diff could not be read: ${e.message}`); block.replaceChildren(bar, body, note); } });
+      block.replaceChildren(...[bar, view, body, note].filter(Boolean)); // not even one file is complete: the cut text says more than nothing
+    }).catch(async e => {
+      // Without a base commit that can be read there are no scopes, but the diff-lines read falls back to the base branch.
+      let view = null;
+      if (mine === latest && (scope || 'whole') === 'whole') {
+        try { view = await change(); } catch { /* the drawing cannot load: the reason is shown as text below */ }
+      }
+      if (mine !== latest) return;
+      if (view) drawScopes('whole');
+      note.replaceChildren(view ? `Only the whole branch can be shown here: ${e.message}` : '');
+      body.replaceChildren(`The diff could not be read: ${e.message}`);
+      block.replaceChildren(bar, view || body, note);
+    });
   };
   show(null);
   return block;

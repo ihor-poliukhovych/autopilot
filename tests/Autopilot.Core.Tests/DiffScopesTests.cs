@@ -143,4 +143,83 @@ public sealed class DiffScopesTests : IDisposable
         Assert.Equal(string.Empty, result.Diff);
         Assert.Equal(["whole"], result.Scopes.Select(s => s.Id));
     }
+
+    [Fact]
+    public async Task A_cut_diff_keeps_only_complete_files_and_counts_the_ones_left_out()
+    {
+        await CommitAsync("base.txt", "base", "unrecorded");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        foreach (var name in new[] { "A.cs", "B.cs", "C.cs" }) { await CommitAsync(name, "one\ntwo\n", DiffScopes.Implement); }
+
+        var full = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 100_000);
+        Assert.Equal((false, 0, 3), (full.Truncated, full.OmittedFiles, full.Files.Count));
+        var secondStart = full.Diff.IndexOf("diff --git a/B.cs", StringComparison.Ordinal);
+        var thirdStart = full.Diff.IndexOf("diff --git a/C.cs", StringComparison.Ordinal);
+
+        async Task<(int Shown, int Omitted)> CutAsync(int max)
+        {
+            var cut = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, max);
+            Assert.True(cut.Truncated);
+            Assert.All(cut.Files, f => Assert.Equal(2, f.Added));
+            return (cut.Files.Count, cut.OmittedFiles);
+        }
+
+        Assert.Equal((2, 1), await CutAsync(full.Diff.Length - 1));
+        Assert.Equal((2, 1), await CutAsync(thirdStart));
+        Assert.Equal((1, 2), await CutAsync(thirdStart - 1));
+        Assert.Equal((1, 2), await CutAsync(secondStart));
+        Assert.Equal((0, 3), await CutAsync(secondStart - 1));
+    }
+
+    [Fact]
+    public async Task A_file_changed_by_two_commits_of_one_step_has_one_entry_for_each()
+    {
+        await CommitAsync("base.txt", "base", "unrecorded");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("Fix.cs", "one\n", DiffScopes.Implement);
+        await CommitAsync("Fix.cs", "one\ntwo\n", DiffScopes.Implement);
+
+        var step = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", "implement", 100_000);
+        Assert.Equal([("Fix.cs", true), ("Fix.cs", false)], step.Files.Select(f => (f.Path, f.IsNew)));
+    }
+
+    [Fact]
+    public async Task Files_without_lines_get_their_marks_from_the_header_of_git()
+    {
+        File.WriteAllBytes(Path.Combine(_repo, "old.bin"), [0, 1, 2]);
+        File.WriteAllText(Path.Combine(_repo, "gone-empty.txt"), string.Empty);
+        File.WriteAllText(Path.Combine(_repo, "filled.txt"), string.Empty);
+        File.WriteAllText(Path.Combine(_repo, "run.sh"), "echo\n");
+        await CommitAsync("from.txt", "a name that moves\n", "unrecorded");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        // The index carries the mode, so the test does not depend on a file system with an executable bit.
+        Git("config", "core.fileMode", "false");
+        Git("update-index", "--chmod=+x", "run.sh");
+        Git("mv", "from.txt", "to.txt");
+        File.Delete(Path.Combine(_repo, "old.bin"));
+        File.WriteAllBytes(Path.Combine(_repo, "new.bin"), [0, 7, 7, 7, 9, 9, 9]);
+        File.WriteAllText(Path.Combine(_repo, "filled.txt"), "first\n");
+        await CommitAsync("new-empty.txt", string.Empty, DiffScopes.Implement);
+
+        var files = (await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 100_000)).Files.ToDictionary(f => f.Path);
+        (bool, bool, bool) Marks(string path) => (files[path].IsNew, files[path].IsDeleted, files[path].IsBinary);
+        Assert.Equal((true, false, true), Marks("new.bin"));
+        Assert.Equal((false, true, true), Marks("old.bin"));
+        Assert.Equal((true, false, false), Marks("new-empty.txt"));
+        // An empty file that gets its first line is changed, not new, although its hunk starts at -0,0.
+        Assert.StartsWith("@@ -0,0 ", Assert.Single(files["filled.txt"].Hunks).Header, StringComparison.Ordinal);
+        Assert.Equal((false, false, false), Marks("filled.txt"));
+        Assert.Equal(("100644", "100755"), (files["run.sh"].OldMode, files["run.sh"].NewMode));
+        Assert.Equal(("from.txt", null), (files["to.txt"].OldPath, files["to.txt"].OldMode));
+        Assert.All(new[] { "new.bin", "old.bin", "new-empty.txt", "run.sh", "to.txt" }, p => Assert.Empty(files[p].Hunks));
+
+        // In a commit of its own: git reads a deleted and a new empty file in one diff as a rename.
+        File.Delete(Path.Combine(_repo, "gone-empty.txt"));
+        await CommitAsync("note.txt", "note\n", DiffScopes.SelfReview);
+        var gone = (await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", "selfreview", 100_000)).Files.Single(f => f.Path == "gone-empty.txt");
+        Assert.Equal((false, true, false, 0), (gone.IsNew, gone.IsDeleted, gone.IsBinary, gone.Hunks.Count));
+    }
 }

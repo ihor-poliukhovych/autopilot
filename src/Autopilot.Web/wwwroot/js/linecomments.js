@@ -1,7 +1,7 @@
 import { get, post, put as putRequest, del } from './api.js';
 import { h, put, clear, badge, toast } from './dom.js';
 import { notifyPending } from './nextbar.js';
-import { marksOf, groupByFolder } from './diffchange.js';
+import { changeView } from './diffchange.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -40,7 +40,7 @@ export const whereOf = c => `${c.file}:${c.line}`;
  * closed. The pending count goes to the next-step bar (notifyPending), which starts the rework.
  *
  * Options (all optional): `layout: 'change'` draws the list of files and one folding box per file; `data` is a diff the
- * caller has read already ({ files }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
+ * caller has read already ({ files, omitted }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
  * under a line (the parts other than the whole branch cannot name a line of the branch).
  */
 export function changedLines(key, run, options = {}) {
@@ -48,14 +48,12 @@ export function changedLines(key, run, options = {}) {
   const canComment = options.canComment !== false;
   const root = h('section', { class: layout === 'change' ? 'lc lc-change' : 'lc', 'data-part': 'changed-lines', 'aria-label': layout === 'change' ? 'Change' : 'Changed lines' });
   const taskId = run.workItemId;
-  const folds = new Map(); // path -> open, kept over drawings
-  const boxes = new Map(); // path -> { box, head, body }, filled by each drawing
-  let filesOpen = false; // the fold of the list of files on a phone
+  const placed = new Set(); // ids of the comments the current drawing shows under a line
   let diff = null;
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
   let editingComment = null; // id of the saved comment being edited
-  let focusAfter = null; // the key of the '+' button that takes the focus after the next drawing
+  let focusAfter = []; // data-key of the control that takes the focus after the next drawing: the first one that is there
   let stale = false; // a read arrived while an editor was open
   const announce = h('p', { class: 'sr-only', role: 'status', 'data-part': 'lc-status' });
   const show = (...children) => put(clear(root), ...children, announce);
@@ -64,17 +62,22 @@ export function changedLines(key, run, options = {}) {
 
   const readState = async () => { state = await get(stateUrl()); };
 
+  // The one change is still drawn when its lines cannot be read: the reason with "Try again", and the comments in a list.
+  const readDiff = () => {
+    if (options.data) return Promise.resolve(options.data);
+    const read = get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`);
+    return layout === 'change' ? read.catch(err => ({ files: [], error: err })) : read;
+  };
+  const failed = err => h('div', { class: 'banner bad', role: 'alert' }, err.message || 'The changed lines could not be read.',
+    ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-retry', onclick: reload }, 'Try again'));
+
   const reload = async () => {
     show(h('p', { class: 'muted', 'data-part': 'lc-loading' }, 'Loading the changed lines…'));
     try {
-      const [d] = await Promise.all([options.data ? Promise.resolve(options.data) : get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`), readState()]);
+      const [d] = await Promise.all([readDiff(), readState()]);
       diff = d;
       draw();
-    } catch (err) {
-      show(
-        h('div', { class: 'banner bad', role: 'alert' }, err.message || 'The changed lines could not be read.',
-          ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-retry', onclick: reload }, 'Try again')));
-    }
+    } catch (err) { show(failed(err)); }
   };
 
   const busyEditing = () => editing !== null || editingComment !== null;
@@ -108,14 +111,14 @@ export function changedLines(key, run, options = {}) {
   const saveNew = async (file, side, line, text) => {
     const saved = await post(`${base(key)}/runs/${encodeURIComponent(run.id)}/line-comments`, { file, side, line, text });
     state = { ...state, comments: [...state.comments, saved] };
-    focusAfter = lineKey(file, side, line);
+    focusAfter = [lineKey(file, side, line)];
     say(saved.mirrorStatus === 'failed' ? 'Comment saved. It was not sent to the pull request.' : 'Comment saved.');
     closeEditors();
   };
 
   const saveEdit = async (comment, text) => {
     upsert(await putRequest(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}`, { text }));
-    focusAfter = lineKey(comment.file, comment.side, comment.line);
+    focusAfter = [lineKey(comment.file, comment.side, comment.line), comment.id];
     say('Comment changed.');
     closeEditors();
   };
@@ -176,15 +179,16 @@ export function changedLines(key, run, options = {}) {
       h('p', { class: 'lc-body' }, comment.text),
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
-        status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { editingComment = comment.id; draw(); } }, '✎'),
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', onclick: () => remove(comment) }, 'Delete')));
+        status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', 'data-key': comment.id, onclick: () => sendAgain(comment) }, 'Send again') : null,
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { editingComment = comment.id; draw(); } }, '✎'),
+        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', 'data-key': comment.id, onclick: () => remove(comment) }, 'Delete')));
   };
 
   const row = (file, line) => {
     const anchor = anchorOf(line);
     const id = lineKey(file, anchor.side, anchor.line);
     const here = canComment ? state.comments.filter(c => c.file === file && c.side === anchor.side && c.line === anchor.line) : [];
+    here.forEach(c => placed.add(c.id));
     const open = canComment && editing && editing.key === id;
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
     const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
@@ -200,103 +204,66 @@ export function changedLines(key, run, options = {}) {
       open ? editor({
         label: `Comment on line ${anchor.line} of ${file}`,
         onSave: text => saveNew(file, anchor.side, anchor.line, text),
-        onCancel: () => { focusAfter = id; closeEditors(); },
+        onCancel: () => { focusAfter = [id]; closeEditors(); },
       }) : null);
   };
 
-  // The count and the mirror state. "Start rework" is on the next-step bar of the panel, on every tab.
-  const bar = () => {
+  // The count and the mirror state. The blue "Start rework" is on the next-step bar of the panel, on every tab.
+  const bar = (words, button = null) => {
     const pending = pendingOf(state.comments).length;
     return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
-      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), pending === 1 ? ' comment ready for rework' : ' comments ready for rework'),
+      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), ` ${pending === 1 ? 'comment' : 'comments'} ${words}`),
       state.mirror.enabled ? badge(`Mirrored to PR !${state.mirror.pullRequestId}`, 'ok') : badge('Local only', ''),
-      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null);
+      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null,
+      button);
+  };
+  const localNote = () => (state.mirror.enabled ? null
+    : h('div', { class: 'banner info', 'data-part': 'lc-local-note' }, 'Comments stay here and are not mirrored to the pull request.'));
+  const emptyHint = () => (state.comments.length ? null
+    : h('p', { class: 'empty', 'data-part': 'lc-empty' }, 'No comments yet. Hover a line and press +, or Tab to it.'));
+
+  // A drawing replaces every control, so the one that had the focus is found again by its action and key.
+  const nameOf = el => JSON.stringify([el.getAttribute('data-action'), el.getAttribute('data-key')]);
+  const focused = () => {
+    const at = globalThis.document && document.activeElement;
+    return at && root.contains(at) && at.getAttribute('data-action') ? nameOf(at) : null;
+  };
+  const takeFocus = (had = null) => {
+    if (!focusAfter.length && !had) return;
+    const controls = [...root.querySelectorAll('[data-action]')];
+    const next = focusAfter.map(k => controls.find(b => b.getAttribute('data-key') === k)).find(Boolean);
+    const target = next || controls.find(b => nameOf(b) === had);
+    focusAfter = [];
+    if (target) target.focus({ preventScroll: !next });
   };
 
-  // The new drawing: the top bar, the list of files on the left and one folding box per file on the right.
   const startRework = async trigger => {
     const job = await reworkDialog({ key, taskId, list: pendingOf(state.comments), trigger });
-    if (job) { await readState().catch(() => { /* the next 10 s read shows the run */ }); draw(); }
+    if (job) { await readState().catch(() => { /* the next 10 s read shows the run */ }); draw(); return; }
+    // A 10 s read may have drawn a new button while the dialog was open.
+    const again = root.querySelector('[data-action="lc-rework"]');
+    if (again) again.focus();
   };
 
-  const goTo = path => {
-    const target = boxes.get(path);
-    if (!target) return;
-    setOpen(path, true);
-    filesOpen = false;
-    if (typeof target.box.scrollIntoView === 'function') target.box.scrollIntoView({ block: 'start' });
-    target.head.focus();
-  };
-
-  const setOpen = (path, open) => {
-    folds.set(path, open);
-    const target = boxes.get(path);
-    if (!target) return;
-    target.body.hidden = !open;
-    target.head.setAttribute('aria-expanded', String(open));
-    target.caret.textContent = open ? '▾' : '▸';
-  };
-
-  const chips = marks => [
-    marks.isNew ? h('span', { class: 'lc-mark-chip new' }, 'new') : null,
-    marks.isDeleted ? h('span', { class: 'lc-mark-chip deleted' }, 'deleted') : null,
-    marks.isRenamed ? h('span', { class: 'lc-mark-chip renamed' }, 'renamed') : null,
-    marks.isTest ? h('span', { class: 'lc-mark-chip test' }, 'test') : null,
-  ];
-
-  const fileBox = f => {
-    const marks = marksOf(f);
-    const open = folds.has(f.path) ? folds.get(f.path) : !marks.isTest; // files of tests start folded
-    const caret = h('span', { class: 'lc-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸');
-    const head = h('button', { type: 'button', class: 'lc-file-head lc-fold', 'data-action': 'lc-fold', 'aria-expanded': String(open),
-      onclick: () => setOpen(f.path, !folds.get(f.path)) },
-    caret, h('span', { class: 'lc-path' }, marks.isRenamed ? `${f.oldPath} → ${f.path}` : f.path), ...chips(marks),
-    h('span', { class: 'lc-counts' }, h('span', { class: 'lc-n add' }, `+${f.added}`), ' ', h('span', { class: 'lc-n del' }, `−${f.removed}`)));
-    const body = h('div', { class: 'lc-file-body', hidden: !open },
-      ...(f.hunks.length ? f.hunks : []).map(hunk => h('div', { class: 'lc-hunk' },
-        h('div', { class: 'lc-hunk-head' }, hunk.header),
-        ...hunk.lines.map(line => row(f.path, line)))));
-    folds.set(f.path, open);
-    const box = h('div', { class: 'lc-file lc-box', 'data-file': f.path, 'data-test': String(marks.isTest) }, head, body);
-    boxes.set(f.path, { box, head, body, caret });
-    return box;
-  };
-
-  const fileList = files => {
-    const toggle = h('button', { type: 'button', class: 'bt lc-files-toggle', 'data-action': 'lc-files-toggle', 'aria-expanded': String(filesOpen) }, `Files (${files.length})`);
-    const nav = h('nav', { class: `lc-files${filesOpen ? ' open' : ''}`, 'data-part': 'lc-files', 'aria-label': 'Files' }, toggle,
-      h('div', { class: 'lc-files-list' }, ...groupByFolder(files).map(g => h('div', { class: 'lc-group', 'data-dir': g.dir },
-        h('div', { class: 'lc-dir' }, g.dir === '' ? '/' : `${g.dir}/`),
-        ...g.files.map(f => h('button', { type: 'button', class: 'lc-file-link', 'data-action': 'lc-goto', 'data-file': f.path, onclick: () => goTo(f.path) },
-          h('span', { class: 'lc-name' }, f.path.slice(g.dir === '' ? 0 : g.dir.length + 1)),
-          h('span', { class: 'lc-counts' }, h('span', { class: 'lc-n add' }, `+${f.added}`), ' ', h('span', { class: 'lc-n del' }, `−${f.removed}`))))))));
-    toggle.addEventListener('click', () => { filesOpen = !filesOpen; toggle.setAttribute('aria-expanded', String(filesOpen)); nav.classList.toggle('open', filesOpen); });
-    return nav;
-  };
-
-  const changeBar = () => {
-    const pending = pendingOf(state.comments).length;
-    const rework = h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy) }, 'Start rework');
-    rework.addEventListener('click', () => startRework(rework));
-    return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
-      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), pending === 1 ? ' comment not sent yet' : ' comments not sent yet'),
-      state.mirror.enabled ? badge(`Mirrored to PR !${state.mirror.pullRequestId}`, 'ok') : null,
-      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null,
-      rework);
-  };
-
+  // The one change: the top bar, the comments no drawn line can hold, the list of files and one folding box per file.
+  const view = changeView(row, placed);
   const drawChange = () => {
+    const had = focused();
     const files = diff.files || [];
-    boxes.clear();
+    const rework = h('button', { type: 'button', class: 'bt', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy) }, 'Start rework');
+    rework.addEventListener('click', () => startRework(rework));
+    placed.clear();
+    const change = files.length ? view(files) : null;
+    const lost = canComment ? state.comments.filter(c => !placed.has(c.id)) : [];
     show(
-      changeBar(),
-      canComment ? null : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments can be added in Whole branch only: the other parts cannot name the line.'),
-      h('div', { class: 'lc-layout' }, fileList(files), h('div', { class: 'lc-boxes', 'data-part': 'lc-boxes' }, ...files.map(fileBox))));
-    if (focusAfter) {
-      const target = [...root.querySelectorAll('[data-action="lc-add"]')].find(b => b.getAttribute('data-key') === focusAfter);
-      focusAfter = null;
-      if (target) target.focus();
-    }
+      bar('not sent yet', rework),
+      canComment ? localNote() : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments are shown and added in Whole branch only: the other parts cannot name the line.'),
+      diff.error ? failed(diff.error) : null,
+      !change && !diff.error && !diff.omitted ? h('p', { class: 'empty', 'data-part': 'lc-no-change' }, 'No changes in this scope.') : null,
+      canComment && change ? emptyHint() : null,
+      lost.length ? h('div', { class: 'lc-lost', role: 'group', 'aria-label': 'Comments on lines not shown', 'data-part': 'lc-lost' }, h('h4', { class: 'sec' }, 'Comments on lines not shown'), ...lost.map(card)) : null,
+      change);
+    takeFocus(had);
   };
 
   const draw = () => {
@@ -305,21 +272,16 @@ export function changedLines(key, run, options = {}) {
     const files = diff.files || [];
     show(
       h('h4', { class: 'sec' }, 'Changed lines ', h('span', { class: 'c' }, `${files.length} files · +${diff.added} −${diff.removed}`)),
-      bar(),
-      state.mirror.enabled ? null
-        : h('div', { class: 'banner info', 'data-part': 'lc-local-note' }, 'Comments stay here and are not mirrored to the pull request.'),
-      state.comments.length === 0 ? h('p', { class: 'empty', 'data-part': 'lc-empty' }, 'No comments yet. Hover a line and press +, or Tab to it.') : null,
+      bar('ready for rework'),
+      localNote(),
+      emptyHint(),
       ...files.map(f => h('div', { class: 'lc-file', 'data-file': f.path },
         h('div', { class: 'lc-file-head' }, f.path === f.oldPath ? f.path : `${f.oldPath} → ${f.path}`, ' ',
           h('span', { class: 'c' }, `+${f.added} −${f.removed}`)),
         ...f.hunks.map(hunk => h('div', { class: 'lc-hunk' },
           h('div', { class: 'lc-hunk-head' }, hunk.header),
           ...hunk.lines.map(line => row(f.path, line)))))));
-    if (focusAfter) {
-      const target = [...root.querySelectorAll('[data-action="lc-add"]')].find(b => b.getAttribute('data-key') === focusAfter);
-      focusAfter = null;
-      if (target) target.focus();
-    }
+    takeFocus();
   };
 
   reload();

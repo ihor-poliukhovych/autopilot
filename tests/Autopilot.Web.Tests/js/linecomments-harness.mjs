@@ -260,8 +260,8 @@ if (scenario === 'change') {
   const ln = (kind, o, n, text) => ({ kind, oldNumber: o, newNumber: n, text });
   const data = { files: [
     file('src/A.cs', 'src/A.cs', '@@ -1,2 +1,2 @@', [ln('ctx', 1, 1, 'one'), ln('del', 2, null, 'two'), ln('add', null, 2, 'TWO')]),
-    file('src/B.cs', 'src/B.cs', '@@ -0,0 +1,1 @@', [ln('add', null, 1, 'b')]),
-    file('src/Old.cs', 'src/Old.cs', '@@ -1,1 +0,0 @@', [ln('del', 1, null, 'gone')]),
+    { ...file('src/B.cs', 'src/B.cs', '@@ -0,0 +1,1 @@', [ln('add', null, 1, 'b')]), isNew: true },
+    { ...file('src/Old.cs', 'src/Old.cs', '@@ -1,1 +0,0 @@', [ln('del', 1, null, 'gone')]), isDeleted: true },
     file('lib/Moved.cs', 'src/Moved.cs', '@@ -1,1 +1,1 @@', [ln('ctx', 1, 1, 'same')]),
     file('tests/ATests.cs', 'tests/ATests.cs', '@@ -1,1 +1,2 @@', [ln('ctx', 1, 1, 'x'), ln('add', null, 2, 'y')]),
   ] };
@@ -320,6 +320,143 @@ if (scenario === 'scopes') {
   all(block, '.bt-seg-item').find(b => b.getAttribute('data-scope') === 'implement').click();
   await wait();
   console.log(JSON.stringify({ whole, implement: snap(), asked: server.calls.filter(c => c.path.includes('/runs/7/diff')).map(c => c.path) }));
+}
+
+// The one change drawn from files of one added line each, with what a scenario adds to them.
+const oneLine = (path, over = {}) => ({ path, oldPath: path, added: 1, removed: 0, hunks: [{ header: '@@ -1,1 +1,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 2, text: 'x' }] }], ...over });
+const mountChange = async (files, over = {}) => {
+  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files, ...over }, canComment: true });
+  document.body.append(root);
+  await wait();
+  return root;
+};
+const tick = async () => { for (const f of intervals) f(); await wait(); };
+const lostOf = root => all(q(root, 'lc-lost') || new FakeElement('div'), '[data-part="lc-comment"]');
+
+if (scenario === 'same-path-twice') {
+  const root = await mountChange([oneLine('src/A.cs'), oneLine('src/A.cs'), oneLine('tests/ATests.cs')]);
+  const hidden = () => all(root, '.lc-file-body').map(b => b.hidden);
+  const heads = () => all(root, '.lc-fold');
+  heads()[0].click();
+  const firstFolded = hidden();
+  heads()[1].click();
+  heads()[0].click();
+  const secondFolded = hidden();
+  const links = all(root, '.lc-file-link');
+  links[1].click();
+  const focusSecond = document.activeElement === heads()[1];
+  const afterGoto = hidden();
+  links[0].click();
+  console.log(JSON.stringify({ firstFolded, secondFolded, afterGoto, focusSecond, focusFirst: document.activeElement === heads()[0], links: links.length }));
+}
+
+if (scenario === 'file-notes') {
+  const bare = (path, over) => oneLine(path, { added: 0, hunks: [], ...over });
+  const root = await mountChange([
+    bare('a.png', { isBinary: true }), bare('b.png', { isBinary: true, isNew: true }), bare('c.png', { isBinary: true, isDeleted: true }), bare('run.sh', { oldMode: '100644', newMode: '100755' }),
+    bare('to.cs', { oldPath: 'from.cs' }), bare('empty.txt', { isNew: true }), bare('gone.txt', { isDeleted: true }),
+    oneLine('both.sh', { oldMode: '100644', newMode: '100755' }), oneLine('was-empty.txt', { hunks: [{ header: '@@ -0,0 +1 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 1, text: 'x' }] }] }),
+  ]);
+  console.log(JSON.stringify(all(root, '.lc-box').map(b => [b.getAttribute('data-file'), all(b, '.lc-mark-chip').map(c => c.textContent).join(), q(b, 'lc-file-note')?.textContent ?? null])));
+}
+
+if (scenario === 'lost-comments') {
+  server.state = { ...server.state, mirror: { enabled: true, pullRequestId: 22 }, comments: [comment(), comment({ file: 'src/Cut.cs', line: 9, text: 'In a file that was cut.', mirrorStatus: 'failed', mirrorError: '401' }),
+    comment({ side: 'old', line: 77, text: '<b>Not in the diff.</b>' }), comment({ file: 'tests/ATests.cs', text: 'In a folded file.' })] };
+  const root = await mountChange([oneLine('src/A.cs'), oneLine('tests/ATests.cs')], { omitted: 1 });
+  const before = { bar: q(root, 'lc-bar').textContent, drawn: all(root, '[data-part="lc-comment"]').length, lost: lostOf(root).map(c => c.textContent), title: q(root, 'lc-lost').querySelector('h4').textContent,
+    onHeads: all(root, '[data-part="lc-has"]').map(c => c.textContent), markup: all(root, 'b').filter(b => b.textContent.includes('Not in')).length };
+  action(lostOf(root)[0], 'lc-resend').click();
+  await wait();
+  const resent = lostOf(root)[0].getAttribute('data-status');
+  action(lostOf(root)[1], 'lc-edit').click();
+  await wait();
+  typeInto(q(root, 'lc-editor').querySelector('textarea'), 'Changed.');
+  action(root, 'lc-save').click();
+  await wait();
+  const edited = lostOf(root)[1].textContent;
+  const focusAfterEdit = document.activeElement === action(lostOf(root)[1], 'lc-edit');
+  action(lostOf(root)[1], 'lc-delete').click();
+  await wait();
+  action(lostOf(root)[0], 'lc-delete').click();
+  await wait();
+  console.log(JSON.stringify({ ...before, resent, edited, focusAfterEdit, lostAfter: !!q(root, 'lc-lost'), barAfter: q(root, 'lc-bar').textContent, left: all(root, '[data-part="lc-comment"]').length }));
+}
+
+if (scenario === 'change-notes') {
+  const root = await mountChange([oneLine('src/A.cs')]);
+  const local = { bar: q(root, 'lc-bar').textContent, note: q(root, 'lc-local-note')?.textContent, empty: q(root, 'lc-empty')?.textContent, primaries: all(root, '.p').length };
+  server.state = { ...server.state, mirror: { enabled: true, pullRequestId: 22 }, comments: [comment()] };
+  await tick();
+  console.log(JSON.stringify({ local, mirrored: { bar: q(root, 'lc-bar').textContent, note: !!q(root, 'lc-local-note'), empty: !!q(root, 'lc-empty'), primaries: all(root, '.p').length } }));
+}
+
+if (scenario === 'change-focus') {
+  const root = await mountChange([oneLine('src/A.cs'), oneLine('src/A.cs')]);
+  let line = 2;
+  const kept = async find => {
+    const old = find();
+    old.focus();
+    server.state = { ...server.state, comments: [...server.state.comments, comment({ line: line++ })] };
+    await tick();
+    return find() !== old && document.activeElement === find();
+  };
+  const r = { link: await kept(() => all(root, '.lc-file-link')[1]), head: await kept(() => all(root, '.lc-fold')[1]), edit: await kept(() => action(root, 'lc-edit')),
+    rework: await kept(() => action(root, 'lc-rework')), toggle: await kept(() => action(root, 'lc-files-toggle')) };
+  const outside = new FakeElement('button');
+  document.body.append(outside);
+  outside.focus();
+  server.state = { ...server.state, comments: [] };
+  await tick();
+  r.outsideKept = document.activeElement === outside;
+  // On a phone the list closes after a tap on a file, and the next tap on "Files" opens it again.
+  const nav = () => [q(root, 'lc-files').className.includes('open'), action(root, 'lc-files-toggle').getAttribute('aria-expanded')].join();
+  action(root, 'lc-files-toggle').click();
+  const opened = nav();
+  all(root, '.lc-file-link')[0].click();
+  const picked = nav();
+  action(root, 'lc-files-toggle').click();
+  // A redraw while the confirm dialog is open: Cancel puts the focus on the button that is there now.
+  server.state = { ...server.state, comments: [comment()] };
+  await tick();
+  action(root, 'lc-rework').click();
+  server.state = { ...server.state, comments: [...server.state.comments, comment({ line: 8 })] };
+  await tick();
+  askDialog.fire('cancel', {});
+  await wait();
+  console.log(JSON.stringify({ ...r, opened, picked, reopened: nav(), afterCancel: document.activeElement === action(root, 'lc-rework') }));
+}
+
+if (scenario === 'scope-fails') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const real = globalThis.fetch;
+  const refuse = (status, error) => ({ ok: false, status, headers: { get: () => null }, text: async () => JSON.stringify({ error }) });
+  let linesFail = false; let answer = null;
+  globalThis.fetch = async (url, options) => {
+    if (/\/diff($|\?)/.test(String(url))) return answer ? { ...refuse(200), ok: true, text: async () => JSON.stringify(answer) } : refuse(404, 'Run 7 has no base commit to compare with.');
+    return linesFail && String(url).endsWith('/diff-lines') ? refuse(409, 'The branch cannot be read.') : real(url, options);
+  };
+  server.state = { ...server.state, comments: [comment()] };
+  const open = async () => { const block = p.rawDiff('demo', { id: 7, workItemId: '5' }); document.body.append(block); await wait(); return block; };
+  const snap = b => ({ boxes: all(b, '.lc-box').length, comments: all(b, '[data-part="lc-comment"]').length, lost: lostOf(b).length, plus: all(b, '[data-action="lc-add"]').length,
+    retry: !!action(b, 'lc-retry'), raw: q(b, 'raw-diff')?.textContent ?? null, note: q(b, 'raw-diff-note')?.textContent, banner: b.querySelector('.banner.bad')?.textContent ?? null, noChange: !!q(b, 'lc-no-change') });
+  const noBase = snap(await open());
+  linesFail = true;
+  const block = await open();
+  const bothFail = snap(block);
+  linesFail = false;
+  action(block, 'lc-retry').click();
+  await wait();
+  const afterRetry = snap(block);
+  const reply = (over = {}) => ({ scope: 'whole', scopes: [{ id: 'whole', label: 'Whole branch' }], diff: 'RAW GIT TEXT', truncated: false, files: [], omittedFiles: 0, ...over });
+  answer = reply({ truncated: true, files: diff.files, omittedFiles: 2 });
+  const cut = snap(await open());
+  answer = reply({ truncated: true, omittedFiles: 3 });
+  const nothingFits = snap(await open());
+  answer = reply({ diff: '' });
+  linesFail = true;
+  const branchGone = snap(await open());
+  console.log(JSON.stringify({ noBase, bothFail, afterRetry, cut, nothingFits, branchGone }));
 }
 
 if (scenario === 'helpers') {

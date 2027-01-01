@@ -230,4 +230,130 @@ public sealed class LineCommentSectionTests
         Assert.True(r.GetProperty("retry").GetBoolean());
         Assert.Equal(0, r.GetProperty("files").GetInt32());
     }
+
+    [Fact]
+    public void Two_entries_for_one_path_fold_and_open_on_their_own()
+    {
+        var r = Run("same-path-twice");
+        bool[] Bools(string name) => r.GetProperty(name).EnumerateArray().Select(x => x.GetBoolean()).ToArray();
+        Assert.Equal(3, r.GetProperty("links").GetInt32());
+        Assert.Equal([true, false, true], Bools("firstFolded"));
+        Assert.Equal([false, true, true], Bools("secondFolded"));
+        Assert.Equal([false, false, true], Bools("afterGoto"));
+        Assert.True(r.GetProperty("focusSecond").GetBoolean());
+        Assert.True(r.GetProperty("focusFirst").GetBoolean());
+    }
+
+    [Fact]
+    public void A_file_without_lines_has_its_mark_and_a_note_instead_of_a_blank_box()
+    {
+        var files = Run("file-notes").EnumerateArray().ToDictionary(x => x[0].GetString()!, x => (Marks: x[1].GetString(), Note: x[2].GetString()));
+        Assert.Equal(("", "Binary file, its content is not shown"), files["a.png"]);
+        Assert.Equal(("new", "Binary file, its content is not shown"), files["b.png"]);
+        Assert.Equal(("deleted", "Binary file, its content is not shown"), files["c.png"]);
+        Assert.Equal(("", "Mode 100644 → 100755"), files["run.sh"]);
+        Assert.Equal(("renamed", "Renamed, no content change"), files["to.cs"]);
+        Assert.Equal(("new", "New empty file"), files["empty.txt"]);
+        Assert.Equal(("deleted", "Deleted empty file"), files["gone.txt"]);
+        // A mode change is said above the lines too, and an empty file that gets its first line is not new.
+        Assert.Equal(("", "Mode 100644 → 100755"), files["both.sh"]);
+        Assert.Equal(("", null), files["was-empty.txt"]);
+    }
+
+    [Fact]
+    public void A_comment_whose_line_is_not_drawn_is_listed_and_keeps_edit_delete_and_Send_again()
+    {
+        var r = Run("lost-comments");
+        Assert.Contains("4 comments not sent yet", r.GetProperty("bar").GetString());
+        Assert.Equal(4, r.GetProperty("drawn").GetInt32());
+        Assert.Equal("Comments on lines not shown", r.GetProperty("title").GetString());
+        var lost = r.GetProperty("lost").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(2, lost.Length);
+        Assert.Contains("src/Cut.cs:9", lost[0]);
+        Assert.Contains("Send again", lost[0]);
+        // The text of a comment is text, never markup.
+        Assert.Contains("<b>Not in the diff.</b>", lost[1]);
+        Assert.Equal(0, r.GetProperty("markup").GetInt32());
+        // A folded box says that it holds a comment.
+        Assert.Equal(["1 comment", "1 comment"], r.GetProperty("onHeads").EnumerateArray().Select(x => x.GetString()));
+
+        Assert.Equal("ok", r.GetProperty("resent").GetString());
+        Assert.Contains("Changed.", r.GetProperty("edited").GetString());
+        Assert.True(r.GetProperty("focusAfterEdit").GetBoolean());
+        Assert.False(r.GetProperty("lostAfter").GetBoolean());
+        Assert.Contains("2 comments not sent yet", r.GetProperty("barAfter").GetString());
+        Assert.Equal(2, r.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void The_change_says_when_comments_stay_local_and_has_no_primary_button_of_its_own()
+    {
+        var r = Run("change-notes");
+        var local = r.GetProperty("local");
+        Assert.Contains("Local only", local.GetProperty("bar").GetString());
+        Assert.Contains("Start rework", local.GetProperty("bar").GetString());
+        Assert.Contains("not mirrored", local.GetProperty("note").GetString());
+        Assert.Contains("No comments yet", local.GetProperty("empty").GetString());
+        Assert.Equal(0, local.GetProperty("primaries").GetInt32());
+
+        var mirrored = r.GetProperty("mirrored");
+        Assert.Contains("Mirrored to PR !22", mirrored.GetProperty("bar").GetString());
+        Assert.DoesNotContain("Local only", mirrored.GetProperty("bar").GetString());
+        Assert.False(mirrored.GetProperty("note").GetBoolean());
+        Assert.False(mirrored.GetProperty("empty").GetBoolean());
+        Assert.Equal(0, mirrored.GetProperty("primaries").GetInt32());
+    }
+
+    [Fact]
+    public void A_redraw_keeps_the_keyboard_focus_and_a_tap_on_a_file_closes_the_list()
+    {
+        var r = Run("change-focus");
+        foreach (var name in new[] { "link", "head", "edit", "rework", "toggle", "outsideKept", "afterCancel" })
+        {
+            Assert.True(r.GetProperty(name).GetBoolean(), name);
+        }
+
+        Assert.Equal("true,true", r.GetProperty("opened").GetString());
+        Assert.Equal("false,false", r.GetProperty("picked").GetString());
+        Assert.Equal("true,true", r.GetProperty("reopened").GetString());
+    }
+
+    [Fact]
+    public void A_whole_branch_that_cannot_be_read_by_scope_still_shows_the_change_and_its_comments()
+    {
+        var r = Run("scope-fails");
+        var noBase = r.GetProperty("noBase");
+        Assert.Equal(1, noBase.GetProperty("boxes").GetInt32());
+        Assert.Equal(1, noBase.GetProperty("comments").GetInt32());
+        Assert.Equal(0, noBase.GetProperty("lost").GetInt32());
+        Assert.True(noBase.GetProperty("plus").GetInt32() > 0);
+        Assert.Contains("has no base commit", noBase.GetProperty("note").GetString());
+        Assert.Equal(JsonValueKind.Null, noBase.GetProperty("raw").ValueKind);
+
+        // The second read failed too: the reason, Try again, and the comments in the list.
+        var both = r.GetProperty("bothFail");
+        Assert.Contains("The branch cannot be read.", both.GetProperty("banner").GetString());
+        Assert.True(both.GetProperty("retry").GetBoolean());
+        Assert.Equal(1, both.GetProperty("lost").GetInt32());
+        Assert.False(both.GetProperty("noChange").GetBoolean());
+        var after = r.GetProperty("afterRetry");
+        Assert.Equal(1, after.GetProperty("boxes").GetInt32());
+        Assert.Equal(0, after.GetProperty("lost").GetInt32());
+        Assert.False(after.GetProperty("retry").GetBoolean());
+
+        // Above the size limit the note counts the files left out; when not one file fits, the cut text is shown.
+        var cut = r.GetProperty("cut");
+        Assert.Contains("2 files are left out", cut.GetProperty("note").GetString());
+        Assert.Equal(JsonValueKind.Null, cut.GetProperty("raw").ValueKind);
+        var nothing = r.GetProperty("nothingFits");
+        Assert.Contains("3 files are left out", nothing.GetProperty("note").GetString());
+        Assert.Equal("RAW GIT TEXT", nothing.GetProperty("raw").GetString());
+        Assert.Equal(1, nothing.GetProperty("lost").GetInt32());
+        Assert.False(nothing.GetProperty("noChange").GetBoolean());
+
+        // A deleted branch has an empty scoped diff; the reason and the comments are shown, not "No changes".
+        var gone = r.GetProperty("branchGone");
+        Assert.Contains("The branch cannot be read.", gone.GetProperty("banner").GetString());
+        Assert.Equal(1, gone.GetProperty("lost").GetInt32());
+    }
 }

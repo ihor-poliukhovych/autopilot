@@ -3,7 +3,7 @@ title: Line comments on a diff and the rework run
 kind: feature
 tags: [ui, diff, comments, rework, azure-devops, pull-request]
 status: current
-updated: 2026-12-03
+updated: 2027-01-01
 sources: [213]
 roles: [implementer, reviewer]
 ---
@@ -17,33 +17,51 @@ frame is sandboxed and cannot host an editor. Styles: the `#213` block (`lc-` cl
 The tab no longer prints raw git text and no longer has a second "Changed lines" section. `GET /runs/<id>/diff?scope=`
 returns, next to the scopes and the raw text, `files`: the same diff parsed by `UnifiedDiffParser` (`ScopedDiff.Files`),
 for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` in `pipeline.js` draws `files` with
-`changedLines(key, run, { layout: 'change', data, canComment })`:
+`changedLines(key, run, { layout: 'change', data, canComment })`; the list of files and the boxes are `changeView` in
+`js/diffchange.js`:
 
 - **Left**: the list of files grouped by folder with `+added −removed`; a click opens the file's box (if folded),
-  scrolls to it and focuses its head. At 640 px and below the list is a fold ("Files (N)") above the change.
+  scrolls to it and focuses its head. At 640 px and below the list is a fold ("Files (N)") above the change, and a tap on
+  a file closes it.
 - **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
-  `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw.
+  `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
+  many comments the box holds, so a folded box does not hide them. Boxes are kept by their place in the list, not by path:
+  a step that changed a file in two commits has two entries for it.
+- **Files without lines**: the marks come from git's header lines (`new file mode`, `deleted file mode`, `old mode`,
+  `new mode`, `Binary files`), not from the hunk header. The box has a one-line note: binary, mode change, rename without a
+  content change, new or deleted empty file.
 - **Lines**: old number, new number, a `+` / `−` sign and the added/removed colour; the sign stays, so colour is not the
   only mark.
-- **Top bar**: how many comments are not sent yet, the mirror badge, and "Start rework" (the confirm dialog below).
+- **Top bar**: how many comments are not sent yet, "Mirrored to PR !n" or "Local only", and "Start rework" (the confirm
+  dialog below). That button is not a primary one: the next-step bar has the only primary. Under the bar: a notice when
+  comments are not mirrored, and a hint while there are no comments.
 - **Comments** stand under their line and can be added, edited, deleted and sent as before. They are anchored to lines of
   the whole branch, so the other scopes draw no "+" and no comments and say so.
-- The raw text is shown only when the answer has no parsed files or the drawing module cannot load. The old
+- **Comments on lines not shown**: a comment whose line is not drawn (the file was left out, or the line is no longer in the
+  diff) is listed above the change with the same edit, delete and "Send again", so the count always matches what is there.
+- **Size limit**: above `RunOperations.MaxDiffChars` the answer has only the complete files that fit; `omittedFiles` is the
+  number left out, and the note under the change says it. When not one file fits, the cut raw text is shown.
+- **When the read by scope fails** for the whole branch (the run has no base commit, or it no longer exists), the tab draws the
+  same change from `diff-lines`, which falls back to the base branch. It does the same when the whole branch has no files: that
+  read tells "no changes" from a branch that is gone. When `diff-lines` fails too, the tab shows the reason, "Try again" and the
+  comments in the list above.
+- Otherwise the raw text is shown only when the answer has no parsed files or the drawing module cannot load. The old
   "Changed lines" drawing (`changedLines(key, run)` without options) stays for its own tests and is not used by the tab.
-- Tests: `LineCommentSectionTests` (`change` and `scopes` scenarios), `DiffScopesTests`.
+- Tests: `LineCommentSectionTests` (the scenarios from `change` on), `DiffScopesTests`.
 
 ## Parts
 
 - **Diff lines**: `GET /api/projects/<key>/runs/<id>/diff-lines` (`DiffLineOperations.DiffLinesAsync`, parser
   `UnifiedDiffParser`): files, then hunks, then lines with old and new number and kind. Compared with the
   run's base commit (`base.txt`, moved on when the base is merged in before the gate), else the base branch. Unknown run: 404. A branch that
-  cannot be read: 409 with the reason.
+  cannot be read: 409 with the reason. The System diff tab uses it only when the read by scope gives nothing to draw.
 - **Comments**: `LineCommentStore` (`src/Autopilot.Core/Diff`), one `line-comments.json` in the project's data folder.
   `POST /runs/<id>/line-comments` saves (and mirrors), `PUT` and `DELETE /line-comments/<id>` edit and remove, both
   until the comment has a `reworkJobId` (then 409). `POST /line-comments/<id>/mirror` is "Send again".
 - **State**: `GET /tasks/<id>/rework-state?runId=` gives the comments, whether comments are mirrored for this run
   (`mirror.enabled`, `mirror.pullRequestId`) and the active job of the task (`active`, `busy`). The section reads it
   again every 10 s and never rebuilds an open editor or dialog; a change that arrives meanwhile is applied when it closes.
+  After a redraw the focus goes back to the control that had it.
 - **Mirror** (Azure DevOps only): `ILineThreadMirror` (`UiBackend`) calls `IAzureDevOpsPullRequests.PostLineThreadAsync`.
   The thread carries a hidden marker with the comment id, so a second post finds it and posts nothing. Text is
   HTML-encoded. Edit is not re-posted, delete removes only the local copy.
@@ -58,8 +76,8 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
 - The "+" in the first column of each line opens an inline editor (Ctrl or Cmd+Enter saves, Esc cancels, focus returns to
   the "+"). Removed lines are the old side, all others the new side.
 - Card status: "On PR !n", "Not sent to PR" with the reason, "In rework #<job>" (read-only), or none for a local tracker.
-- The rework bar shows the count, the mirror badge and "Start rework...", off with 0 comments or while a run of the task
-  is active. The confirm dialog lists `file:line` and text, focus starts on Cancel, Esc closes it and the focus goes back
+- "Start rework" in the top bar is off with 0 comments or while a run of the task is active; the next-step bar offers the
+  same action as its primary button while comments wait. The confirm dialog lists `file:line` and text, focus starts on Cancel, Esc closes it and the focus goes back
   to the button.
 - Tests: `LineCommentApiTests`, `LineCommentMirrorTests`, `LineCommentReworkTests`, `LineCommentLifecycleTests`,
   `LineCommentSectionTests` (runs `tests/Autopilot.Web.Tests/js/linecomments-harness.mjs` in Node), `ReworkFileTests`.
