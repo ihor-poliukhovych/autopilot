@@ -9,8 +9,12 @@ public sealed record ScopedCommit(string Kind, string Commit);
 /// <summary>A diff scope a person can pick: its id and the label shown on the System diff tab.</summary>
 public sealed record DiffScope(string Id, string Label);
 
-/// <summary>The raw diff of one scope. <see cref="Scopes"/> lists the scopes this run has, the whole branch first.</summary>
-public sealed record ScopedDiff(string Scope, IReadOnlyList<DiffScope> Scopes, string Diff, bool Truncated);
+/// <summary>
+/// The diff of one scope. <see cref="Scopes"/> lists the scopes this run has, the whole branch first. <see cref="Files"/> is
+/// the same text parsed by <see cref="UnifiedDiffParser"/>: the System diff tab draws it the same way for every scope.
+/// A diff above the size limit keeps only its complete files there, and <see cref="OmittedFiles"/> says how many were left out.
+/// </summary>
+public sealed record ScopedDiff(string Scope, IReadOnlyList<DiffScope> Scopes, string Diff, bool Truncated, IReadOnlyList<DiffFileView> Files, int OmittedFiles);
 
 /// <summary>
 /// The commits of a run, stored by step, so the System diff tab can show the whole branch or only what one step changed
@@ -110,6 +114,7 @@ public static class DiffScopes
         }
 
         var truncated = text.Length > maxChars;
-        return new ScopedDiff(chosen, scopes, truncated ? text[..maxChars] : text, truncated);
+        var end = truncated ? UnifiedDiffParser.EndOfLastCompleteFile(text, maxChars) : text.Length;
+        return new ScopedDiff(chosen, scopes, truncated ? text[..maxChars] : text, truncated, UnifiedDiffParser.Parse(text[..end]), UnifiedDiffParser.CountFiles(text.AsSpan(end)));
     }
 }

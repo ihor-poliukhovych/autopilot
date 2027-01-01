@@ -1,6 +1,7 @@
 import { get, post, put as putRequest, del } from './api.js';
 import { h, put, clear, badge, toast } from './dom.js';
 import { notifyPending } from './nextbar.js';
+import { changeView } from './diffchange.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -33,19 +34,26 @@ export const canStartRework = (comments, busy) => pendingOf(comments).length > 0
 export const whereOf = c => `${c.file}:${c.line}`;
 
 /**
- * The 'Changed lines' section under the explainer frame. The app draws it itself: the frame is sandboxed.
- * It reads the run's diff lines once and the comments, mirror and run state again every 10 s; an open editor or dialog is
- * never rebuilt, because a read that arrives meanwhile waits until it is closed. The pending count goes to the next-step
- * bar (notifyPending), which starts the rework.
+ * The 'Changed lines' section, or (layout 'change') the one coloured change of the System diff tab. The app draws it
+ * itself: the explainer frame is sandboxed. It reads the run's diff lines once and the comments, mirror and run state
+ * again every 10 s; an open editor or dialog is never rebuilt, because a read that arrives meanwhile waits until it is
+ * closed. The pending count goes to the next-step bar (notifyPending), which starts the rework.
+ *
+ * Options (all optional): `layout: 'change'` draws the list of files and one folding box per file; `data` is a diff the
+ * caller has read already ({ files }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
+ * under a line (the parts other than the whole branch cannot name a line of the branch).
  */
-export function changedLines(key, run) {
-  const root = h('section', { class: 'lc', 'data-part': 'changed-lines', 'aria-label': 'Changed lines' });
+export function changedLines(key, run, options = {}) {
+  const layout = options.layout === 'change' ? 'change' : 'section';
+  const canComment = options.canComment !== false;
+  const root = h('section', { class: layout === 'change' ? 'lc lc-change' : 'lc', 'data-part': 'changed-lines', 'aria-label': layout === 'change' ? 'Change' : 'Changed lines' });
   const taskId = run.workItemId;
+  const placed = new Set(); // ids of the comments the current drawing shows under a line
   let diff = null;
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
   let editingComment = null; // id of the saved comment being edited
-  let focusAfter = null; // the key of the '+' button that takes the focus after the next drawing
+  let focusAfter = null; // [action, key] of the control that takes the focus after the next drawing
   let stale = false; // a read arrived while an editor was open
   const announce = h('p', { class: 'sr-only', role: 'status', 'data-part': 'lc-status' });
   const show = (...children) => put(clear(root), ...children, announce);
@@ -54,20 +62,34 @@ export function changedLines(key, run) {
 
   const readState = async () => { state = await get(stateUrl()); };
 
+  // The one change is still drawn when its lines cannot be read: the reason with "Try again", and the comments in a list.
+  const readDiff = () => {
+    if (options.data) return Promise.resolve(options.data);
+    const read = get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`);
+    return layout === 'change' ? read.catch(err => ({ files: [], error: err })) : read;
+  };
+  const failed = err => h('div', { class: 'banner bad', role: 'alert' }, err.message || 'The changed lines could not be read.',
+    ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-retry', onclick: reload }, 'Try again'));
+
   const reload = async () => {
     show(h('p', { class: 'muted', 'data-part': 'lc-loading' }, 'Loading the changed lines…'));
     try {
-      const [d] = await Promise.all([get(`${base(key)}/runs/${encodeURIComponent(run.id)}/diff-lines`), readState()]);
+      const [d] = await Promise.all([readDiff(), readState()]);
       diff = d;
       draw();
-    } catch (err) {
-      show(
-        h('div', { class: 'banner bad', role: 'alert' }, err.message || 'The changed lines could not be read.',
-          ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-retry', onclick: reload }, 'Try again')));
-    }
+    } catch (err) { show(failed(err)); }
   };
 
   const busyEditing = () => editing !== null || editingComment !== null;
+
+  // Opening another editor replaces the open one. When that one holds text that is not saved, it takes the focus and stays.
+  const keepsUnsaved = () => {
+    const area = busyEditing() ? root.querySelector('.lc-text') : null;
+    const before = state.comments.find(c => c.id === editingComment)?.text ?? '';
+    if (!area || area.value === before || !area.value.trim()) return false;
+    area.focus();
+    return true;
+  };
 
   // The 10 s read: it updates the comments, the mirror and the run state, but never an open editor or dialog.
   const refresh = async () => {
@@ -98,14 +120,14 @@ export function changedLines(key, run) {
   const saveNew = async (file, side, line, text) => {
     const saved = await post(`${base(key)}/runs/${encodeURIComponent(run.id)}/line-comments`, { file, side, line, text });
     state = { ...state, comments: [...state.comments, saved] };
-    focusAfter = lineKey(file, side, line);
+    focusAfter = ['lc-add', lineKey(file, side, line)];
     say(saved.mirrorStatus === 'failed' ? 'Comment saved. It was not sent to the pull request.' : 'Comment saved.');
     closeEditors();
   };
 
   const saveEdit = async (comment, text) => {
     upsert(await putRequest(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}`, { text }));
-    focusAfter = lineKey(comment.file, comment.side, comment.line);
+    focusAfter = ['lc-edit', comment.id];
     say('Comment changed.');
     closeEditors();
   };
@@ -139,15 +161,17 @@ export function changedLines(key, run) {
     try {
       const saved = await post(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}/mirror`);
       upsert(saved);
+      focusAfter = [statusOf(saved) === 'bad' ? 'lc-resend' : 'lc-edit', comment.id];
       say(saved.mirrorStatus === 'sent' ? `Sent to PR !${saved.pullRequestId}.` : 'Still not sent to the pull request.');
     } catch (err) { toast(err.message || 'The comment was not sent.', true); }
-    if (busyEditing()) stale = true; else draw();
+    if (busyEditing()) { stale = true; focusAfter = null; } else draw();
   };
 
   const remove = async comment => {
     try {
       await del(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}`);
       state = { ...state, comments: state.comments.filter(c => c.id !== comment.id) };
+      focusAfter = ['lc-add', lineKey(comment.file, comment.side, comment.line)];
       say('Comment deleted.');
     } catch (err) { toast(err.message || 'The comment was not deleted.', true); }
     draw();
@@ -156,7 +180,7 @@ export function changedLines(key, run) {
   const card = comment => {
     const status = statusOf(comment);
     if (editingComment === comment.id) {
-      return editor({ label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: closeEditors });
+      return editor({ label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: () => { focusAfter = ['lc-edit', comment.id]; closeEditors(); } });
     }
     const badgeEl = status === 'ok' ? badge(`On PR !${comment.pullRequestId}`, 'ok')
       : status === 'bad' ? badge('Not sent to PR', 'bad')
@@ -166,21 +190,32 @@ export function changedLines(key, run) {
       h('p', { class: 'lc-body' }, comment.text),
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
-        status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { editingComment = comment.id; draw(); } }, '✎'),
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', onclick: () => remove(comment) }, 'Delete')));
+        status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', 'data-key': comment.id, onclick: () => sendAgain(comment) }, 'Send again') : null,
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { if (keepsUnsaved()) return; editing = null; editingComment = comment.id; draw(); } }, '✎'),
+        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', 'data-key': comment.id, onclick: () => remove(comment) }, 'Delete')));
   };
+
+  const touch = () => globalThis.matchMedia?.('(hover: none), (max-width: 640px)').matches === true;
+  const selecting = () => String(globalThis.getSelection?.() ?? '') !== '';
 
   const row = (file, line) => {
     const anchor = anchorOf(line);
     const id = lineKey(file, anchor.side, anchor.line);
-    const here = state.comments.filter(c => c.file === file && c.side === anchor.side && c.line === anchor.line);
-    const open = editing && editing.key === id;
+    const here = canComment ? state.comments.filter(c => c.file === file && c.side === anchor.side && c.line === anchor.line) : [];
+    here.forEach(c => placed.add(c.id));
+    const open = canComment && editing && editing.key === id;
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
-    const plus = h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
-      onclick: () => { editing = { key: id }; draw(); } }, '+');
+    const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
+      onclick: () => { if (keepsUnsaved()) return; editingComment = null; editing = { key: id }; draw(); } }, '+') : null;
+    // Without a mouse the whole line is the target: a tap on it does what its "+" does. Not while an editor is open (the
+    // tap only puts the keyboard away) and not while text is selected, also when this tap is what clears the selection.
+    let selected = false;
+    const tap = layout === 'change' && canComment && !open ? {
+      onpointerdown: () => { selected = selecting(); },
+      onclick: ev => { if (ev.target !== plus && touch() && !busyEditing() && !selected && !selecting()) plus.click(); },
+    } : {};
     return h('div', { class: `lc-row ${line.kind}${open ? ' lc-on' : ''}` },
-      h('div', { class: 'lc-line' },
+      h('div', { class: 'lc-line', ...tap },
         h('span', { class: 'lc-add' }, plus),
         h('span', { class: 'lc-no' }, line.oldNumber === null ? '' : String(line.oldNumber)),
         h('span', { class: 'lc-no' }, line.newNumber === null ? '' : String(line.newNumber)),
@@ -190,39 +225,82 @@ export function changedLines(key, run) {
       open ? editor({
         label: `Comment on line ${anchor.line} of ${file}`,
         onSave: text => saveNew(file, anchor.side, anchor.line, text),
-        onCancel: () => { focusAfter = id; closeEditors(); },
+        onCancel: () => { focusAfter = ['lc-add', id]; closeEditors(); },
       }) : null);
   };
 
-  // The count and the mirror state. "Start rework" is on the next-step bar of the panel, on every tab.
-  const bar = () => {
+  // The count and the mirror state. The blue "Start rework" is on the next-step bar of the panel, on every tab.
+  const bar = (words, button = null) => {
     const pending = pendingOf(state.comments).length;
     return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
-      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), pending === 1 ? ' comment ready for rework' : ' comments ready for rework'),
+      h('span', { class: 'lc-count' }, h('b', {}, String(pending)), ` ${pending === 1 ? 'comment' : 'comments'} ${words}`),
       state.mirror.enabled ? badge(`Mirrored to PR !${state.mirror.pullRequestId}`, 'ok') : badge('Local only', ''),
-      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null);
+      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null,
+      button);
+  };
+  const localNote = () => (state.mirror.enabled ? null
+    : h('div', { class: 'banner info', 'data-part': 'lc-local-note' }, 'Comments stay here and are not mirrored to the pull request.'));
+  const emptyHint = () => (state.comments.length ? null
+    : h('p', { class: 'empty', 'data-part': 'lc-empty' }, layout === 'change' && touch() ? 'No comments yet. Tap a line to comment on it.' : 'No comments yet. Hover a line and press +, or Tab to it.'));
+
+  // A drawing replaces every control, so the one that had the focus is found again by its action and key.
+  const nameOf = el => JSON.stringify([el.getAttribute('data-action'), el.getAttribute('data-key')]);
+  const focused = () => {
+    const at = globalThis.document && document.activeElement;
+    return at && root.contains(at) && at.getAttribute('data-action') ? nameOf(at) : null;
+  };
+  const takeFocus = (had = null) => {
+    const wanted = focusAfter ? JSON.stringify(focusAfter) : had;
+    const target = wanted && [...root.querySelectorAll('[data-action]')].find(b => nameOf(b) === wanted);
+    if (target) target.focus({ preventScroll: !focusAfter });
+    focusAfter = null;
+  };
+
+  const startRework = async trigger => {
+    const job = await reworkDialog({ key, taskId, list: pendingOf(state.comments), trigger });
+    if (job) { await readState().catch(() => { /* the next 10 s read shows the run */ }); draw(); return; }
+    // A 10 s read may have drawn a new button while the dialog was open.
+    const again = root.querySelector('[data-action="lc-rework"]');
+    if (again) again.focus();
+  };
+
+  // The one change: the top bar, the comments no drawn line can hold, the list of files and one folding box per file.
+  const view = changeView(row, placed);
+  const drawChange = () => {
+    const had = focused();
+    const files = diff.files || [];
+    const rework = h('button', { type: 'button', class: 'bt', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy) }, 'Start rework');
+    rework.addEventListener('click', () => startRework(rework));
+    placed.clear();
+    const change = files.length ? view(files) : null;
+    const lost = canComment ? pendingOf(state.comments).filter(c => !placed.has(c.id)) : [];
+    show(
+      bar('not sent yet', rework),
+      canComment ? localNote() : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments are shown and added in Whole branch only: the other parts cannot name the line.'),
+      diff.error ? failed(diff.error) : null,
+      !change && !diff.error ? h('p', { class: 'empty', 'data-part': 'lc-no-change' }, 'No changes in this scope.') : null,
+      canComment && change ? emptyHint() : null,
+      lost.length ? h('div', { class: 'lc-lost', role: 'group', 'aria-label': 'Comments on lines not shown', 'data-part': 'lc-lost' }, h('h4', { class: 'sec' }, 'Comments on lines not shown'), ...lost.map(card)) : null,
+      change);
+    takeFocus(had);
   };
 
   const draw = () => {
-    const files = diff.files || [];
     notifyPending(taskId, state.busy ? [] : pendingOf(state.comments));
+    if (layout === 'change') { drawChange(); return; }
+    const files = diff.files || [];
     show(
       h('h4', { class: 'sec' }, 'Changed lines ', h('span', { class: 'c' }, `${files.length} files · +${diff.added} −${diff.removed}`)),
-      bar(),
-      state.mirror.enabled ? null
-        : h('div', { class: 'banner info', 'data-part': 'lc-local-note' }, 'Comments stay here and are not mirrored to the pull request.'),
-      state.comments.length === 0 ? h('p', { class: 'empty', 'data-part': 'lc-empty' }, 'No comments yet. Hover a line and press +, or Tab to it.') : null,
+      bar('ready for rework'),
+      localNote(),
+      emptyHint(),
       ...files.map(f => h('div', { class: 'lc-file', 'data-file': f.path },
         h('div', { class: 'lc-file-head' }, f.path === f.oldPath ? f.path : `${f.oldPath} → ${f.path}`, ' ',
           h('span', { class: 'c' }, `+${f.added} −${f.removed}`)),
         ...f.hunks.map(hunk => h('div', { class: 'lc-hunk' },
           h('div', { class: 'lc-hunk-head' }, hunk.header),
           ...hunk.lines.map(line => row(f.path, line)))))));
-    if (focusAfter) {
-      const target = [...root.querySelectorAll('[data-action="lc-add"]')].find(b => b.getAttribute('data-key') === focusAfter);
-      focusAfter = null;
-      if (target) target.focus();
-    }
+    takeFocus();
   };
 
   reload();
