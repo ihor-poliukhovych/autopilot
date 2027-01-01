@@ -943,10 +943,29 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>A closed task leaves the pool queue in the same step; the history says so.</summary>
     private void LeavePool(SqliteConnection connection, int number, DateTimeOffset now)
     {
-        if (new PoolService(workspace, projectKey).RemoveIn(connection, number.ToString(CultureInfo.InvariantCulture)))
+        var pool = new PoolService(workspace, projectKey);
+        if (PoolIdsOf(connection, number).Count(id => pool.RemoveIn(connection, id)) > 0)
         {
             AddHistory(connection, number, HistoryKind.Pool, "Removed from the pool: closed.", null, now);
         }
+    }
+
+    /// <summary>
+    /// The ids the pool can know a task by. The copy of a tracker item runs under the tracker id, and its own number is left out when
+    /// it is the tracker id of another copy. Every other task has only its number.
+    /// </summary>
+    private List<string> PoolIdsOf(SqliteConnection connection, int number)
+    {
+        var own = number.ToString(CultureInfo.InvariantCulture);
+        if (GetCore(connection, number)?.ExternalId is not { Length: > 0 } external
+            || (new ProjectRegistry(workspace).Get(projectKey)?.TaskSource ?? ProjectRegistry.LocalSource) == ProjectRegistry.LocalSource)
+        {
+            return [own];
+        }
+
+        var ofOther = own != external && Db.Query(connection, r => r.GetInt32(0), "SELECT number FROM tasks WHERE project_key = $k AND external_id = $e",
+            ("$k", projectKey), ("$e", own)).Count > 0;
+        return own == external || ofOther ? [external] : [external, own];
     }
 
     private bool SetState(int number, bool close, string? author, string? reason)
@@ -1006,7 +1025,14 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// </summary>
     private void LeaveParkedList(int number)
     {
-        if (new PoolStateStore(workspace, projectKey).Unpark(number.ToString(CultureInfo.InvariantCulture)))
+        List<string> ids;
+        using (var connection = workspace.Open())
+        {
+            ids = PoolIdsOf(connection, number);
+        }
+
+        var state = new PoolStateStore(workspace, projectKey);
+        if (ids.Count(state.Unpark) > 0)
         {
             AppendHistory(number, HistoryKind.Pool, "Removed from the parked list: closed.");
         }
