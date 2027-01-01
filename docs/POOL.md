@@ -617,7 +617,9 @@ will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
 Closing a task by any path (`task close`, `task close-merged`, the Web close, a task that closes its parent, an
 imported closed state) takes it off the parked list and out of the queue in the same step, and the task history says
-so; a running task is left alone. `task reopen` does not put it back in either. A pool run also drops parked and queue
+so; a running task is stopped at its next step. The copy of a tracker item leaves both lists under its tracker id and its own
+number. An item that only left the tracker's query keeps its records, because it can still be open there.
+`task reopen` does not put a task back in either. A pool run also drops parked and queue
 records of closed or missing tasks when it reads its state, which cleans up what was written before this rule.
 
 **A stored needs-human triage waits for a person (ADR 0212).** A moved base or integration branch alone does not

@@ -573,7 +573,8 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>
     /// Closes the open copies of tracker items whose external id is not in <paramref name="listed"/>: the tracker's
     /// query no longer returns them. Only for a tracker project, where every task with an external id is such a
-    /// copy. The pool is not touched: it knows a tracker item by its tracker id, not by the copy's number.
+    /// copy. The pool and the parked list are not touched: an item that left the query can still be open in the tracker (moved to
+    /// another iteration). A pool run drops the records of an item that is closed or missing there.
     /// Returns how many copies were closed.
     /// </summary>
     public int CloseTrackerCopiesExcept(IReadOnlySet<string> listed)
