@@ -3,6 +3,9 @@
 // endpoints are the ones the task page already used (the open question card comes from needs.js).
 import { post } from './api.js';
 import { h, toast, busy, svgIcon } from './dom.js';
+import { renderMarkdownNodes } from './markdown.js';
+
+const md = text => h('div', { class: 'full md desc-md' }, renderMarkdownNodes(text));
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -76,18 +79,18 @@ export function questionsSection(questions, card, head, ctx = null) {
   const rows = answered.map(q => row({
     cls: 'pq answered', part: 'question', markEl: mark('ok', svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 12, 12)),
     title: q.question, sub: `→ ${q.answer}`, when: whenOf(q.answeredAt || q.askedAt),
-    body: [h('div', { class: 'full prewrap' }, q.question), answerQuote(q), q === lastAnswered && ctx && ctx.key && !ctx.openInBar ? changeAnswer(q, ctx) : null] }));
+    body: [md(q.question), answerQuote(q), q === lastAnswered && ctx && ctx.key && !ctx.openInBar ? changeAnswer(q, ctx) : null] }));
   if (stale) {
     rows.push(row({
       cls: 'pq stale', part: 'stale-question', markEl: mark('none'),
       title: stale.question, sub: 'not answered · no longer waiting', when: whenOf(stale.askedAt),
-      body: h('div', { class: 'full prewrap' }, stale.question) }));
+      body: md(stale.question) }));
   }
   if (showCard) {
     rows.push(row({
       cls: `pq open qopen${open ? ' has-text' : ''}`, part: 'open-question', markEl: mark('op'),
       title: open ? open.question : 'Question for you', when: open ? whenOf(open.askedAt) : '',
-      body: [open ? h('div', { class: 'full prewrap' }, open.question) : null, card], open: true, pinned: true }));
+      body: [open ? md(open.question) : null, card], open: true, pinned: true }));
   }
   const total = answered.length + (showCard || stale ? 1 : 0);
   const count = h('span', { class: 'c' }, String(total), showCard ? [' · ', h('b', { class: 'open-count' }, '1 open')] : null);

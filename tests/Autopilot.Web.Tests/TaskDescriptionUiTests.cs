@@ -91,6 +91,71 @@ public sealed class TaskDescriptionUiTests
     }
 
     [Fact]
+    public void A_numbered_list_keeps_its_first_number_and_a_table_is_drawn_as_a_table_with_text_cells()
+    {
+        var r = Run("""
+            const root = render('1. a\n2. b\n\n## Next\n\n7. seven\n8. eight\n\n| Name | Note |\n| --- | --- |\n| `x` | **b** <b>h</b> [ok](https://e.com) [bad](javascript:alert(1)) |\n| only |');
+            const ols = tags(root, 'ol');
+            const table = tags(root, 'table')[0];
+            console.log(JSON.stringify([ols.map(o => o.attrs.start ?? null), shape(table), tags(table, 'th').map(c => c.textContent),
+              tags(table, 'td').length, tags(table, 'code')[0].textContent, tags(table, 'strong').length, tags(table, 'b').length,
+              tags(table, 'a').map(a => a.attrs.href), table.textContent.includes('<b>h</b>'), table.textContent.includes('[bad](javascript:alert(1))'),
+              all(root).some(e => e.className === 'md-table-wrap' && e.children[0] === table)]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[[null,"7"],["thead","tbody"],["Name","Note"],3,"x",1,0,["https://e.com/"],true,true,true]""", r);
+    }
+
+    [Fact]
+    public void A_table_cell_keeps_an_image_reference_as_written_and_a_divider_may_end_in_spaces()
+    {
+        var r = Run("""
+            const ref = `![shot](attachment:${N1})`;
+            const root = render(`| A | B |\n| --- | --- |   \n| ${ref} | x |\n\nAfter`);
+            const table = tags(root, 'table')[0];
+            const tdText = tags(table, 'td').map(c => c.textContent);
+            const viewerTiles = tags(root, 'a').filter(a => a.className.includes('desc-tile')).length;
+            const long = render('| A |\n|' + ' '.repeat(20000) + 'x\n');
+            console.log(JSON.stringify([!!table, tdText[0] === ref, viewerTiles, tags(root, 'img').length, tags(long, 'table').length]));
+            """);
+        if (r is null) return;
+        Assert.Equal("[true,true,0,0,0]", r);
+    }
+
+    [Fact]
+    public void A_very_long_line_is_drawn_quickly_and_a_heading_loses_only_its_closing_marks()
+    {
+        var r = Run("""
+            const gap = ' '.repeat(50000);
+            const slow = ['a|\n' + gap + 'x|', 'a|\n|-' + gap + 'x|', 'a|\n|' + gap + 'x', '# a' + gap + 'b', '# ' + '#'.repeat(50000) + 'x', '# ' + '# '.repeat(25000) + 'x', gap + '- x', '-' + gap + 'x']
+              .map(text => { const from = performance.now(); render(text); return Math.round(performance.now() - from); });
+            const heads = ['# One ##', '## Two', '# a # b #', '# ##'].map(t => tags(render(t), /^##/.test(t) ? 'h2' : 'h1')[0].textContent);
+            console.log(JSON.stringify([slow.filter(ms => ms > 500), heads]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[[],["One","Two","a # b",""]]""", r);
+    }
+
+    [Fact]
+    public void Brackets_wide_tables_and_deep_quotes_are_drawn_quickly_and_lose_no_text()
+    {
+        var r = Run("""
+            const table = (columns, rows, row) => '|a'.repeat(columns) + '|\n' + '|-'.repeat(columns) + '|\n' + (row + '\n').repeat(rows);
+            const slow = ['['.repeat(50000), '[a](x'.repeat(10000), '!['.repeat(25000), '- ' + ' '.repeat(50000) + 'x\u2028y', table(3000, 3000, '|'), table(60, 20000, '|'), '>'.repeat(50000) + ' x', '- a\n'.repeat(50000)]
+              .map(text => { const from = performance.now(); render(text); return Math.round(performance.now() - from); });
+            const wide = render(table(65, 1, '|last|'));
+            const long = render(table(2, 6000, '|b|c|'));
+            const quotes = render('>'.repeat(30) + ' deep');
+            const lines = render('- one\u2028- two');
+            console.log(JSON.stringify([slow.filter(ms => ms > 1000), tags(wide, 'table').length, wide.textContent.includes('|last|'),
+              tags(long, 'td').length, long.textContent.split('b').length - 1, tags(quotes, 'blockquote').length, quotes.textContent.includes('deep'),
+              tags(lines, 'li').length, tags(render('[a](https://e.com/?q[x]=(1)'), 'a').length]));
+            """);
+        if (r is null) return;
+        Assert.Equal("[[],0,true,10000,6000,20,true,2,1]", r);
+    }
+
+    [Fact]
     public void Neighbouring_images_form_one_grid_and_a_single_image_is_one_tile()
     {
         var r = Run("""
