@@ -546,7 +546,7 @@ if (scenario === 'unchanged-lines') {
   const ln = (kind, o, n, text) => ({ kind, oldNumber: o, newNumber: n, text });
   const two = { path: 'src/X.cs', oldPath: 'src/X.cs', added: 2, removed: 1, newLineCount: 60, hunks: [
     { header: '@@ -10,3 +10,3 @@', lines: [ln('ctx', 10, 10, 'a'), ln('del', 11, null, 'b'), ln('add', null, 11, 'B'), ln('ctx', 12, 12, 'c')] },
-    { header: '@@ -48,2 +50,2 @@', lines: [ln('ctx', 48, 50, 'd'), ln('add', null, 51, 'e')] },
+    { header: '@@ -48,2 +50,3 @@', lines: [ln('ctx', 48, 50, 'd'), ln('add', null, 51, 'e'), ln('add', null, 52, 'f')] },
   ] };
   const root = await mountChange([two, oneLine('src/New.cs', { isNew: true })]);
   const buttons = () => all(root, '[data-action="lc-more"]');
@@ -554,10 +554,13 @@ if (scenario === 'unchanged-lines') {
   buttons()[1].click();
   await wait();
   const between = all(root, '.lc-row').filter(r => r.querySelector('.lc-code').textContent.startsWith('text ')).map(r => [...all(r, '.lc-no').map(t => t.textContent), r.querySelector('.lc-code').textContent]);
-  console.log(JSON.stringify({
-    before, between: [between[0], between.at(-1), between.length], afterLoad: buttons().map(b => b.textContent),
-    asked: server.calls.filter(c => c.path.includes('/diff-context')).map(c => c.path.split('?')[1]),
-  }));
+  const afterLoad = buttons().map(b => b.textContent);
+  const asked = server.calls.filter(c => c.path.includes('/diff-context')).map(c => c.path.split('?')[1]);
+  // The last hunk adds a line, so the old numbers after it are one less than the new ones plus the earlier offset.
+  buttons()[1].click();
+  await wait();
+  const tail = all(root, '.lc-row').filter(r => r.querySelector('.lc-code').textContent === 'text 53').map(r => all(r, '.lc-no').map(t => t.textContent));
+  console.log(JSON.stringify({ before, between: [between[0], between.at(-1), between.length], afterLoad, asked, tail }));
 }
 
 if (scenario === 'big-change') {

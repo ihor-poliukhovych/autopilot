@@ -34,12 +34,14 @@ public sealed class LineCommentSectionTests
     public void A_row_between_changed_parts_loads_the_unchanged_lines_with_their_old_and_new_numbers()
     {
         var r = Run("unchanged-lines");
-        Assert.Equal(["Show 9 unchanged lines", "Show 37 unchanged lines", "Show 9 unchanged lines"], r.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Show 9 unchanged lines", "Show 37 unchanged lines", "Show 8 unchanged lines"], r.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
         var between = r.GetProperty("between");
         Assert.Equal(["11", "13", "text 13"], between[0].EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["47", "49", "text 49"], between[1].EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(37, between[2].GetInt32());
-        Assert.Equal(["Show 9 unchanged lines", "Show 9 unchanged lines"], r.GetProperty("afterLoad").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Show 9 unchanged lines", "Show 8 unchanged lines"], r.GetProperty("afterLoad").EnumerateArray().Select(x => x.GetString()));
+        // After a hunk that added a line, old numbers are one behind: new line 53 was old line 50.
+        Assert.Equal(["50", "53"], r.GetProperty("tail")[0].EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["path=src%2FX.cs&first=13&last=49"], r.GetProperty("asked").EnumerateArray().Select(x => x.GetString()));
     }
 

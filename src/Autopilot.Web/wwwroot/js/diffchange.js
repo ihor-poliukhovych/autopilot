@@ -57,7 +57,7 @@ export function hunkRange(hunk) {
   const nc = m[4] === undefined ? 1 : Number(m[4]);
   const oldStart = Number(m[1]) + (oc === 0 ? 1 : 0);
   const newStart = Number(m[3]) + (nc === 0 ? 1 : 0);
-  return { oldStart, newStart, newEnd: newStart + nc - 1 };
+  return { oldStart, newStart, oldEnd: oldStart + oc - 1, newEnd: newStart + nc - 1 };
 }
 
 /**
@@ -73,7 +73,7 @@ export function gapsOf(file) {
     gaps.push({ after: i - 1, first: ranges[i - 1].newEnd + 1, last: ranges[i].newStart - 1, offset: ranges[i].oldStart - ranges[i].newStart });
   }
   const end = ranges[ranges.length - 1];
-  if (Number.isInteger(file.newLineCount)) gaps.push({ after: ranges.length - 1, first: end.newEnd + 1, last: file.newLineCount, offset: end.oldStart - end.newStart });
+  if (Number.isInteger(file.newLineCount)) gaps.push({ after: ranges.length - 1, first: end.newEnd + 1, last: file.newLineCount, offset: end.oldEnd - end.newEnd });
   return gaps.filter(g => g.last >= g.first);
 }
 
