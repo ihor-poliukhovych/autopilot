@@ -111,8 +111,7 @@ public sealed class RunOperations(WebUiOptions options)
         }
 
         var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder);
-        var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
-        var baseCommit = baseText?.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        var baseCommit = await ReadBaseCommitAsync(scope, run, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(baseCommit))
         {
             throw new NotFoundException($"Run {id} has no base commit to compare with.");
@@ -120,6 +119,20 @@ public sealed class RunOperations(WebUiOptions options)
 
         var git = new Autopilot.Core.Git.GitClient(scope.Project.RepositoryFolder);
         return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, run.Branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The base commit of a run: the last word of its base file, or null when that is not a full commit id.</summary>
+    public static async Task<string?> ReadBaseCommitAsync(ProjectScope scope, RunRecord run, CancellationToken ct)
+    {
+        if (!ProjectPaths.IsValidId(run.WorkItemId))
+        {
+            return null;
+        }
+
+        var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder);
+        var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
+        var baseCommit = baseText?.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        return baseCommit is { Length: 40 or 64 } && baseCommit.All(char.IsAsciiHexDigit) ? baseCommit : null;
     }
 
     public bool Decide(ProjectScope scope, long id, string decision) =>

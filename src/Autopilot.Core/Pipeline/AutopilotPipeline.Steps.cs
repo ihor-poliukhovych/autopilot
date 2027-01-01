@@ -635,6 +635,7 @@ public sealed partial class AutopilotPipeline
             var beforeCatchUp = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
             var (baseCommit, resolvedByAgent) = await p.CatchUpAsync(run.Item, run.Triage, branch, run.BaseCommit, run.Worktree, run.Context, run.RunFolder, ct).ConfigureAwait(false);
             run.BaseCommit = baseCommit;
+            await p.WriteBaseFileAsync(run.RunFolder, branch, baseCommit, ct).ConfigureAwait(false);
 
             // Another task may have taken the number of an ADR this task added: code gives the task's record the next free one (ADR 0053).
             await p.RepairAdrNumbersAsync(id, run.Worktree, beforeCatchUp, baseCommit, ct).ConfigureAwait(false);

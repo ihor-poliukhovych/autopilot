@@ -53,6 +53,10 @@ public sealed class PipelineCatchUpTests
         repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "other task").GetAwaiter().GetResult();
     }
 
+    // What the System diff compares the task branch with.
+    private static string BaseFile(TestRepo repo) =>
+        File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.BaseFileName));
+
     private static async Task<(ImplementResult Result, Facts Facts, List<string> Prompts, string Log)> RunAsync(
         TestRepo repo, string otherFile, string otherText, Func<string, string>? resolve = null)
     {
@@ -113,6 +117,7 @@ public sealed class PipelineCatchUpTests
         Assert.Equal(head, facts.Base);
         Assert.True(await repo.Git.IsAncestorAsync(head, "autopilot/001"));
         Assert.Single(prompts);
+        Assert.Equal($"main {head}", BaseFile(repo));
     }
 
     [Fact]
@@ -194,6 +199,7 @@ public sealed class PipelineCatchUpTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal(2, prompts.Count);
         Assert.Equal(start, facts.Base);
+        Assert.Equal($"main {start}", BaseFile(repo));
         Assert.False(await repo.Git.IsAncestorAsync(head, "autopilot/001"));
         Assert.Contains("the merge was undone", log, StringComparison.Ordinal);
     }

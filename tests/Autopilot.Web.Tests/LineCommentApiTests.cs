@@ -123,6 +123,60 @@ public sealed class LineCommentApiTests
             (await ui.PostAsync("/api/projects/demo/runs/999/line-comments", new { file = "a", side = "new", line = 1, text = "x" })).Status);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("--output=x")]
+    [InlineData("0123456789012345678901234567890123456789")]
+    [InlineData("integration")]
+    public async Task The_changed_lines_compare_with_the_base_commit_of_the_run_or_else_with_the_base_branch(string? baseFile)
+    {
+        var (ui, runId) = await WithRunAsync();
+        await using var owned = ui;
+        try
+        {
+            await GitAsync(ui.RepoFolder, "init", "-q", "-b", "main");
+            await CommitAsync(ui.RepoFolder, "root.txt");
+            await GitAsync(ui.RepoFolder, "checkout", "-q", "-b", "integration");
+            var integration = await CommitAsync(ui.RepoFolder, "other-task.txt");
+            await GitAsync(ui.RepoFolder, "checkout", "-q", "-b", "autopilot/5");
+            await CommitAsync(ui.RepoFolder, "own.txt");
+
+            var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "5", ui.Workspace.ProjectFolder("demo"));
+            Directory.CreateDirectory(folder);
+            if (baseFile is not null)
+            {
+                var text = baseFile == "integration" ? $"{baseFile} {integration}" : baseFile;
+                File.WriteAllText(Path.Combine(folder, AutopilotPipeline.BaseFileName), text);
+            }
+
+            var (status, body) = await ui.GetAsync($"/api/projects/demo/runs/{runId}/diff-lines");
+
+            Assert.Equal(HttpStatusCode.OK, status);
+            var paths = body.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()).Order().ToArray();
+            Assert.Equal(baseFile == "integration" ? ["own.txt"] : ["other-task.txt", "own.txt"], paths);
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(Path.Combine(ui.RepoFolder, ".git"), "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(f, FileAttributes.Normal);
+            }
+        }
+    }
+
+    private static async Task GitAsync(string folder, params string[] args) =>
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, folder)).ExitCode);
+
+    private static async Task<string> CommitAsync(string folder, string file)
+    {
+        File.WriteAllText(Path.Combine(folder, file), file);
+        await GitAsync(folder, "add", file);
+        await GitAsync(folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", file);
+        var head = await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], folder);
+        return head.StandardOutput.Trim();
+    }
+
     [Fact]
     public async Task A_branch_that_cannot_be_read_gives_an_error_message_and_not_an_empty_list()
     {

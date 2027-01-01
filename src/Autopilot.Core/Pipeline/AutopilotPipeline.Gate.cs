@@ -74,6 +74,16 @@ public sealed partial class AutopilotPipeline
     }
 
     /// <summary>
+    /// Stores the commit the System diff compares the task branch with: the newest commit of the base the branch contains,
+    /// so the work other tasks merged meanwhile is not shown as this task's change.
+    /// </summary>
+    private async Task WriteBaseFileAsync(string runFolder, string branch, string baseCommit, CancellationToken ct)
+    {
+        var contained = await _git.MergeBaseAsync(baseCommit, branch, ct).ConfigureAwait(false) ?? baseCommit;
+        await File.WriteAllTextAsync(Path.Combine(runFolder, BaseFileName), $"{_config.BaseBranch} {contained}", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// After the base branch was merged into the task branch: when a record the task added in <c>adr.path</c> has a
     /// number that a record of the base branch also has, the task's record gets the next free number, in code and
     /// in its own commit (ADR 0053). A failure is written to the log and the run goes on; the gate then shows the clash.
