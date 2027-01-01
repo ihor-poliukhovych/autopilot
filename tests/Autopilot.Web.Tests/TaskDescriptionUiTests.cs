@@ -123,6 +123,20 @@ public sealed class TaskDescriptionUiTests
     }
 
     [Fact]
+    public void A_very_long_line_is_drawn_quickly_and_a_heading_loses_only_its_closing_marks()
+    {
+        var r = Run("""
+            const gap = ' '.repeat(50000);
+            const slow = ['a|\n' + gap + 'x|', 'a|\n|-' + gap + 'x|', 'a|\n|' + gap + 'x', '# a' + gap + 'b', '# ' + '#'.repeat(50000) + 'x', '# ' + '# '.repeat(25000) + 'x', gap + '- x', '-' + gap + 'x']
+              .map(text => { const from = performance.now(); render(text); return Math.round(performance.now() - from); });
+            const heads = ['# One ##', '## Two', '# a # b #', '# ##'].map(t => tags(render(t), /^##/.test(t) ? 'h2' : 'h1')[0].textContent);
+            console.log(JSON.stringify([slow.filter(ms => ms > 500), heads]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[[],["One","Two","a # b",""]]""", r);
+    }
+
+    [Fact]
     public void Neighbouring_images_form_one_grid_and_a_single_image_is_one_tile()
     {
         var r = Run("""

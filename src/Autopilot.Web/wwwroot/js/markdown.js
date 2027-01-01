@@ -92,11 +92,12 @@ function block(tag, items, attrs = {}) {
 
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*(```|~~~)/;
-const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEAD = /^(#{1,6})\s+(\S.*)?$/; // the closing #s are cut off by headText
 const ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
-const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/; // tested on the line with its end trimmed
-const isDivider = line => DIVIDER.test(line.trimEnd());
+const DIVIDER = /^(\|\s*)?:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/; // tested on the trimmed line
+const isDivider = line => DIVIDER.test(line.trim());
+const headText = text => (text ?? '').trimEnd().replace(/(?<!#)#+$/, '').trimEnd();
 
 /** The cells of a table row: split on a `|` that is not escaped, outer bars dropped. */
 function cells(line) {
@@ -110,9 +111,9 @@ function cells(line) {
 const startsTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && lines[i + 1].includes('|')
   && isDivider(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
 
-/** One line of inline markdown (code, bold, italics, http(s) links) as nodes, with no block: "2. x" stays text, not a list. */
-export function renderInlineNodes(source) {
-  return flat(inline(String(source ?? '').replace(/\u0000/g, ''), {}));
+/** One line of inline markdown (code, bold, italics, http(s) links) as nodes, with no block: "2. x" stays text, not a list. `links: false` as below. */
+export function renderInlineNodes(source, { links = true } = {}) {
+  return flat(inline(String(source ?? '').replace(/\u0000/g, ''), { noLinks: !links }));
 }
 
 /**
@@ -175,7 +176,7 @@ export function renderMarkdownNodes(source, { image, block: own, links = true } 
     const item = ITEM.exec(line);
     if (!line.trim()) flush();
     else if (RULE.test(line)) { flush(); add([h('hr')]); }
-    else if (head) { flush(); add([h(`h${head[1].length}`, {}, ...settle(inline(head[2], ctx)))]); }
+    else if (head) { flush(); add([h(`h${head[1].length}`, {}, ...settle(inline(headText(head[2]), ctx)))]); }
     else if (quote) {
       flush();
       const body = [quote[1]];

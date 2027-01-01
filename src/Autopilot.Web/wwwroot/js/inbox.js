@@ -982,7 +982,7 @@ export async function render({ view, key, rest = [] }) {
   async function readReport(item) {
     try {
       const report = await get(`${base(key)}/inbox/report/${encodeURIComponent(item.id)}`);
-      await ask({ title: item.title, body: h('div', { class: 'inbox-report' }, renderMarkdownNodes(report?.text || '')), confirm: 'Close', cancel: 'Back' });
+      await ask({ title: item.title, body: h('div', { class: 'inbox-report desc-md' }, renderMarkdownNodes(report?.text || '')), confirm: 'Close', cancel: 'Back' });
     } catch (e) { toast(e.message, true); }
   }
 
