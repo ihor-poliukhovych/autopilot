@@ -61,6 +61,50 @@ public sealed class TrackerTaskNumbersTests : IDisposable
     }
 
     [Fact]
+    public void Closing_a_copy_takes_it_off_the_parked_list_and_the_pool_under_its_tracker_id()
+    {
+        var tasks = Project(null);
+        var ws = new Ws(Path.Combine(_temp, "ws"));
+        var state = new Autopilot.Core.Pool.PoolStateStore(ws, "shop");
+        var pool = new Autopilot.Core.Pool.PoolService(ws, "shop");
+        var copy = Import(tasks, "15459");
+        var synced = Import(tasks, "15460");
+        // The tracker item whose id is the own number of the first copy.
+        var other = Import(tasks, copy.Id);
+        foreach (var id in new[] { "15459", "15460", other.ExternalId! })
+        {
+            state.Park(id, null, "Held.", DateTimeOffset.UtcNow);
+            pool.Add(id);
+        }
+
+        Assert.True(tasks.Close(copy.Number));
+
+        Assert.Equal([copy.Id, "15460"], state.Parked().Select(p => p.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Equal([copy.Id, "15460"], pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Contains(tasks.Show(copy.Number)!.History, e => e.Summary == "Removed from the parked list: closed.");
+
+        // Closed in the tracker.
+        tasks.Import(new TaskImport("15460", "Title", "Body", [], true, null));
+
+        Assert.Equal([copy.Id], state.Parked().Select(p => p.WorkItemId));
+        Assert.Equal([copy.Id], pool.List().Select(e => e.WorkItemId));
+        Assert.True(tasks.Get(synced.Number)!.Closed);
+    }
+
+    [Fact]
+    public void Closing_a_copy_that_was_parked_under_its_own_number_works_as_before()
+    {
+        var tasks = Project(null);
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Ws(Path.Combine(_temp, "ws")), "shop");
+        var copy = Import(tasks, "15459");
+        state.Park(copy.Id, null, "Held.", DateTimeOffset.UtcNow);
+
+        Assert.True(tasks.Close(copy.Number));
+
+        Assert.Empty(state.Parked());
+    }
+
+    [Fact]
     public void A_number_that_is_no_tracker_id_is_the_copys_own_number()
     {
         var tasks = Project(TaskNumbers.Tracker);
