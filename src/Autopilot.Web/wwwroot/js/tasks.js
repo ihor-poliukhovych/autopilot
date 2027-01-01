@@ -2,7 +2,7 @@ import * as api from './api.js';
 import { get, post, put } from './api.js';
 import { releaseUrl, runReleaseControl, releaseBranch } from './release.js';
 import { ensureStepRegistry } from './stepnames.js';
-import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
+import { detailSlots, h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
 import { btn } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
@@ -867,6 +867,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
   const { view, key } = ctx;
   const holder = h('div', { class: 'task-tab' });
   view.append(holder);
+  const slots = detailSlots(view); // the head line's group and update time, and the Details window's facts
   const number = Number(id);
   let editing = false;
 
@@ -914,8 +915,14 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
-    append(holder, [
-      inPanel ? null : h('h1', {}, `#${wid} ${t.title}`),
+    // The head line of the panel shows the group and the update time; the facts are in the Details window.
+    clear(slots.group);
+    if (t.parentNumber) append(slots.group, ['group ', taskRef(key, t.parentNumber, titles, open)]);
+    slots.group.hidden = !t.parentNumber;
+    slots.updated.textContent = t.updatedAt ? `updated ${dayTime(t.updatedAt)}` : '';
+    slots.updated.hidden = !t.updatedAt;
+    clear(slots.body);
+    append(slots.body, [
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
@@ -925,14 +932,17 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
       locked ? null : modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
+      h('details', { class: 'task-history', 'data-part': 'task-history' },
+        h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
+        detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);
+    clear(holder);
+    append(holder, [
+      inPanel ? null : h('h1', {}, `#${wid} ${t.title}`),
       editing && !locked
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
       editing && !locked ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, locked ? {} : { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
-      h('details', { class: 'task-history', 'data-part': 'task-history' },
-        h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
-        detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);
+      commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime })]);
     // Only a change made here (save, close, comment, triage) refreshes the list; the first paint must not.
     if (changed && !first && !quiet) changed();
   }

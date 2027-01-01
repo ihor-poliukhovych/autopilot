@@ -42,6 +42,71 @@ export function put(el, ...children) { return append(el, children); }
 
 export function clear(el) { el.replaceChildren(); return el; }
 
+// The Details window of the task panel. The line under the title says the main facts; this window holds the
+// rest: the triage reason, state, labels, parent, depends on, created and updated, the branch, budget and agent runs,
+// the active time, events, last activity, the models and the history. The Task tab (tasks.js) fills the slots, the panel
+// (pipeline.js) draws them on every tab. They live here because pipeline.js and tasks.js both need them.
+
+/** The elements the Task tab fills, kept on its container so that the panel of any tab can show them. */
+export function detailSlots(container) {
+  if (!container.detailSlots) {
+    container.detailSlots = { group: h('span', { class: 'pdl-group', hidden: true }), updated: h('span', { class: 'pdl-updated', hidden: true }), body: h('div', { class: 'details-facts stack', 'data-part': 'details-facts' }) };
+  }
+  return container.detailSlots;
+}
+
+let detailsNow = null; // { id, dialog, link, host }: the window that is open now, moved to the body while it is open
+
+export const detailsOpenFor = id => !!detailsNow && detailsNow.id === String(id);
+
+/** Where the focus goes when the window closes: the link that opened it, or the one of the panel drawn since. */
+function detailsReturnTarget(link) {
+  if (link && link.isConnected !== false && typeof link.focus === 'function') return link;
+  const late = globalThis.document && typeof document.querySelector === 'function' ? document.querySelector('.pdetail [data-part="open-details"]') : null;
+  return late || link;
+}
+
+/**
+ * The closed dialog: a title and ✕, then the body (`meta` facts of the panel, then the Task tab's slot). It reuses the
+ * modal classes of the pool settings window (.pool-dlg), whose body already scrolls inside the fixed dialog.
+ */
+export function detailsDialog(id, { meta = [], body = null } = {}) {
+  const titleId = `details-title-${id}`;
+  const dialog = h('dialog', { class: 'pool-dlg details-dlg pdetail-meta', 'data-part': 'details-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
+  const close = () => { if (dialog.open) dialog.close(); };
+  dialog.append(
+    h('div', { class: 'pool-dlg-head' }, h('h2', { id: titleId }, 'Details'),
+      h('button', { type: 'button', class: 'bt i pico', 'data-part': 'close-details', 'aria-label': 'Close', title: 'Close', onclick: close }, '✕')),
+    h('div', { class: 'pool-dlg-body' },
+      meta.length ? h('div', { class: 'meta details-meta', 'data-part': 'details-meta' }, meta) : null, body));
+  // Escape makes the browser close a modal dialog itself; a click on the backdrop is a click on the dialog element.
+  dialog.addEventListener('click', ev => { if (ev.target === dialog) close(); });
+  dialog.addEventListener('close', () => {
+    const state = detailsNow;
+    if (!state || state.dialog !== dialog) return;
+    detailsNow = null;
+    if (typeof dialog.remove === 'function') dialog.remove();
+    // Put the window back in the panel, so its facts stay in the page (closed) and the next open finds them.
+    const host = globalThis.document && typeof document.querySelector === 'function' ? document.querySelector('.pdetail') : null;
+    const home = host || state.host;
+    if (home) home.append(dialog);
+    const target = detailsReturnTarget(state.link);
+    if (target && typeof target.focus === 'function') target.focus();
+  });
+  return dialog;
+}
+
+/** Opens the window over the page. It moves to the body, so a redraw of the panel does not close it. */
+export function openDetails(id, dialog, link) {
+  if (dialog.open) return;
+  detailsNow = { id: String(id), dialog, link, host: dialog.parentNode || null };
+  const root = globalThis.document && document.body ? document.body : null;
+  if (root) root.append(dialog);
+  dialog.showModal();
+  const first = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-part="close-details"]') : null;
+  if (first && typeof first.focus === 'function') first.focus();
+}
+
 const CODE = /`[^`]+`|[\w.-]+(?:[\\/][\w.-]+)+|\b[\w-]+\.(?:cs|csproj|slnx|js|mjs|json|md|css|html|ts|txt)\b/g;
 /** Text as nodes, with `code` (backticks removed) and file names in <code> (monospace). */
 export function mono(text) {

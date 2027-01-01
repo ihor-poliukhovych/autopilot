@@ -41,6 +41,29 @@ A panel does not show every action at once. It shows where the task is and the o
 Buttons are the `.bt` system (`buttons.js`, `app.css`): blue `.bt.p`, outlined `.bt`, quiet `.bt.q`, danger `.bt.dz`
 (red outline, never filled), icon-only `.bt.i` with a title. No `class: 'link'` buttons for actions.
 
+## The top of the open task and the Details window (task 1421)
+
+Under the tab strip the panel has, on all three tabs, the same top:
+
+1. **The head** (`.rp-head.pdetail-head`): the task title, the largest text of the panel (24 px), and ✎. It has no task
+   number any more; the only button in it is "Edit the task".
+2. **One line** (`.pdetail-line`, wraps at 375 px, never scrolls sideways): `#id`, the triage state as a pill, the risk
+   ("low risk"), "group #n" (the parent, when there is one), "after #n" for each depends-on, "updated <time>" and the
+   link **Details**. Group and update time come from the Task tab's read of the task, so they show once it has loaded.
+3. **The next-step bar** as before, with the open question and its answer form inside it.
+
+**Details** opens a modal `<dialog>` (the `.pool-dlg` classes, so its body scrolls inside the fixed window, no new inner
+scroll container) with what used to stand on the page: the branch, budget and agent runs, active time, events and last
+activity (the server's meta line), then the triage reason, state, labels, parent, depends on, created and updated, the
+models with the link to the project settings, and the history. Escape, ✕ and a click outside close it, and the focus
+returns to the Details link. While closed, the dialog stays in the panel's DOM, so these elements (`.tfacts`,
+`modelPanel`, the history, the branch span) are still there.
+
+Code: `detailPanel` in `pipeline.js` draws the line and the dialog; `renderDetail` in `tasks.js` fills the slots
+(`detailSlots`, `detailsDialog`, `openDetails` in `dom.js`). The window moves to the body while open, so a redraw of the
+panel behind it does not close it. The Pipeline page reads the Task tab on every tab of an open task (not for a closed
+one) so that Details has its facts.
+
 ## Owner decisions (7 Dec 2026)
 
 1. **Ready, not in the pool:** Add to the pool is the blue step, Implement now is the outlined alternative.
