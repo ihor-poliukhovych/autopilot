@@ -91,6 +91,22 @@ public sealed class TaskDescriptionUiTests
     }
 
     [Fact]
+    public void A_numbered_list_keeps_its_first_number_and_a_table_is_drawn_as_a_table_with_text_cells()
+    {
+        var r = Run("""
+            const root = render('1. a\n2. b\n\n## Next\n\n7. seven\n8. eight\n\n| Name | Note |\n| --- | --- |\n| `x` | **b** <b>h</b> [ok](https://e.com) [bad](javascript:alert(1)) |\n| only |');
+            const ols = tags(root, 'ol');
+            const table = tags(root, 'table')[0];
+            console.log(JSON.stringify([ols.map(o => o.attrs.start ?? null), shape(table), tags(table, 'th').map(c => c.textContent),
+              tags(table, 'td').length, tags(table, 'code')[0].textContent, tags(table, 'strong').length, tags(table, 'b').length,
+              tags(table, 'a').map(a => a.attrs.href), table.textContent.includes('<b>h</b>'), table.textContent.includes('[bad](javascript:alert(1))'),
+              all(root).some(e => e.className === 'md-table-wrap' && e.children[0] === table)]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[[null,"7"],["thead","tbody"],["Name","Note"],4,"x",1,0,["https://e.com/"],true,true,true]""", r);
+    }
+
+    [Fact]
     public void Neighbouring_images_form_one_grid_and_a_single_image_is_one_tile()
     {
         var r = Run("""

@@ -14,6 +14,7 @@ import { detailPanel, hasPipeline, needsAnswer, questionBlock, replaceHash, reve
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
+import { renderMarkdownNodes } from './markdown.js';
 import { runTriageQueue } from './tasks-triage.js';
 import { detailedDescription } from './taskedit-triage.js';
 import { closeMergedButton } from './closemerged.js';
@@ -799,7 +800,7 @@ function triageNotes(detail) {
   if (!tr || !tr.reason) return null;
   return h('div', { class: 'stack task-notes' }, h('div', { class: 'task-triage', 'data-part': 'task-triage' },
     h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
-    h('p', { class: 'prewrap' }, tr.reason),
+    h('div', { class: 'md desc-md', 'data-part': 'triage-reason' }, renderMarkdownNodes(tr.reason)),
     detailedDescription(tr.detailedDescription)));
 }
 

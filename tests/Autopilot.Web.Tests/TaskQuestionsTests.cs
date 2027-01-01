@@ -86,17 +86,33 @@ public sealed class TaskQuestionsTests
         var api = """
             export const get = async url => [
               { id: '7', title: 'T', question: 'Which path?', stale: true, canAnswer: true, answer: 'Option A', options: ['A', 'B'] },
+              { id: '8', title: 'U', question: 'Use `x` and **bold** <script>s</script>?', stale: false, canAnswer: true, options: ['Keep `y` <b>z</b>', '**B**'] },
             ];
             export const post = async () => ({}); export const put = async () => ({});
             """;
         var r = PipelineLiveStepsTests.RunNode("""
             const { questionBlock } = await import('./pipeline.js');
             const q = await questionBlock('k', { id: 7 }, () => {});
-            console.log(JSON.stringify({ cards: find(q.element, e => has(e, 'need')).length }));
             q.stop();
+            const needs = await import('./needs.js');
+            const view = document.createElement('div');
+            await needs.render({ view, key: 'k', only: '8' });
+            const qd = find(view, e => has(e, 'question'))[0];
+            const opts = find(view, e => has(e, 'option'));
+            console.log(JSON.stringify({ cards: find(q.element, e => has(e, 'need')).length,
+              qCode: find(qd, e => e.tag === 'code').map(text), qStrong: find(qd, e => e.tag === 'strong').map(text), qText: text(qd),
+              oCode: find(opts[0], e => e.tag === 'code').map(text), oText: text(opts[0]), oStrong: find(opts[1], e => e.tag === 'strong').map(text),
+              tags: find(view, e => e.tag === 'script' || e.tag === 'b').length }));
             """, api);
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("cards").GetInt32());
+        Assert.Equal(["x"], v.GetProperty("qCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["bold"], v.GetProperty("qStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("<script>s</script>", v.GetProperty("qText").GetString());
+        Assert.Equal(["y"], v.GetProperty("oCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("<b>z</b>", v.GetProperty("oText").GetString());
+        Assert.Equal(["B"], v.GetProperty("oStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("tags").GetInt32());
     }
 
     [Fact]

@@ -93,6 +93,19 @@ const FENCE = /^\s*(```|~~~)/;
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
+const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** The cells of a table row: split on a `|` that is not escaped, outer bars dropped. */
+function cells(line) {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
+  return text.split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
+}
+
+/** A table starts at a row with a bar, followed by a divider row with the same number of columns. */
+const startsTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && lines[i + 1].includes('|')
+  && DIVIDER.test(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
 
 /**
  * The nodes of a markdown text: headings, paragraphs, bold, italics, inline code, code blocks, bullet and numbered
@@ -116,7 +129,7 @@ export function renderMarkdownNodes(source, { image, block: own } = {}) {
   const flushPara = () => { if (para.length) add(block('p', inline(para.join('\n'), ctx))); para = []; };
   const flushList = () => {
     if (!list) return;
-    add([h(list.tag, {}, ...list.items.map(i => h('li', {}, ...settle(inline(i, ctx)))))]);
+    add([h(list.tag, list.tag === 'ol' && list.start !== 1 ? { start: list.start } : {}, ...list.items.map(i => h('li', {}, ...settle(inline(i, ctx)))))]);
     list = null;
   };
   const flush = () => { flushPara(); flushList(); };
@@ -129,6 +142,21 @@ export function renderMarkdownNodes(source, { image, block: own } = {}) {
       i++;
       while (i < lines.length && !FENCE.test(lines[i])) code.push(lines[i++]);
       add([h('pre', {}, h('code', {}, code.join('\n')))]);
+      continue;
+    }
+    if (startsTable(lines, i)) {
+      flush();
+      const cell = (tag, text) => h(tag, {}, ...flat(inline(text, ctx)));
+      const heads = cells(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        const row = cells(lines[i++]);
+        rows.push(h('tr', {}, ...heads.map((_, c) => cell('td', row[c] ?? ''))));
+      }
+      i--;
+      add([h('div', { class: 'md-table-wrap', 'data-part': 'md-table' },
+        h('table', {}, h('thead', {}, h('tr', {}, ...heads.map(t => cell('th', t)))), h('tbody', {}, ...rows)))]);
       continue;
     }
     const head = HEAD.exec(line);
@@ -146,7 +174,7 @@ export function renderMarkdownNodes(source, { image, block: own } = {}) {
       flushPara();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';
       if (list && list.tag !== tag) flushList();
-      list ||= { tag, items: [] };
+      list ||= { tag, items: [], start: tag === 'ol' ? Number.parseInt(item[1], 10) : 1 };
       list.items.push(item[2]);
     } else { flushList(); para.push(line); }
   }

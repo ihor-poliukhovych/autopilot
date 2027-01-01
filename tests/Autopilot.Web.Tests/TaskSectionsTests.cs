@@ -63,7 +63,7 @@ public sealed class TaskSectionsTests
         var r = PipelineLiveStepsTests.RunNode("""
             const { acceptanceBlock } = await import('./acceptance.js');
             const long = 'x'.repeat(200);
-            const criteria = ['a', long, 'c', 'd', 'e', 'f', 'g'];
+            const criteria = ['a `x` **b** <b>y</b>', long, 'c', 'd', 'e', 'f', 'g'];
             const block = acceptanceBlock([], criteria);
             const list = find(block, e => e.attrs['data-part'] === 'triage-criteria')[0];
             const before = find(list, e => has(e, 'at-row')).length;
@@ -74,9 +74,15 @@ public sealed class TaskSectionsTests
             find(list, e => e.attrs['data-action'] === 'show-more')[0].listeners.click();
             const opened = find(list, e => has(e, 'clamp')).length;
             showMore.parentElement = { remove() {} };
-            console.log(JSON.stringify({ before, clamped, tags, label, opened }));
+            const md = find(list, e => has(e, 'desc-md'))[0];
+            console.log(JSON.stringify({ before, clamped, tags, label, opened, code: find(md, e => e.tag === 'code').map(text),
+              strong: find(md, e => e.tag === 'strong').map(text), literal: text(md), bold: find(md, e => e.tag === 'b').length }));
             """);
         if (r is not { } v) return;
+        Assert.Equal(["x"], Strings(v.GetProperty("code")));
+        Assert.Equal(["b"], Strings(v.GetProperty("strong")));
+        Assert.Contains("<b>y</b>", v.GetProperty("literal").GetString());
+        Assert.Equal(0, v.GetProperty("bold").GetInt32());
         Assert.Equal(6, v.GetProperty("before").GetInt32()); // 5 criteria and the "Show more" row
         Assert.Equal(1, v.GetProperty("clamped").GetInt32());
         Assert.Equal(["from triage"], Strings(v.GetProperty("tags")));

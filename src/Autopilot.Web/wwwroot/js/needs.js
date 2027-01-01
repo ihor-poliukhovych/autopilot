@@ -1,5 +1,8 @@
 import { get, post } from './api.js';
 import { h, clear, put, toast, badge, emptyState } from './dom.js';
+import { renderMarkdownNodes } from './markdown.js';
+
+const md = (text, cls, part) => h('div', { class: `${cls} desc-md`, 'data-part': part }, renderMarkdownNodes(text));
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const letter = index => String.fromCharCode(65 + index);
@@ -240,7 +243,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : '') + (picked ? ' picked' : ''), disabled: working, 'aria-pressed': picked ? 'true' : 'false', 'data-option': letter(o.index),
             onclick: () => { chosen = picked ? null : o.index; paintButtons(); } },
             h('span', { class: 'key', 'aria-hidden': 'true' }, letter(o.index)),
-            h('span', { class: 'text' }, o.text),
+            md(o.text, 'text md'),
             rec ? h('span', { class: 'badge info' }, 'Recommended') : null);
         })));
       }
@@ -266,7 +269,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
         options.length >= 2 ? h('ol', { class: 'q-ro', role: 'list', 'aria-label': 'Options triage gave', 'data-part': 'tracker-options' }, options.map((text, index) =>
           h('li', { class: index === item.recommended ? 'recommended' : null },
             h('span', { class: 'qn', 'aria-hidden': 'true' }, String(index + 1)),
-            h('span', { class: 'text' }, text),
+            md(text, 'text md'),
             index === item.recommended ? h('span', { class: 'badge info' }, 'Recommended') : null))) : null,
         h('p', { class: 'muted', 'data-part': 'tracker-note' }, 'This task lives in the tracker. Answer in a comment there.'),
         item.trackerUrl ? h('a', { class: 'q-link', href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null);
@@ -275,7 +278,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
     function paint() {
       if (inBar) {
         // The bar says the title and the state; the card is the question, the options and the answer buttons.
-        put(clear(element), h('p', { class: 'prewrap question', 'data-part': 'bar-question' }, item.question), statusLine,
+        put(clear(element), md(item.question, 'question md', 'bar-question'), statusLine,
           item.canAnswer ? buttonsHost : trackerCard());
         paintButtons();
         return;
@@ -284,7 +287,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
       put(clear(element),
         h('div', { class: 'row between' }, h('h2', {}, `#${item.id} ${item.title}`),
           h('div', { class: 'row' }, item.inPool ? badge('in the pool', 'info') : null, item.stale ? badge(item.answer ? 'answered, triage again' : 'text changed since triage', 'warn') : badge('needs-human', 'warn'))),
-        h('p', { class: 'prewrap question' }, item.question),
+        md(item.question, 'question md'),
         answerNode,
         statusLine,
         item.canAnswer ? buttonsHost : trackerCard());
