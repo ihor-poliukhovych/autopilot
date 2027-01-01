@@ -17,7 +17,10 @@ public sealed record ReworkBody(bool? Confirm, IReadOnlyList<string>? CommentIds
 /// <summary>The line-level diff of a run and the comments people leave on its lines.</summary>
 public static class DiffLineOperations
 {
-    /// <summary>The parsed diff of the run's branch against the project's base branch.</summary>
+    /// <summary>
+    /// The parsed diff of the run's branch against the run's base commit, or against the project's base branch when the
+    /// run has no base commit that can be read.
+    /// </summary>
     public static async Task<object> DiffLinesAsync(ProjectScope scope, long runId, CancellationToken ct)
     {
         var run = scope.Runs.Get(runId) ?? throw new NotFoundException($"There is no run {runId}.");
@@ -31,7 +34,7 @@ public static class DiffLineOperations
         {
             var git = new GitClient(scope.Project.RepositoryFolder);
             var baseCommit = await RunOperations.ReadBaseCommitAsync(scope, run, ct).ConfigureAwait(false);
-            if (baseCommit is null)
+            if (baseCommit is null || await git.TryGetCommitAsync(baseCommit, ct).ConfigureAwait(false) is null)
             {
                 var baseRef = await git.ResolveBranchAsync(baseName, ct).ConfigureAwait(false)
                     ?? throw new ConflictException($"The base branch \"{baseName}\" cannot be read in the repository.");

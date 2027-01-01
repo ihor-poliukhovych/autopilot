@@ -16,7 +16,8 @@ frame is sandboxed and cannot host an editor. Styles: the `#213` block (`lc-` cl
 ## Parts
 
 - **Diff lines**: `GET /api/projects/<key>/runs/<id>/diff-lines` (`DiffLineOperations.DiffLinesAsync`, parser
-  `UnifiedDiffParser`): files, then hunks, then lines with old and new number and kind. Unknown run: 404. A branch that
+  `UnifiedDiffParser`): files, then hunks, then lines with old and new number and kind. Compared with the
+  run's base commit (`base.txt`, moved on when the base is merged in before the gate), else the base branch. Unknown run: 404. A branch that
   cannot be read: 409 with the reason.
 - **Comments**: `LineCommentStore` (`src/Autopilot.Core/Diff`), one `line-comments.json` in the project's data folder.
   `POST /runs/<id>/line-comments` saves (and mirrors), `PUT` and `DELETE /line-comments/<id>` edit and remove, both

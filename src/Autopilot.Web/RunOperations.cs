@@ -121,7 +121,7 @@ public sealed class RunOperations(WebUiOptions options)
         return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, run.Branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The base commit of a run: the last word of its base file, or null when there is none.</summary>
+    /// <summary>The base commit of a run: the last word of its base file, or null when that is not a full commit id.</summary>
     public static async Task<string?> ReadBaseCommitAsync(ProjectScope scope, RunRecord run, CancellationToken ct)
     {
         if (!ProjectPaths.IsValidId(run.WorkItemId))
@@ -132,7 +132,7 @@ public sealed class RunOperations(WebUiOptions options)
         var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder);
         var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
         var baseCommit = baseText?.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-        return string.IsNullOrEmpty(baseCommit) ? null : baseCommit;
+        return baseCommit is { Length: 40 or 64 } && baseCommit.All(char.IsAsciiHexDigit) ? baseCommit : null;
     }
 
     public bool Decide(ProjectScope scope, long id, string decision) =>

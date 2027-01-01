@@ -350,6 +350,7 @@ public sealed partial class AutopilotPipeline
         run.BaseCommit = approvedHold is not null
             ? await _git.MergeBaseAsync(baseCommit, branch, ct).ConfigureAwait(false) ?? baseCommit
             : baseCommit;
+        await WriteBaseFileAsync(runFolder, branch, run.BaseCommit, ct).ConfigureAwait(false);
         run.Worktree = worktree;
         run.RunFolder = runFolder;
         run.Context = context;

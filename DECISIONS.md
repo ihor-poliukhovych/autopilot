@@ -1193,7 +1193,7 @@ Decision:
 
 - **The diff lines are drawn by the app**, in a "Changed lines" section under the explainer frame of the System diff
   tab (the frame is sandboxed and cannot host an editor). GET /runs/{id}/diff-lines parses the run's branch against
-  the base branch; a branch that cannot be read is an error with a reason, never an empty list.
+  the run's base commit (the base branch when the run has none); a branch that cannot be read is an error with a reason, never an empty list.
 - **Comments** (task, run, file, side, line, text, author, time) are kept in the project's data folder. Edit and delete
   work until the comment is sent into a rework run; then it is read-only with the run number.
 - **The mirror is Azure DevOps only** and writes one pull request thread per comment, idempotent by the comment id. An

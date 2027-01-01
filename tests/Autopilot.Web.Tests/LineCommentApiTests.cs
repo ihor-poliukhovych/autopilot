@@ -126,6 +126,8 @@ public sealed class LineCommentApiTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("--output=x")]
+    [InlineData("0123456789012345678901234567890123456789")]
     [InlineData("integration")]
     public async Task The_changed_lines_compare_with_the_base_commit_of_the_run_or_else_with_the_base_branch(string? baseFile)
     {
@@ -144,7 +146,7 @@ public sealed class LineCommentApiTests
             Directory.CreateDirectory(folder);
             if (baseFile is not null)
             {
-                var text = baseFile.Length == 0 ? "" : $"{baseFile} {integration}";
+                var text = baseFile == "integration" ? $"{baseFile} {integration}" : baseFile;
                 File.WriteAllText(Path.Combine(folder, AutopilotPipeline.BaseFileName), text);
             }
 
