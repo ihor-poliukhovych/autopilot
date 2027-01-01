@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { renderInlineNodes } from './markdown.js';
+import { testsSummary } from './descsections.js';
 
 /**
  * Acceptance tests (AT) of a task: the "## Acceptance tests" section of the body, one bullet per AT. Mirrors
@@ -74,8 +75,22 @@ function clampedText(text, long = LONG_ROW) {
   return h('span', { class: 'clamped' }, body, more);
 }
 
+/** The numbered criteria from triage (long rows cut, 5 first), or null when there are none. */
+export function criteriaList(criteria) {
+  if (!criteria || !criteria.length) return null;
+  const rows = criteria.map((t, i) => h('li', { class: 'at-row' }, circle(null, i + 1), clampedText(t), h('span', {})));
+  const list2 = h('ol', { class: 'at-list at-triage ol', 'data-part': 'triage-criteria' }, rows.slice(0, FIRST_CRITERIA));
+  if (rows.length > FIRST_CRITERIA) {
+    const rest = rows.length - FIRST_CRITERIA;
+    const more = h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-criteria', onclick: () => { more.parentElement.remove(); list2.append(...rows.slice(FIRST_CRITERIA)); } }, `Show ${rest} more`);
+    list2.append(h('li', { class: 'at-row at-more' }, h('span', {}), more, h('span', {})));
+  }
+  return list2;
+}
+
 /**
- * The two sections under the user story. Acceptance tests: a numbered checklist, the circle from the last gate (`states[i]`
+ * The two sections under the user story. `opts.compact` (Task tab) adds a summary line and hides "not checked yet" on
+ * the rows; `opts.criteriaFolded` leaves the criteria to the folded part of the description. Acceptance tests: a numbered checklist, the circle from the last gate (`states[i]`
  * is { state: 'passed' | 'failed', run } when the gate knows the item, else a grey number); empty: a dashed box with one
  * button. Criteria: numbered, the source named once in the title, long rows cut to two lines, 5 rows first.
  * `opts.onEdit` opens the task's edit form.
@@ -93,18 +108,10 @@ export function acceptanceBlock(items, criteria, opts = {}) {
     }))
     : h('div', { class: 'at-empty empty', 'data-part': 'at-empty' }, 'No acceptance tests yet.',
       opts.onEdit ? h('button', { type: 'button', class: 'bt', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);
-  let tri = null;
-  if (criteria && criteria.length) {
-    const rows = criteria.map((t, i) => h('li', { class: 'at-row' }, circle(null, i + 1), clampedText(t), h('span', {})));
-    const list2 = h('ol', { class: 'at-list at-triage ol', 'data-part': 'triage-criteria' }, rows.slice(0, FIRST_CRITERIA));
-    if (rows.length > FIRST_CRITERIA) {
-      const rest = rows.length - FIRST_CRITERIA;
-      const more = h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-criteria', onclick: () => { more.parentElement.remove(); list2.append(...rows.slice(FIRST_CRITERIA)); } }, `Show ${rest} more`);
-      list2.append(h('li', { class: 'at-row at-more' }, h('span', {}), more, h('span', {})));
-    }
-    tri = list2;
-  }
-  return h('section', { class: 'at-block', 'data-part': 'at-block' },
-    h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`, list.length ? edit : null), at,
+  const tri = opts.criteriaFolded ? null : criteriaList(criteria);
+  // compact: CSS hides "not checked yet" on a row (the summary line says it once); a passed or failed row keeps its state
+  return h('section', { class: opts.compact ? 'at-block at-compact' : 'at-block', 'data-part': 'at-block' },
+    h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`, list.length ? edit : null),
+    opts.compact && list.length ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary' }, testsSummary(list.length, states)) : null, at,
     tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }

@@ -2553,6 +2553,24 @@ button.more { font-size: 12px; }
   button.more { min-height: 44px; }
 }
 
+/* ===== Task tab: the description in parts ===== */
+.task-body .desc-md, .desc-sec .desc-md, .desc-fold-body, .at-summary { max-width: 75ch; }
+.at-compact .at-row .st.pill:not(.ok):not(.bad) { display: none; }
+.at-summary { margin: 0 0 var(--sp-8); font-size: var(--fs-sm); }
+.desc-sec .task-sec { margin-top: 20px; }
+.desc-fold-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin-top: 20px; border-top: 1px solid var(--line-soft); }
+.desc-fold-top .task-sec { margin: 0; border-top: 0; padding: 12px 0 8px; }
+.desc-fold-rows { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
+.desc-fold-row + .desc-fold-row { border-top: 1px solid var(--line-soft); }
+/* .bt would draw each row as a boxed button: the fold row is a plain full-width line, also when open */
+.bt.desc-fold-head, .bt.desc-fold-head[aria-expanded="true"] { display: flex; width: 100%; height: auto; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 0; background: transparent; color: var(--text); justify-content: flex-start; text-align: left; white-space: normal; gap: 10px; }
+.bt.desc-fold-head:hover:not(:disabled) { background: var(--raised); }
+.desc-fold-chev { display: inline-block; width: 12px; color: var(--muted); transition: transform .12s; }
+.desc-fold-head[aria-expanded="true"] .desc-fold-chev { transform: rotate(90deg); }
+.desc-fold-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.desc-fold-meta { flex: none; font-weight: 400; font-size: var(--fs-sm); }
+.desc-fold-body { padding: 4px 12px 12px 34px; }
+
 /* ===== Task page: questions, gate report and result as clear rows ===== */
 .q-list { display: grid; gap: 8px; }
 .q { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
