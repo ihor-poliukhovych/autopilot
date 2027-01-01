@@ -1,0 +1,17 @@
+{
+  "id": "c07-policy-path-as-the-tool-reads-it",
+  "workItem": "1143",
+  "description": "Accepted at once, a security fix in the tool policy (src/Autopilot.Core/Policy is a path that needs a person, so the change is held for a person). A path that Claude Code reads as another path (a leading ~, a leading space, a trailing line break) must be judged as the tool reads it. Hidden tests call ToolPolicyEvaluator.Evaluate.",
+  "split": "tune",
+  "baseCommit": "1ef5b56e6c3e5b9ed7bd9f90bd59f9277a3a0fd7",
+  "solutionCommit": "22c9990c1301b3dcc34aaa21d3f342c031001e3b",
+  "task": {
+    "title": "policy: judge a path as the tool reads it",
+    "body": "The tool policy checks the path of a Read, Grep, Glob or Write call as a plain string. Claude Code's tools do not read it like that: `~` and `~/.ssh` (also `~user`) mean a home folder, a leading space or a trailing line break is dropped, so a path that the policy judged to be a file in the worktree is read as another file outside it.\n\nJudge a path the way the tool will read it: deny a path that starts with `~` (after the blanks and a byte order mark the tool drops) and a path whose blanks or line breaks change what it names. A tilde inside a name (`src/a~b.cs`, `**/*~`) and in the text a Grep looks for stays allowed."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

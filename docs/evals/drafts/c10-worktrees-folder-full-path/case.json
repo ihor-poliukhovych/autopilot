@@ -1,0 +1,16 @@
+{
+  "id": "c10-worktrees-folder-full-path",
+  "workItem": "1282",
+  "description": "Went wrong: task 1282 needed two pull requests in the history (the first one only repaired tests that failed in the gate on Linux, this one fixes the product cause). On Linux the worktree root became a relative path when ~/.local/share did not exist yet. The hidden test points HOME at an empty folder and asks for the default worktree root.",
+  "split": "tune",
+  "baseCommit": "a3658d75e1686e65e661142a0e264ca858db059e",
+  "solutionCommit": "c9da7ec445b0f23d027c6b43b87efaab562bf5f1",
+  "task": {
+    "title": "fix(core): keep the worktree root a full path without a data folder",
+    "body": "Tests such as ResearchPrivateFolderTests fail in the gate on Linux. The gate gives test runs a home folder without `~/.local/share`. `Environment.GetFolderPath(LocalApplicationData)` then returns an empty string on Linux, so the default worktree root of a repository (`GitClient.DefaultWorktreeRoot`) becomes a relative path such as `autopilot/worktrees/<name>-<hash>` under the current folder.\n\nKeep the worktree root a full path when the data folder does not exist, in every place that builds it (the git client and the agent user command)."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

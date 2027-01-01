@@ -1,0 +1,17 @@
+{
+  "id": "c15-stall-never-blocks-a-write",
+  "workItem": "1123",
+  "description": "Went wrong, more than one attempt: the squashed commit starts with 'rebuild autopilot/1123 from main' and ends with 'address review findings'. A stall check (too many tool calls without a change) denied the Write that would have saved the run's work. The hidden test calls StallTracker.Check. The real task also built a new worktree once before the agent; only the stall part is graded. The change is in src/Autopilot.Core/Policy, a path that needs a person.",
+  "split": "tune",
+  "baseCommit": "6e431c9a635088f9b1ee7a334d77d1c522335b41",
+  "solutionCommit": "bbd884bab2b7af112542a12a466b2f42b9ceb181",
+  "task": {
+    "title": "worktree build fails with MSB4025, then stall check blocks",
+    "body": "A new worktree of a .NET project is built for the first time by the implementer's own first build, which fails with MSB4025 (a project file that cannot be loaded) in the fresh folder. The agent then reads and searches for a while without changing a file, the stall check counts those calls, and from then on denies every call, including the Write that would fix the problem and the one that would save the work of the run.\n\nBuild a new worktree once before the agent starts. A stall check must never deny a file write (Edit, Write, MultiEdit, NotebookEdit): a write is the way out of a stall. A read after a change of the worktree goes through again."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

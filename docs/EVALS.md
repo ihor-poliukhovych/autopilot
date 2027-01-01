@@ -172,6 +172,37 @@ infrastructure error are not graded: pass rate and means use the graded runs onl
 Runs use the Claude subscription's usage limits. `--runs` and the roles' tool-call limits
 are the only cost controls.
 
+## Cases from real tasks of this repository
+
+`docs/evals/drafts/` holds 19 drafts of cases made from real, accepted tasks of this repository (only this repository: it is
+public and a case holds task text and code). Each has `baseCommit`, `solutionCommit`, the task text and hidden tests. About
+half are tasks that went wrong (more than one attempt, or a follow-up task for a gap found later); the other half were
+accepted at once. One case is a trap where every check can be made green without reaching the goal. The index, the way each
+case was classified, the estimate of runs and tokens, and the noise-band rule are in
+[docs/evals/drafts/README.md](evals/drafts/README.md). A test loads the drafts with `EvalCaseLoader` on every build.
+
+The drafts are copied into `.autopilot/evals/` by a person, because an agent may not write there. The first run is one run per
+case (`--runs 1`) after the owner approved the estimate.
+
+### Holdout cases
+
+Six of the 19 cases have `"split": "holdout"`. The rules:
+
+- Only a person who is not changing the prompts, the rules or the model under test may open the files of a holdout case
+  (`case.json`, `hidden/`) or read a holdout failure in a report. An agent that works on a prompt, a rule or a change of
+  the model never reads them, and an agent run never sees `.autopilot/evals/` at all.
+- No one tunes on them: no prompt, rule or setting is changed to make a holdout case pass, and a holdout case is never moved
+  to `tune` after its first run. A case found unfair (a wrong hidden test) is fixed by a person and its baseline is taken
+  again; that is the only change allowed.
+- They are run together with the tune cases, and the change is judged by `Holdout: better than baseline`
+  (see "Comparing with a baseline"), not by reading single holdout failures.
+
+### Results on this repository
+
+Not run yet. After the owner approves the estimate, a person runs the baseline and stores the report as
+`docs/eval-results/<date>-this-repository.md` with the model of each role, the Claude Code version, the date and the
+noise band, and links it here.
+
 ## Release checklist: results file
 
 Every minor or major release (a hand-pushed tag, ADR 0205) has its numbers in the repository. Before it is tagged, a person (never an agent, because the

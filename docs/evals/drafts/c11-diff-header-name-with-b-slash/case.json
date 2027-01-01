@@ -1,0 +1,16 @@
+{
+  "id": "c11-diff-header-name-with-b-slash",
+  "workItem": "1347",
+  "description": "Went wrong: the commit of this task says 'Follow-up of local task 1347', so the first change was found incomplete and a second task finished it (a regression found later). The accepted follow-up also changes the needs-person paths of the merge gate, which an agent may not write, so only one facet can be graded by hidden tests: the parser of git diff headers must read a file name that holds ' b/'. The hidden test calls UnifiedDiffParser.Parse.",
+  "split": "tune",
+  "baseCommit": "c6bcb3d5a53cb15f44abdaf331a13b56e47d716d",
+  "solutionCommit": "1a51419b2c59b9b1688974e00e93b3e29ec9a32e",
+  "task": {
+    "title": "automerge: merge only the commit the gate judged",
+    "body": "Auto-merge of a pull request must be bound to the commit the gate judged. Follow-up of task 1347: the list of changed files that the auto-merge guard reads from git must be the list of the judged commit, and a file name that itself holds ' b/' must not confuse the reading of a `diff --git a/<name> b/<name>` header (both halves are the same name; only a rename has two different names).\n\nA file that the gate did not see (a change by a hook, a second parent, a commit after the gate) means the list is not known, so the change is not auto-merged. Agents and git read CLAUDE.md, CLAUDE.local.md, AGENTS.md, .claude/** and .gitattributes in every folder, so the paths that always need a person name them in every folder too."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

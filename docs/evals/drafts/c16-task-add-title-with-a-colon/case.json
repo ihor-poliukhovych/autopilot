@@ -1,0 +1,17 @@
+{
+  "id": "c16-task-add-title-with-a-colon",
+  "workItem": "1116",
+  "description": "Went wrong, more than one attempt: the squashed commit starts with 'rebuild autopilot/1116 from main' and ends with 'address review findings'. The shell policy refused every argument with a colon, so a scheduled agent could not add a task whose title has a word such as 'area:', and could not pass an http(s) URL. The real change adds an allowedUrlHosts setting; the hidden test grades only the colon rule, which needs no new name. The change is in src/Autopilot.Core/Policy, a path that needs a person.",
+  "split": "tune",
+  "baseCommit": "f3759d829711602ea4cab882807260ba24ebe301",
+  "solutionCommit": "04fe2db774a1984b599e600a380411403993149c",
+  "task": {
+    "title": "shell policy: allow http(s) URLs and colons in task titles in allowed commands",
+    "body": "The shell rule of the tool policy refuses every argument that contains a colon (it could be a drive path). Two real uses are refused: a scheduled agent that runs `autopilot task add ... area: what changes` (a title word that ends in a colon), and an allowed command such as yt-dlp that takes an http or https URL.\n\nAllow a word that ends in a colon in the title of `autopilot task add` (and only there; a drive path such as `C:\\Windows` or `D:/x`, or `a:b`, stays refused, and so does `autopilot task list area: x`). Allow an http(s) URL argument only when its host is named in a new setting `allowedUrlHosts` (exact host, any letter case, no user info, no backslash)."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

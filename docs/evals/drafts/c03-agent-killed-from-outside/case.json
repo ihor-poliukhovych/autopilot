@@ -1,0 +1,16 @@
+{
+  "id": "c03-agent-killed-from-outside",
+  "workItem": "1300",
+  "description": "Accepted at once. An agent that ends with exit code 137 while Autopilot did not end it is a host failure: the task is tried again without using a retry. The hidden tests pin the classification of the failure text. The exact wording 'Autopilot did not end it' is in the task text, so a different correct solution can still pass.",
+  "split": "tune",
+  "baseCommit": "f625699edbd42af476320686d5add37cfc6321da",
+  "solutionCommit": "8ae2bbadae212267af87cd360c924c64e47b67d7",
+  "task": {
+    "title": "pool: one agent killed from outside stops the whole pool",
+    "body": "One Claude Code agent was killed from outside (exit code 137, SIGKILL, for example by the out-of-memory killer) and the whole pool stopped, because the run counted as a failure of the task and then as an unknown error that pauses the pool.\n\nAn agent that ends with exit code 137 while Autopilot did not end it (no time limit, no stop by Autopilot) is a host failure: the task is tried once more without using a retry, and a second kill pauses the pool. The failure text says that the agent was killed from outside and that Autopilot did not end it. A time limit that Autopilot enforces is not a host failure. A pool that paused itself and ended says that nothing starts it again."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

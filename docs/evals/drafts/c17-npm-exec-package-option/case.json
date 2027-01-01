@@ -1,0 +1,16 @@
+{
+  "id": "c17-npm-exec-package-option",
+  "workItem": "1285",
+  "description": "Accepted at once. A local MCP server started by 'npm exec --package=<name> -- <command>' was always left out. It is kept when the package is a plain registry name and the command a plain program name that is no shell, interpreter or launcher; every other form stays out ('-p' too). The hidden tests call ProjectMcpAccess.Resolve and check which servers stay; the second test guards against over-loosening.",
+  "split": "tune",
+  "baseCommit": "e76f5491f631486a077ba55f24c0eb4e26b944d7",
+  "solutionCommit": "1d91d6076ccb5bb377042e641a5f91e08c265cc6",
+  "task": {
+    "title": "mcp: keep npm exec servers that name the package with --package",
+    "body": "A project may keep an MCP server in a local `.mcp.json` outside the repository. Autopilot leaves out a server started by `npm exec` that names its package with `--package`, because the launcher cannot be checked, so a server such as `npm exec --package=kb-tools -- kb-server` never runs.\n\nKeep it when the package named by `--package` (also `--package=name`) is a plain registry name (a scope and a version are fine) and the command after `--` is a plain program name that is no shell, no interpreter and no launcher that Autopilot judges by itself. Leave out every other form as before: a path, a URL, an archive, a git address, a name that holds a variable, and `-p`, which npm exec reads as `--parseable`."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

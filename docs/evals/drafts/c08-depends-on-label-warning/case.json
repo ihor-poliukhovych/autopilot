@@ -1,0 +1,16 @@
+{
+  "id": "c08-depends-on-label-warning",
+  "workItem": "1236",
+  "description": "Accepted at once. 'task label --add depends-on:N' warned that N is a tracker id in every project, although in a project with local tasks (also tasks imported from GitHub) the pool reads the Autopilot task number. Hidden tests run the CLI against a temp workspace and check the warning text and the labels, not the code.",
+  "split": "tune",
+  "baseCommit": "1445aa7e0cdd0e43ec01be1a16da048b65fd4d45",
+  "solutionCommit": "a3658d75e1686e65e661142a0e264ca858db059e",
+  "task": {
+    "title": "task label: wrong warning that depends-on needs the tracker",
+    "body": "`autopilot task label <id> --add depends-on:N` on a task that was imported from a GitHub issue prints a note that N is the tracker id and not an Autopilot task number. In a project with local tasks the pool reads the Autopilot task number in depends-on:N, also for tasks imported from GitHub, so the note is wrong, and a label that names no task is not warned about with the right words.\n\nIn a project whose tasks are local: no note about a tracker id; when no task N exists, warn that there is no task N and that the id is an Autopilot task number. A tracker project keeps its note. The copy of a GitHub issue owns its labels (a later import does not replace them), so a label that is not depends-on must not get the warning that the next import removes it.\n\nAlso correct the help text of the command."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

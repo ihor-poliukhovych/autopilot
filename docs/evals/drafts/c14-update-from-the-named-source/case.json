@@ -1,0 +1,16 @@
+{
+  "id": "c14-update-from-the-named-source",
+  "workItem": "1321",
+  "description": "Accepted at once. 'dotnet tool update --add-source <feed>' adds a source next to the user's own NuGet sources, so a package of the same name from another source could win. The update must name the source with --source. Hidden tests read the command strings the update service builds (the same strings are what it runs and what it writes into its scripts).",
+  "split": "tune",
+  "baseCommit": "0b71e34fa8877fc4b14e7ff9c01e8ae2130e9aee",
+  "solutionCommit": "bb520205c1faff965b0e207c7911d944824f4a81",
+  "task": {
+    "title": "update: install only from the named package source",
+    "body": "The update of Autopilot runs `dotnet tool update --global Autopilot --add-source <feed or folder>`. `--add-source` adds the source to the sources the person already has configured, so the version that is installed may come from any of them, for example a private feed with a package of the same name.\n\nInstall only from the source the update names: use `--source` in every command the update builds, runs or writes into its update script (the feed, a packed version from a folder, the rollback to the previous version, the manual command shown to a person, the self-update host of the pool)."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}
