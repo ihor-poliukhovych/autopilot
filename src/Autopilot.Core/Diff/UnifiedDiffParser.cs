@@ -8,14 +8,30 @@ public sealed record DiffLineView(string Kind, int? OldNumber, int? NewNumber, s
 
 public sealed record DiffHunkView(string Header, IReadOnlyList<DiffLineView> Lines);
 
-/// <summary>One changed file. <c>OldPath</c> differs from <c>Path</c> for a rename.</summary>
-public sealed record DiffFileView(string Path, string OldPath, int Added, int Removed, IReadOnlyList<DiffHunkView> Hunks);
+/// <summary>
+/// One changed file. <c>OldPath</c> differs from <c>Path</c> for a rename. The marks come from git's header lines, because a
+/// binary file, a mode change or an empty file has no hunk. The two modes are null unless the mode changed.
+/// </summary>
+public sealed record DiffFileView(string Path, string OldPath, int Added, int Removed, IReadOnlyList<DiffHunkView> Hunks)
+{
+    public bool IsNew { get; init; }
+
+    public bool IsDeleted { get; init; }
+
+    public bool IsBinary { get; init; }
+
+    public string? OldMode { get; init; }
+
+    public string? NewMode { get; init; }
+}
 
 /// <summary>Reads the output of <c>git diff</c> (unified format) into files, hunks and numbered lines.</summary>
 public static partial class UnifiedDiffParser
 {
     [GeneratedRegex(@"^@@ -(?<os>\d+)(?:,\d+)? \+(?<ns>\d+)(?:,\d+)? @@")]
     private static partial Regex HunkHeader();
+
+    private const string NextFile = "\ndiff --git ";
 
     // "a/<name> b/<name>": both halves are the same, so a name that itself holds " b/" is read right. Null for a rename.
     private static string? SameName(string header)
@@ -25,13 +41,27 @@ public static partial class UnifiedDiffParser
             && header[(2 + length)..] == " b/" + header[2..(2 + length)] ? header[2..(2 + length)] : null;
     }
 
+    /// <summary>
+    /// Where the last file that fits into <paramref name="maxChars"/> ends; 0 when not even the first one fits. Only a file
+    /// header starts a line with "diff --git": every line of a hunk has a sign or a space before it.
+    /// </summary>
+    public static int EndOfLastCompleteFile(string diff, int maxChars)
+    {
+        return diff.Length <= maxChars ? diff.Length : diff.AsSpan(0, Math.Min(diff.Length, maxChars + NextFile.Length - 1)).LastIndexOf(NextFile, StringComparison.Ordinal) + 1;
+    }
+
+    /// <summary>How many files a diff has, from their header lines only: the part that is left out can be very long.</summary>
+    public static int CountFiles(ReadOnlySpan<char> diff) =>
+        diff.Count(NextFile) + (diff.StartsWith(NextFile.AsSpan(1), StringComparison.Ordinal) ? 1 : 0);
+
     public static IReadOnlyList<DiffFileView> Parse(string diff)
     {
         var files = new List<DiffFileView>();
         string? path = null, oldPath = null;
         List<DiffHunkView>? hunks = null;
         List<DiffLineView>? lines = null;
-        string? header = null;
+        string? header = null, oldMode = null, newMode = null;
+        bool isNew = false, isDeleted = false, isBinary = false;
         int oldNo = 0, newNo = 0, added = 0, removed = 0;
 
         void CloseHunk()
@@ -50,10 +80,18 @@ public static partial class UnifiedDiffParser
             CloseHunk();
             if (path is not null && hunks is not null)
             {
-                files.Add(new DiffFileView(path, oldPath ?? path, added, removed, hunks));
+                files.Add(new DiffFileView(path, oldPath ?? path, added, removed, hunks)
+                {
+                    IsNew = isNew,
+                    IsDeleted = isDeleted,
+                    IsBinary = isBinary,
+                    OldMode = oldMode,
+                    NewMode = newMode,
+                });
             }
 
-            path = oldPath = null;
+            path = oldPath = oldMode = newMode = null;
+            isNew = isDeleted = isBinary = false;
             hunks = null;
             added = removed = 0;
         }
@@ -103,6 +141,22 @@ public static partial class UnifiedDiffParser
                     path = line["rename to ".Length..];
                     continue;
                 }
+
+                if (line.StartsWith("old mode ", StringComparison.Ordinal))
+                {
+                    oldMode = line["old mode ".Length..];
+                    continue;
+                }
+
+                if (line.StartsWith("new mode ", StringComparison.Ordinal))
+                {
+                    newMode = line["new mode ".Length..];
+                    continue;
+                }
+
+                isNew |= line.StartsWith("new file mode ", StringComparison.Ordinal);
+                isDeleted |= line.StartsWith("deleted file mode ", StringComparison.Ordinal);
+                isBinary |= line.StartsWith("Binary files ", StringComparison.Ordinal);
             }
 
             var match = HunkHeader().Match(line);

@@ -973,29 +973,63 @@ export function rawDiff(key, run) {
   const bar = h('div', { class: 'bt-seg', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes', hidden: true });
   const body = h('pre', { class: 'raw-diff', 'data-part': 'raw-diff' }, 'Loading the diff…');
   const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
-  const show = scope => get(rawDiffUrl(key, run.id, scope)).then(r => {
-    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
-      'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
-    bar.hidden = !(r.scopes || []).length;
-    body.replaceChildren(r.diff || 'No changes in this scope.');
-    note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
-  }).catch(e => { body.replaceChildren(`The diff could not be read: ${e.message}`); });
+  const block = h('div', { class: 'raw-diff-block' }, bar, body, note);
+  let latest = 0;
+  let scopes = [];
+  const drawScopes = current => {
+    bar.replaceChildren(...scopes.map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
+      'aria-pressed': String(s.id === current), onclick: () => show(s.id) }, s.label)));
+    bar.hidden = !scopes.length;
+  };
+  const change = async options => (await import('./linecomments.js')).changedLines(key, run, { layout: 'change', ...options });
+  // The server returns the parsed files of every scope; they are drawn as one coloured change with a list of files. The raw
+  // text is the fallback for an answer without files, or when the drawing cannot load. Every line of the whole branch can be
+  // commented, so a whole branch that is cut is drawn from the diff-lines read, which has no size limit. So is one without
+  // files: that read says why there is nothing to draw.
+  const drawn = async (r, scope) => {
+    const whole = scope === 'whole';
+    if (!Array.isArray(r.files)) return null;
+    if (whole && (r.truncated || !r.files.length)) return change();
+    return r.files.length ? change({ data: { files: r.files }, canComment: whole }) : null;
+  };
+  const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
+  const show = scope => {
+    const mine = ++latest;
+    return get(rawDiffUrl(key, run.id, scope)).then(async r => {
+      if (mine !== latest) return;
+      scopes = r.scopes || [];
+      drawScopes(r.scope);
+      const current = r.scope || 'whole';
+      let view = null;
+      try { view = await drawn(r, current); } catch { view = null; }
+      if (mine !== latest) return;
+      note.replaceChildren(r.truncated && !(view && current === 'whole') ? cutNote(r.omittedFiles) : '');
+      if (!view) body.replaceChildren(r.diff || 'No changes in this scope.');
+      block.replaceChildren(bar, view || body, note);
+    }).catch(async e => {
+      // Without a base commit that can be read there are no scopes, but the diff-lines read falls back to the base branch.
+      let view = null;
+      if (mine === latest && (scope || 'whole') === 'whole') {
+        try { view = await change(); } catch { /* the drawing cannot load: the reason is shown as text below */ }
+      }
+      if (mine !== latest) return;
+      if (view) drawScopes('whole');
+      note.replaceChildren(view ? `Only the whole branch can be shown here: ${e.message}` : '');
+      body.replaceChildren(`The diff could not be read: ${e.message}`);
+      block.replaceChildren(bar, view || body, note);
+    });
+  };
   show(null);
-  return h('div', { class: 'raw-diff-block' }, bar, body, note);
+  return block;
 }
 
-/** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
+/** The System diff tab: the change by scope (one coloured change, a list of files); the explainer page (frame and link) when one was generated. */
 export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
-  // The 'Changed lines' section loads on demand, like the other parts that only some tasks need.
-  const lines = h('div', { 'data-part': 'changed-lines-slot' });
-  // The section is optional: if its module fails to load the diff is still shown without it.
-  import('./linecomments.js').then(m => lines.append(m.changedLines(key, run))).catch(() => {});
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
     rawDiff(key, run),
     hasPage ? h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')) : null,
-    hasPage ? diffFrame(src) : null,
-    lines);
+    hasPage ? diffFrame(src) : null);
 }
 
 /**
