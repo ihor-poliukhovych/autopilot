@@ -294,3 +294,20 @@ export function keepStickyFit(el) {
   if (!el._stickyWatch && typeof ResizeObserver === 'function') { el._stickyWatch = new ResizeObserver(fit); el._stickyWatch.observe(el); }
   fit();
 }
+
+const handled = new WeakSet();
+
+/** A page handled this hash change itself: the router does not run for it, in whatever order the handlers run. */
+export function stopRoute(ev) {
+  if (!ev) return;
+  handled.add(ev);
+  ev.stopImmediatePropagation?.();
+}
+
+/**
+ * Calls the app router on a hash change after every other handler, and not at all after `stopRoute`. Browsers differ in
+ * the order of handlers on the window itself and in what the event's own flags say later, so neither is relied on.
+ */
+export function routeLast(route, win = globalThis) {
+  win.addEventListener('hashchange', ev => setTimeout(() => { if (!handled.has(ev)) route(); }, 0));
+}
