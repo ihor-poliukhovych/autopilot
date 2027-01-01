@@ -30,11 +30,17 @@ public static class DiffLineOperations
         try
         {
             var git = new GitClient(scope.Project.RepositoryFolder);
-            var baseRef = await git.ResolveBranchAsync(baseName, ct).ConfigureAwait(false)
-                ?? throw new ConflictException($"The base branch \"{baseName}\" cannot be read in the repository.");
+            var baseCommit = await RunOperations.ReadBaseCommitAsync(scope, run, ct).ConfigureAwait(false);
+            if (baseCommit is null)
+            {
+                var baseRef = await git.ResolveBranchAsync(baseName, ct).ConfigureAwait(false)
+                    ?? throw new ConflictException($"The base branch \"{baseName}\" cannot be read in the repository.");
+                baseCommit = baseRef.Commit;
+            }
+
             var head = await git.ResolveBranchAsync(run.Branch, ct).ConfigureAwait(false)
                 ?? throw new ConflictException($"The branch \"{run.Branch}\" of run {runId} cannot be read in the repository. It may have been deleted.");
-            var files = UnifiedDiffParser.Parse(await git.GetDiffAsync(baseRef.Commit, head.Commit, ct).ConfigureAwait(false));
+            var files = UnifiedDiffParser.Parse(await git.GetDiffAsync(baseCommit, head.Commit, ct).ConfigureAwait(false));
             return new
             {
                 runId,
