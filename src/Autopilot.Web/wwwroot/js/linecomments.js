@@ -40,7 +40,7 @@ export const whereOf = c => `${c.file}:${c.line}`;
  * closed. The pending count goes to the next-step bar (notifyPending), which starts the rework.
  *
  * Options (all optional): `layout: 'change'` draws the list of files and one folding box per file; `data` is a diff the
- * caller has read already ({ files, omitted }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
+ * caller has read already ({ files }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
  * under a line (the parts other than the whole branch cannot name a line of the branch).
  */
 export function changedLines(key, run, options = {}) {
@@ -53,7 +53,7 @@ export function changedLines(key, run, options = {}) {
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
   let editingComment = null; // id of the saved comment being edited
-  let focusAfter = []; // data-key of the control that takes the focus after the next drawing: the first one that is there
+  let focusAfter = null; // [action, key] of the control that takes the focus after the next drawing
   let stale = false; // a read arrived while an editor was open
   const announce = h('p', { class: 'sr-only', role: 'status', 'data-part': 'lc-status' });
   const show = (...children) => put(clear(root), ...children, announce);
@@ -111,14 +111,14 @@ export function changedLines(key, run, options = {}) {
   const saveNew = async (file, side, line, text) => {
     const saved = await post(`${base(key)}/runs/${encodeURIComponent(run.id)}/line-comments`, { file, side, line, text });
     state = { ...state, comments: [...state.comments, saved] };
-    focusAfter = [lineKey(file, side, line)];
+    focusAfter = ['lc-add', lineKey(file, side, line)];
     say(saved.mirrorStatus === 'failed' ? 'Comment saved. It was not sent to the pull request.' : 'Comment saved.');
     closeEditors();
   };
 
   const saveEdit = async (comment, text) => {
     upsert(await putRequest(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}`, { text }));
-    focusAfter = [lineKey(comment.file, comment.side, comment.line), comment.id];
+    focusAfter = ['lc-edit', comment.id];
     say('Comment changed.');
     closeEditors();
   };
@@ -169,7 +169,7 @@ export function changedLines(key, run, options = {}) {
   const card = comment => {
     const status = statusOf(comment);
     if (editingComment === comment.id) {
-      return editor({ label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: closeEditors });
+      return editor({ label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: () => { focusAfter = ['lc-edit', comment.id]; closeEditors(); } });
     }
     const badgeEl = status === 'ok' ? badge(`On PR !${comment.pullRequestId}`, 'ok')
       : status === 'bad' ? badge('Not sent to PR', 'bad')
@@ -204,7 +204,7 @@ export function changedLines(key, run, options = {}) {
       open ? editor({
         label: `Comment on line ${anchor.line} of ${file}`,
         onSave: text => saveNew(file, anchor.side, anchor.line, text),
-        onCancel: () => { focusAfter = [id]; closeEditors(); },
+        onCancel: () => { focusAfter = ['lc-add', id]; closeEditors(); },
       }) : null);
   };
 
@@ -229,12 +229,10 @@ export function changedLines(key, run, options = {}) {
     return at && root.contains(at) && at.getAttribute('data-action') ? nameOf(at) : null;
   };
   const takeFocus = (had = null) => {
-    if (!focusAfter.length && !had) return;
-    const controls = [...root.querySelectorAll('[data-action]')];
-    const next = focusAfter.map(k => controls.find(b => b.getAttribute('data-key') === k)).find(Boolean);
-    const target = next || controls.find(b => nameOf(b) === had);
-    focusAfter = [];
-    if (target) target.focus({ preventScroll: !next });
+    const wanted = focusAfter ? JSON.stringify(focusAfter) : had;
+    const target = wanted && [...root.querySelectorAll('[data-action]')].find(b => nameOf(b) === wanted);
+    if (target) target.focus({ preventScroll: !focusAfter });
+    focusAfter = null;
   };
 
   const startRework = async trigger => {
@@ -254,12 +252,12 @@ export function changedLines(key, run, options = {}) {
     rework.addEventListener('click', () => startRework(rework));
     placed.clear();
     const change = files.length ? view(files) : null;
-    const lost = canComment ? state.comments.filter(c => !placed.has(c.id)) : [];
+    const lost = canComment ? pendingOf(state.comments).filter(c => !placed.has(c.id)) : [];
     show(
       bar('not sent yet', rework),
       canComment ? localNote() : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments are shown and added in Whole branch only: the other parts cannot name the line.'),
       diff.error ? failed(diff.error) : null,
-      !change && !diff.error && !diff.omitted ? h('p', { class: 'empty', 'data-part': 'lc-no-change' }, 'No changes in this scope.') : null,
+      !change && !diff.error ? h('p', { class: 'empty', 'data-part': 'lc-no-change' }, 'No changes in this scope.') : null,
       canComment && change ? emptyHint() : null,
       lost.length ? h('div', { class: 'lc-lost', role: 'group', 'aria-label': 'Comments on lines not shown', 'data-part': 'lc-lost' }, h('h4', { class: 'sec' }, 'Comments on lines not shown'), ...lost.map(card)) : null,
       change);

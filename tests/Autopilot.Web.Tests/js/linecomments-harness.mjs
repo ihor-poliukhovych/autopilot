@@ -324,8 +324,8 @@ if (scenario === 'scopes') {
 
 // The one change drawn from files of one added line each, with what a scenario adds to them.
 const oneLine = (path, over = {}) => ({ path, oldPath: path, added: 1, removed: 0, hunks: [{ header: '@@ -1,1 +1,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 2, text: 'x' }] }], ...over });
-const mountChange = async (files, over = {}) => {
-  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files, ...over }, canComment: true });
+const mountChange = async files => {
+  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files }, canComment: true });
   document.body.append(root);
   await wait();
   return root;
@@ -363,8 +363,18 @@ if (scenario === 'file-notes') {
 if (scenario === 'lost-comments') {
   server.state = { ...server.state, mirror: { enabled: true, pullRequestId: 22 }, comments: [comment(), comment({ file: 'src/Cut.cs', line: 9, text: 'In a file that was cut.', mirrorStatus: 'failed', mirrorError: '401' }),
     comment({ side: 'old', line: 77, text: '<b>Not in the diff.</b>' }), comment({ file: 'tests/ATests.cs', text: 'In a folded file.' })] };
-  const root = await mountChange([oneLine('src/A.cs'), oneLine('tests/ATests.cs')], { omitted: 1 });
-  const before = { bar: q(root, 'lc-bar').textContent, drawn: all(root, '[data-part="lc-comment"]').length, lost: lostOf(root).map(c => c.textContent), title: q(root, 'lc-lost').querySelector('h4').textContent,
+  const root = await mountChange([oneLine('src/A.cs'), oneLine('tests/ATests.cs')]);
+  // Focus after an edit goes back to the edit button, also when "Send again" stands before it; the same after Cancel.
+  const editFailed = async close => {
+    action(lostOf(root)[0], 'lc-edit').click();
+    await wait();
+    close(q(root, 'lc-editor'));
+    await wait();
+    return !!action(lostOf(root)[0], 'lc-resend') && document.activeElement === action(lostOf(root)[0], 'lc-edit');
+  };
+  const focusFailedSave = await editFailed(e => action(e, 'lc-save').click());
+  const focusFailedCancel = await editFailed(e => action(e, 'lc-cancel').click());
+  const before = { focusFailedSave, focusFailedCancel, bar: q(root, 'lc-bar').textContent, drawn: all(root, '[data-part="lc-comment"]').length, lost: lostOf(root).map(c => c.textContent), title: q(root, 'lc-lost').querySelector('h4').textContent,
     onHeads: all(root, '[data-part="lc-has"]').map(c => c.textContent), markup: all(root, 'b').filter(b => b.textContent.includes('Not in')).length };
   action(lostOf(root)[0], 'lc-resend').click();
   await wait();
@@ -380,7 +390,13 @@ if (scenario === 'lost-comments') {
   await wait();
   action(lostOf(root)[0], 'lc-delete').click();
   await wait();
-  console.log(JSON.stringify({ ...before, resent, edited, focusAfterEdit, lostAfter: !!q(root, 'lc-lost'), barAfter: q(root, 'lc-bar').textContent, left: all(root, '[data-part="lc-comment"]').length }));
+  // Sent in an earlier rework and the line is gone: not listed. On a drawn line it still shows, read-only.
+  server.state = { ...server.state, comments: [...server.state.comments, comment({ line: 300, reworkJobId: 'j1' }), comment({ reworkJobId: 'j1', text: 'Sent before.' })] };
+  await tick();
+  const sentBefore = [!!q(root, 'lc-lost'), all(root, '[data-status="run"]').length];
+  server.state = { ...server.state, comments: server.state.comments.filter(c => !c.reworkJobId) };
+  await tick();
+  console.log(JSON.stringify({ ...before, sentBefore, resent, edited, focusAfterEdit, lostAfter: !!q(root, 'lc-lost'), barAfter: q(root, 'lc-bar').textContent, left: all(root, '[data-part="lc-comment"]').length }));
 }
 
 if (scenario === 'change-notes') {
@@ -449,14 +465,36 @@ if (scenario === 'scope-fails') {
   await wait();
   const afterRetry = snap(block);
   const reply = (over = {}) => ({ scope: 'whole', scopes: [{ id: 'whole', label: 'Whole branch' }], diff: 'RAW GIT TEXT', truncated: false, files: [], omittedFiles: 0, ...over });
-  answer = reply({ truncated: true, files: diff.files, omittedFiles: 2 });
+  const step = { scope: 'implement', scopes: [{ id: 'whole', label: 'Whole branch' }, { id: 'implement', label: 'Implement/Fix' }], truncated: true };
+  answer = reply({ ...step, files: diff.files, omittedFiles: 2 });
   const cut = snap(await open());
-  answer = reply({ truncated: true, omittedFiles: 3 });
+  answer = reply({ ...step, omittedFiles: 3 });
   const nothingFits = snap(await open());
+  // The whole branch above the limit: the scoped answer has one file, or none, but every file of diff-lines takes comments.
+  const plusFiles = b => all(b, '.lc-box').filter(x => action(x, 'lc-add')).map(x => x.getAttribute('data-file'));
+  const small = diff.files;
+  diff.files = [...small, oneLine('src/AfterTheCut.cs')];
+  answer = reply({ truncated: true, files: small, omittedFiles: 1 });
+  let big = await open();
+  const wholeCut = { ...snap(big), plusFiles: plusFiles(big) };
+  answer = reply({ truncated: true, omittedFiles: 2 });
+  big = await open();
+  const wholeNothingFits = { ...snap(big), plusFiles: plusFiles(big) };
+  linesFail = true;
+  const wholeCutFails = snap(await open());
   answer = reply({ diff: '' });
   linesFail = true;
   const branchGone = snap(await open());
-  console.log(JSON.stringify({ noBase, bothFail, afterRetry, cut, nothingFits, branchGone }));
+  console.log(JSON.stringify({ noBase, bothFail, afterRetry, cut, nothingFits, wholeCut, wholeNothingFits, wholeCutFails, branchGone }));
+}
+
+if (scenario === 'folds-of-another-list') {
+  const { changeView } = await import(pathToFileURL(join(jsDir, 'diffchange.js')).href);
+  const view = changeView(() => new FakeElement('div'), new Set());
+  const hidden = list => all(list, '.lc-box').map(b => [b.getAttribute('data-file'), b.querySelector('.lc-file-body').hidden].join());
+  const first = view([oneLine('src/A.cs'), oneLine('src/B.cs'), oneLine('src/B.cs')]);
+  all(first, '.lc-fold')[1].click();
+  console.log(JSON.stringify({ first: hidden(first), second: hidden(view([oneLine('src/B.cs'), oneLine('src/C.cs'), oneLine('src/B.cs')])) }));
 }
 
 if (scenario === 'helpers') {

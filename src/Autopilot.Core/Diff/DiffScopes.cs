@@ -115,6 +115,6 @@ public static class DiffScopes
 
         var truncated = text.Length > maxChars;
         var end = truncated ? UnifiedDiffParser.EndOfLastCompleteFile(text, maxChars) : text.Length;
-        return new ScopedDiff(chosen, scopes, truncated ? text[..maxChars] : text, truncated, UnifiedDiffParser.Parse(text[..end]), UnifiedDiffParser.Parse(text[end..]).Count);
+        return new ScopedDiff(chosen, scopes, truncated ? text[..maxChars] : text, truncated, UnifiedDiffParser.Parse(text[..end]), UnifiedDiffParser.CountFiles(text.AsSpan(end)));
     }
 }

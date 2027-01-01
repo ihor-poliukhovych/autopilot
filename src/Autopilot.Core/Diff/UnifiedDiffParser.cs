@@ -31,6 +31,8 @@ public static partial class UnifiedDiffParser
     [GeneratedRegex(@"^@@ -(?<os>\d+)(?:,\d+)? \+(?<ns>\d+)(?:,\d+)? @@")]
     private static partial Regex HunkHeader();
 
+    private const string NextFile = "\ndiff --git ";
+
     // "a/<name> b/<name>": both halves are the same, so a name that itself holds " b/" is read right. Null for a rename.
     private static string? SameName(string header)
     {
@@ -45,9 +47,12 @@ public static partial class UnifiedDiffParser
     /// </summary>
     public static int EndOfLastCompleteFile(string diff, int maxChars)
     {
-        const string next = "\ndiff --git ";
-        return diff.Length <= maxChars ? diff.Length : diff.AsSpan(0, Math.Min(diff.Length, maxChars + next.Length - 1)).LastIndexOf(next, StringComparison.Ordinal) + 1;
+        return diff.Length <= maxChars ? diff.Length : diff.AsSpan(0, Math.Min(diff.Length, maxChars + NextFile.Length - 1)).LastIndexOf(NextFile, StringComparison.Ordinal) + 1;
     }
+
+    /// <summary>How many files a diff has, from their header lines only: the part that is left out can be very long.</summary>
+    public static int CountFiles(ReadOnlySpan<char> diff) =>
+        diff.Count(NextFile) + (diff.StartsWith(NextFile.AsSpan(1), StringComparison.Ordinal) ? 1 : 0);
 
     public static IReadOnlyList<DiffFileView> Parse(string diff)
     {

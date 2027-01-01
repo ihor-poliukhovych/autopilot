@@ -245,6 +245,14 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void A_fold_belongs_to_its_file_and_not_to_a_place_in_the_list()
+    {
+        var r = Run("folds-of-another-list");
+        Assert.Equal(["src/A.cs,false", "src/B.cs,true", "src/B.cs,false"], r.GetProperty("first").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["src/B.cs,true", "src/C.cs,false", "src/B.cs,false"], r.GetProperty("second").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
     public void A_file_without_lines_has_its_mark_and_a_note_instead_of_a_blank_box()
     {
         var files = Run("file-notes").EnumerateArray().ToDictionary(x => x[0].GetString()!, x => (Marks: x[1].GetString(), Note: x[2].GetString()));
@@ -276,6 +284,12 @@ public sealed class LineCommentSectionTests
         Assert.Equal(0, r.GetProperty("markup").GetInt32());
         // A folded box says that it holds a comment.
         Assert.Equal(["1 comment", "1 comment"], r.GetProperty("onHeads").EnumerateArray().Select(x => x.GetString()));
+
+        Assert.True(r.GetProperty("focusFailedSave").GetBoolean());
+        Assert.True(r.GetProperty("focusFailedCancel").GetBoolean());
+        // A comment that went into an earlier rework run is not listed when its line is gone.
+        Assert.False(r.GetProperty("sentBefore")[0].GetBoolean());
+        Assert.Equal(1, r.GetProperty("sentBefore")[1].GetInt32());
 
         Assert.Equal("ok", r.GetProperty("resent").GetString());
         Assert.Contains("Changed.", r.GetProperty("edited").GetString());
@@ -341,15 +355,29 @@ public sealed class LineCommentSectionTests
         Assert.Equal(0, after.GetProperty("lost").GetInt32());
         Assert.False(after.GetProperty("retry").GetBoolean());
 
-        // Above the size limit the note counts the files left out; when not one file fits, the cut text is shown.
+        // A step above the size limit: the note counts the files left out; when not one file fits, the cut text is shown.
         var cut = r.GetProperty("cut");
         Assert.Contains("2 files are left out", cut.GetProperty("note").GetString());
         Assert.Equal(JsonValueKind.Null, cut.GetProperty("raw").ValueKind);
         var nothing = r.GetProperty("nothingFits");
         Assert.Contains("3 files are left out", nothing.GetProperty("note").GetString());
         Assert.Equal("RAW GIT TEXT", nothing.GetProperty("raw").GetString());
-        Assert.Equal(1, nothing.GetProperty("lost").GetInt32());
         Assert.False(nothing.GetProperty("noChange").GetBoolean());
+
+        // The whole branch above the limit has every file, and every file takes comments; nothing is said to be left out.
+        foreach (var name in new[] { "wholeCut", "wholeNothingFits" })
+        {
+            var whole = r.GetProperty(name);
+            Assert.Equal(["src/A.cs", "src/AfterTheCut.cs"], whole.GetProperty("plusFiles").EnumerateArray().Select(x => x.GetString()));
+            Assert.Equal(string.Empty, whole.GetProperty("note").GetString());
+            Assert.Equal(JsonValueKind.Null, whole.GetProperty("raw").ValueKind);
+            Assert.Equal(0, whole.GetProperty("lost").GetInt32());
+        }
+
+        var wholeFails = r.GetProperty("wholeCutFails");
+        Assert.True(wholeFails.GetProperty("retry").GetBoolean());
+        Assert.Equal(1, wholeFails.GetProperty("lost").GetInt32());
+        Assert.False(wholeFails.GetProperty("noChange").GetBoolean());
 
         // A deleted branch has an empty scoped diff; the reason and the comments are shown, not "No changes".
         var gone = r.GetProperty("branchGone");

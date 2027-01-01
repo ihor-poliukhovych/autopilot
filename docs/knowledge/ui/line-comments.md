@@ -25,7 +25,7 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   a file closes it.
 - **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
   `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
-  many comments the box holds, so a folded box does not hide them. Boxes are kept by their place in the list, not by path:
+  many comments the box holds, so a folded box does not hide them. Boxes are kept by path and occurrence:
   a step that changed a file in two commits has two entries for it.
 - **Files without lines**: the marks come from git's header lines (`new file mode`, `deleted file mode`, `old mode`,
   `new mode`, `Binary files`), not from the hunk header. The box has a one-line note: binary, mode change, rename without a
@@ -37,10 +37,13 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   comments are not mirrored, and a hint while there are no comments.
 - **Comments** stand under their line and can be added, edited, deleted and sent as before. They are anchored to lines of
   the whole branch, so the other scopes draw no "+" and no comments and say so.
-- **Comments on lines not shown**: a comment whose line is not drawn (the file was left out, or the line is no longer in the
-  diff) is listed above the change with the same edit, delete and "Send again", so the count always matches what is there.
-- **Size limit**: above `RunOperations.MaxDiffChars` the answer has only the complete files that fit; `omittedFiles` is the
-  number left out, and the note under the change says it. When not one file fits, the cut raw text is shown.
+- **Comments on lines not shown**: a comment that is not sent yet and whose line is no longer in the diff is listed above the
+  change with the same edit, delete and "Send again", so every comment the top bar counts is on the page. A comment that went
+  into an earlier rework run is not listed when its line is gone.
+- **Size limit**: above `RunOperations.MaxDiffChars` the answer has only the complete files that fit, and `omittedFiles` is
+  the number left out. A step scope draws these files and the note under the change says how many are left out; when not one
+  file fits, the cut raw text is shown. The whole branch is drawn from `diff-lines` instead, which has no limit, so every
+  line can be commented.
 - **When the read by scope fails** for the whole branch (the run has no base commit, or it no longer exists), the tab draws the
   same change from `diff-lines`, which falls back to the base branch. It does the same when the whole branch has no files: that
   read tells "no changes" from a branch that is gone. When `diff-lines` fails too, the tab shows the reason, "Try again" and the
