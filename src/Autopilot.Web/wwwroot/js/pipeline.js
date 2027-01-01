@@ -1,7 +1,7 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -877,7 +877,7 @@ export function listNavigation({ listHash, onList }) {
   let opened = null;
   const onHash = ev => {
     if (!pushed || globalThis.location.hash !== listHash) return;
-    ev.stopImmediatePropagation();
+    stopRoute(ev);
     onList();
   };
   const listen = on => globalThis[on ? 'addEventListener' : 'removeEventListener']?.('hashchange', onHash, true);

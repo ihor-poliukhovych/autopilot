@@ -1,5 +1,5 @@
 import { get, post, ApiError } from './api.js';
-import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive } from './dom.js';
+import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive, routeLast } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as home from './home.js';
@@ -30,7 +30,6 @@ import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 import { setupWarning } from './setupwarning.js';
 import { markSetupTab } from './projectchecklist.js';
-import { routeLast } from './taskedit-guard.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });

@@ -115,22 +115,24 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         console.log(JSON.stringify(out));
         """);
 
-    // The window of node is an EventTarget like the browser's: on the target itself handlers run in the order they were added.
+    // The router is added first and the event's own flag says nothing afterwards, as in a browser.
     [Fact]
     public void The_router_runs_after_the_handlers_of_a_page_and_not_at_all_when_one_of_them_stopped_the_event()
     {
         var r = Page("[]", $$"""
-            const { routeLast, leaveGuard } = await import('{{NodeRunner.Wwwroot("js/taskedit-guard.js")}}');
+            const { routeLast } = await import('{{NodeRunner.Wwwroot("js/dom.js")}}');
+            const { leaveGuard } = await import('{{NodeRunner.Wwwroot("js/taskedit-guard.js")}}');
             const win = Object.assign(new EventTarget(), { location: { hash: '#/a' } });
             let routed = 0, asked = 0, stay = true;
             routeLast(() => { routed++; }, win);
-            const go = async hash => { win.location.hash = hash; win.dispatchEvent(new Event('hashchange')); await new Promise(f => setTimeout(f, 20)); };
+            const change = () => Object.defineProperty(new Event('hashchange'), 'cancelBubble', { get: () => false });
+            const go = async hash => { win.location.hash = hash; win.dispatchEvent(change()); await new Promise(f => setTimeout(f, 20)); };
             await go('#/b');
             out.plain = routed;
             const off = leaveGuard({ isDirty: () => true }, { win, confirm: () => { asked++; return !stay; } });
             await go('#/c');
             out.stayed = [routed, asked, win.location.hash];
-            win.dispatchEvent(new Event('hashchange')); // the browser reports the restored address
+            win.dispatchEvent(change()); // the browser reports the restored address
             await new Promise(f => setTimeout(f, 20));
             stay = false;
             await go('#/d');
