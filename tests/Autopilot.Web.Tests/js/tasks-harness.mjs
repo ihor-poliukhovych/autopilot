@@ -28,7 +28,7 @@ class FakeElement extends FakeNode {
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
-  focus() {}
+  focus() { globalThis.__focused = this; }
   append(...items) {
     for (const item of items) {
       if (item instanceof FakeFragment) { const moved = [...item.children]; item.children = []; for (const m of moved) this.append(m); continue; }
@@ -262,8 +262,20 @@ switch (scenario) {
     entries.pop(); win.hash = entries[entries.length - 1];
     for (const fn of handlers) fn({ stopImmediatePropagation() {} }); await settle();     // the browser's back button
     const button = { detail: layout.hasClass('has-detail'), ids: ids(view), scrolls: [...scrolls] };
+    // The panel's ✕ leaves no second list entry behind, and a double tap goes back once. Back is asynchronous in a browser.
+    const goBack = globalThis.history.back;
+    let backs = 0;
+    globalThis.history.back = () => { backs++; };
+    const first = view.querySelectorAll('.tt-item')[0];
+    const openedId = first.dataset.id;
+    first.fire('click'); await settle();
+    const focusOpen = globalThis.__focused?.hasClass('back-to-list') ?? false;
+    const cross = walk(view).find(e => e.getAttribute('data-action') === 'close-panel');
+    cross.fire('click'); cross.fire('click');
+    goBack(); await settle();
+    const closed = { detail: layout.hasClass('has-detail'), entries: entries.length, backs, focusOpen, focusRow: globalThis.__focused?.dataset.id === openedId && globalThis.__focused?.hasClass('tt-item') };
     stop();
-    result = { filtered, open, back, button, handlersAfterStop: handlers.length };
+    result = { filtered, open, back, button, closed, handlersAfterStop: handlers.length };
     break;
   }
   case 'panel-missing': {

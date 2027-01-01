@@ -116,6 +116,45 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         """);
 
     [Fact]
+    public void At_a_narrow_width_an_open_task_hides_the_list_and_every_way_back_shows_it_once_with_the_focus_on_its_row()
+    {
+        var r = Page("[]", """
+            globalThis.matchMedia = () => ({ matches: true });
+            const entries = ['#/p/demo/pipeline'], scrolls = [], heard = [];
+            let backs = 0;
+            globalThis.location = { hash: entries[0] };
+            globalThis.scrollY = 300; globalThis.scrollTo = (x, y) => scrolls.push(y);
+            globalThis.addEventListener = (t, fn) => heard.push(fn);
+            globalThis.removeEventListener = (t, fn) => heard.splice(heard.indexOf(fn), 1);
+            globalThis.history = { pushState: (a, b, hash) => { entries.push(hash); globalThis.location.hash = hash; },
+              replaceState: (a, b, hash) => { entries[entries.length - 1] = hash; globalThis.location.hash = hash; }, back: () => { backs++; } };
+            const arrive = async () => { entries.pop(); globalThis.location.hash = entries.at(-1); for (const fn of [...heard]) fn({ stopImmediatePropagation() {} }); for (let i = 0; i < 4; i++) await e.settle(); };
+            out.steps = [];
+            for (const way of ['[data-action="all-tasks"]', '[data-action="close-panel"]']) {
+              view.querySelector('[data-id="1"]').fire('click');
+              for (let i = 0; i < 4; i++) await e.settle();
+              const open = { page: view.querySelector('.pipeline-page').className, entries: entries.length, focus: document.activeElement?.getAttribute('data-action') };
+              backs = 0;
+              view.querySelector(way).fire('click'); view.querySelector(way).fire('click');
+              await arrive();
+              out.steps.push({ open, page: view.querySelector('.pipeline-page').className, entries: entries.length, backs, focus: document.activeElement?.getAttribute('data-id'), rows: rows(), heard: heard.length, scroll: scrolls.at(-1) });
+            }
+            """);
+        if (r is not { } o) return;
+        Assert.All(o.GetProperty("steps").EnumerateArray(), s =>
+        {
+            Assert.Equal("""{"page":"pipeline-page pipe-open","entries":2,"focus":"all-tasks"}""", s.GetProperty("open").GetRawText());
+            Assert.Equal("pipeline-page", s.GetProperty("page").GetString());
+            Assert.Equal(1, s.GetProperty("entries").GetInt32());
+            Assert.Equal(1, s.GetProperty("backs").GetInt32());
+            Assert.Equal("1", s.GetProperty("focus").GetString());
+            Assert.Equal(["1"], s.GetProperty("rows").EnumerateArray().Select(x => x.GetString()));
+            Assert.Equal(0, s.GetProperty("heard").GetInt32());
+            Assert.Equal(300, s.GetProperty("scroll").GetInt32());
+        });
+    }
+
+    [Fact]
     public void The_Pipeline_page_opens_on_the_open_tasks_and_counts_them_against_all()
     {
         var r = Page("[]", """

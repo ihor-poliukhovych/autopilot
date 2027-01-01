@@ -66,9 +66,11 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   filters are hidden (`.tasks-top.has-detail`, `.app-left`), the panel starts at the top, and a link "← All tasks"
   (`.back-to-list`, `data-action="all-tasks"`, `allTasksLink` in `pipeline.js`) stands above it. Opening a task there
   pushes a history entry (`listNavigation`), so the link and the browser's back button both show the same list: the page
-  is not redrawn, so chips, search and the triage count filter stay, and the scroll goes back to where it was. Above
+  is not redrawn, so chips, search and the triage count filter stay, and the scroll goes back to where it was. The panel's
+  ✕ goes the same way. The focus moves to the link, and after closing to the row of the task. Above
   900 px the list and the panel stand side by side and the link is not shown. The Pipeline page does the same
-  (`.pipeline-page.pipe-open` hides its filters and list). Test: `CompactTasksPageTests` (scenario `phone`).
+  (`.pipeline-page.pipe-open` hides its filters and list). Tests: `CompactTasksPageTests` (scenario `phone`) and
+  `PipelineClosedTasksTests`.
 - The panel always has the tabs Task, Pipeline and System diff (D-123). An empty tab has a faint label with a small
   hollow ring, stays clickable and shows one sentence: Pipeline "No run yet. Triage this task or add it to the pool to
   start one."; System diff "No run yet, so there is no change to show."; for a tracker work item never triaged or run,

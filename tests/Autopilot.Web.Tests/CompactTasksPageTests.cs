@@ -153,6 +153,12 @@ public sealed class CompactTasksPageTests
         Assert.False(button.GetProperty("detail").GetBoolean());
         Assert.Equal(filtered, button.GetProperty("ids").EnumerateArray().Select(x => x.GetString()).ToArray());
         Assert.Equal(2, button.GetProperty("scrolls").GetArrayLength());
+        var closed = r.GetProperty("closed");
+        Assert.False(closed.GetProperty("detail").GetBoolean());
+        Assert.Equal(1, closed.GetProperty("entries").GetInt32());
+        Assert.Equal(1, closed.GetProperty("backs").GetInt32());
+        Assert.True(closed.GetProperty("focusOpen").GetBoolean(), "the All tasks link has the focus while the row is hidden");
+        Assert.True(closed.GetProperty("focusRow").GetBoolean(), "the row of the closed task has the focus again");
         Assert.Equal(0, r.GetProperty("handlersAfterStop").GetInt32());
     }
 

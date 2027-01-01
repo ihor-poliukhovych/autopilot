@@ -54,19 +54,19 @@ export async function render(ctx) {
     const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
     paintLayout();
-    if (sel.id) nav.open(`${listHash}/${encodeURIComponent(sel.id)}`); else replaceHash(listHash);
+    if (sel.id) nav.open(`${listHash}/${encodeURIComponent(sel.id)}`, sel.id); else replaceHash(listHash);
     // The narrow list has other rows than the table: draw them again when the list changes shape.
     if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The panel shows at the top of its column; a task picked far down the list scrolls the page up to it (D-083).
-    if (sel.id) revealPanel(right); else nav.closed();
+    if (sel.id) { revealPanel(right); nav.shown(right); } else nav.closed(() => left.querySelectorAll('.tt-item'));
   };
   sel.loadDetail = async () => {
     clear(right);
     if (!sel.id) return;
     right.append(allTasksLink(listHash, () => nav.back()));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
-      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => nav.back() });
       right.append(renderShell(sel.id, opts));
       return;
     }
@@ -75,6 +75,7 @@ export async function render(ctx) {
     await renderTaskPanel({ ...ctx, view: box }, sel, () => sel.reloadList?.());
   };
   sel.open = select;
+  sel.close = () => nav.back();
   const stop = await renderList({ ...ctx, view: left, head: top }, sel, select);
   await sel.loadDetail();
   return () => { nav.stop(); if (typeof stop === 'function') stop(); };
@@ -771,7 +772,7 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.close(), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   // The panel is already drawn from the list item; a failed refresh keeps that first view.
