@@ -23,10 +23,10 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
 - **Left**: the list of files grouped by folder with `+added −removed`; a click opens the file's box (if folded),
   scrolls to it and focuses its head. At 640 px and below the list is a fold ("Files (N)") above the change, and a tap on
   a file closes it.
-  A long line wraps. Without a mouse a tap on a line opens its comment, unless text is being selected.
 - **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
   `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
-  many comments the box holds, so a folded box does not hide them. Boxes are kept by path and occurrence:
+  many comments the box holds, so a folded box does not hide them. A long line wraps. Without a mouse a
+  tap on a line opens its comment, unless text is being selected. Boxes are kept by path and occurrence:
   a step that changed a file in two commits has two entries for it.
 - **Files without lines**: the marks come from git's header lines (`new file mode`, `deleted file mode`, `old mode`,
   `new mode`, `Binary files`), not from the hunk header. The box has a one-line note: binary, mode change, rename without a
