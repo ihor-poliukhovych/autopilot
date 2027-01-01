@@ -96,7 +96,8 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
 4. The description in parts (`descriptionParts` in `descsections.js`), or the edit form. In `.task-body` (raised box) are
    the text before the first `##` heading and every section that draws a picture, a mockup or a file preview
    (`drawsPicture` in `imagerefs.js`: a stored or a tracker image, a relative link to an html or image file; a reference
-   inside code does not count). The box is left out when nothing is open; "No description." shows only for an empty text.
+   inside code does not count). The image viewer steps
+   through the pictures of all parts (`joinImages`). The box is left out when nothing is open; "No description." shows only for an empty text.
    A description without `##` headings is shown whole. Only text lines are limited to `75ch`; mockups, previews and
    tables use the whole panel. A link to `docs/design/task-<id>-mockup.html` (the
    Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)

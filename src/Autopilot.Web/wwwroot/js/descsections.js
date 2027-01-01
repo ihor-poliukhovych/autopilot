@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-import { drawsPicture } from './imagerefs.js';
+import { drawsPicture, joinImages } from './imagerefs.js';
 import { FENCE, renderInlineNodes } from './markdown.js';
 
 /**
@@ -99,13 +99,16 @@ const setOpen = (row, on) => {
 export function descriptionParts(text, { render, opened = new Set(), criteria = null } = {}) {
   const { intro, sections } = splitSections(text);
   const open = [];
+  const drawn = [];
+  const draw = part => { const nodes = render(part); drawn.push(...nodes); return nodes; };
   if (!sections.length) return { open: intro ? render(intro) : [], fold: null, whole: true };
-  if (intro) open.push(...render(intro));
+  if (intro) open.push(...draw(intro));
   const rows = [];
   sections.forEach((s, i) => {
-    if (s.open) { open.push(h('section', { class: 'desc-sec', 'data-part': 'desc-open' }, h('h3', { class: 'task-sec sec' }, h('span', {}, titleNodes(s.title))), ...render(s.body))); return; }
-    rows.push({ key: `${i}:${s.title}`, title: s.title, meta: plural(s.count), nodes: render(s.body) });
+    if (s.open) { open.push(h('section', { class: 'desc-sec', 'data-part': 'desc-open' }, h('h3', { class: 'task-sec sec' }, h('span', {}, titleNodes(s.title))), ...draw(s.body))); return; }
+    rows.push({ key: `${i}:${s.title}`, title: s.title, meta: plural(s.count), nodes: draw(s.body) });
   });
+  joinImages(drawn);
   if (criteria && criteria.count) rows.push({ key: 'criteria', title: 'Criteria from triage', meta: plural({ n: criteria.count, unit: 'item' }), nodes: [criteria.node] });
   if (!rows.length) return { open, fold: null, whole: false };
 

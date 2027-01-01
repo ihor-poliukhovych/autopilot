@@ -80,7 +80,9 @@ export function descriptionNodes(text, key, taskId = null, options = {}) {
     },
     block: target => mockupPreview(key, target) ?? repoFilePreview(key, taskId, target, options),
   });
-  return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];
+  const root = h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes);
+  root.images = images; // joinImages (imagerefs.js) makes one list of the parts of a description
+  return [root];
 }
 
 /** Why a picked file cannot be added, or null. */

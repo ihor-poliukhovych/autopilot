@@ -340,7 +340,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var item = LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId };
         var investigation = Autopilot.Core.Investigate.InvestigationStore.ViewOf(InvestigateEnabled(scope), triage?.Kind == "investigate",
             await Autopilot.Core.Investigate.InvestigationStore.LoadAsync(scope.Project.RepositoryFolder, workItemId, scope.DataFolder, ct).ConfigureAwait(false), item);
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) 
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec)
         {
             WorkItemId = workItemId,
             ReadOnly = tracker,

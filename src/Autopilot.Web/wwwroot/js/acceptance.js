@@ -122,6 +122,6 @@ export function acceptanceBlock(items, criteria, opts = {}) {
   return h('section', { class: opts.compact ? 'at-block at-compact' : 'at-block', 'data-part': 'at-block' },
     h('div', { class: 'sec-top' }, h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`),
       list.length ? h('div', { class: 'sec-side' },
-        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary' }, testsSummary(list.length, states)) : null, edit) : null), at,
+        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary', title: 'Results of the last published run' }, testsSummary(list.length, states)) : null, edit) : null), at,
     tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }

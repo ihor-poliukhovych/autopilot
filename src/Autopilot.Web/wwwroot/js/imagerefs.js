@@ -33,3 +33,13 @@ export function drawsPicture(text) {
   });
   return found;
 }
+
+/**
+ * Makes the viewer step through the pictures of all these parts of one description, in this order: every list the tiles
+ * use (`images` of a `descriptionNodes` root) gets the pictures of all parts.
+ */
+export function joinImages(roots) {
+  const lists = roots.map(r => r.images).filter(Boolean);
+  const all = lists.flat();
+  for (const list of lists) list.splice(0, list.length, ...all);
+}
