@@ -188,8 +188,9 @@ public sealed class TaskImageUiTests
     public void Every_place_that_shows_or_edits_a_description_uses_the_shared_module()
     {
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("descriptionNodes(description, key)", tasks, StringComparison.Ordinal);
-        Assert.Contains("descriptionNodes(story, key)", tasks, StringComparison.Ordinal);
+        // The second argument after the project key is the task id the linked repository files are read for.
+        Assert.Contains("descriptionNodes(description, key, group.id)", tasks, StringComparison.Ordinal);
+        Assert.Contains("descriptionNodes(story, key, t.number)", tasks, StringComparison.Ordinal);
         // The three description forms: new task, new task in a group, edit.
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"imageInput\(body, "));
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"await images\??\.settled\(\)"));

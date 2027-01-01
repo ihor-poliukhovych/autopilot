@@ -72,7 +72,7 @@ function settle(items) {
 }
 
 const isGrid = n => n && n.className === 'desc-grid';
-const isBlock = n => isGrid(n) || (n && n.className === 'desc-mockup');
+const isBlock = n => isGrid(n) || (n && typeof n.className === 'string' && n.className.split(' ').includes('desc-mockup'));
 
 /** Text around a grid goes in `tag`; a grid is a block of its own. */
 function block(tag, items, attrs = {}) {
