@@ -115,6 +115,44 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         console.log(JSON.stringify(out));
         """);
 
+    // The window of node is an EventTarget like the browser's: on the target itself handlers run in the order they were added.
+    [Fact]
+    public void The_router_runs_after_the_handlers_of_a_page_and_not_at_all_when_one_of_them_stopped_the_event()
+    {
+        var r = Page("[]", $$"""
+            const { routeLast, leaveGuard } = await import('{{NodeRunner.Wwwroot("js/taskedit-guard.js")}}');
+            const win = Object.assign(new EventTarget(), { location: { hash: '#/a' } });
+            let routed = 0, asked = 0, stay = true;
+            routeLast(() => { routed++; }, win);
+            const go = async hash => { win.location.hash = hash; win.dispatchEvent(new Event('hashchange')); await new Promise(f => setTimeout(f, 20)); };
+            await go('#/b');
+            out.plain = routed;
+            const off = leaveGuard({ isDirty: () => true }, { win, confirm: () => { asked++; return !stay; } });
+            await go('#/c');
+            out.stayed = [routed, asked, win.location.hash];
+            win.dispatchEvent(new Event('hashchange')); // the browser reports the restored address
+            await new Promise(f => setTimeout(f, 20));
+            stay = false;
+            await go('#/d');
+            out.left = [routed, asked];
+            off();
+            // A task opened from a direct link: moving to another task adds no entry, and the way back shows the list.
+            globalThis.matchMedia = () => ({ matches: true });
+            let pushes = 0, backs = 0, lists = 0;
+            globalThis.location = { hash: '#/p/demo/pipeline/5/task' };
+            globalThis.history = { pushState: () => { pushes++; }, replaceState: (a, b, hash) => { globalThis.location.hash = hash; }, back: () => { backs++; } };
+            const nav = page.listNavigation({ listHash: '#/p/demo/pipeline', onList: () => { lists++; } });
+            nav.open('#/p/demo/pipeline/6/task', '6');
+            nav.back();
+            out.direct = [pushes, backs, lists];
+            """);
+        if (r is not { } o) return;
+        Assert.Equal(1, o.GetProperty("plain").GetInt32());
+        Assert.Equal("""[1,1,"#/b"]""", o.GetProperty("stayed").GetRawText());
+        Assert.Equal("[2,2]", o.GetProperty("left").GetRawText());
+        Assert.Equal("[0,0,1]", o.GetProperty("direct").GetRawText());
+    }
+
     [Fact]
     public void At_a_narrow_width_an_open_task_hides_the_list_and_every_way_back_shows_it_once_with_the_focus_on_its_row()
     {

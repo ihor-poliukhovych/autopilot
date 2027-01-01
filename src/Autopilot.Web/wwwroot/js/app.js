@@ -30,6 +30,7 @@ import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 import { setupWarning } from './setupwarning.js';
 import { markSetupTab } from './projectchecklist.js';
+import { routeLast } from './taskedit-guard.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
@@ -242,7 +243,7 @@ function renderTabs(bar, r, current) {
   return settingsTab;
 }
 
-addEventListener('hashchange', route);
+routeLast(route);
 try {
   await refreshState();
 } catch (e) {

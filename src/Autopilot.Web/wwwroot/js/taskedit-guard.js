@@ -1,9 +1,16 @@
 /**
+ * Calls the app router on a hash change after every other handler, and not at all when one of them stopped the event.
+ * The router registers first, and on the window itself handlers run in that order, also those of the capture phase.
+ */
+export function routeLast(route, win = globalThis) {
+  win.addEventListener('hashchange', ev => setTimeout(() => { if (!ev.cancelBubble) route(); }, 0));
+}
+
+/**
  * Leave guard of a page with unsaved changes (the task edit page, the add-project wizard). While the store is dirty:
  *  - a beforeunload handler calls preventDefault;
  *  - a hash route change asks `confirm()`; if declined, the previous hash is restored.
- * The hashchange handler runs in the capture phase, before the app router, and stops the event when the person
- * stays, so the router does not leave the page (and does not draw it again when the old hash comes back).
+ * The hashchange handler stops the event when the person stays; the app router (`routeLast`) then does not run, so the router does not leave the page (and does not draw it again when the old hash comes back).
  * Returns a cleanup function that removes both handlers.
  */
 export function leaveGuard(store, { win = globalThis.window, confirm = msg => win.confirm(msg), message = 'You have unsaved changes. Leave this page?' } = {}) {

@@ -237,7 +237,8 @@ switch (scenario) {
     const handlers = [];
     const scrolls = [];
     globalThis.location = win;
-    globalThis.scrollY = 500;
+    let list = null; // a hidden list shortens the page, so the browser moves it to the top
+    Object.defineProperty(globalThis, 'scrollY', { configurable: true, get: () => (list?.hasClass('has-detail') ? 0 : 500) });
     globalThis.scrollTo = (x, y) => scrolls.push(y);
     globalThis.addEventListener = (t, fn) => { if (t === 'hashchange') handlers.push(fn); };
     globalThis.removeEventListener = (t, fn) => { const i = handlers.indexOf(fn); if (i >= 0) handlers.splice(i, 1); };
@@ -252,6 +253,7 @@ switch (scenario) {
     const chip = key => view.querySelectorAll('.dd').find(d => d.getAttribute('data-filter') === key);
     tick(chip('triage'), 'needs-human'); await settle();
     const filtered = ids(view);
+    list = view.querySelectorAll('.tasks-layout')[0];
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
     const layout = view.querySelectorAll('.tasks-layout')[0];
     const top = view.querySelectorAll('.tasks-top')[0];

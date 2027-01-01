@@ -885,7 +885,8 @@ export function listNavigation({ listHash, onList }) {
     /** The address of a task that was just opened (or moved to another task). */
     open(hash, id) {
       opened = String(id);
-      if (!narrowWidth() || pushed || !globalThis.history?.pushState) { replaceHash(hash); return; }
+      // Only from the list: after a direct link the entry behind is not the list, so back() closes the task itself.
+      if (!narrowWidth() || pushed || globalThis.location.hash !== listHash || !globalThis.history?.pushState) { replaceHash(hash); return; }
       scroll = globalThis.scrollY ?? 0;
       try { globalThis.history.pushState(null, '', hash); pushed = true; listen(true); } catch { replaceHash(hash); }
     },

@@ -53,8 +53,9 @@ export async function render(ctx) {
   const select = async id => {
     const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
-    paintLayout();
+    // Before the layout changes: hiding the list moves the page, and the place to come back to would be lost.
     if (sel.id) nav.open(`${listHash}/${encodeURIComponent(sel.id)}`, sel.id); else replaceHash(listHash);
+    paintLayout();
     // The narrow list has other rows than the table: draw them again when the list changes shape.
     if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
