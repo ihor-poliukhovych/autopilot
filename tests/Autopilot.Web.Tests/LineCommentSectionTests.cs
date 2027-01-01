@@ -145,6 +145,16 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void Without_a_mouse_a_tap_on_a_line_opens_the_comment_unless_text_is_selected()
+    {
+        var r = Run("tap");
+        Assert.Equal(1, r.GetProperty("phone").GetInt32());
+        Assert.Equal(0, r.GetProperty("selecting").GetInt32());
+        Assert.Equal(0, r.GetProperty("mouse").GetInt32());
+        Assert.Equal(0, r.GetProperty("readOnly").GetInt32());
+    }
+
+    [Fact]
     public void The_change_view_lists_files_by_folder_folds_boxes_marks_files_and_keeps_comments_under_their_lines()
     {
         var r = Run("change");

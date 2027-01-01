@@ -23,6 +23,7 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
 - **Left**: the list of files grouped by folder with `+added −removed`; a click opens the file's box (if folded),
   scrolls to it and focuses its head. At 640 px and below the list is a fold ("Files (N)") above the change, and a tap on
   a file closes it.
+  A long line wraps. Without a mouse a tap on a line opens its comment, unless text is being selected.
 - **Right**: one box per file that folds (the head is a button, `aria-expanded`), with its path and counts and the marks
   `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
   many comments the box holds, so a folded box does not hide them. Boxes are kept by path and occurrence:
@@ -57,7 +58,7 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
 - **Diff lines**: `GET /api/projects/<key>/runs/<id>/diff-lines` (`DiffLineOperations.DiffLinesAsync`, parser
   `UnifiedDiffParser`): files, then hunks, then lines with old and new number and kind. Compared with the
   run's base commit (`base.txt`, moved on when the base is merged in before the gate), else the base branch. Unknown run: 404. A branch that
-  cannot be read: 409 with the reason. The System diff tab uses it only when the read by scope gives nothing to draw.
+  cannot be read: 409 with the reason. The System diff tab uses it when the read by scope fails, has no files, or cuts the whole branch.
 - **Comments**: `LineCommentStore` (`src/Autopilot.Core/Diff`), one `line-comments.json` in the project's data folder.
   `POST /runs/<id>/line-comments` saves (and mirrors), `PUT` and `DELETE /line-comments/<id>` edit and remove, both
   until the comment has a `reworkJobId` (then 409). `POST /line-comments/<id>/mirror` is "Send again".

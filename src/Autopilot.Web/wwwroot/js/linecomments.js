@@ -184,6 +184,8 @@ export function changedLines(key, run, options = {}) {
         h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', 'data-key': comment.id, onclick: () => remove(comment) }, 'Delete')));
   };
 
+  const touch = () => globalThis.matchMedia?.('(hover: none), (max-width: 640px)').matches === true;
+
   const row = (file, line) => {
     const anchor = anchorOf(line);
     const id = lineKey(file, anchor.side, anchor.line);
@@ -193,8 +195,12 @@ export function changedLines(key, run, options = {}) {
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
     const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
       onclick: () => { editing = { key: id }; draw(); } }, '+') : null;
+    // Without a mouse the whole line is the target: a tap on it does what its "+" does, unless text is being selected.
+    const tap = layout === 'change' && canComment && !open ? { onclick: ev => {
+      if (ev.target !== plus && touch() && !String(globalThis.getSelection?.() ?? '')) plus.click();
+    } } : {};
     return h('div', { class: `lc-row ${line.kind}${open ? ' lc-on' : ''}` },
-      h('div', { class: 'lc-line' },
+      h('div', { class: 'lc-line', ...tap },
         h('span', { class: 'lc-add' }, plus),
         h('span', { class: 'lc-no' }, line.oldNumber === null ? '' : String(line.oldNumber)),
         h('span', { class: 'lc-no' }, line.newNumber === null ? '' : String(line.newNumber)),

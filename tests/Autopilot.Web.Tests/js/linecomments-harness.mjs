@@ -255,6 +255,25 @@ if (scenario === 'error') {
   console.log(JSON.stringify({ banner: root.querySelector('.banner.bad')?.textContent, retry: !!action(root, 'lc-retry'), files: all(root, '.lc-file').length }));
 }
 
+if (scenario === 'tap') {
+  const draw = async options => {
+    const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: diff, ...options });
+    document.body.append(root);
+    await wait();
+    return root;
+  };
+  const opens = async (phone, selected, options = {}) => {
+    globalThis.matchMedia = () => ({ matches: phone });
+    globalThis.getSelection = () => ({ toString: () => selected });
+    const root = await draw(options);
+    const code = root.querySelectorAll('.lc-code')[0];
+    root.querySelectorAll('.lc-line')[0].fire('click', { target: code });
+    return root.querySelectorAll('.lc-editor').length;
+  };
+  console.log(JSON.stringify({ phone: await opens(true, ''), selecting: await opens(true, 'one'), mouse: await opens(false, ''), readOnly: await opens(true, '', { canComment: false }) }));
+  process.exit(0);
+}
+
 if (scenario === 'change') {
   const file = (path, oldPath, header, lines) => ({ path, oldPath, added: lines.filter(l => l.kind === 'add').length, removed: lines.filter(l => l.kind === 'del').length, hunks: [{ header, lines }] });
   const ln = (kind, o, n, text) => ({ kind, oldNumber: o, newNumber: n, text });
