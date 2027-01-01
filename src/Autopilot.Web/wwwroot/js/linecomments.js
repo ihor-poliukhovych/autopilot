@@ -1,7 +1,7 @@
 import { get, post, put as putRequest, del } from './api.js';
 import { h, put, clear, badge, toast } from './dom.js';
 import { notifyPending } from './nextbar.js';
-import { changeView } from './diffchange.js';
+import { changeView, lostList } from './diffchange.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -41,7 +41,8 @@ export const whereOf = c => `${c.file}:${c.line}`;
  *
  * Options (all optional): `layout: 'change'` draws the list of files and one folding box per file; `data` is a diff the
  * caller has read already ({ files }), so no diff-lines read is made; `canComment: false` draws no "+" and no comment
- * under a line (the parts other than the whole branch cannot name a line of the branch).
+ * under a line (the parts other than the whole branch cannot name a line of the branch); `unchanged: false` offers no
+ * unchanged lines (the run has no base commit to read them with); `reload` reads the change again when the branch has moved.
  */
 export function changedLines(key, run, options = {}) {
   const layout = options.layout === 'change' ? 'change' : 'section';
@@ -53,6 +54,7 @@ export function changedLines(key, run, options = {}) {
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
   let editingComment = null; // id of the saved comment being edited
+  let openEditor = null; // { id, el }: a new drawing takes the same element again, so text that is not saved stays
   let focusAfter = null; // [action, key] of the control that takes the focus after the next drawing
   let stale = false; // a read arrived while an editor was open
   const announce = h('p', { class: 'sr-only', role: 'status', 'data-part': 'lc-status' });
@@ -84,9 +86,10 @@ export function changedLines(key, run, options = {}) {
 
   // Opening another editor replaces the open one. When that one holds text that is not saved, it takes the focus and stays.
   const keepsUnsaved = () => {
-    const area = busyEditing() ? root.querySelector('.lc-text') : null;
+    const area = busyEditing() && root.contains(openEditor?.el) ? openEditor.el.querySelector('.lc-text') : null;
     const before = state.comments.find(c => c.id === editingComment)?.text ?? '';
     if (!area || area.value === before || !area.value.trim()) return false;
+    view.reveal(area); // its file or folder can be folded
     area.focus();
     return true;
   };
@@ -111,7 +114,7 @@ export function changedLines(key, run, options = {}) {
 
   const closeEditors = () => {
     editing = null;
-    editingComment = null;
+    editingComment = openEditor = null;
     if (stale) { stale = false; readState().then(draw).catch(() => draw()); } else draw();
   };
 
@@ -157,6 +160,13 @@ export function changedLines(key, run, options = {}) {
         saveBtn));
   };
 
+  const editorOf = (id, options) => {
+    const at = globalThis.document && document.activeElement;
+    if (openEditor?.id !== id) openEditor = { id, el: editor(options) };
+    else if (at && openEditor.el.contains(at)) setTimeout(() => at.focus(), 0); // moving an element takes its focus
+    return openEditor.el;
+  };
+
   const sendAgain = async comment => {
     try {
       const saved = await post(`${base(key)}/line-comments/${encodeURIComponent(comment.id)}/mirror`);
@@ -180,7 +190,7 @@ export function changedLines(key, run, options = {}) {
   const card = comment => {
     const status = statusOf(comment);
     if (editingComment === comment.id) {
-      return editor({ label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: () => { focusAfter = ['lc-edit', comment.id]; closeEditors(); } });
+      return editorOf(comment.id, { label: `Edit the comment on ${whereOf(comment)}`, initial: comment.text, onSave: text => saveEdit(comment, text), onCancel: () => { focusAfter = ['lc-edit', comment.id]; closeEditors(); } });
     }
     const badgeEl = status === 'ok' ? badge(`On PR !${comment.pullRequestId}`, 'ok')
       : status === 'bad' ? badge('Not sent to PR', 'bad')
@@ -191,7 +201,7 @@ export function changedLines(key, run, options = {}) {
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
         status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', 'data-key': comment.id, onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { if (keepsUnsaved()) return; editing = null; editingComment = comment.id; draw(); } }, '✎'),
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', 'data-key': comment.id, title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { if (keepsUnsaved()) return; editing = openEditor = null; editingComment = comment.id; draw(); } }, '✎'),
         h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', 'data-key': comment.id, onclick: () => remove(comment) }, 'Delete')));
   };
 
@@ -206,7 +216,7 @@ export function changedLines(key, run, options = {}) {
     const open = canComment && editing && editing.key === id;
     const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
     const plus = canComment ? h('button', { type: 'button', class: 'lc-plus', 'data-action': 'lc-add', 'data-key': id, 'aria-label': `Comment on line ${anchor.line} of ${file}`,
-      onclick: () => { if (keepsUnsaved()) return; editingComment = null; editing = { key: id }; draw(); } }, '+') : null;
+      onclick: () => { if (keepsUnsaved()) return; editingComment = openEditor = null; editing = { key: id }; draw(); } }, '+') : null;
     // Without a mouse the whole line is the target: a tap on it does what its "+" does. Not while an editor is open (the
     // tap only puts the keyboard away) and not while text is selected, also when this tap is what clears the selection.
     let selected = false;
@@ -222,7 +232,7 @@ export function changedLines(key, run, options = {}) {
         h('span', { class: 'lc-mark' }, mark),
         h('code', { class: 'lc-code' }, line.text)),
       ...here.map(card),
-      open ? editor({
+      open ? editorOf(id, {
         label: `Comment on line ${anchor.line} of ${file}`,
         onSave: text => saveNew(file, anchor.side, anchor.line, text),
         onCancel: () => { focusAfter = ['lc-add', id]; closeEditors(); },
@@ -267,13 +277,19 @@ export function changedLines(key, run, options = {}) {
   // The one change: the top bar, the comments no drawn line can hold, the list of files and one folding box per file.
   // Unchanged lines are read from the head commit, so only the whole branch can show them (the other parts use the numbers of their own commits).
   const runUrl = tail => `${base(key)}/runs/${encodeURIComponent(run.id)}/${tail}`;
-  const more = layout === 'change' && canComment ? {
-    cache: new Map(),
-    load: (path, first, last) => get(`${runUrl('diff-context')}?path=${encodeURIComponent(path)}&first=${first}&last=${last}`),
+  // Both reads name the commit the page shows: when the branch has moved, the line numbers here are not its numbers, and the server says 409.
+  const atHead = () => (diff.head ? `&head=${encodeURIComponent(diff.head)}` : '');
+  const more = layout === 'change' && canComment && options.unchanged !== false ? {
+    load: (path, first, last) => get(`${runUrl('diff-context')}?path=${encodeURIComponent(path)}&first=${first}&last=${last}${atHead()}`),
   } : null;
+  const reloadChange = () => { if (keepsUnsaved()) toast('Save or cancel your comment first, then reload the change.'); else options.reload(); };
+  const moved = err => (err.status === 409 && options.reload ? h('div', { class: 'banner info', role: 'alert', 'data-part': 'lc-moved' }, err.message,
+    ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-reload', onclick: reloadChange }, 'Reload the change')) : null);
   // A very big change lists its files only: the lines of one file are read when it is opened.
-  const loadFile = (file, fileKey) => get(`${runUrl('diff-file')}?scope=${encodeURIComponent(options.scope || 'whole')}&path=${encodeURIComponent(file.path)}&occurrence=${encodeURIComponent(fileKey.slice(fileKey.lastIndexOf('#') + 1))}`);
-  const view = changeView(row, placed, { more, loadFile });
+  const loadFile = (file, fileKey) => get(`${runUrl('diff-file')}?scope=${encodeURIComponent(options.scope || 'whole')}&path=${encodeURIComponent(file.path)}&occurrence=${encodeURIComponent(fileKey.slice(fileKey.lastIndexOf('#') + 1))}${atHead()}`);
+  let lost = lostList([], card, placed);
+  const commentsOf = path => (canComment ? state.comments.filter(c => c.file === path) : []);
+  const view = changeView(row, placed, { more, loadFile, commentsOf, moved, onLoad: () => lost.refresh() });
   const drawChange = () => {
     const had = focused();
     const files = diff.files || [];
@@ -281,14 +297,14 @@ export function changedLines(key, run, options = {}) {
     rework.addEventListener('click', () => startRework(rework));
     placed.clear();
     const change = files.length ? view(files, { large: diff.large === true }) : null;
-    const lost = canComment ? pendingOf(state.comments).filter(c => !placed.has(c.id)) : [];
+    lost = lostList(canComment ? pendingOf(state.comments) : [], card, placed);
     show(
       bar('not sent yet', rework),
       canComment ? localNote() : h('div', { class: 'banner info', 'data-part': 'lc-scope-note' }, 'Comments are shown and added in Whole branch only: the other parts cannot name the line.'),
       diff.error ? failed(diff.error) : null,
       !change && !diff.error ? h('p', { class: 'empty', 'data-part': 'lc-no-change' }, 'No changes in this scope.') : null,
       canComment && change ? emptyHint() : null,
-      lost.length ? h('div', { class: 'lc-lost', role: 'group', 'aria-label': 'Comments on lines not shown', 'data-part': 'lc-lost' }, h('h4', { class: 'sec' }, 'Comments on lines not shown'), ...lost.map(card)) : null,
+      lost.element,
       change);
     takeFocus(had);
   };

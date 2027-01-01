@@ -60,13 +60,21 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   `GET /runs/<id>/diff` has `large: true`, the files with counts and marks (`folded: true`, no `hunks`) and an empty `diff`. The tab
   folds the files into folders (two path levels) with counts, a "Find a file by name" field, and loads a file when it is opened:
   `GET /runs/<id>/diff-file?scope=&path=&occurrence=` returns that file parsed. A binary file, or one over 2,000 changed lines
-  (`MaxFileLines`, `tooBig`), says so in place of its lines and is not loaded.
+  or 1 MB of text in its changed parts (`MaxFileLines`, `MaxFileBytes`, `tooBig`), says so in place of its lines and is not loaded.
+  The limit of 2,000 changed lines is fixed and on purpose: such a file is read in the branch, and its lines cannot be commented here.
+  An opened file is filled once, and a folded folder or a file the field does not find is only `hidden`, so unsaved text stays.
+  Folders and files say "N comments"; a comment whose file is not loaded is in "Comments on lines not shown" until the file is opened.
 - **Unchanged lines.** The whole-branch scope draws a row "Show N unchanged lines" before the first, between and after the last
   hunk (`gapsOf` in `diffchange.js`; the length of the file comes from `newLineCount`). `GET /runs/<id>/diff-context?path=&first=&last=`
   reads them from the head commit of the run's branch through git (`GitClient.ReadBlobsAtAsync`), at most 500 lines per answer; a
-  binary file or one over 1 MB answers with `kind` `binary` or `toobig` and no lines.
+  binary file or one over 1 MB answers with `kind` `binary` or `toobig` and no lines. More lines of a gap are added to the rows that
+  are there. A change drawn from `diff-lines` has no row after the last hunk, because that read does not give the length of a file.
+  When `diff-lines` is the fallback for a run with no readable base commit, no unchanged lines are offered: their read needs that commit.
+- **The branch moves while the tab is open.** `/diff` and `diff-lines` return `head`, the commit that was read. The page sends it as
+  `&head=` with `diff-file` and `diff-context`. The server only compares it with the commit the branch is at, and answers 409 when
+  they differ. The page shows that text with "Reload the change"; while a comment has unsaved text it gives that text the focus instead.
 - **Refused paths.** Both endpoints refuse a path that is not a file of the change (including `..`, an absolute path or a drive
-  letter) with 400 or 404 and no content.
+  letter in front; a colon elsewhere in a name is allowed) with 400 or 404 and no content.
 
 ## Parts
 

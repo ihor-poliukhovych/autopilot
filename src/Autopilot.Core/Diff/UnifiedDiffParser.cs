@@ -27,7 +27,7 @@ public sealed record DiffFileView(string Path, string OldPath, int Added, int Re
     /// <summary>True when the lines of this file are not in the answer: a very big change lists its files only, and one file is read when opened.</summary>
     public bool Folded { get; init; }
 
-    /// <summary>True when the file has more changed lines than one answer shows (<see cref="DiffScopes.MaxFileLines"/>): it says so in place of its lines.</summary>
+    /// <summary>True when the file has more changed lines or text than one answer shows (<see cref="DiffScopes.MaxFileLines"/>, <see cref="DiffScopes.MaxFileBytes"/>): it says so in place of its lines.</summary>
     public bool TooBig { get; init; }
 
     /// <summary>How many lines the file has at the head of the branch, for the whole-branch scope; null when unknown, binary, deleted or too big.</summary>

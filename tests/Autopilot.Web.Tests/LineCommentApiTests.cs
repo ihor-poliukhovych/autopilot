@@ -245,6 +245,81 @@ public sealed class LineCommentApiTests
         }
     }
 
+    [Fact]
+    public async Task A_change_of_more_than_5000_lines_lists_its_files_only_and_a_read_for_an_older_commit_of_the_branch_is_refused()
+    {
+        var (ui, runId) = await WithRunAsync();
+        await using var owned = ui;
+        try
+        {
+            await GitAsync(ui.RepoFolder, "init", "-q", "-b", "main");
+            var baseCommit = await CommitAsync(ui.RepoFolder, "root.txt");
+            await GitAsync(ui.RepoFolder, "checkout", "-q", "-b", "autopilot/5");
+            var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "5", ui.Workspace.ProjectFolder("demo"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, AutopilotPipeline.BaseFileName), baseCommit);
+            // Git on Windows cannot have a colon in a file name, so the file with one is written into the index only.
+            File.WriteAllText(Path.Combine(ui.RepoFolder, "step.txt"), "step");
+            await GitAsync(ui.RepoFolder, "add", "step.txt");
+            await GitAsync(ui.RepoFolder, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", $"100644,{await BlobAsync(ui.RepoFolder, "step.txt")},notes/a:b.txt");
+            await GitAsync(ui.RepoFolder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "step");
+            var step = (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], ui.RepoFolder)).StandardOutput.Trim();
+            await DiffScopes.RecordAsync(folder, DiffScopes.Implement, step);
+            foreach (var n in Enumerable.Range(1, 3))
+            {
+                File.WriteAllLines(Path.Combine(ui.RepoFolder, $"many{n}.txt"), Enumerable.Repeat("x", 1700));
+            }
+
+            await GitAsync(ui.RepoFolder, "add", "many1.txt", "many2.txt", "many3.txt");
+            var head = await CommitAsync(ui.RepoFolder, "last.txt");
+            var api = $"/api/projects/demo/runs/{runId}";
+
+            // Six files only, but more than 5,000 changed lines.
+            var (status, list) = await ui.GetAsync($"{api}/diff");
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.True(list.GetProperty("large").GetBoolean());
+            Assert.Equal(string.Empty, list.GetProperty("diff").GetString());
+            Assert.Equal(6, list.GetProperty("files").GetArrayLength());
+            Assert.All(list.GetProperty("files").EnumerateArray(), f => Assert.Equal(0, f.GetProperty("hunks").GetArrayLength()));
+            Assert.Equal(head, list.GetProperty("head").GetString());
+
+            // A file of a step scope: only what that step changed can be read there.
+            Assert.Equal(HttpStatusCode.OK, (await ui.GetAsync($"{api}/diff-file?scope=implement&path=step.txt&head={head}")).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await ui.GetAsync($"{api}/diff-file?scope=implement&path=many1.txt&head={head}")).Status);
+
+            // A colon inside a name is legal in git; only a drive letter in front is refused.
+            Assert.Equal(HttpStatusCode.OK, (await ui.GetAsync($"{api}/diff-file?path=notes%2Fa%3Ab.txt")).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await ui.GetAsync($"{api}/diff-file?path=notes%2Fa%3Ac.txt")).Status);
+            Assert.Equal(HttpStatusCode.BadRequest, (await ui.GetAsync($"{api}/diff-file?path=C%3Ab.txt")).Status);
+
+            // Another commit, a name of the same commit, an option and an empty value are all not the commit of the page.
+            foreach (var other in new[] { step, "autopilot/5", "HEAD", "--output=x", head[..12], head.ToUpperInvariant() + "0", "" })
+            {
+                foreach (var route in new[] { "diff-file?path=many1.txt", "diff-context?path=many1.txt&first=1&last=5" })
+                {
+                    var (moved, body) = await ui.GetAsync($"{api}/{route}&head={Uri.EscapeDataString(other)}");
+                    Assert.Equal(HttpStatusCode.Conflict, moved);
+                    Assert.Contains("Reload the change", body.GetProperty("error").GetString());
+                    Assert.False(body.TryGetProperty("lines", out _) || body.TryGetProperty("hunks", out _));
+                }
+            }
+
+            var (same, lines) = await ui.GetAsync($"{api}/diff-context?path=many1.txt&first=1&last=5&head={head}");
+            Assert.Equal(HttpStatusCode.OK, same);
+            Assert.Equal(5, lines.GetProperty("lines").GetArrayLength());
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(Path.Combine(ui.RepoFolder, ".git"), "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(f, FileAttributes.Normal);
+            }
+        }
+    }
+
+    private static async Task<string> BlobAsync(string folder, string file) =>
+        (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["rev-parse", ":" + file], folder)).StandardOutput.Trim();
+
     private static async Task GitAsync(string folder, params string[] args) =>
         Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, folder)).ExitCode);
 

@@ -989,9 +989,10 @@ export function rawDiff(key, run) {
   // files: that read says why there is nothing to draw.
   const drawn = async (r, scope) => {
     const whole = scope === 'whole';
+    const reload = () => show(scope);
     if (!Array.isArray(r.files)) return null;
-    if (whole && (r.truncated || !r.files.length)) return change();
-    return r.files.length ? change({ data: { files: r.files, large: r.large === true }, canComment: whole, scope }) : null;
+    if (whole && (r.truncated || !r.files.length)) return change({ reload });
+    return r.files.length ? change({ data: { files: r.files, large: r.large === true, head: r.head }, canComment: whole, scope, reload }) : null;
   };
   const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
   const show = scope => {
@@ -1009,9 +1010,10 @@ export function rawDiff(key, run) {
       block.replaceChildren(bar, view || body, note);
     }).catch(async e => {
       // Without a base commit that can be read there are no scopes, but the diff-lines read falls back to the base branch.
+      // The read of unchanged lines needs that base commit too, so they are not offered.
       let view = null;
       if (mine === latest && (scope || 'whole') === 'whole') {
-        try { view = await change(); } catch { /* the drawing cannot load: the reason is shown as text below */ }
+        try { view = await change({ unchanged: false }); } catch { /* the drawing cannot load: the reason is shown as text below */ }
       }
       if (mine !== latest) return;
       if (view) drawScopes('whole');

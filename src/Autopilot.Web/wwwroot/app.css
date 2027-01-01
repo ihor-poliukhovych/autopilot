@@ -2919,7 +2919,7 @@ button.more { font-size: 12px; }
   .lc-change .lc-big-folder, .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { min-height: var(--h-touch); }
   .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { padding-left: 12px; }
   .lc-change .lc-big-body { margin-left: 0; }
-  .lc-change .lc-find { max-width: none; }
+  .lc-change .lc-find { max-width: none; min-height: var(--h-touch); }
 }
 .lc-mark-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 11px/18px var(--sans); color: var(--muted); }
 .lc-mark-chip.new { color: var(--green); border-color: var(--green); }
