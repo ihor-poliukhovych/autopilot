@@ -862,7 +862,53 @@ export function replaceHash(hash) {
   try { if (globalThis.history && globalThis.location && globalThis.location.hash !== hash) globalThis.history.replaceState(null, '', hash); } catch { /* the address just is not updated */ }
 }
 
-export const THEME_MESSAGE = 'autopilot-diff-theme';
+/** True up to 900px: an open task replaces the list there (tasks-page.md). */
+export const narrowWidth = () => !!(globalThis.matchMedia && globalThis.matchMedia('(max-width: 900px)').matches);
+
+/**
+ * Up to 900px an open task is a history entry of its own, so the browser's back button (and the "All tasks" link) show
+ * the list again with the page still drawn: the filters stay and the scroll goes back to where the list was left.
+ * Above 900px it does nothing: the address is replaced as before.
+ */
+export function listNavigation({ listHash, onList }) {
+  let pushed = false;
+  let scroll = null;
+  const onHash = ev => {
+    if (!pushed || globalThis.location.hash !== listHash) return;
+    ev.stopImmediatePropagation();
+    onList();
+  };
+  globalThis.addEventListener?.('hashchange', onHash, true);
+  return {
+    /** The address of a task that was just opened (or moved to another task). */
+    open(hash) {
+      if (!narrowWidth() || !globalThis.history?.pushState) { replaceHash(hash); return; }
+      if (pushed) { replaceHash(hash); return; }
+      scroll = globalThis.scrollY ?? 0;
+      try { globalThis.history.pushState(null, '', hash); pushed = true; } catch { replaceHash(hash); }
+    },
+    /** The "All tasks" link: back in history when the task was pushed, else close it directly. */
+    back() { if (pushed && globalThis.history?.back) globalThis.history.back(); else onList(); },
+    /** The list is shown again: forget the entry and put the page back where it was. */
+    closed() {
+      pushed = false;
+      const to = scroll;
+      scroll = null;
+      if (to !== null && narrowWidth() && typeof globalThis.scrollTo === 'function') {
+        const put = () => globalThis.scrollTo(0, to);
+        if (typeof globalThis.requestAnimationFrame === 'function') globalThis.requestAnimationFrame(put); else put();
+      }
+    },
+    stop() { globalThis.removeEventListener?.('hashchange', onHash, true); },
+  };
+}
+
+/** The "All tasks" link above an open panel; only shown up to 900px (CSS). */
+export function allTasksLink(listHash, onClick) {
+  return h('a', { class: 'back-to-list', href: listHash, 'data-action': 'all-tasks', onclick: ev => { ev.preventDefault(); onClick(); } }, '← All tasks');
+}
+
+export const THEME_MESSAGE ='autopilot-diff-theme';
 export const HEIGHT_MESSAGE = 'autopilot-diff-height';
 export const themeMessage = theme => ({ type: THEME_MESSAGE, theme: theme === 'dark' || theme === 'light' ? theme : null });
 
@@ -1132,6 +1178,8 @@ export async function render({ view, key, rest, go }) {
   let question = null; // { id, element, stop } of the selected task's open question
   let taskTab = null; // { id, element } of the selected task's Task tab, kept across refreshes
   const dropQuestion = () => { if (question) { question.stop(); question = null; } };
+  let closeTask = () => {}; // set once the page is drawn
+  const nav = listNavigation({ listHash: link(key, 'pipeline'), onList: () => closeTask() });
   const loadSteps = async id => {
     try { steps.set(String(id), await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`)); return true; }
     catch { return false; }
@@ -1250,12 +1298,14 @@ export async function render({ view, key, rest, go }) {
     const { list, detail } = ui;
     ui.stats.replaceChildren(...statsOf(openItems, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats, tasks.draftPr)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
-    const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
+    const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); nav.closed(); };
+    closeTask = close;
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
     const paintDetail = (force = false) => {
       const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       const c = sel ? cardOf(tasks, sel) : null;
       if (ui.layout) ui.layout.className = `app-layout ${sel ? 'pipe-split' : 'pipe-wide'}`;
+      if (ui.page) ui.page.className = `pipeline-page${sel ? ' pipe-open' : ''}`;
       const readOnly = !!sel && closedIds.has(String(sel.id));
       const tab = sel ? readOnlyTab(readOnly, resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs)) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
@@ -1323,6 +1373,7 @@ export async function render({ view, key, rest, go }) {
       // From the wide table the list turns compact: the clicked task stays where it was on the screen (D-045, D-055).
       const before = rowTop(list, id);
       selected = item.id; tabState.tab = null;
+      nav.open(taskHash(key, item.id, null));
       if (wasCompact) markSelected(); else paintList();
       paintDetail(true);
       requestAnimationFrame(() => {
@@ -1393,11 +1444,11 @@ export async function render({ view, key, rest, go }) {
       const filterBar = filtersRow();
       ui.filterBar = filterBar;
       ui.layout = h('div', { class: 'app-layout', 'data-page': 'pipeline' },
-        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
+        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, allTasksLink(link(key, 'pipeline'), () => nav.back()), detail));
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
+      ui.page = h('div', { class: `pipeline-page${selected ? ' pipe-open' : ''}` }, filterBar, ui.layout);
       clear(holder);
-      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats),
-        h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats), ui.page);
     }
     keepStickyFit(detail);
     return runs;
@@ -1417,7 +1468,7 @@ export async function render({ view, key, rest, go }) {
     if (await loadSteps(id) && stepsSignature(steps.get(id)) !== before) live.refresh().catch(() => {});
   }, 2000);
   if (watch && typeof watch.unref === 'function') watch.unref();
-  return () => { clearInterval(watch); clearTimeout(searchTimer); live.stop(); dropQuestion(); };
+  return () => { nav.stop(); clearInterval(watch); clearTimeout(searchTimer); live.stop(); dropQuestion(); };
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */

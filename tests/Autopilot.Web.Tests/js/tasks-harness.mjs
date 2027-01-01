@@ -229,6 +229,43 @@ switch (scenario) {
       selected: clicked.selected, closedDetail: closed.detail, closedPanels: closed.panels, closeLinks, lists: lists() };
     break;
   }
+  case 'phone': {
+    // Up to 900px an open task is its own history entry; "All tasks" and the back button show the list as it was left.
+    globalThis.matchMedia = q => ({ matches: q === '(max-width: 900px)' });
+    const entries = ['#/p/k/tasks'];
+    const win = { hash: '#/p/k/tasks' };
+    const handlers = [];
+    const scrolls = [];
+    globalThis.location = win;
+    globalThis.scrollY = 500;
+    globalThis.scrollTo = (x, y) => scrolls.push(y);
+    globalThis.addEventListener = (t, fn) => { if (t === 'hashchange') handlers.push(fn); };
+    globalThis.removeEventListener = (t, fn) => { const i = handlers.indexOf(fn); if (i >= 0) handlers.splice(i, 1); };
+    let routed = 0;
+    globalThis.history = {
+      pushState: (_s, _t, hash) => { entries.push(hash); win.hash = hash; },
+      replaceState: (_s, _t, hash) => { entries[entries.length - 1] = hash; win.hash = hash; },
+      back: () => { entries.pop(); win.hash = entries[entries.length - 1]; let stopped = false; for (const fn of handlers) fn({ stopImmediatePropagation() { stopped = true; } }); if (!stopped) routed++; },
+    };
+    state.rich = true;
+    const { view, stop } = await mount([]);
+    const chip = key => view.querySelectorAll('.dd').find(d => d.getAttribute('data-filter') === key);
+    tick(chip('triage'), 'needs-human'); await settle();
+    const filtered = ids(view);
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
+    const layout = view.querySelectorAll('.tasks-layout')[0];
+    const top = view.querySelectorAll('.tasks-top')[0];
+    const open = { detail: layout.hasClass('has-detail'), topHidden: top.hasClass('has-detail'), links: view.querySelectorAll('.back-to-list').length, entries: entries.length, hash: win.hash };
+    view.querySelectorAll('.back-to-list')[0].fire('click'); await settle();
+    const back = { detail: layout.hasClass('has-detail'), ids: ids(view), entries: entries.length, routed, scrolls: [...scrolls] };
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
+    entries.pop(); win.hash = entries[entries.length - 1];
+    for (const fn of handlers) fn({ stopImmediatePropagation() {} }); await settle();     // the browser's back button
+    const button = { detail: layout.hasClass('has-detail'), ids: ids(view), scrolls: [...scrolls] };
+    stop();
+    result = { filtered, open, back, button, handlersAfterStop: handlers.length };
+    break;
+  }
   case 'panel-missing': {
     // Task 9 is not in the loaded page of the list: the panel reads its card on its own.
     const { view, stop } = await mount(['9']);

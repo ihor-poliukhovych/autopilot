@@ -2852,6 +2852,14 @@ button.more { font-size: 12px; }
 /* Elements whose exact class strings existing tests pin draw the same pill through these selectors. */
 .cc-act.cc-act, .chip.te-parked, .chip.te-verdict, .chip.pool-q-filter, .result-rows .chip, .stg.done, .stg.idle { margin-top: 5px; --pc: var(--muted); --pf: var(--muted); display: inline-flex; align-items: center; height: 22px; min-height: 0; padding: 0 9px; border: 0; border-radius: var(--radius-pill); font: 600 11.5px/1 var(--sans); white-space: nowrap; color: var(--pc); background: color-mix(in srgb, var(--pf) 14%, transparent); }
 .cc-act.am, .chip.te-parked, .chip.te-verdict.warn { --pc: var(--amber-text); --pf: var(--amber); }
+/* Up to 900px an open task replaces the list, its counts and its filters; "All tasks" stands above the panel. Above 900px the link is not shown. */
+.back-to-list { display: none; }
+@media (max-width: 900px) {
+  .tasks-layout.has-detail > .app-left, .tasks-top.has-detail,
+  .pipeline-page.pipe-open > .pipeline-filters, .pipeline-page.pipe-open > .app-layout > .app-left { display: none; }
+  .tasks-layout.has-detail > .app-right, .pipeline-page.pipe-open > .app-layout > .app-right { display: block; }
+  .tasks-layout.has-detail .back-to-list, .pipeline-page.pipe-open .back-to-list { display: flex; align-items: center; min-height: var(--h-touch); margin-bottom: var(--s2); color: var(--link); text-decoration: none; font-weight: 600; }
+}
 .cc-act.rd { --pc: var(--red); --pf: var(--red); }
 .stg.done { --pc: var(--violet); --pf: var(--violet); }
 .chip.te-verdict.ok, .result-rows .chip.ok { --pc: var(--green); --pf: var(--green); }

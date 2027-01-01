@@ -132,6 +132,31 @@ public sealed class CompactTasksPageTests
     }
 
     [Fact]
+    public void Up_to_900px_an_open_task_is_its_own_history_entry_and_All_tasks_and_back_show_the_list_with_its_filters()
+    {
+        if (TasksHarness.Run("phone") is not { } r) return;
+        var filtered = r.GetProperty("filtered").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.NotEmpty(filtered);
+        var open = r.GetProperty("open");
+        Assert.True(open.GetProperty("detail").GetBoolean());
+        Assert.True(open.GetProperty("topHidden").GetBoolean(), "the counts and filters are hidden by CSS while a task is open");
+        Assert.Equal(1, open.GetProperty("links").GetInt32());
+        Assert.Equal(2, open.GetProperty("entries").GetInt32());
+        Assert.StartsWith("#/p/k/tasks/", open.GetProperty("hash").GetString());
+        var back = r.GetProperty("back");
+        Assert.False(back.GetProperty("detail").GetBoolean());
+        Assert.Equal(1, back.GetProperty("entries").GetInt32());
+        Assert.Equal(0, back.GetProperty("routed").GetInt32());
+        Assert.Equal(500, back.GetProperty("scrolls")[0].GetInt32());
+        Assert.Equal(filtered, back.GetProperty("ids").EnumerateArray().Select(x => x.GetString()).ToArray());
+        var button = r.GetProperty("button");
+        Assert.False(button.GetProperty("detail").GetBoolean());
+        Assert.Equal(filtered, button.GetProperty("ids").EnumerateArray().Select(x => x.GetString()).ToArray());
+        Assert.Equal(2, button.GetProperty("scrolls").GetArrayLength());
+        Assert.Equal(0, r.GetProperty("handlersAfterStop").GetInt32());
+    }
+
+    [Fact]
     public void The_stats_strip_is_the_triage_filter_and_replaces_the_page_title_and_the_open_count()
     {
         var js = WwwrootFiles.Read("js/tasks.js");
