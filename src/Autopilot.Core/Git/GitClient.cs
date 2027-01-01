@@ -22,7 +22,7 @@ public sealed record GitIdentity(string Name, string Email)
 /// Git for one repository. Reads of refs, commits, trees and config run in-process (<see cref="LibGitReader"/>, D-101);
 /// everything that changes the repository or the files runs the git command line.
 /// </summary>
-public sealed class GitClient
+public sealed partial class GitClient
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
 

@@ -1,4 +1,5 @@
 using Autopilot.Core.Onboarding;
+using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
@@ -43,6 +44,19 @@ internal static class RunRoutes
             http.Response.Headers.ContentSecurityPolicy = TaskMockups.Policy;
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Content(html, "text/html; charset=utf-8");
+        });
+        project.MapGet("/tasks/{id}/repo-file", async (string key, string id, string? path, ProjectScopes p, HttpContext http, CancellationToken ct) =>
+        {
+            var file = await TaskRepoFiles.ReadAsync(p.Get(key), id, path, ct).ConfigureAwait(false)
+                ?? throw new NotFoundException($"Task {id} does not link to that file, or it is not in the repository.");
+            if (file.Content is null)
+            {
+                return Results.Json(new { error = $"The file is larger than {TaskAttachments.MaxBytes / (1024 * 1024)} MB." }, statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            http.Response.Headers.ContentSecurityPolicy = TaskMockups.Policy;
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Bytes(file.Content, file.ContentType);
         });
         MapLineComments(project);
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
