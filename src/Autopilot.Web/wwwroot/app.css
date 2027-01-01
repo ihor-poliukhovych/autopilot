@@ -796,6 +796,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .desc-md table, .te-preview table { border-collapse: collapse; margin: 0 0 var(--s2); font-size: var(--fs-sm); max-width: 100%; }
 .desc-md th, .desc-md td, .te-preview th, .te-preview td { border: 1px solid var(--line); padding: var(--sp-4) var(--sp-10); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: break-word; }
 .md-table-wrap { overflow-x: auto; max-width: 100%; } /* a wide table scrolls in this box, never the page; its cells are styled by .desc-md table */
+.md-table-wrap :is(th, td) { overflow-wrap: break-word; word-break: normal; } /* a word is not cut to fit a narrow column: the box scrolls */
 .desc-md th, .te-preview th { background: var(--raised); font-weight: 700; }
 .desc-md h1, .desc-md h2, .desc-md h3, .desc-md h4, .desc-md h5, .desc-md h6 { margin: var(--s3) 0 var(--s2); line-height: 1.25; }
 .desc-md h1 { font-size: 1.35em; } .desc-md h2 { font-size: 1.2em; } .desc-md h3, .desc-md h4, .desc-md h5, .desc-md h6 { font-size: 1.05em; }
