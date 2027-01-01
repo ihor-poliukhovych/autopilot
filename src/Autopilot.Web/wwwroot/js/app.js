@@ -1,5 +1,5 @@
 import { get, post, ApiError } from './api.js';
-import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive } from './dom.js';
+import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive, routeLast } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as home from './home.js';
@@ -242,7 +242,7 @@ function renderTabs(bar, r, current) {
   return settingsTab;
 }
 
-addEventListener('hashchange', route);
+routeLast(route);
 try {
   await refreshState();
 } catch (e) {
