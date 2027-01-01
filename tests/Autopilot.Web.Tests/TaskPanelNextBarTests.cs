@@ -292,6 +292,26 @@ public sealed class TaskPanelNextBarTests
         }
     }
 
+    // Task 1421: the question and its answer form are in the bar on every tab, the System diff tab included.
+    [Fact]
+    public void A_question_of_the_agent_is_answered_in_the_bar_on_the_Task_Pipeline_and_System_diff_tabs()
+    {
+        var r = PipelineLiveStepsTests.RunNode(States + """
+            const needsCard = document.createElement('section');
+            needsCard.append({ text: 'the needs card' });
+            const item = { id: '1', title: 't', triage: { label: 'needs-human' } };
+            const at = tab => {
+              const p = detailPanel('k', item, { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] }, { tab }, () => {}, [], async () => {}, null, needsCard, { from: 'pipeline' });
+              const step = find(p, e => e.attrs['data-part'] === 'next-step')[0];
+              return find(step, e => e.attrs['data-part'] === 'next-form').map(text);
+            };
+            console.log(JSON.stringify({ task: at('task'), progress: at('progress'), diff: at('diff') }));
+            """);
+        if (r is not { } v) return;
+        foreach (var tab in new[] { "task", "progress", "diff" })
+            Assert.Equal(["the needs card"], Strings(v.GetProperty(tab)));
+    }
+
     [Fact]
     public void The_queue_place_counts_the_tasks_in_the_pool_by_position()
     {
