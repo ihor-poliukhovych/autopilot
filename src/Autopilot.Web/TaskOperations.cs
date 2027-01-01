@@ -340,7 +340,14 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var item = LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId };
         var investigation = Autopilot.Core.Investigate.InvestigationStore.ViewOf(InvestigateEnabled(scope), triage?.Kind == "investigate",
             await Autopilot.Core.Investigate.InvestigationStore.LoadAsync(scope.Project.RepositoryFolder, workItemId, scope.DataFolder, ct).ConfigureAwait(false), item);
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker, Investigation = investigation };
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) 
+        {
+            WorkItemId = workItemId,
+            ReadOnly = tracker,
+            Investigation = investigation,
+            AcceptanceResults = [.. AtResultReader.Read(scope.Project.RepositoryFolder, workItemId, scope.DataFolder)
+                .Select(r => new AcceptanceResultView(r.AcceptanceTest, Autopilot.Core.AtResult.StatusText(r.Status), r.Detail))],
+        };
     }
 
     // The page of a work item that is not imported, from the list the Tasks page shows; a failed read gives no link.

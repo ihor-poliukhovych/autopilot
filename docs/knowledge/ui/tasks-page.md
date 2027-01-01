@@ -3,7 +3,7 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-12-08
+updated: 2027-01-02
 sources: [436, 399, 567, 572, 842, 'D-068', 'D-086']
 roles: [implementer, reviewer]
 ---
@@ -93,11 +93,27 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    updated date).
 3. Also in Details: the triage reason with its risk and age, a running or failed triage; the models; History in a closed
    `<details>`.
-4. The description (`.task-body`, raised box), or the edit form. A link to `docs/design/task-<id>-mockup.html` (the
+4. The description in parts (`descriptionParts` in `descsections.js`), or the edit form. In `.task-body` (raised box) are
+   the text before the first `##` heading and every section that draws a picture, a mockup or a file preview
+   (`drawsPicture` in `imagerefs.js`: a stored or a tracker image, a relative link to an html or image file; a reference
+   inside code does not count). The box is left out when nothing is open; "No description." shows only for an empty text.
+   A description without `##` headings is shown whole. Only text lines are limited to `75ch`; mockups, previews and
+   tables use the whole panel. A link to `docs/design/task-<id>-mockup.html` (the
    Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)
    from `GET tasks/{id}/mockup`, with a link to open it in a new tab (D-086). Tests: `TaskDescriptionUiTests`,
    `TaskMockupEndpointTests`.
-5. "Comments · N" with the add-comment box.
+5. "Acceptance tests · N" (`acceptanceBlock`) with one line of summary beside the heading (`testsSummary`: "none of 8
+   checked yet", "6 of 8 passed, 2 not checked yet"). The results are `acceptanceResults` of `GET tasks/{id}`, read by
+   `AtResultReader` from the last published run, and `statesOf` matches them to the tests by text, so a test whose text
+   changed since has no result. A row says passed, failed, "check by hand" (manual) or "not covered by a test"; the test
+   or the reason is its tooltip. Manual and not covered count as neither passed nor failed. "Not checked yet" is said
+   only in the summary.
+6. "Full text for the agent" with Open all / Fold all: one folded row per other `##` section with its number of list items
+   or table rows, and the last row "Criteria from triage" (without this block the criteria stand under the tests). What a
+   person opened stays open when the tab reads the task again. A folded body is `hidden="until-found"`, so the browser's
+   search finds its text and opens the row; the global `[hidden]` rule in `app.css` leaves that value out. Tests:
+   `TaskSectionsTests`, `TaskDescriptionPartsTests` (scenario `desc-parts`).
+7. "Comments · N" with the add-comment box.
 
 **Hook for task editing:** `editTaskForm({ key, task, onSaved, onCancel })` in `tasks.js` is the edit form Edit opens
 (title, description, labels, Save changes, Cancel). The task-edit tasks (#371, #378-#382, #379) replace this function;

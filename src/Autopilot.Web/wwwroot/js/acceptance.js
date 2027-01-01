@@ -60,6 +60,14 @@ export function acceptanceField(items = []) {
 
 const LONG_ROW = 170;
 const FIRST_CRITERIA = 5;
+// What a row says for a result of the last gate: its word and the tone of its pill.
+const RESULTS = {
+  passed: { tone: 'ok', label: () => 'passed' },
+  failed: { tone: 'bad', label: st => `failed${st.run ? ` in run #${st.run}` : ''}` },
+  manual: { tone: 'warn', label: () => 'check by hand' },
+  'not-covered': { tone: 'none', label: () => 'not covered by a test' },
+};
+const UNCHECKED = { tone: 'unchecked', label: () => 'not checked yet' };
 const circle = (state, n) => h('span', { class: `num${state === 'passed' ? ' ok' : state === 'failed' ? ' bad' : ''}`, 'aria-hidden': 'true' }, state === 'passed' ? '\u2713' : state === 'failed' ? '\u2715' : String(n));
 
 /** A row text cut to two lines when it is long, with a "Show more" button that opens it (and "Show less" that cuts it again). */
@@ -91,7 +99,8 @@ export function criteriaList(criteria) {
 /**
  * The two sections under the user story. `opts.compact` (Task tab) adds a summary line and hides "not checked yet" on
  * the rows; `opts.criteriaFolded` leaves the criteria to the folded part of the description. Acceptance tests: a numbered checklist, the circle from the last gate (`states[i]`
- * is { state: 'passed' | 'failed', run } when the gate knows the item, else a grey number); empty: a dashed box with one
+ * is { state: 'passed' | 'failed' | 'manual' | 'not-covered', run, detail } when the gate knows the item; only passed and failed
+ * change the grey number; detail is the test or the reason, in the tooltip); empty: a dashed box with one
  * button. Criteria: numbered, the source named once in the title, long rows cut to two lines, 5 rows first.
  * `opts.onEdit` opens the task's edit form.
  */
@@ -103,15 +112,16 @@ export function acceptanceBlock(items, criteria, opts = {}) {
   const at = list.length
     ? h('ol', { class: 'at-list ol', 'data-part': 'at-list' }, list.map((t, i) => {
       const st = states[i] || null;
-      const label = st && st.state === 'passed' ? 'passed' : st && st.state === 'failed' ? `failed${st.run ? ` in run #${st.run}` : ''}` : 'not checked yet';
-      return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st pill ${st ? (st.state === 'passed' ? 'ok' : 'bad') : ''}` }, label));
+      const result = (st && RESULTS[st.state]) || UNCHECKED;
+      return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st pill ${result.tone}`, title: (st && st.detail) || null }, result.label(st)));
     }))
     : h('div', { class: 'at-empty empty', 'data-part': 'at-empty' }, 'No acceptance tests yet.',
       opts.onEdit ? h('button', { type: 'button', class: 'bt', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);
   const tri = opts.criteriaFolded ? null : criteriaList(criteria);
-  // compact: CSS hides "not checked yet" on a row (the summary line says it once); a passed or failed row keeps its state
+  // compact: CSS hides "not checked yet" on a row (the summary line says it once); every row with a result keeps its state
   return h('section', { class: opts.compact ? 'at-block at-compact' : 'at-block', 'data-part': 'at-block' },
-    h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`, list.length ? edit : null),
-    opts.compact && list.length ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary' }, testsSummary(list.length, states)) : null, at,
+    h('div', { class: 'sec-top' }, h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`),
+      list.length ? h('div', { class: 'sec-side' },
+        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary' }, testsSummary(list.length, states)) : null, edit) : null), at,
     tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }

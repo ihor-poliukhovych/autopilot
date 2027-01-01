@@ -92,7 +92,7 @@ function block(tag, items, attrs = {}) {
 }
 
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
-const FENCE = /^\s*(```|~~~)/;
+export const FENCE = /^\s*(```|~~~)/; // also splits a description into its sections (descsections.js)
 const HEAD = /^(#{1,6})\s+(\S.*)?$/; // the closing #s are cut off by headText
 const ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;

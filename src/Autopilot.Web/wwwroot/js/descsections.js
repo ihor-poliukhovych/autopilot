@@ -1,4 +1,6 @@
 import { h } from './dom.js';
+import { drawsPicture } from './imagerefs.js';
+import { FENCE, renderInlineNodes } from './markdown.js';
 
 /**
  * A task's description in parts: the text before the first "##" heading, the sections that hold a picture,
@@ -6,12 +8,9 @@ import { h } from './dom.js';
  * row under "Full text for the agent", with the criteria from triage as the last row. A text without "##" headings is shown whole.
  */
 const H2 = /^\s{0,3}##\s+(\S.*?)\s*#*\s*$/;
-const FENCE = /^\s{0,3}(```|~~~)/;
 const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
 const ROW = /^\s*\|/;
 const SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-// A picture of the project, or a relative link to a file the page can draw (a mockup, an html or image file).
-const PREVIEW = /attachment:[0-9a-f]{32}\.(?:png|jpg|gif|webp)|\]\((?!https?:|\/|#)[^)\s:]+\.(?:html|png|jpg|gif|webp)\)/i;
 
 /** The number of list items, or else of table rows (without the header), of a section body. */
 export function countOf(body) {
@@ -28,6 +27,8 @@ export function countOf(body) {
   return items ? { n: items, unit: 'item' } : rows ? { n: rows, unit: 'row' } : { n: 0, unit: '' };
 }
 
+// A heading keeps its inline code; a link in it would sit inside the button of a folded row, so only its text is shown.
+const titleNodes = title => renderInlineNodes(title, { links: false });
 const plural = ({ n, unit }) => unit ? `${n} ${unit}${n === 1 ? '' : 's'}` : '';
 
 /** Splits a text into { intro, sections: [{ title, body, count, open }] } at its second-level headings. */
@@ -46,20 +47,40 @@ export function splitSections(text) {
     intro: intro.join('\n').trim(),
     sections: sections.map(s => {
       const body = s.lines.join('\n').trim();
-      return { title: s.title, body, count: countOf(body), open: PREVIEW.test(body) };
+      return { title: s.title, body, count: countOf(body), open: drawsPicture(body) };
     }),
   };
 }
 
-/** One line over the acceptance tests: how many passed, failed or are not checked yet (`states[i]` is { state } or null). */
+/**
+ * The stored results of the last run in the order of the tests shown, or null where there is none. They are matched by the
+ * text, so a result of an older wording is never shown for a changed test.
+ */
+export function statesOf(items, results) {
+  const key = text => String(text ?? '').split(/\s+/).filter(Boolean).join(' ');
+  const left = [...(results || [])];
+  return items.map(item => {
+    const at = left.findIndex(r => key(r.text) === key(item));
+    if (at < 0) return null;
+    const [found] = left.splice(at, 1); // the same text twice: each test takes its own result
+    return { state: found.status, detail: found.detail };
+  });
+}
+
+/**
+ * One line over the acceptance tests: how many passed, failed, are left to a person, have no test or are not checked yet
+ * (`states[i]` is { state } or null).
+ */
 export function testsSummary(total, states = []) {
   const all = Array.from({ length: total }, (_, i) => states[i] && states[i].state);
-  const passed = all.filter(s => s === 'passed').length;
+  if (!all.some(Boolean)) return `none of ${total} checked yet`;
+  const count = state => all.filter(s => s === state).length;
   const failed = all.map((s, i) => (s === 'failed' ? i + 1 : 0)).filter(Boolean);
-  if (!passed && !failed.length) return `none of ${total} checked yet`;
-  const parts = [`${passed} of ${total} passed`];
+  const parts = [`${count('passed')} of ${total} passed`];
   if (failed.length) parts.push(`${failed.length} failed (test ${failed.join(', ')})`);
-  const open = total - passed - failed.length;
+  if (count('manual')) parts.push(`${count('manual')} to check by hand`);
+  if (count('not-covered')) parts.push(`${count('not-covered')} not covered by a test`);
+  const open = all.filter(s => !s).length;
   if (open) parts.push(`${open} not checked yet`);
   return parts.join(', ');
 }
@@ -82,16 +103,16 @@ export function descriptionParts(text, { render, opened = new Set(), criteria = 
   if (intro) open.push(...render(intro));
   const rows = [];
   sections.forEach((s, i) => {
-    if (s.open) { open.push(h('section', { class: 'desc-sec', 'data-part': 'desc-open' }, h('h3', { class: 'task-sec sec' }, s.title), ...render(s.body))); return; }
+    if (s.open) { open.push(h('section', { class: 'desc-sec', 'data-part': 'desc-open' }, h('h3', { class: 'task-sec sec' }, h('span', {}, titleNodes(s.title))), ...render(s.body))); return; }
     rows.push({ key: `${i}:${s.title}`, title: s.title, meta: plural(s.count), nodes: render(s.body) });
   });
-  if (criteria && criteria.count) rows.push({ key: 'criteria', title: 'Criteria from triage', meta: `${criteria.count} items`, nodes: [criteria.node] });
+  if (criteria && criteria.count) rows.push({ key: 'criteria', title: 'Criteria from triage', meta: plural({ n: criteria.count, unit: 'item' }), nodes: [criteria.node] });
   if (!rows.length) return { open, fold: null, whole: false };
 
   const built = rows.map(r => {
     const head = h('button', { type: 'button', class: 'bt desc-fold-head', 'data-action': 'fold-row', 'aria-expanded': 'false' },
-      h('span', { class: 'desc-fold-chev', 'aria-hidden': 'true' }, '\u203a'), h('span', { class: 'desc-fold-title' }, r.title), h('span', { class: 'desc-fold-meta muted' }, r.meta));
-    const body = h('div', { class: 'desc-fold-body md desc-md', 'data-part': 'desc-fold-body' }, ...r.nodes);
+      h('span', { class: 'desc-fold-chev', 'aria-hidden': 'true' }, '\u203a'), h('span', { class: 'desc-fold-title' }, titleNodes(r.title)), h('span', { class: 'desc-fold-meta muted' }, r.meta));
+    const body = h('div', { class: 'desc-fold-body', 'data-part': 'desc-fold-body' }, h('div', { class: 'desc-fold-in' }, ...r.nodes));
     const box = h('div', { class: 'desc-fold-row', 'data-part': 'desc-fold-row' }, head, body);
     const row = { key: r.key, head, body, box };
     const flip = on => { if (on) opened.add(r.key); else opened.delete(r.key); setOpen(row, on); sync(); };
@@ -109,7 +130,7 @@ export function descriptionParts(text, { render, opened = new Set(), criteria = 
   });
   sync();
   const fold = h('section', { class: 'desc-fold', 'data-part': 'desc-fold' },
-    h('div', { class: 'desc-fold-top' }, h('h3', { class: 'task-sec sec' }, 'Full text for the agent'), all),
+    h('div', { class: 'sec-top' }, h('h3', { class: 'task-sec sec' }, 'Full text for the agent'), all),
     h('div', { class: 'desc-fold-rows' }, built.map(r => r.box)));
   return { open, fold, whole: false };
 }
