@@ -24,7 +24,7 @@ public sealed class PipelineNextBannerTests
             second: visible(p, e => e.attrs.class === 'bt').map(text),
             actions: visible(p, () => true).map(e => e.attrs['data-action']),
             menu: find(bar, e => e.attrs.role === 'menuitem').map(e => e.attrs['data-action']),
-            reasons: find(p, e => e.attrs['data-part'] === 'stage-reason').map(text),
+            stages: find(p, e => e.attrs['data-stage']).map(text),
           };
         };
         const ready = { id: 1, title: 'One', lastRun: { id: 'r' }, triage: { label: 'agent-ready' } };
@@ -48,7 +48,7 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
-    public void A_task_never_triaged_shows_Triage_and_the_first_step_waits_for_triage()
+    public void A_task_never_triaged_shows_Triage_and_no_text_under_the_steps()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             console.log(JSON.stringify(info(panel({ id: 1, title: 'One', lastRun: { id: 'r' }, triage: null }))));
@@ -57,7 +57,7 @@ public sealed class PipelineNextBannerTests
         Assert.Equal("not-triaged", v.GetProperty("state").GetString());
         Assert.Equal("Not triaged yet", v.GetProperty("say").GetString());
         Assert.Equal(["Triage"], Strings(v.GetProperty("primary")));
-        Assert.Equal(["Waiting for triage"], Strings(v.GetProperty("reasons")));
+        Assert.All(Strings(v.GetProperty("stages")), t => Assert.DoesNotContain("Waiting", t));
     }
 
     [Fact]
@@ -68,7 +68,6 @@ public sealed class PipelineNextBannerTests
             """);
         if (r is not { } v) return;
         Assert.NotEqual("not-triaged", v.GetProperty("state").GetString());
-        Assert.Equal(0, v.GetProperty("reasons").GetArrayLength());
     }
 
     [Fact]
@@ -79,7 +78,7 @@ public sealed class PipelineNextBannerTests
         Assert.Equal("Ready for an agent · not in the pool", v.GetProperty("say").GetString());
         Assert.Equal(["Add to the pool"], Strings(v.GetProperty("primary")));
         Assert.Equal(["Implement now"], Strings(v.GetProperty("second")));
-        Assert.Equal(["Not in the pool"], Strings(v.GetProperty("reasons")));
+        Assert.All(Strings(v.GetProperty("stages")), t => Assert.DoesNotContain("pool", t));
     }
 
     [Fact]
@@ -107,7 +106,7 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
-    public void A_failure_is_said_under_the_step_that_failed_and_its_line_has_no_stray_punctuation()
+    public void A_failure_is_said_in_the_bar_and_not_under_the_step_and_its_line_has_no_stray_punctuation()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             const chip = (name, state) => ({ name, state });
@@ -116,12 +115,12 @@ public sealed class PipelineNextBannerTests
               stage('approve', 'Gate', 'pending', [chip('Builds', 'pending')]), stage('merge', 'Merge', 'pending', [chip('Merged', 'pending')])];
             const c = { ...card(), stages, status: { text: 'Rejected by the harness: The merge gate rejected the change (1 finding(s)):' } };
             const p = detailPanel('k', ready, c, { tab: 'progress' }, () => {}, [], async () => {}, { stages }, null, { from: 'pipeline' });
-            const under = find(p, e => e.attrs['data-stage']).filter(s => find(s, e => e.attrs['data-part'] === 'stage-reason').length).map(s => s.attrs['data-stage']);
+            const under = find(p, e => e.attrs['data-stage']).map(text);
             const bar = find(p, e => e.attrs['data-part'] === 'next-bar')[0];
             console.log(JSON.stringify({ under, say: text(find(bar, e => e.attrs['data-part'] === 'next-say')[0]), line: text(find(bar, e => e.attrs['data-part'] === 'next-line')[0] || bar) }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Build"], Strings(v.GetProperty("under")));
+        Assert.All(Strings(v.GetProperty("under")), text => Assert.DoesNotContain("Failed at", text));
         Assert.Equal("Failed at green test", v.GetProperty("say").GetString());
         Assert.DoesNotContain(":.", v.GetProperty("line").GetString());
     }
@@ -181,7 +180,7 @@ public sealed class PipelineNextBannerTests
         var stopped = v.GetProperty("stopped");
         Assert.Equal("In the pool, but the pool is stopped", stopped.GetProperty("say").GetString());
         Assert.Equal(["Run pool"], Strings(stopped.GetProperty("primary")));
-        Assert.Equal(["The pool is stopped"], Strings(stopped.GetProperty("reasons")));
+        Assert.All(Strings(stopped.GetProperty("stages")), t => Assert.DoesNotContain("pool", t));
         Assert.Equal("In the pool, but the pool is paused", v.GetProperty("paused").GetProperty("say").GetString());
         Assert.Equal("queued", v.GetProperty("running").GetProperty("state").GetString());
         Assert.Equal(0, v.GetProperty("running").GetProperty("primary").GetArrayLength());

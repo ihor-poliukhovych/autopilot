@@ -17,7 +17,7 @@ export function signInBannerFor(groups, note) {
   return slot;
 }
 import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
-import { nextStep, barFacts, barModel, stepReason, prUrlOf, requestEdit, queuePlace, triageSettled } from './nextbar.js';
+import { nextStep, barFacts, barModel, prUrlOf, requestEdit, queuePlace, triageSettled } from './nextbar.js';
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows, quietCard } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -371,12 +371,9 @@ export function tidyStage(s) {
   return { ...s, subSteps: kept, state: allDone && s.state === 'pending' ? 'done' : s.state };
 }
 
-function stepper(allStages, reason = null, ctx = null, visible = null) {
+function stepper(allStages, ctx = null, visible = null) {
   // Only the stages the project's pipeline runs are drawn: the server's visible list when it sends one, else every stage that is not marked hidden.
   const stages = allStages.map(tidyStage).filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
-  // A failure's reason sits under the step that failed; any other reason under the first step that has not run.
-  const failedAt = reason && ctx && ctx.failed ? stages.findIndex(s => s.state === 'problem') : -1;
-  const first = reason ? (failedAt >= 0 ? failedAt : stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem')) : -1;
   let viewer = null;
   let openChip = null;
   // A sub-step with a log folder opens the log viewer under the stepper; a second click closes it.
@@ -390,7 +387,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
     openChip = li;
     li.setAttribute('aria-expanded', 'true');
   };
-  const ol = h('ol', { class: 'stepper', 'data-mid': Math.min(Math.max(stages.length - 2, 1), 7), 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+  const ol = h('ol', { class: 'stepper', 'data-mid': Math.min(Math.max(stages.length - 2, 1), 7), 'aria-label': 'Pipeline stages' }, stages.map(s => {
     // Build is grouped by attempt (owner, 6 Dec); the Gate shows the last attempt's chips as one plain list, the other steps
     // their chips as they are. Within an attempt, a review that ran more than once is grouped by round (ADR 0158).
     const groups = s.id === BUILD_ID ? attemptGroups(s.subSteps)
@@ -455,7 +452,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
     return h('li', { class: `stage ${s.person && !ringed ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
       h('div', { class: 'stage-name' }, s.step, whoBadge(s.by, s.model), mcpBadges(s.mcp)),
-      n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
+      // No text between the step and its sub-steps: it would push them out of line with the other steps. The bar above says the reason.
       list);
   }));
   return ol;
@@ -1102,7 +1099,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     bar,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
-      stepper(stages, stepReason(model), { key, taskId: item.id, failed: model.state === 'failed' }, steps && steps.visibleStages),
+      stepper(stages, { key, taskId: item.id }, steps && steps.visibleStages),
       pipelineEmpty(item, steps, jobs, readOnly),
       questionsBlock(steps && steps.questions, null, { key, taskId: item.id, onChanged: reload, openInBar: !!question || needsAnswer(item, c) }),
       jobsSection(key, runJobs(jobsForTask(jobs, item.id), item), reload),
