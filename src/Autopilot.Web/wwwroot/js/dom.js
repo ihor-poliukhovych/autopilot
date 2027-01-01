@@ -55,56 +55,68 @@ export function detailSlots(container) {
   return container.detailSlots;
 }
 
-let detailsNow = null; // { id, dialog, link, host }: the window that is open now, moved to the body while it is open
+let detailsNow = null; // { id, dialog, link }: the window that is open now, moved to the body while it is open
 
 export const detailsOpenFor = id => !!detailsNow && detailsNow.id === String(id);
 
-/** Where the focus goes when the window closes: the link that opened it, or the one of the panel drawn since. */
-function detailsReturnTarget(link) {
-  if (link && link.isConnected !== false && typeof link.focus === 'function') return link;
-  const late = globalThis.document && typeof document.querySelector === 'function' ? document.querySelector('.pdetail [data-part="open-details"]') : null;
-  return late || link;
+/** The panel of this task that is in the page now, or null: the panel may have been drawn again, or show another task. */
+function panelOf(id) {
+  const panels = globalThis.document && typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('.pdetail')] : [];
+  return panels.find(p => p.getAttribute('data-task') === id) || null;
 }
 
+/** Closes the open window, for a move to another task or page. */
+export function closeDetails() {
+  if (detailsNow && detailsNow.dialog.open) detailsNow.dialog.close();
+}
+
+const detailsContent = (meta, body) => [meta.length ? h('div', { class: 'meta details-meta', 'data-part': 'details-meta' }, meta) : null, body];
+
 /**
- * The closed dialog: a title and ✕, then the body (`meta` facts of the panel, then the Task tab's slot). It reuses the
- * modal classes of the pool settings window (.pool-dlg), whose body already scrolls inside the fixed dialog.
+ * The window of a panel that is being drawn: a closed dialog with a title and ✕, then the body (`meta` facts of the panel,
+ * then the Task tab's slot). It reuses the modal classes of the pool settings window (.pool-dlg), whose body already
+ * scrolls inside the fixed dialog. When the window of this task is open, it stays the one window: it gets the new facts
+ * and null is returned. A window open for another task is closed.
  */
 export function detailsDialog(id, { meta = [], body = null } = {}) {
+  if (detailsOpenFor(id)) {
+    put(clear(detailsNow.dialog.detailsBody), ...detailsContent(meta, body));
+    return null;
+  }
+  closeDetails();
   const titleId = `details-title-${id}`;
   const dialog = h('dialog', { class: 'pool-dlg details-dlg pdetail-meta', 'data-part': 'details-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
   const close = () => { if (dialog.open) dialog.close(); };
+  dialog.detailsBody = h('div', { class: 'pool-dlg-body' }, detailsContent(meta, body));
   dialog.append(
     h('div', { class: 'pool-dlg-head' }, h('h2', { id: titleId }, 'Details'),
       h('button', { type: 'button', class: 'bt i pico', 'data-part': 'close-details', 'aria-label': 'Close', title: 'Close', onclick: close }, '✕')),
-    h('div', { class: 'pool-dlg-body' },
-      meta.length ? h('div', { class: 'meta details-meta', 'data-part': 'details-meta' }, meta) : null, body));
+    dialog.detailsBody);
   // Escape makes the browser close a modal dialog itself; a click on the backdrop is a click on the dialog element.
   dialog.addEventListener('click', ev => { if (ev.target === dialog) close(); });
   dialog.addEventListener('close', () => {
     const state = detailsNow;
     if (!state || state.dialog !== dialog) return;
     detailsNow = null;
-    if (typeof dialog.remove === 'function') dialog.remove();
-    // Put the window back in the panel, so its facts stay in the page (closed) and the next open finds them.
-    const host = globalThis.document && typeof document.querySelector === 'function' ? document.querySelector('.pdetail') : null;
-    const home = host || state.host;
-    if (home) home.append(dialog);
-    const target = detailsReturnTarget(state.link);
-    if (target && typeof target.focus === 'function') target.focus();
+    globalThis.removeEventListener?.('hashchange', closeDetails);
+    dialog.remove?.();
+    // Back into the panel of this task, so its link opens the window again. When the page shows something else, it is dropped.
+    const panel = panelOf(state.id);
+    if (!panel) { if (state.link.isConnected !== false) state.link.focus?.(); return; }
+    panel.append(dialog);
+    panel.querySelector('[data-part="open-details"]')?.focus();
   });
   return dialog;
 }
 
-/** Opens the window over the page. It moves to the body, so a redraw of the panel does not close it. */
+/** Opens the window over the page. It moves to the body, so a redraw of the panel does not close it; a move to another address does. */
 export function openDetails(id, dialog, link) {
   if (dialog.open) return;
-  detailsNow = { id: String(id), dialog, link, host: dialog.parentNode || null };
-  const root = globalThis.document && document.body ? document.body : null;
-  if (root) root.append(dialog);
+  detailsNow = { id: String(id), dialog, link };
+  if (globalThis.document && document.body) document.body.append(dialog);
+  globalThis.addEventListener?.('hashchange', closeDetails);
   dialog.showModal();
-  const first = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-part="close-details"]') : null;
-  if (first && typeof first.focus === 'function') first.focus();
+  dialog.querySelector?.('[data-part="close-details"]')?.focus?.();
 }
 
 const CODE = /`[^`]+`|[\w.-]+(?:[\\/][\w.-]+)+|\b[\w-]+\.(?:cs|csproj|slnx|js|mjs|json|md|css|html|ts|txt)\b/g;

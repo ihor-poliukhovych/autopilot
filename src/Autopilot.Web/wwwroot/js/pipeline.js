@@ -1,7 +1,7 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute, detailSlots, detailsDialog, detailsOpenFor, openDetails } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute, detailSlots, detailsDialog, openDetails } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -1140,28 +1140,33 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     opts.secondOpinionNotRun ? h('p', { 'data-part': 'second-opinion-not-run' }, `Second opinion: not run: ${opts.secondOpinionNotRun.reason}`) : null,
     opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
-  // The line under the title says the main facts; the rest is in the Details window (taskdetails.js).
+  // The line under the title says the main facts; the rest is in the Details window (dom.js).
   const slots = opts.taskTab ? detailSlots(opts.taskTab) : null;
   const tri = item.triage;
   const pill = !tri ? { text: 'Not triaged', cls: 'none' } : tri.label === 'agent-ready' ? { text: 'Agent-ready', cls: 'ready' } : { text: 'Needs a person', cls: 'human' };
   const risk = tri && tri.risk;
   const after = labelsOf(item, c).map(l => /^depends-on[:-](\S+)$/i.exec(l)).filter(Boolean).map(m => m[1]);
   const detailsLink = h('a', { class: 'pdetail-details', href: taskHash(key, item.id, active), role: 'button', 'data-part': 'open-details', 'aria-haspopup': 'dialog' }, 'Details');
-  // A window already open for this task (the panel was drawn again behind it) stays the one window.
-  const detailsDialogEl = detailsOpenFor(item.id) ? null : detailsDialog(item.id, { meta, body: slots ? slots.body : null });
-  detailsLink.addEventListener('click', ev => { if (ev && ev.preventDefault) ev.preventDefault(); if (detailsDialogEl) openDetails(item.id, detailsDialogEl, detailsLink); });
+  // Null when the window is open already (the panel is drawn again behind it): it comes back to this panel when it closes.
+  const detailsWindow = detailsDialog(item.id, { meta, body: slots ? slots.body : null });
+  const showDetails = ev => {
+    ev?.preventDefault?.();
+    const own = detailsWindow || detailsLink.closest?.('.pdetail')?.querySelector('[data-part="details-dialog"]');
+    if (own) openDetails(item.id, own, detailsLink);
+  };
+  detailsLink.addEventListener('click', showDetails);
+  detailsLink.addEventListener('keydown', ev => { if (ev.key === ' ') showDetails(ev); }); // it is a button for a screen reader
   const headLine = h('div', { class: 'pdetail-line', 'data-part': 'head-line' },
     h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
     h('span', { class: `tt-tri ${pill.cls}`, 'data-part': 'triage-pill' }, h('i', { 'aria-hidden': 'true' }), pill.text),
     risk ? h('span', { 'data-part': 'risk' }, `${risk} risk`) : null,
     slots ? slots.group : null,
-    after.map(d => h('span', { 'data-part': 'after' }, 'after ', h('a', { href: taskHash(key, d, null) }, `#${d}`))),
+    after.map(d => h('span', { 'data-part': 'after' }, 'after ', h('a', { href: taskHash(key, d, null), onclick: opts.open ? ev => { ev.preventDefault(); opts.open(String(d)); } : null }, `#${d}`))),
     slots ? slots.updated : null,
-    detailsLink);
-  const detailsWindow = detailsDialogEl;
+    isGroup && !meta.length ? null : detailsLink); // a group shows its facts in its own panel
   // The tabs come first, then the head (D-055): the title and ✎; the line of main facts; then the next-step bar, the
   // same on every tab. The run actions are only on the bar.
-  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-task': String(item.id), 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
       // The head has only icon buttons (rule 6 of panel-actions.md): ↗ opens the task in a new tab, ✕ closes the panel.
       h('div', { class: 'end' },

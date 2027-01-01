@@ -773,7 +773,7 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.close(), tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, ratings, secondOpinionNotRun, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, open: sel.open, onClose: () => sel.close(), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   // The panel is already drawn from the list item; a failed refresh keeps that first view.
