@@ -190,7 +190,7 @@ public sealed class TaskImageUiTests
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
         // The second argument after the project key is the task id the linked repository files are read for.
         Assert.Contains("descriptionNodes(description, key, group.id)", tasks, StringComparison.Ordinal);
-        Assert.Contains("descriptionNodes(story, key, t.number)", tasks, StringComparison.Ordinal);
+        Assert.Contains("descriptionNodes(text, key, t.number)", tasks, StringComparison.Ordinal);
         // The three description forms: new task, new task in a group, edit.
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"imageInput\(body, "));
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"await images\??\.settled\(\)"));
