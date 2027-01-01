@@ -2,7 +2,7 @@ import { get, post } from './api.js';
 import { h, clear, put, toast, badge, emptyState } from './dom.js';
 import { renderMarkdownNodes } from './markdown.js';
 
-const md = (text, cls, part) => h('div', { class: `${cls} desc-md`, 'data-part': part }, renderMarkdownNodes(text));
+const md = (text, cls, part, links = true) => h('div', { class: `${cls} desc-md`, 'data-part': part }, renderMarkdownNodes(text, { links }));
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const letter = index => String.fromCharCode(65 + index);
@@ -243,7 +243,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : '') + (picked ? ' picked' : ''), disabled: working, 'aria-pressed': picked ? 'true' : 'false', 'data-option': letter(o.index),
             onclick: () => { chosen = picked ? null : o.index; paintButtons(); } },
             h('span', { class: 'key', 'aria-hidden': 'true' }, letter(o.index)),
-            md(o.text, 'text md'),
+            md(o.text, 'text md', undefined, false), // inside a button: the text of a link, never a link
             rec ? h('span', { class: 'badge info' }, 'Recommended') : null);
         })));
       }

@@ -1,4 +1,5 @@
 import { h } from './dom.js';
+import { renderInlineNodes } from './markdown.js';
 
 /**
  * Acceptance tests (AT) of a task: the "## Acceptance tests" section of the body, one bullet per AT. Mirrors
@@ -62,7 +63,7 @@ const circle = (state, n) => h('span', { class: `num${state === 'passed' ? ' ok'
 
 /** A row text cut to two lines when it is long, with a "Show more" button that opens it (and "Show less" that cuts it again). */
 function clampedText(text, long = LONG_ROW) {
-  const body = h('span', { class: text.length > long ? 'clamp' : '' }, text);
+  const body = h('span', { class: text.length > long ? 'clamp' : '' }, ...renderInlineNodes(text)); // one row: inline markdown only, "2. x" is no list
   if (text.length <= long) return body;
   const more = h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
     const open = body.classList.contains('clamp');

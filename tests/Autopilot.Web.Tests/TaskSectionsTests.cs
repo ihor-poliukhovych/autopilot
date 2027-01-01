@@ -74,7 +74,7 @@ public sealed class TaskSectionsTests
             find(list, e => e.attrs['data-action'] === 'show-more')[0].listeners.click();
             const opened = find(list, e => has(e, 'clamp')).length;
             showMore.parentElement = { remove() {} };
-            const md = find(list, e => has(e, 'desc-md'))[0];
+            const md = find(list, e => has(e, 'at-row'))[0]; // a criterion is one row of inline markdown
             console.log(JSON.stringify({ before, clamped, tags, label, opened, code: find(md, e => e.tag === 'code').map(text),
               strong: find(md, e => e.tag === 'strong').map(text), literal: text(md), bold: find(md, e => e.tag === 'b').length }));
             """);
@@ -88,6 +88,24 @@ public sealed class TaskSectionsTests
         Assert.Equal(["from triage"], Strings(v.GetProperty("tags")));
         Assert.Equal("Show 2 more", v.GetProperty("label").GetString());
         Assert.Equal(0, v.GetProperty("opened").GetInt32());
+    }
+
+    [Fact]
+    public void A_criterion_is_one_row_of_inline_markdown_and_never_a_list()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { acceptanceBlock } = await import('./acceptance.js');
+            const block = acceptanceBlock([], ['2. Run the `tests`', '- not a bullet']);
+            const list = find(block, e => e.attrs['data-part'] === 'triage-criteria')[0];
+            const rows = find(list, e => has(e, 'at-row'));
+            console.log(JSON.stringify({ rows: rows.length, nested: rows.map(r => find(r, e => e.tag === 'ol' || e.tag === 'ul').length),
+              code: find(list, e => e.tag === 'code').map(text), text: rows.map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(2, v.GetProperty("rows").GetInt32());
+        Assert.Equal([0, 0], v.GetProperty("nested").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal(["tests"], Strings(v.GetProperty("code")));
+        Assert.Contains("2. Run the tests", Strings(v.GetProperty("text"))[0]);
     }
 
     [Fact]

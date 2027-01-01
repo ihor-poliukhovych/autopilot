@@ -107,6 +107,22 @@ public sealed class TaskDescriptionUiTests
     }
 
     [Fact]
+    public void A_table_cell_keeps_an_image_reference_as_written_and_a_divider_may_end_in_spaces()
+    {
+        var r = Run("""
+            const ref = `![shot](attachment:${N1})`;
+            const root = render(`| A | B |\n| --- | --- |   \n| ${ref} | x |\n\nAfter`);
+            const table = tags(root, 'table')[0];
+            const tdText = tags(table, 'td').map(c => c.textContent);
+            const viewerTiles = tags(root, 'a').filter(a => a.className.includes('desc-tile')).length;
+            const long = render('| A |\n|' + ' '.repeat(20000) + 'x\n');
+            console.log(JSON.stringify([!!table, tdText[0] === ref, viewerTiles, tags(root, 'img').length, tags(long, 'table').length]));
+            """);
+        if (r is null) return;
+        Assert.Equal("[true,true,0,0,0]", r);
+    }
+
+    [Fact]
     public void Neighbouring_images_form_one_grid_and_a_single_image_is_one_tile()
     {
         var r = Run("""

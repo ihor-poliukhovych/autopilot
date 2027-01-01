@@ -35,12 +35,14 @@ function inline(text, ctx, inLink = false) {
       const tile = ctx.image ? ctx.image(m[2], m[3]) : null;
       const href = safeHref(m[3]);
       if (tile) push({ image: tile });
+      else if (href && ctx.noLinks) push(m[2] || 'image');
       else if (href && !inLink) push(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, m[2] || 'image')); // a remote image is a link, never fetched
       else push(m[0]);
     } else if (m[5] !== undefined) {
       const href = safeHref(m[5]);
       const own = !href && !inLink && ctx.block ? ctx.block(m[5]) : null;
       if (own) push({ block: own });
+      else if (href && ctx.noLinks) push(...flat(inline(m[4], ctx, true)));
       else if (href && !inLink) push(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, ...flat(inline(m[4], ctx, true))));
       else push(m[0]);
     } else if (m[6] !== undefined || m[7] !== undefined) push(h('strong', {}, ...flat(inline(m[6] ?? m[7], ctx, inLink))));
@@ -93,7 +95,8 @@ const FENCE = /^\s*(```|~~~)/;
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
-const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/; // tested on the line with its end trimmed
+const isDivider = line => DIVIDER.test(line.trimEnd());
 
 /** The cells of a table row: split on a `|` that is not escaped, outer bars dropped. */
 function cells(line) {
@@ -105,16 +108,23 @@ function cells(line) {
 
 /** A table starts at a row with a bar, followed by a divider row with the same number of columns. */
 const startsTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && lines[i + 1].includes('|')
-  && DIVIDER.test(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
+  && isDivider(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
+
+/** One line of inline markdown (code, bold, italics, http(s) links) as nodes, with no block: "2. x" stays text, not a list. */
+export function renderInlineNodes(source) {
+  return flat(inline(String(source ?? '').replace(/\u0000/g, ''), {}));
+}
 
 /**
  * The nodes of a markdown text: headings, paragraphs, bold, italics, inline code, code blocks, bullet and numbered
- * lists, block quotes, rules and http(s) links. `image(alt, name)` may return an Element for a stored attachment image
+ * lists, tables (inline markdown in the cells; a wide table scrolls in its own box), block quotes, rules and http(s)
+ * links. `image(alt, name)` may return an Element for a stored attachment image
  * (or null: then the reference is shown as written). `block(target)` may return an Element for a link whose target is
- * not http(s), shown as a block in place of the link (or null: the link is shown as written). Returns an array of nodes.
+ * not http(s), shown as a block in place of the link (or null: the link is shown as written). `links: false` shows the
+ * text of a link and no link. Returns an array of nodes.
  */
-export function renderMarkdownNodes(source, { image, block: own } = {}) {
-  const ctx = { image, block: own };
+export function renderMarkdownNodes(source, { image, block: own, links = true } = {}) {
+  const ctx = { image, block: own, noLinks: !links };
   const lines = String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   const add = nodes => {
@@ -146,7 +156,8 @@ export function renderMarkdownNodes(source, { image, block: own } = {}) {
     }
     if (startsTable(lines, i)) {
       flush();
-      const cell = (tag, text) => h(tag, {}, ...flat(inline(text, ctx)));
+      // A cell is drawn with no image and no block handler: a reference to an image or a mockup stays as written.
+      const cell = (tag, text) => h(tag, {}, ...flat(inline(text, { noLinks: ctx.noLinks })));
       const heads = cells(line);
       const rows = [];
       i += 2;
@@ -169,7 +180,7 @@ export function renderMarkdownNodes(source, { image, block: own } = {}) {
       flush();
       const body = [quote[1]];
       while (i + 1 < lines.length && QUOTE.test(lines[i + 1])) body.push(QUOTE.exec(lines[++i])[1]);
-      add([h('blockquote', {}, ...renderMarkdownNodes(body.join('\n'), { image, block: own }))]);
+      add([h('blockquote', {}, ...renderMarkdownNodes(body.join('\n'), { image, block: own, links: !ctx.noLinks }))]);
     } else if (item) {
       flushPara();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';

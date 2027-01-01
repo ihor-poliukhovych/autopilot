@@ -795,7 +795,7 @@ async function renderTaskPanel(ctx, sel, changed) {
 }
 
 /** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence. */
-function triageNotes(detail) {
+export function triageNotes(detail) {
   const tr = detail.triage;
   if (!tr || !tr.reason) return null;
   return h('div', { class: 'stack task-notes' }, h('div', { class: 'task-triage', 'data-part': 'task-triage' },
