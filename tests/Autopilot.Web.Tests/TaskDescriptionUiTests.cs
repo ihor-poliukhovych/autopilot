@@ -103,7 +103,7 @@ public sealed class TaskDescriptionUiTests
               all(root).some(e => e.className === 'md-table-wrap' && e.children[0] === table)]));
             """);
         if (r is null) return;
-        Assert.Equal("""[[null,"7"],["thead","tbody"],["Name","Note"],4,"x",1,0,["https://e.com/"],true,true,true]""", r);
+        Assert.Equal("""[[null,"7"],["thead","tbody"],["Name","Note"],3,"x",1,0,["https://e.com/"],true,true,true]""", r);
     }
 
     [Fact]
@@ -134,6 +134,25 @@ public sealed class TaskDescriptionUiTests
             """);
         if (r is null) return;
         Assert.Equal("""[[],["One","Two","a # b",""]]""", r);
+    }
+
+    [Fact]
+    public void Brackets_wide_tables_and_deep_quotes_are_drawn_quickly_and_lose_no_text()
+    {
+        var r = Run("""
+            const table = (columns, rows, row) => '|a'.repeat(columns) + '|\n' + '|-'.repeat(columns) + '|\n' + (row + '\n').repeat(rows);
+            const slow = ['['.repeat(50000), '[a](x'.repeat(10000), '!['.repeat(25000), '- ' + ' '.repeat(50000) + 'x\u2028y', table(3000, 3000, '|'), table(60, 20000, '|'), '>'.repeat(50000) + ' x', '- a\n'.repeat(50000)]
+              .map(text => { const from = performance.now(); render(text); return Math.round(performance.now() - from); });
+            const wide = render(table(65, 1, '|last|'));
+            const long = render(table(2, 6000, '|b|c|'));
+            const quotes = render('>'.repeat(30) + ' deep');
+            const lines = render('- one\u2028- two');
+            console.log(JSON.stringify([slow.filter(ms => ms > 1000), tags(wide, 'table').length, wide.textContent.includes('|last|'),
+              tags(long, 'td').length, long.textContent.split('b').length - 1, tags(quotes, 'blockquote').length, quotes.textContent.includes('deep'),
+              tags(lines, 'li').length, tags(render('[a](https://e.com/?q[x]=(1)'), 'a').length]));
+            """);
+        if (r is null) return;
+        Assert.Equal("[[],0,true,10000,6000,20,true,2,1]", r);
     }
 
     [Fact]
@@ -193,5 +212,42 @@ public sealed class TaskDescriptionUiTests
             """);
         if (r is null) return;
         Assert.Equal("""[["h3","figure","p"],1,"/api/projects/demo/tasks/743/mockup","","/api/projects/demo/tasks/743/mockup","_blank",true,true]""", r);
+    }
+
+    [Fact]
+    public void A_relative_link_to_a_repository_file_shows_a_preview_with_Enlarge_and_Open_the_file_and_a_missing_file_says_so()
+    {
+        var r = Run("""
+            const settle = () => new Promise(r => setTimeout(r, 0));
+            const html = 'docs/mockups/card/Company.html', png = 'docs/mockups/card/shot.png';
+            const text = `[${html}](${html})\n\n[${png}](${png})\n\nno: [a](/abs/x.html) [b](../x.html) [c](docs/.git/x.html) [d](docs/x.txt) [e](https://example.com/x.html)`;
+            const root = m.descriptionNodes(text, 'demo', 7, { check: async url => !url.includes('shot') })[0];
+            await settle();
+            const figures = all(root).filter(e => e.tagName === 'figure');
+            const [first, second] = figures;
+            const frame = tags(first, 'iframe')[0];
+            const buttons = tags(first, 'button').map(b => b.textContent);
+            const open = tags(first, 'a')[0];
+            const enlarge = tags(first, 'button')[0];
+            enlarge.click();
+            const win = () => all(document.body).find(e => e.className === 'rf-overlay');
+            const opened = !!win();
+            const windowFrame = tags(win(), 'iframe')[0];
+            const windowLink = tags(win(), 'a')[0];
+            key('Escape');
+            const byKey = !win() && document.activeElement === enlarge;
+            enlarge.click();
+            const overlay = win();
+            overlay.fire('click', { target: all(overlay).find(e => e.className === 'rf-window') });
+            const inside = !!win();
+            overlay.fire('click', { target: overlay });
+            const byClick = !win() && document.activeElement === enlarge;
+            console.log(JSON.stringify([figures.length, frame.attrs.src, frame.attrs.sandbox, buttons, open.textContent, open.attrs.href === frame.attrs.src,
+              opened, windowFrame.attrs.sandbox, windowLink.attrs.target, byKey, inside, byClick,
+              tags(second, 'iframe').length + tags(second, 'img').length, second.textContent,
+              root.textContent.includes('[d](docs/x.txt)'), root.textContent.includes('[b](../x.html)')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[2,"/api/projects/demo/tasks/7/repo-file?path=docs%2Fmockups%2Fcard%2FCompany.html","",["Enlarge"],"Open the file ↗",true,true,"","_blank",true,true,true,0,"This file is not in the repository.docs/mockups/card/shot.png",true,true]""", r);
     }
 }

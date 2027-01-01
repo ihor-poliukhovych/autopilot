@@ -305,7 +305,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
   holder.append(
     h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group')),
     h('div', { class: 'card stack' },
-      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
+      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key, group.id) : 'No description.'),
       h('div', { class: 'row' },
         h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
@@ -928,7 +928,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
       locked ? null : modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
       editing && !locked
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
-        : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
+        : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key, t.number)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
       editing && !locked ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, locked ? {} : { onEdit: () => { editing = true; load(); } }),
       commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },

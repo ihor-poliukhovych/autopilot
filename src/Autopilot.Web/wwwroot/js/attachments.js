@@ -4,6 +4,7 @@ import { upload } from './api.js';
 import { h, clear, toast } from './dom.js';
 import { renderMarkdownNodes } from './markdown.js';
 import { openImageViewer } from './imageviewer.js';
+import { repoFilePreview } from './repofile.js';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -80,9 +81,10 @@ export function mockupPreview(key, path) {
 /**
  * A description as Markdown (see markdown.js): built as DOM nodes, raw HTML stays text, links are http(s) only, and
  * the only images loaded are the project's stored ones, shown as square tiles that open in the viewer. A link to a
- * task's mockup (docs/design/task-<id>-mockup.html) shows the mockup itself.
+ * task's mockup (docs/design/task-<id>-mockup.html) shows the mockup itself, and a relative link to an html or image file
+ * of the repository shows a preview of it when `taskId` is given (repofile.js).
  */
-export function descriptionNodes(text, key) {
+export function descriptionNodes(text, key, taskId = null, options = {}) {
   const images = [];
   const nodes = renderMarkdownNodes(text, {
     image: (alt, reference) => {
@@ -91,7 +93,7 @@ export function descriptionNodes(text, key) {
       const url = trackerImageUrl(key, reference);
       return url ? imageTile(key, { alt, name: alt, url }, images) : null;
     },
-    block: target => mockupPreview(key, target),
+    block: target => mockupPreview(key, target) ?? repoFilePreview(key, taskId, target, options),
   });
   return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];
 }

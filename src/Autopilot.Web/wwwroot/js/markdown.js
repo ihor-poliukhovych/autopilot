@@ -12,10 +12,11 @@ export function safeHref(text) {
   } catch { return null; }
 }
 
+// A label and an address have a length limit, so a line with many brackets is still read quickly; a longer one stays text.
 const TOKEN = new RegExp([
   '`([^`\\n]+)`',                               // 1 code
-  '!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)',        // 2,3 image
-  '\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)',         // 4,5 link
+  '!\\[([^[\\]\\n]{0,1000})\\]\\(([^)\\s]{1,2048})\\)', // 2,3 image
+  '\\[([^[\\]\\n]{1,1000})\\]\\(([^)\\s]{1,2048})\\)',  // 4,5 link
   '\\*\\*([^*\\n]+)\\*\\*',                     // 6 bold
   '__([^_\\n]+)__',                             // 7 bold
   '(?<![*\\w])\\*([^*\\s](?:[^*\\n]*[^*\\s])?)\\*(?!\\*)', // 8 italic
@@ -74,7 +75,7 @@ function settle(items) {
 }
 
 const isGrid = n => n && n.className === 'desc-grid';
-const isBlock = n => isGrid(n) || (n && n.className === 'desc-mockup');
+const isBlock = n => isGrid(n) || (n && typeof n.className === 'string' && n.className.split(' ').includes('desc-mockup'));
 
 /** Text around a grid goes in `tag`; a grid is a block of its own. */
 function block(tag, items, attrs = {}) {
@@ -82,7 +83,7 @@ function block(tag, items, attrs = {}) {
   const out = [];
   let text = [];
   const flush = () => {
-    if (text.some(n => !blank(n))) out.push(h(tag, attrs, ...text));
+    if (text.some(n => !blank(n))) out.push(h(tag, attrs, text));
     text = [];
   };
   for (const n of nodes) { if (isBlock(n)) { flush(); out.push(n); } else text.push(n); }
@@ -107,9 +108,13 @@ function cells(line) {
   return text.split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
 }
 
-/** A table starts at a row with a bar, followed by a divider row with the same number of columns. */
+const MAX_COLUMNS = 64;
+const MAX_CELLS = 10000;
+const MAX_QUOTES = 20; // block quotes inside each other; a deeper one is text
+
+/** A table starts at a row with a bar, followed by a divider row with the same number of columns (a wider one stays text). */
 const startsTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && lines[i + 1].includes('|')
-  && isDivider(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
+  && isDivider(lines[i + 1]) && cells(lines[i]).length <= MAX_COLUMNS && cells(lines[i]).length === cells(lines[i + 1]).length;
 
 /** One line of inline markdown (code, bold, italics, http(s) links) as nodes, with no block: "2. x" stays text, not a list. `links: false` as below. */
 export function renderInlineNodes(source, { links = true } = {}) {
@@ -124,9 +129,9 @@ export function renderInlineNodes(source, { links = true } = {}) {
  * not http(s), shown as a block in place of the link (or null: the link is shown as written). `links: false` shows the
  * text of a link and no link. Returns an array of nodes.
  */
-export function renderMarkdownNodes(source, { image, block: own, links = true } = {}) {
+export function renderMarkdownNodes(source, { image, block: own, links = true } = {}, depth = 0) {
   const ctx = { image, block: own, noLinks: !links };
-  const lines = String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').split('\n');
+  const lines = String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
   const out = [];
   const add = nodes => {
     for (const n of nodes) {
@@ -140,7 +145,7 @@ export function renderMarkdownNodes(source, { image, block: own, links = true } 
   const flushPara = () => { if (para.length) add(block('p', inline(para.join('\n'), ctx))); para = []; };
   const flushList = () => {
     if (!list) return;
-    add([h(list.tag, list.tag === 'ol' && list.start !== 1 ? { start: list.start } : {}, ...list.items.map(i => h('li', {}, ...settle(inline(i, ctx)))))]);
+    add([h(list.tag, list.tag === 'ol' && list.start !== 1 ? { start: list.start } : {}, list.items.map(i => h('li', {}, settle(inline(i, ctx)))))]);
     list = null;
   };
   const flush = () => { flushPara(); flushList(); };
@@ -161,18 +166,22 @@ export function renderMarkdownNodes(source, { image, block: own, links = true } 
       const cell = (tag, text) => h(tag, {}, ...flat(inline(text, { noLinks: ctx.noLinks })));
       const heads = cells(line);
       const rows = [];
+      let drawn = 0;
       i += 2;
       while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        const row = cells(lines[i++]);
-        rows.push(h('tr', {}, ...heads.map((_, c) => cell('td', row[c] ?? ''))));
+        const row = cells(lines[i]).slice(0, heads.length); // only the cells the row has, so the table is never larger than its text
+        if (drawn + row.length > MAX_CELLS) break; // the other rows stay text
+        drawn += row.length;
+        rows.push(h('tr', {}, row.map(t => cell('td', t))));
+        i++;
       }
       i--;
       add([h('div', { class: 'md-table-wrap', 'data-part': 'md-table' },
-        h('table', {}, h('thead', {}, h('tr', {}, ...heads.map(t => cell('th', t)))), h('tbody', {}, ...rows)))]);
+        h('table', {}, h('thead', {}, h('tr', {}, heads.map(t => cell('th', t)))), h('tbody', {}, rows)))]);
       continue;
     }
     const head = HEAD.exec(line);
-    const quote = QUOTE.exec(line);
+    const quote = depth < MAX_QUOTES ? QUOTE.exec(line) : null;
     const item = ITEM.exec(line);
     if (!line.trim()) flush();
     else if (RULE.test(line)) { flush(); add([h('hr')]); }
@@ -181,7 +190,7 @@ export function renderMarkdownNodes(source, { image, block: own, links = true } 
       flush();
       const body = [quote[1]];
       while (i + 1 < lines.length && QUOTE.test(lines[i + 1])) body.push(QUOTE.exec(lines[++i])[1]);
-      add([h('blockquote', {}, ...renderMarkdownNodes(body.join('\n'), { image, block: own, links: !ctx.noLinks }))]);
+      add([h('blockquote', {}, renderMarkdownNodes(body.join('\n'), { image, block: own, links: !ctx.noLinks }, depth + 1))]);
     } else if (item) {
       flushPara();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';
