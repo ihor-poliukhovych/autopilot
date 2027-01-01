@@ -34,6 +34,7 @@ public sealed class GeneratedFilesTests : IDisposable
     {
         Directory.CreateDirectory(_repo);
         await GitAsync("init", "-q", "-b", "main");
+        await GitAsync("config", "core.autocrlf", "false");
         await File.WriteAllTextAsync(Path.Combine(_repo, "SETTINGS.md"), "old\n");
         await GitAsync("add", "--all");
         await GitAsync("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start");
