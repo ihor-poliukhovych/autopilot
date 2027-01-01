@@ -323,19 +323,26 @@ public static class PipelineCommands
         var started = TimeProvider.System.GetUtcNow();
         var result = await implement().ConfigureAwait(false);
         new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context, result.WorkItemId));
-        ParkHeldAssertions(target, result);
+        ParkHeldAssertions(target, result, context.Error);
         return result;
     }
 
     /// <summary>
     /// A change the gate holds for a person's approval of changed assertions (ADR 0203) is parked whichever command ran it, so the
-    /// Inbox card and <c>pool approve-assertions</c> work. Any other rejection is not parked here.
+    /// Inbox card and <c>pool approve-assertions</c> work. Any other rejection is not parked here,
+    /// and neither is a hold whose changes were not stored: nobody could approve it, so an error says that instead.
     /// </summary>
-    internal static void ParkHeldAssertions(ProjectTarget target, ImplementResult result)
+    internal static void ParkHeldAssertions(ProjectTarget target, ImplementResult result, TextWriter error)
     {
         if (target.Project is not { } project || target.Workspace is not { } workspace
             || result is not { Outcome: ImplementOutcome.Rejected, AssertionChangeReason: { } reason })
         {
+            return;
+        }
+
+        if (new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key)).Pending(result.WorkItemId) is null)
+        {
+            error.WriteLine($"{result.WorkItemId}: the changed assertions the gate held were not stored, so they cannot be approved and the task is not parked: there is nothing for 'approve-assertions' or the Inbox. Run the task again.");
             return;
         }
 
@@ -391,7 +398,7 @@ public static class PipelineCommands
                 // A usage limit parks the job until the reset and runs the implement again; it does not fail the job.
                 var result = await UsageLimitParking.RunImplementAsync(async () =>
                 {
-                    var run = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
+                    var run = await RecordedAsync(target, jobContext, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
                     await PrintImplementAsync(log, run).ConfigureAwait(false);
                     return run;
                 }, text =>
@@ -447,7 +454,7 @@ public static class PipelineCommands
                     foreach (var implemented in summary.Implemented)
                     {
                         store.Record(implemented, started, null, ModelFlags.ResolveImplementer(target, ctx, implemented.WorkItemId));
-                        ParkHeldAssertions(target, implemented);
+                        ParkHeldAssertions(target, implemented, context.Error);
                     }
                 }
 

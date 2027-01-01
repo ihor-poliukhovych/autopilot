@@ -201,7 +201,7 @@ export function shortReason(item) {
 export function decideLine(item) {
   if (item.kind === 'parked') {
     if (item.assertionChanges?.length) {
-      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. So does added code that can keep one from running or failing. Decide whether this change is wanted: approve it, or send the task back with a note.`;
+      return `The gate held #${item.id} because it edits existing assertions. A removed assertion counts as an edit. So does added code that can keep one from running or failing. Decide whether this change is wanted: approve it, or ${item.trackerUrl === undefined || item.trackerUrl === null ? 'send the task back with a note' : 'end the task in its tracker'}.`;
     }
     const why = shortReason(item);
     if (why) return `#${item.id}: ${why}`;
@@ -825,6 +825,9 @@ export async function render({ view, key, rest = [] }) {
         } catch (e) { toast(e.message, true); }
       };
       const tracker = item.trackerUrl !== undefined && item.trackerUrl !== null;
+      // Approving allows more than the task asked for, so it is never the highlighted step: this approves this task only.
+      const approve = item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt', 'data-action': 'approve-assertions', title: 'Record these changes as approved for this task; the task goes back to the gate',
+        onclick: end('approve-assertions', undefined, `The assertion changes of #${item.id} are approved: the task is back at the gate.`) }, 'Approve these assertion changes') : null;
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: chipClass(item) }, 'Parked'), masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
@@ -837,14 +840,12 @@ export async function render({ view, key, rest = [] }) {
           item.approval ? h('div', { class: 'w-why wrap muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
           ratingsLine(item.ratings)),
         tracker
-          ? h('p', { class: 'qfoot', 'data-part': 'tracker' }, 'This task lives in its tracker. End it there.',
-            item.trackerUrl ? h('a', { href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Answer in its tracker ↗') : null)
+          ? h('div', { class: 'w-acts' }, approve, h('p', { class: 'qfoot', 'data-part': 'tracker' }, 'This task lives in its tracker. End it there.',
+            item.trackerUrl ? h('a', { href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Answer in its tracker ↗') : null))
           : h('div', { class: 'w-acts' }, noteOpen ? note : null,
             h('button', { type: 'button', class: 'bt', 'data-action': 'take-it', title: 'Remove it from the pool and label it person',
               onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself'),
-            // Approving allows more than the task asked for, so it is never the highlighted step: this approves this task only.
-            item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt', 'data-action': 'approve-assertions', title: 'Record these changes as approved for this task; the task goes back to the gate',
-              onclick: end('approve-assertions', undefined, `The assertion changes of #${item.id} are approved: the task is back at the gate.`) }, 'Approve these assertion changes') : null,
+            approve,
             // The one main step. The first click opens the note field; with a note written, the next click sends it.
             h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', 'aria-expanded': noteOpen ? 'true' : 'false', title: 'Puts the task back in the pool. The comments written on it since its last implementer run, and this note, are given to the agent and the reviewer.', onclick: () => {
               if (!retryOpen.has(item.id)) {

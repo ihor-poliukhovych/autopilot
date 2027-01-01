@@ -413,7 +413,8 @@ unattended or not, and counts it as parked, not rejected. When a person approves
 points at the approved head, the next pool run does not clean up leftovers, does not run the implementer or the
 reviewer and reserves no run of the task's budget: it merges the base branch and runs the gate on that head, which
 passes the approved changes. If the branch moved, the text changed, or the park had another code, the task is
-implemented again as before.
+implemented again as before. In a tracker project
+the approval is given in Autopilot too: with `pool approve-assertions <tracker id>` or on the Inbox card.
 
 ## A task with the label security waits for a person's answer
 
