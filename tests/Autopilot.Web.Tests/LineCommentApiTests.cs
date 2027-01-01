@@ -155,6 +155,11 @@ public sealed class LineCommentApiTests
             Assert.Equal(HttpStatusCode.OK, status);
             var paths = body.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()).Order().ToArray();
             Assert.Equal(baseFile == "integration" ? ["own.txt"] : ["other-task.txt", "own.txt"], paths);
+
+            // The read by scope has no such fallback: it says no, and the System diff tab then uses the read above.
+            var (scopedStatus, scoped) = await ui.GetAsync($"/api/projects/demo/runs/{runId}/diff");
+            Assert.Equal(baseFile == "integration", scopedStatus == HttpStatusCode.OK);
+            Assert.Equal(baseFile == "integration", scoped.TryGetProperty("omittedFiles", out _));
         }
         finally
         {

@@ -86,17 +86,84 @@ public sealed class TaskQuestionsTests
         var api = """
             export const get = async url => [
               { id: '7', title: 'T', question: 'Which path?', stale: true, canAnswer: true, answer: 'Option A', options: ['A', 'B'] },
+              { id: '8', title: 'U', question: 'Use `x` and **bold** <script>s</script>?', stale: false, canAnswer: true, options: ['Keep `y` <b>z</b>', '**B**'] },
             ];
             export const post = async () => ({}); export const put = async () => ({});
             """;
         var r = PipelineLiveStepsTests.RunNode("""
             const { questionBlock } = await import('./pipeline.js');
             const q = await questionBlock('k', { id: 7 }, () => {});
-            console.log(JSON.stringify({ cards: find(q.element, e => has(e, 'need')).length }));
             q.stop();
+            const needs = await import('./needs.js');
+            const view = document.createElement('div');
+            await needs.render({ view, key: 'k', only: '8' });
+            const qd = find(view, e => has(e, 'question'))[0];
+            const opts = find(view, e => has(e, 'option'));
+            console.log(JSON.stringify({ cards: find(q.element, e => has(e, 'need')).length,
+              qCode: find(qd, e => e.tag === 'code').map(text), qStrong: find(qd, e => e.tag === 'strong').map(text), qText: text(qd),
+              oCode: find(opts[0], e => e.tag === 'code').map(text), oText: text(opts[0]), oStrong: find(opts[1], e => e.tag === 'strong').map(text),
+              tags: find(view, e => e.tag === 'script' || e.tag === 'b').length }));
             """, api);
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("cards").GetInt32());
+        Assert.Equal(["x"], v.GetProperty("qCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["bold"], v.GetProperty("qStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("<script>s</script>", v.GetProperty("qText").GetString());
+        Assert.Equal(["y"], v.GetProperty("oCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("<b>z</b>", v.GetProperty("oText").GetString());
+        Assert.Equal(["B"], v.GetProperty("oStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("tags").GetInt32());
+    }
+
+    [Fact]
+    public void The_triage_reason_and_a_question_row_are_markdown_and_html_in_them_stays_text()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { triageNotes } = await import('./tasks.js');
+            const { questionsSection } = await import('./taskquestions.js');
+            const notes = triageNotes({ triage: { label: 'needs-human', risk: 'low', reason: 'Use `x` and **bold** <b>raw</b>\n\nSecond paragraph.' } });
+            const reason = find(notes, e => e.attrs['data-part'] === 'triage-reason')[0];
+            const head = (t, c) => { const e = document.createElement('h3'); e.append(t, c); return e; };
+            // The row title is its own <b>, so the test looks for a raw <b> in the text body only.
+            const section = questionsSection([{ question: 'Use `y` and **strong** <b>raw</b>?', answer: 'Yes' }], null, head);
+            console.log(JSON.stringify({
+              rCode: find(reason, e => e.tag === 'code').map(text), rStrong: find(reason, e => e.tag === 'strong').map(text),
+              rB: find(reason, e => e.tag === 'b').length, rText: text(reason), rParas: find(reason, e => e.tag === 'p').length,
+              qCode: find(section, e => e.tag === 'code').map(text), qStrong: find(section, e => e.tag === 'strong').map(text),
+              qB: find(find(section, e => has(e, 'desc-md'))[0], e => e.tag === 'b').length, qText: text(section) }));
+            """, """
+            export const get = async () => ({}); export const post = async () => ({}); export const put = async () => ({}); export const del = async () => ({});
+            export const upload = async () => ({}); export const api = async () => ({}); export class ApiError extends Error {}
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["x"], v.GetProperty("rCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["bold"], v.GetProperty("rStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("rB").GetInt32());
+        Assert.Contains("<b>raw</b>", v.GetProperty("rText").GetString());
+        Assert.Equal(2, v.GetProperty("rParas").GetInt32());
+        Assert.Contains("y", v.GetProperty("qCode").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("strong", v.GetProperty("qStrong").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("qB").GetInt32());
+        Assert.Contains("<b>raw</b>", v.GetProperty("qText").GetString());
+    }
+
+    [Fact]
+    public void An_option_button_shows_the_text_of_a_link_and_no_link()
+    {
+        var api = """
+            export const get = async () => [{ id: '8', title: 'U', question: 'Which?', stale: false, canAnswer: true, options: ['See [the docs](https://example.com/d) first', 'B'] }];
+            export const post = async () => ({}); export const put = async () => ({});
+            """;
+        var r = PipelineLiveStepsTests.RunNode("""
+            const needs = await import('./needs.js');
+            const view = document.createElement('div');
+            await needs.render({ view, key: 'k', only: '8' });
+            const opt = find(view, e => has(e, 'option'))[0];
+            console.log(JSON.stringify({ links: find(opt, e => e.tag === 'a').length, text: text(opt) }));
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("links").GetInt32());
+        Assert.Contains("See the docs first", v.GetProperty("text").GetString());
     }
 
     [Fact]

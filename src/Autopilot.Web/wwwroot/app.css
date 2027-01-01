@@ -795,6 +795,8 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .desc-md ul, .desc-md ol { margin: 0 0 var(--s2); padding-left: var(--s5, 24px); }
 .desc-md table, .te-preview table { border-collapse: collapse; margin: 0 0 var(--s2); font-size: var(--fs-sm); max-width: 100%; }
 .desc-md th, .desc-md td, .te-preview th, .te-preview td { border: 1px solid var(--line); padding: var(--sp-4) var(--sp-10); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: break-word; }
+.md-table-wrap { overflow-x: auto; max-width: 100%; } /* a wide table scrolls in this box, never the page; its cells are styled by .desc-md table */
+.md-table-wrap :is(th, td) { overflow-wrap: break-word; word-break: normal; } /* a word is not cut to fit a narrow column: the box scrolls */
 .desc-md th, .te-preview th { background: var(--raised); font-weight: 700; }
 .desc-md h1, .desc-md h2, .desc-md h3, .desc-md h4, .desc-md h5, .desc-md h6 { margin: var(--s3) 0 var(--s2); line-height: 1.25; }
 .desc-md h1 { font-size: 1.35em; } .desc-md h2 { font-size: 1.2em; } .desc-md h3, .desc-md h4, .desc-md h5, .desc-md h6 { font-size: 1.05em; }
@@ -1843,7 +1845,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .task-notes { margin: 0 0 12px; }
 .task-triage { padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); }
 .task-triage h5 { margin: 0 0 4px; font-size: 13px; }
-.task-triage p { margin: 0; font-size: 13px; }
+.task-triage .desc-md { font-size: 13px; }
 .te-detail { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .te-detail h5 { margin: 0 0 4px; font-size: 13px; }
 .te-detail h6 { margin: 8px 0 2px; font-size: 12px; }
@@ -2868,6 +2870,51 @@ button.more { font-size: 12px; }
   .lc-bar { position: sticky; bottom: 0; z-index: 1; padding: var(--sp-8); background: var(--surface); border-top: 1px solid var(--line); }
   .lc-bar button.p { flex-basis: 100%; }
   #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
+}
+
+/* The System diff tab draws one change: a list of files on the left, one folding box per file on the right. */
+.lc-change .lc-layout { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: var(--sp-12); align-items: start; }
+.lc-change .lc-boxes { min-width: 0; }
+.lc-change .lc-files { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: var(--sp-8); }
+.lc-change .lc-files-toggle { display: none; }
+.lc-change .lc-dir { margin-top: var(--sp-8); font: 600 11.5px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.lc-change .lc-file-link { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 0; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: 12px/1.4 var(--mono); text-align: left; white-space: normal; cursor: pointer; }
+.lc-change .lc-file-link:hover { background: var(--raised); }
+.lc-change .lc-file-link:focus-visible, .lc-change .lc-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.lc-change .lc-name { min-width: 0; overflow-wrap: anywhere; }
+.lc-change .lc-counts { flex: none; white-space: nowrap; }
+.lc-change .lc-n.add { color: var(--green); }
+.lc-change .lc-n.del { color: var(--red); }
+.lc-change .lc-fold { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; white-space: normal; gap: 6px; width: 100%; min-height: 0; border: 0; border-radius: 0; color: var(--text); text-align: left; cursor: pointer; }
+.lc-change .lc-path { min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.lc-change .lc-fold .lc-counts { margin-left: auto; }
+.lc-change .lc-file-body[hidden] { display: none; }
+.lc-change .lc-file-body .lc-hunk-head + .lc-row, .lc-change .lc-file-body .lc-row { min-width: 0; }
+.lc-change .lc-line { min-width: 0; }
+.lc-change .lc-code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; } /* a long line wraps; nothing scrolls sideways */
+.lc-change .empty { padding: 0; margin: 0 0 var(--sp-12); text-align: left; }
+.lc-change .lc-note { margin: 0; padding: var(--sp-8) var(--sp-12); color: var(--muted); font-size: 12.5px; }
+.lc-change .lc-has { font: 600 11px/18px var(--sans); color: var(--blue); }
+.lc-change .lc-lost { margin-bottom: var(--sp-12); }
+.lc-change .lc-lost .lc-card, .lc-change .lc-lost .lc-editor { margin-left: 0; margin-right: 0; }
+.lc-change .lc-lost .lc-where { overflow-wrap: anywhere; }
+.lc-mark-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 11px/18px var(--sans); color: var(--muted); }
+.lc-mark-chip.new { color: var(--green); border-color: var(--green); }
+.lc-mark-chip.deleted { color: var(--red); border-color: var(--red); }
+@media (max-width: 640px) {
+  .lc-change .lc-layout { grid-template-columns: minmax(0, 1fr); }
+  .lc-change .lc-files-toggle { display: block; width: 100%; min-height: var(--h-control); }
+  .lc-change .lc-files:not(.open) .lc-files-list { display: none; }
+  .lc-change .lc-file-link { min-height: var(--h-control); align-items: center; }
+  .lc-change .lc-fold { min-height: var(--h-control); }
+  .lc-change .lc-no { padding-right: 4px; } /* five digits fit */
+  .lc-change .lc-path { flex: 1 1 calc(100% - 24px); } /* beside the caret; the marks and counts go under it */
+}
+/* Without a mouse a tap on the line opens the comment, so the "+" is a quiet mark and the lines keep their height. */
+@media (hover: none), (max-width: 640px) {
+  .lc-change .lc-line { cursor: pointer; }
+  .lc-change .lc-add { width: 20px; }
+  .lc-change .lc-plus { width: 20px; height: 20px; background: transparent; color: var(--muted); }
 }
 
 /* Links and state pills. Placed after every page rule, before the settings section, so the one pill rule wins over the older per-element state colours. */
