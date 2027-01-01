@@ -65,6 +65,9 @@ function panelOf(id) {
   return panels.find(p => p.getAttribute('data-task') === id) || null;
 }
 
+// Back to the list on a phone stops the hashchange before it gets here (listNavigation), so popstate is listened to as well.
+const MOVES = ['popstate', 'hashchange'];
+
 /** Closes the open window, for a move to another task or page. */
 export function closeDetails() {
   if (detailsNow && detailsNow.dialog.open) detailsNow.dialog.close();
@@ -80,7 +83,12 @@ const detailsContent = (meta, body) => [meta.length ? h('div', { class: 'meta de
  */
 export function detailsDialog(id, { meta = [], body = null } = {}) {
   if (detailsOpenFor(id)) {
-    put(clear(detailsNow.dialog.detailsBody), ...detailsContent(meta, body));
+    // Only what changed is replaced, so the focus and an open History inside the window stay.
+    const holder = detailsNow.dialog.detailsBody;
+    const [facts, own] = detailsContent(meta, body);
+    holder.querySelector('[data-part="details-meta"]')?.remove();
+    if (own && own.parentNode !== holder) put(clear(holder), own);
+    if (facts) holder.prepend(facts);
     return null;
   }
   closeDetails();
@@ -98,11 +106,15 @@ export function detailsDialog(id, { meta = [], body = null } = {}) {
     const state = detailsNow;
     if (!state || state.dialog !== dialog) return;
     detailsNow = null;
-    globalThis.removeEventListener?.('hashchange', closeDetails);
+    for (const move of MOVES) globalThis.removeEventListener?.(move, closeDetails);
     dialog.remove?.();
     // Back into the panel of this task, so its link opens the window again. When the page shows something else, it is dropped.
     const panel = panelOf(state.id);
-    if (!panel) { if (state.link.isConnected !== false) state.link.focus?.(); return; }
+    if (!panel) {
+      const next = state.link.isConnected !== false ? state.link : document.querySelector('.pdetail [data-part="open-details"]');
+      next?.focus?.();
+      return;
+    }
     panel.append(dialog);
     panel.querySelector('[data-part="open-details"]')?.focus();
   });
@@ -114,7 +126,7 @@ export function openDetails(id, dialog, link) {
   if (dialog.open) return;
   detailsNow = { id: String(id), dialog, link };
   if (globalThis.document && document.body) document.body.append(dialog);
-  globalThis.addEventListener?.('hashchange', closeDetails);
+  for (const move of MOVES) globalThis.addEventListener?.(move, closeDetails);
   dialog.showModal();
   dialog.querySelector?.('[data-part="close-details"]')?.focus?.();
 }

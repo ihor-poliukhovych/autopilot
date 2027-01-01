@@ -56,7 +56,9 @@ Under the tab strip the panel has, on all three tabs, the same top:
 scroll container) with what used to stand on the page: the branch, budget and agent runs, active time, events and last
 activity (the server's meta line), then the triage reason, state, labels, parent, depends on, created and updated, the
 models with the link to the project settings, and the history. Escape, ✕ and a click outside close it, and the focus
-returns to the Details link. While closed, the dialog stays in the panel's DOM, so these elements (`.tfacts`,
+returns to the Details link. A redraw of the panel gives the open window
+the new facts; another task or another address (Back too) closes it. A group without facts has no Details link.
+While closed, the dialog stays in the panel's DOM, so these elements (`.tfacts`,
 `modelPanel`, the history, the branch span) are still there.
 
 Code: `detailPanel` in `pipeline.js` draws the line and the dialog; `renderDetail` in `tasks.js` fills the slots

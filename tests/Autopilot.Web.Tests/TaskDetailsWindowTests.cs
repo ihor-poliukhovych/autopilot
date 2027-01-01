@@ -10,8 +10,9 @@ public sealed class TaskDetailsWindowTests(NodeRunner node) : IClassFixture<Node
         const e = env.install({ routes: env.poolRoutes() });
         const { detailPanel } = await import('{{NodeRunner.Wwwroot("js/pipeline.js")}}');
         const moved = [];
-        globalThis.addEventListener = (type, fn) => { if (type === 'hashchange') moved.push(fn); };
-        globalThis.removeEventListener = (type, fn) => { if (type === 'hashchange') moved.splice(moved.indexOf(fn), 1); };
+        const back = [];
+        globalThis.addEventListener = (type, fn) => { if (type === 'hashchange') moved.push(fn); if (type === 'popstate') back.push(fn); };
+        globalThis.removeEventListener = (type, fn) => { if (type === 'hashchange') moved.splice(moved.indexOf(fn), 1); if (type === 'popstate') back.splice(back.indexOf(fn), 1); };
         const page = e.element('div');
         document.body.append(page);
         const opened = [];
@@ -70,10 +71,17 @@ public sealed class TaskDetailsWindowTests(NodeRunner node) : IClassFixture<Node
             page.replaceChildren();
             moved[0]();
             out.moved = [listening, second.open, dialogs().length, moved.length];
+            draw('7');
+            link().click();
+            const third = dialogs()[0];
+            page.replaceChildren();
+            back[0](); // Back to the list on a phone: its hashchange never arrives
+            out.back = [third.open, dialogs().length, back.length];
             """);
         if (r is not { } v) return;
         Assert.Equal("[false,1,true,true]", v.GetProperty("other").GetRawText());
         Assert.Equal("[1,false,0,0]", v.GetProperty("moved").GetRawText());
+        Assert.Equal("[false,0,0]", v.GetProperty("back").GetRawText());
     }
 
     [Fact]
@@ -84,13 +92,15 @@ public sealed class TaskDetailsWindowTests(NodeRunner node) : IClassFixture<Node
             const window = dialogs()[0];
             out.branch = window.querySelector('[data-row="task-branch"]')?.textContent ?? null;
             const key = link().fire('keydown', { key: ' ' });
-            out.space = [window.open, key.prevented];
+            const onTheWayDown = window.open;
+            link().fire('keyup', { key: ' ' });
+            out.space = [onTheWayDown, key.prevented, window.open];
             const press = page.querySelector('[data-part="after"]').querySelector('a').fire('click', {});
             out.after = [press.prevented, ...opened];
             """);
         if (r is not { } v) return;
         Assert.Equal("Branch autopilot/5", v.GetProperty("branch").GetString());
-        Assert.Equal("[true,true]", v.GetProperty("space").GetRawText());
+        Assert.Equal("[false,true,true]", v.GetProperty("space").GetRawText());
         Assert.Equal("""[true,"4"]""", v.GetProperty("after").GetRawText());
     }
 }

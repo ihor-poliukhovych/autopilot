@@ -1,7 +1,7 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { ensureStepRegistry, stepIdOf } from './stepnames.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute, detailSlots, detailsDialog, openDetails } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon, ratingsLine, stopRoute, closeDetails, detailSlots, detailsDialog, openDetails } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -1155,7 +1155,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     if (own) openDetails(item.id, own, detailsLink);
   };
   detailsLink.addEventListener('click', showDetails);
-  detailsLink.addEventListener('keydown', ev => { if (ev.key === ' ') showDetails(ev); }); // it is a button for a screen reader
+  // It is a button for a screen reader: Space works like on a button, on the way up, so it does not press ✕ in the window.
+  detailsLink.addEventListener('keydown', ev => { if (ev.key === ' ') ev.preventDefault(); });
+  detailsLink.addEventListener('keyup', ev => { if (ev.key === ' ') showDetails(ev); });
   const headLine = h('div', { class: 'pdetail-line', 'data-part': 'head-line' },
     h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
     h('span', { class: `tt-tri ${pill.cls}`, 'data-part': 'triage-pill' }, h('i', { 'aria-hidden': 'true' }), pill.text),
@@ -1387,7 +1389,7 @@ export async function render({ view, key, rest, go }) {
         question && question.id === String(sel.id) ? question.element : null,
         { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, place: queuePlace(tasks.items, sel.id), taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: () => nav.back(),
           tracker: tasks.localTasks === false, draftPr: tasks.draftPr, readOnly }));
-      else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
+      else { closeDetails(); detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task')); }
       if (sel && revealLog) {
         revealLog = false;
         requestAnimationFrame(() => {
