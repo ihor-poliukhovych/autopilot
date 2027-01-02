@@ -150,6 +150,9 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
         : bucket switch { 0 => Counts.Done, 1 => Counts.InProgress, 2 => Counts.NeedsYou, _ => Counts.NotStarted };
 }
 
+/// <summary>The result of one acceptance test: passed, failed, manual or not-covered, and the test's name or the reason.</summary>
+public sealed record AcceptanceResultView(string Text, string Status, string? Detail);
+
 /// <summary>A task with its text, comments, history, the stored triage and the last triage job.</summary>
 public sealed record TaskDetailView(
     LocalTask Task,
@@ -162,6 +165,12 @@ public sealed record TaskDetailView(
 {
     /// <summary>The task's investigation (ADR 0133): whether it is on, whether triage called the task a question, and the report. Null for a new task.</summary>
     public Autopilot.Core.Investigate.InvestigationStore.View? Investigation { get; init; }
+
+    /// <summary>
+    /// The result of each acceptance test of the task's last published run, with the text the test had then: the page shows a
+    /// result only for a test that still has that text. Empty when there is no such run.
+    /// </summary>
+    public IReadOnlyList<AcceptanceResultView> AcceptanceResults { get; init; } = [];
 
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
