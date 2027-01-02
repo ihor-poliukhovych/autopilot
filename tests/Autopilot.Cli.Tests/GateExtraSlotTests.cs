@@ -210,15 +210,15 @@ public sealed class GateExtraSlotTests
     [Theory]
     [InlineData("System.TimeoutException : The operation has timed out.")]
     [InlineData("System.Threading.Tasks.TaskCanceledException : A task was canceled.")]
-    [InlineData("System.NullReferenceException : Object reference not set to an instance of an object.")]
+    [InlineData("System.NullReferenceException : Object reference not set to an instance of an object.", 3)]
     [InlineData("gave up waiting for the server")]
     [InlineData("")]
-    [InlineData("Assert.All() Failure: 1 out of 1 items in the collection did not pass.")]
-    [InlineData("Assert.Collection() Failure: Item comparison failure")]
-    [InlineData("Assert.Throws() Failure: Exception type was not an exact match")]
+    [InlineData("Assert.All() Failure: 1 out of 1 items in the collection did not pass.", 3)]
+    [InlineData("Assert.Collection() Failure: Item comparison failure", 3)]
+    [InlineData("Assert.Throws() Failure: Exception type was not an exact match", 3)]
     [InlineData("  Expected: No Exception to be thrown\n  But was:  <System.TimeoutException: slow>")]
     [InlineData("  Expected: <System.ArgumentException>\n  But was:  <System.TimeoutException: slow>")]
-    [InlineData("  Assert.That(caughtException, expression)\n  Expected: <System.ArgumentException>")]
+    [InlineData("  Assert.That(caughtException, expression)\n  Expected: <System.ArgumentException>", 3)]
     [InlineData("Assert.ThrowsException failed. Expected exception type:<System.ArgumentException>. Actual exception type:<System.TimeoutException>.")]
     [InlineData("Assert.Null() Failure: Value is not null\nExpected: null\nActual:   System.TimeoutException: slow\n   at Xunit.Record.ExceptionAsync(Func`1 testCode)")]
     [InlineData("Assert.IsType() Failure: Value is not the exact type\nExpected: typeof(System.InvalidOperationException)\nActual:   typeof(System.TimeoutException)")]
@@ -228,15 +228,15 @@ public sealed class GateExtraSlotTests
     [InlineData("  Expected: null\n  But was:  <System.TimeoutException: slow>")]
     [InlineData("Assert.AreEqual failed. Expected:<(null)>. Actual:<System.TimeoutException: slow>. ")]
     [InlineData("Assert.IsInstanceOfType failed. Expected type:<System.String>. Actual type:<System.TimeoutException>.")]
-    [InlineData("Assert.IsNull failed. ")]
-    [InlineData("Expected: the server answers")]
-    public async Task A_failure_that_is_not_known_as_an_assertion_is_repeated_and_the_pass_of_the_repeat_counts(string message)
+    [InlineData("Assert.IsNull failed. ", 3)]
+    [InlineData("Expected: the server answers", 3)]
+    public async Task A_failure_that_is_not_known_as_an_assertion_is_repeated_and_the_pass_of_the_repeat_counts(string message, int runs = 2)
     {
         var launcher = FailsFirstWith("a test failed", message);
 
         var run = await CollectAsync(launcher);
 
-        Assert.True(launcher.BaseTestRuns.Count == 2, run.Log);
+        Assert.True(launcher.BaseTestRuns.Count == runs, run.Log);
         AssertExtraThenNormal(run);
         Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(run.OnBase!).Outcome);
     }
