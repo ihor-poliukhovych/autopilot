@@ -20,8 +20,15 @@ internal static class LimitResumeStart
         var (project, workspace) = target.RequireRegistered();
         // The pause and the job stay until the script's own run is there: that run lifts a pause whose time has passed, and the job
         // removes itself the next day when it finds no limit pause. A script that dies before its run is then tried again.
+        // A usage-limit pause needs no "replaceable": it is no person pause, so the held start replaces it, and a person pause set
+        // between the reads is left as it is.
+        var launchedFor = "pool.limitResumeLaunch." + project.Key;
+        var settings = new WorkspaceSettings(workspace);
+        var pause = new PoolStateStore(workspace, project.Key).CurrentPause();
+        var pauseId = pause?.CreatedAt.ToString("O", CultureInfo.InvariantCulture);
+        var repeated = pauseId is not null && settings.Get(launchedFor) == pauseId;
         var start = PoolScriptStarter.TryStart(workspace, project.Key, target.RepoRoot, context.JobLauncher ?? new DetachedProcessLauncher(),
-            context.IsProcessAlive ?? ProjectRunLock.IsAlive, now, replaceable: new PoolStateStore(workspace, project.Key).CurrentPause());
+            context.IsProcessAlive ?? ProjectRunLock.IsAlive, now, claimedFor: TimeSpan.FromDays(3));
         switch (start?.Outcome)
         {
             case null:
@@ -29,6 +36,19 @@ internal static class LimitResumeStart
                     "The pool is started without the environment of the earlier run. Set pool.startCommand to start it with a script that keeps it.").ConfigureAwait(false);
                 return null;
             case ScriptStartOutcome.Started:
+                if (pauseId is not null)
+                {
+                    settings.Set(launchedFor, pauseId);
+                }
+
+                if (repeated)
+                {
+                    const string NoRun = "The last start by the start script led to no pool run: the same usage-limit pause is still there. It is started again.";
+                    ScheduleFailureMarkers.Write(workspace.Root, project.Key, ScheduleFailureMarkers.ResumeJob,
+                        new ScheduleFailure(now, AppVersion.Current().Display, NoRun));
+                    await context.Out.WriteLineAsync(NoRun).ConfigureAwait(false);
+                }
+
                 await context.Out.WriteLineAsync($"The pool was started by its start script {start.Script.Setting}.").ConfigureAwait(false);
                 if (NotPassed(limit, until, release) is { } options)
                 {

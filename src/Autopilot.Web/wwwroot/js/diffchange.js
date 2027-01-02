@@ -236,7 +236,7 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
   // A file or folder that is not shown is hidden and not taken out of the page: it can hold an editor with unsaved text.
   const PREVIEW = 9;
   const groupOf = path => folderOf(path).split('/').slice(0, 2).join('/');
-  const big = { query: '', openGroups: new Set(), allGroups: new Set(), openFiles: new Set(), loaded: new Map(), loading: new Map(), reveal: () => {}, movedIn: null };
+  const big = { query: '', openGroups: new Set(), allGroups: new Set(), openFiles: new Set(), loaded: new Map(), loading: new Map(), reveal: () => {}, movedIn: null, had: null, view: null };
   const total = list => ({ added: list.reduce((n, f) => n + f.added, 0), removed: list.reduce((n, f) => n + f.removed, 0) });
   // One field for all drawings, so what is typed and the place of the cursor stay.
   const find = h('input', { type: 'text', class: 'lc-find', 'data-part': 'lc-find', 'data-action': 'lc-find', placeholder: 'Find a file by name', 'aria-label': 'Find a file by name', autocomplete: 'off' });
@@ -255,6 +255,7 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
     const fill = async () => {
       if (filled) return;
       filled = true;
+      const queryAtOpen = big.query; // a person who typed after opening the file keeps that text
       const read = f.folded && !f.isBinary && !f.tooBig && !big.loaded.has(key);
       if (read) {
         slot.replaceChildren(h('p', { class: 'muted', 'data-part': 'lc-loading' }, 'Loading the lines…'));
@@ -273,8 +274,8 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
       // An editor of a comment that was in the list of lines not shown moved in here: what hides it must open. While the view
       // is being built (nothing was read) its folders do not exist yet, so bigView does it at the end.
       const editor = slot.querySelector('.lc-editor');
-      if (editor && read) big.reveal(editor);
-      else if (editor && slot.hidden) big.movedIn = editor;
+      if (editor && read) big.reveal(editor, big.query !== queryAtOpen);
+      else if (editor && slot.hidden && editor !== big.had) big.movedIn = editor; // an editor that was in the view before stays folded
     };
     const caret = h('span', { class: 'lc-caret', 'aria-hidden': 'true' }, '▸');
     const set = open => {
@@ -319,10 +320,10 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
       if (rest) { rest.hidden = !left; rest.textContent = `${left} more ${left === 1 ? 'file' : 'files'}`; }
       return hits.length > 0;
     };
-    const reveal = node => {
+    const reveal = (node, keepQuery = false) => {
       const at = [...items.values()].find(i => i.item.contains(node));
       if (!at) return;
-      if (at.item.hidden) { big.query = find.value = ''; big.allGroups.add(dir); }
+      if (at.item.hidden && !keepQuery) { big.query = find.value = ''; big.allGroups.add(dir); }
       big.openGroups.add(dir);
       at.set(true);
       big.update();
@@ -340,10 +341,11 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
     const groups = [...byDir].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([dir, list]) => bigGroup(dir, list, keys));
     const none = h('p', { class: 'empty', 'data-part': 'lc-big-none' }, 'No file has that name.');
     big.update = () => { none.hidden = groups.filter(g => g.update()).length > 0; };
-    big.reveal = node => groups.forEach(g => g.reveal(node));
+    big.reveal = (node, keepQuery) => groups.forEach(g => g.reveal(node, keepQuery));
     big.update();
     if (big.movedIn) big.reveal(big.movedIn);
     big.movedIn = null;
+    big.had = null;
     return h('div', { class: 'lc-big', 'data-part': 'lc-big' },
       h('div', { class: 'banner info', 'data-part': 'lc-big-note' }, 'This change is very big, so all files are folded. Open the ones you need: each file loads when you open it.'),
       find, h('div', { class: 'lc-big-list', 'data-part': 'lc-big-list' }, ...groups.map(g => g.group), none));
@@ -355,8 +357,10 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
     boxes.clear();
     markers.length = 0;
     gapSource?.live.clear();
+    big.had = big.view?.querySelector('.lc-editor') || null; // the editor of the view that this drawing replaces
     const view = large ? bigView(files, keys)
       : h('div', { class: 'lc-layout' }, fileList(files, keys), h('div', { class: 'lc-boxes', 'data-part': 'lc-boxes' }, ...files.map(f => fileBox(f, keys.get(f)))));
+    big.view = large ? view : null;
     markers.forEach(set => set());
     return view;
   };

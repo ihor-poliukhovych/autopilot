@@ -150,6 +150,23 @@ public sealed class BaseRunFilterTests
         Assert.Equal([nameof(BaseTestOutcome.PassesOnBase)], outcomes);
     }
 
+    [Fact]
+    public async Task A_class_named_only_in_the_arguments_of_another_failing_test_does_not_fail_on_the_base()
+    {
+        var platform = new Platform { FailOnBase = ["FixTests"], Display = "Reads(path: x.NoopTests.cs)" };
+        var (outcomes, _, _) = await JudgeAsync("dotnet test", platform, ["FixTests", "NoopTests"]);
+
+        Assert.Equal([nameof(BaseTestOutcome.FailsOnBase), nameof(BaseTestOutcome.PassesOnBase)], outcomes);
+    }
+
+    [Fact]
+    public async Task A_failing_test_with_the_display_name_v1_5_counts_for_its_own_class()
+    {
+        var (outcomes, _, _) = await JudgeAsync("dotnet test", new Platform { FailOnBase = ["FixTests"], Display = "v1.5" }, ["FixTests", "NoopTests"]);
+
+        Assert.Equal([nameof(BaseTestOutcome.FailsOnBase), nameof(BaseTestOutcome.PassesOnBase)], outcomes);
+    }
+
     [Theory]
     [InlineData("dotnet test --filter 'Category!=E2E'")]
     [InlineData("dotnet test --filter \"Category!=\\\"E2E\\\"\"")]

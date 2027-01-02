@@ -4,7 +4,8 @@ using Autopilot.Core.Local;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>Stored per-AT results with the run they come from: its time and whether that run was published.</summary>
-public sealed record StoredAtResults(IReadOnlyList<AtResult> Results, DateTimeOffset At, bool Published);
+/// <param name="NotPublished">True for an unpublished run that was not refused for its results: its publish was cancelled or failed for another reason.</param>
+public sealed record StoredAtResults(IReadOnlyList<AtResult> Results, DateTimeOffset At, bool Published, bool NotPublished = false);
 
 /// <summary>
 /// The per-AT results stored in a task's run folder: of the published run (<c>evidence.json</c>, written by the publisher) and of
@@ -47,7 +48,7 @@ public static class AtResultReader
 
             var text = File.ReadAllText(file);
             return Parse(text) is { Count: > 0 } results
-                ? new StoredAtResults(results, (published ? null : StoredTime(text)) ?? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero), published)
+                ? new StoredAtResults(results, (published ? null : StoredTime(text)) ?? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero), published, !published && StoredNotPublished(text))
                 : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
@@ -63,11 +64,19 @@ public static class AtResultReader
         return document.RootElement.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var when) ? when : null;
     }
 
+    private static bool StoredNotPublished(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("notPublished", out var flag) && flag.ValueKind == JsonValueKind.True;
+    }
+
     /// <summary>
-    /// Stores the results of a run that the gate or the publisher refused. Nothing is written without results.
+    /// Stores the results of a run that was not published. Nothing is written without results.
     /// <paramref name="at"/> is compared with the file time of <c>evidence.json</c>, so it must come from the real clock.
+    /// <paramref name="notPublished"/> is true when the run was not refused for its results: its publish threw (cancelled, network)
+    /// or the publisher failed without a failed or not covered acceptance test.
     /// </summary>
-    public static void WriteRefused(string runFolder, IReadOnlyList<AtResult>? results, DateTimeOffset at)
+    public static void WriteRefused(string runFolder, IReadOnlyList<AtResult>? results, DateTimeOffset at, bool notPublished = false)
     {
         if (results is not { Count: > 0 })
         {
@@ -77,7 +86,7 @@ public static class AtResultReader
         try
         {
             Directory.CreateDirectory(runFolder);
-            var body = new { at, published = false, acceptanceTestResults = results.Select(r => new { acceptanceTest = r.AcceptanceTest, status = AtResult.StatusText(r.Status), detail = r.Detail }) };
+            var body = new { at, published = false, notPublished, acceptanceTestResults = results.Select(r => new { acceptanceTest = r.AcceptanceTest, status = AtResult.StatusText(r.Status), detail = r.Detail }) };
             var file = Path.Combine(runFolder, RefusedFileName);
             File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(body));
             File.Move(file + ".tmp", file, overwrite: true); // the page reads while a run writes
