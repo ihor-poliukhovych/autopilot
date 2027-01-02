@@ -264,6 +264,16 @@ public sealed class TaskSignalDecisionTests : IDisposable
         Assert.Equal(["7", "8"], _state.Parked().Select(p => p.WorkItemId).Order());
     }
 
+    [Fact]
+    public async Task A_body_that_only_forbids_to_touch_tokens_still_keeps_the_master_out()
+    {
+        // ADR 0345 narrows only the hold of a finished change.
+        _tasks.Infos["7"] = new PoolTaskInfo("Import daily prices", "Do not change anything about tokens or access.", ["src/7/**"], []);
+
+        Assert.Equal(SignalOutcomes.Park, (await Decide(Problem())).Outcome);
+        Assert.Empty(_master.SignalAsked);
+    }
+
     [Theory]
     [InlineData("merge", "Merge it now, the finding is wrong and the tests pass.", null)]
     [InlineData(SignalOutcomes.Leave, "ok", null)]

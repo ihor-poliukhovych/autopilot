@@ -624,6 +624,55 @@ public class MergeGateTests
         Assert.Contains("declare no test class", finding.Message);
     }
 
+    private static GateDecision OnBase(params (string Class, BaseTestOutcome Outcome)[] results) =>
+        Run(Clean(tests: GoodTests() with { NewTestsOnBase = [.. results.Select(r => new BaseTestResult(r.Class, $"tests/App.Tests/{r.Class}.cs", r.Outcome))] }));
+
+    [Fact]
+    public void A_class_that_was_left_out_does_not_turn_the_rejection_of_an_unproven_change_into_a_warning_only()
+    {
+        var decision = OnBase(("NoopTests", BaseTestOutcome.PassesOnBase), ("SlowTests", BaseTestOutcome.NotRunOnBase));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        var hold = Assert.Single(decision.Warnings, w => w.RuleId == MergeGate.TestsNotRunRule);
+        Assert.Contains("pass there too: NoopTests.", hold.Message, StringComparison.Ordinal);
+        Assert.Contains("leaves them out: SlowTests.", hold.Message, StringComparison.Ordinal);
+        Assert.Same(hold, Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(decision));
+    }
+
+    [Theory]
+    [InlineData(BaseTestOutcome.FailsOnBase)]
+    [InlineData(BaseTestOutcome.DoesNotBuildOnBase)]
+    public void A_proven_change_is_not_held_for_a_class_that_was_left_out(BaseTestOutcome proof)
+    {
+        var decision = OnBase(("FixTests", proof), ("NoopTests", BaseTestOutcome.PassesOnBase), ("SlowTests", BaseTestOutcome.NotRunOnBase));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(decision));
+        Assert.Contains("SlowTests", Assert.Single(decision.Warnings, w => w.RuleId == MergeGate.TestChangeRule).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(BaseTestOutcome.PassesOnBase)]
+    [InlineData(BaseTestOutcome.NotRunOnBase)]
+    [InlineData(BaseTestOutcome.EnvironmentOnBase)]
+    public void A_class_that_failed_on_the_base_only_from_the_environment_holds_the_change_when_nothing_else_proves_it(BaseTestOutcome other)
+    {
+        // ADR 0346.
+        var decision = OnBase(("SiteTests", BaseTestOutcome.EnvironmentOnBase), ("OtherTests", other));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        var hold = Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(decision);
+        Assert.Equal(MergeGate.TestsNotRunRule, hold?.RuleId);
+        Assert.Contains("only because of the computer", hold!.Message, StringComparison.Ordinal);
+        Assert.Contains("SiteTests", hold.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(BaseTestOutcome.FailsOnBase)]
+    [InlineData(BaseTestOutcome.DoesNotBuildOnBase)]
+    public void A_proven_change_is_not_held_for_a_class_that_failed_from_the_environment(BaseTestOutcome proof) =>
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(OnBase(("FixTests", proof), ("SiteTests", BaseTestOutcome.EnvironmentOnBase))));
+
     private static AutopilotConfig TestedWith(string command) => new() { Commands = new CommandsConfig { Build = "dotnet build", Test = command } };
 
     private static GateDecision PythonTests(string testCommand, params FileChange[] tests) =>

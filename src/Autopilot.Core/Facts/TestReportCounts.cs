@@ -250,10 +250,7 @@ public static class TestReportCounts
                         message = failure.Value;
                     }
 
-                    if (!details.Any(d => d.Name == full))
-                    {
-                        details.Add(new FailedTestDetail(full, FailedTestDetail.FirstLine(message)));
-                    }
+                    FailedTestDetail.Add(details, FailedTestDetail.Of(full, message));
                 }
             }
         }

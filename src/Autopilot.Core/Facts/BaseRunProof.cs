@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 /// <summary>
 /// Whether one test command of a small base run in the extra test slot proves something about the code, so it counts at once
 /// (ADR 0290): it passed, every failed test failed on an assertion, or a C# compile error stopped the build of the tests. A busy
-/// computer can cause every other failure. When in doubt the answer is no, and the run is repeated in the normal queue.
+/// computer can cause every other failure. When in doubt the answer is no, and the run is repeated (ADR 0347).
 /// </summary>
 internal static partial class BaseRunProof
 {
@@ -15,11 +15,14 @@ internal static partial class BaseRunProof
     /// <paramref name="results"/> is the folder the command wrote its result files to, new for this run. Throws for a result file
     /// that cannot be read, as <see cref="TrxTestCounts.ReadFile"/> does.
     /// </summary>
-    public static bool Proves(ProcessResult test, string results)
+    public static bool Proves(ProcessResult test, string results) => WhyNot(test, results) is null;
+
+    /// <summary>Null when the command proves something about the code, else the rule that refused it, with the first line of the message it refused.</summary>
+    public static string? WhyNot(ProcessResult test, string results)
     {
-        if (test.TimedOut || BrokenRun().IsMatch(test.Output) || LoadBuildError().IsMatch(test.Output))
+        if (BreakSign(test) is { } sign)
         {
-            return false;
+            return sign;
         }
 
         var files = Directory.Exists(results) ? Directory.GetFiles(results, "*.trx", SearchOption.AllDirectories) : [];
@@ -29,9 +32,17 @@ internal static partial class BaseRunProof
             // Each file by itself: summed over files, a test keeps only the message of its first failure.
             var counts = TrxTestCounts.ReadFile(file);
             var messages = counts.Failed > 0 ? FailureMessages(file) : [];
-            if (counts.FailedNames is null || messages.Count != counts.Failed || !messages.All(IsAssertion))
+            if (counts.FailedNames is null || messages.Count != counts.Failed)
             {
-                return false;
+                return "a result file counts a failed test that it does not name";
+            }
+
+            if (messages.FirstOrDefault(m => !IsAssertion(m)) is { } refused)
+            {
+                var line = FailedTestDetail.FirstLine(refused);
+                return EnvironmentCause(refused) is { } cause
+                    ? $"a test failed because of the environment ({cause}): {line}"
+                    : $"a test did not fail on a known assertion: {(line.Length == 0 ? "(no message)" : line)}";
             }
 
             failed += counts.Failed;
@@ -39,11 +50,76 @@ internal static partial class BaseRunProof
 
         if (failed > 0)
         {
-            return true;
+            return null;
         }
 
-        return test.Succeeded ? files.Length > 0 : CompileError().IsMatch(test.Output);
+        if (test.Succeeded)
+        {
+            return files.Length > 0 ? null : "the run left no result file";
+        }
+
+        return CompileError().IsMatch(test.Output) ? null : "the command failed without a failed test or a compile error";
     }
+
+    /// <summary>The sign that a command did not run its tests to the end, else null: a timeout, a broken or aborted run, an error of the build tools.</summary>
+    public static string? BreakSign(ProcessResult test)
+    {
+        if (test.TimedOut)
+        {
+            return "the run timed out";
+        }
+
+        if (BrokenRun().Match(test.Output) is { Success: true } broken)
+        {
+            return $"the test run crashed or was aborted: {LineAt(test.Output, broken.Index)}";
+        }
+
+        return LoadBuildError().Match(test.Output) is { Success: true } build
+            ? $"an error of the build tools or of a file they could not use: {LineAt(test.Output, build.Index)}"
+            : null;
+    }
+
+    private static string LineAt(string text, int index)
+    {
+        var start = index == 0 ? 0 : text.LastIndexOf('\n', index - 1) + 1;
+        return FailedTestDetail.FirstLine(text[start..]);
+    }
+
+    internal const string InotifyCause = "the inotify limit of the computer was reached";
+    internal const string OpenFilesCause = "the limit of open files was reached";
+    internal const string HostCrashCause = "the test host crashed";
+
+    /// <summary>
+    /// The named cause when a test failed because the computer ran out of something, else null (ADR 0346). Only the exceptions .NET
+    /// throws for the inotify limit and the limit of open files count, as the thrown exception or as an inner one that the test
+    /// framework lists on a line of its own. How many tests failed is never a sign.
+    /// </summary>
+    public static string? EnvironmentCause(string? message) => CauseOf(message is null ? null : EnvironmentException().Match(message));
+
+    /// <summary>The same cause in the output of a failed build; null when the compiler also reports an error in the code.</summary>
+    public static string? BuildEnvironmentCause(ProcessResult build) =>
+        build.Succeeded || CompileError().IsMatch(build.Output) ? null : CauseOf(EnvironmentInBuild().Match(build.Output));
+
+    /// <summary>Whether a line that the test platform writes about a run says that the test host crashed.</summary>
+    public static bool SaysHostCrashed(string text) => HostCrashed().IsMatch(text);
+
+    private static string? CauseOf(Match? match) =>
+        match is not { Success: true } ? null : match.Groups["inotify"].Success ? InotifyCause : OpenFilesCause;
+
+    private const string LimitText =
+        @"System\.(?:IO\.IOException|Net\.Sockets\.SocketException|ComponentModel\.Win32Exception)(?: \(\d+\))? ?: "
+        + @"(?:(?<inotify>The configured user limit \(\d+\) on the number of inotify (?:instances|watches) has been reached)"
+        + @"|(?:An error occurred trying to start process [^\n]*)?Too many open files)";
+
+    // At the start of a line: the thrown exception, an inner one ("---- " in xUnit, "----> " in NUnit), or the one MSTest puts after the method's name.
+    [GeneratedRegex(@"^[ \t]*(?:-+>? |(?:Test|(?:Class |Assembly )?Initialization) method \S+ threw exception[.:] )?" + LimitText, RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentException();
+
+    [GeneratedRegex(LimitText, RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentInBuild();
+
+    [GeneratedRegex(@"^The active test run was aborted\. Reason: Test host process crashed", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex HostCrashed();
 
     /// <summary>
     /// The whole failure message of every failed test of one result file, empty for a test without one. Read here because

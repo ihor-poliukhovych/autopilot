@@ -239,7 +239,10 @@ public sealed class DependencyCascadeTests : IDisposable
         var added = false;
         _tasks.Describe = (id, _) =>
         {
-            if (id == "2" && !added && ++reads == 2)
+            // Only the scheduling loop's reads count: the first one fills its cache, the second one is the read right before the start.
+            // The background triage reads task 2 too, and must not move the moment 3 is added.
+            var byTriage = Environment.StackTrace.Contains("Triage", StringComparison.Ordinal);
+            if (id == "2" && !added && !byTriage && ++reads == 2)
             {
                 added = true;
                 _pool.Add("3");
@@ -798,6 +801,27 @@ public sealed class DependencyCascadeTests : IDisposable
         Assert.Equal(["1"], Started);
         Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId == "3");
         Assert.Equal(["3"], _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_chain_behind_a_published_task_is_no_cycle_in_two_runs_in_a_row()
+    {
+        // 1 is published, not merged, and not in the pool; 2 is parked behind it; 3 depends on 2. Each run starts with empty memory.
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("3");
+
+        for (var run = 0; run < 2; run++)
+        {
+            await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+            Assert.Empty(Started);
+            Assert.Equal(["3"], _pool.List().Select(e => e.WorkItemId));
+            Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId == "3");
+            Assert.DoesNotContain(_state.Parked(), p => p.Reason.Contains("dependency cycle", StringComparison.Ordinal));
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
     }
 
     [Fact]

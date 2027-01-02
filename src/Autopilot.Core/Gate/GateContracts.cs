@@ -154,6 +154,9 @@ public enum BaseTestOutcome
 
     /// <summary>The filter of <c>commands.test</c> left the class out, so nothing is known about it. It proves nothing.</summary>
     NotRunOnBase,
+
+    /// <summary>The class failed on the base only because of the computer: the inotify limit, the limit of open files or a crashed test host (ADR 0346). It proves nothing.</summary>
+    EnvironmentOnBase,
 }
 
 /// <summary>One test class from a test file the branch added or changed, and its outcome on the base commit.</summary>
