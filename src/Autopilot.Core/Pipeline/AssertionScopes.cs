@@ -68,12 +68,13 @@ internal static partial class AssertionStatements
     {
         var python = IsPython(path);
         var scopes = new List<Scope>();
+        var ends = LineEnds(lines, path);
         foreach (var (line, name, _) in Declarations(lines, path))
         {
             var signature = Squash(lines[line].Raw);
             var (parameters, onOneLine) = python || IsScript(path) ? (string.Empty, true) : Parameters(lines, line, name);
             var label = onOneLine ? signature : $"{signature[..(signature.LastIndexOf('(') + 1)]}{parameters})";
-            scopes.Add(new Scope(line, ScopeEnd(lines, line, python, call: false), name, false, parameters, label));
+            scopes.Add(new Scope(line, ScopeEnd(lines, line, python, call: false, ends), name, false, parameters, label));
         }
 
         for (var i = 0; i < lines.Count; i++)
@@ -187,7 +188,8 @@ internal static partial class AssertionStatements
     }
 
     // The last line of what starts at the line: by indentation, by the closing parenthesis of a call, or by the braces of a body.
-    private static int ScopeEnd(List<SourceLine> lines, int at, bool python, bool call)
+    // An arrow function with neither braces nor a semicolon ends where "ends" says so; else it would take in the tests below it.
+    private static int ScopeEnd(List<SourceLine> lines, int at, bool python, bool call, ScriptLineEnds? ends = null)
     {
         if (python)
         {
@@ -214,16 +216,23 @@ internal static partial class AssertionStatements
 
         var depth = 0;
         var braced = false;
+        var arrow = false;
+        var angle = false;
         for (var i = at; i < lines.Count; i++)
         {
+            var before = '\0';
             foreach (var c in lines[i].Code)
             {
+                arrow |= depth == 0 && before == '=' && c == '>';
+                angle |= arrow && depth == 0 && c == '<';
+                before = c;
                 // The brace of the body: one inside the parentheses of the parameters is not it.
                 braced |= c == '{' && depth == 0;
                 depth += c is '(' or '[' or '{' ? 1 : c is ')' or ']' or '}' ? -1 : 0;
             }
 
-            if (depth <= 0 && !lines[i].Open && (call || braced || lines[i].Code.TrimEnd().EndsWith(';')))
+            if (depth <= 0 && !lines[i].Open && (call || braced || lines[i].Code.TrimEnd().EndsWith(';')
+                || (arrow && ends?.EndsBody(i, angle) == true)))
             {
                 return i;
             }

@@ -293,6 +293,7 @@ internal static partial class AssertionStatements
             : [TypedDeclaration(), AssignedDeclaration()];
         // Joined once: a file can declare hundreds of methods.
         var code = string.Join('\n', lines.Select(l => l.Code));
+        var ends = LineEnds(lines, path);
         var start = 0;
         for (var i = 0; i < lines.Count; start += lines[i].Code.Length + 1, i++)
         {
@@ -309,7 +310,7 @@ internal static partial class AssertionStatements
                     continue;
                 }
 
-                var body = python ? IndentedBody(lines, i) : Body(code, start + match.Index + match.Length);
+                var body = python ? IndentedBody(lines, i) : Body(code, start + match.Index + match.Length, i, ends);
                 if (body is not null)
                 {
                     result.Add((i, name, body));
@@ -321,6 +322,9 @@ internal static partial class AssertionStatements
         return result;
     }
 
+    private static ScriptLineEnds? LineEnds(List<SourceLine> lines, string path) =>
+        IsScript(path) ? new ScriptLineEnds(lines.ConvertAll(l => (l.Raw, l.Code, l.Open)), path) : null;
+
     private static List<string> IndentedBody(List<SourceLine> lines, int at)
     {
         var indent = lines[at].Code.Length - lines[at].Code.TrimStart().Length;
@@ -330,7 +334,8 @@ internal static partial class AssertionStatements
     }
 
     // The code after the parameter list that starts at or after the position: the braces, or the expression of an arrow. Null without a body.
-    private static List<string>? Body(string text, int at)
+    // "line" is the line of the position, "ends" says where a line break ends an expression, or is null when only a semicolon does.
+    private static List<string>? Body(string text, int at, int line, ScriptLineEnds? ends)
     {
         var i = at;
         if (i < text.Length && text[i] == '(')
@@ -370,6 +375,8 @@ internal static partial class AssertionStatements
         }
 
         var to = from;
+        var angle = false;
+        line += text.AsSpan(at, from - at).Count('\n');
         for (var depth = 0; to < text.Length; to++)
         {
             var c = text[to];
@@ -390,6 +397,17 @@ internal static partial class AssertionStatements
             {
                 break;
             }
+            else if (arrow && c == '\n' && ends is not null)
+            {
+                if (depth == 0 && ends.EndsBody(line, angle))
+                {
+                    break;
+                }
+
+                line++;
+            }
+
+            angle |= c == '<' && depth == 0;
         }
 
         return [.. text[from..to].Split('\n')];
