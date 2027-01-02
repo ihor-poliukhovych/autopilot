@@ -693,7 +693,45 @@ public sealed partial class PoolRunner
                     }
                 }
 
-                foreach (var dependency in info.DependsOn.Where(unmergedBranches.ContainsKey).ToList())
+                // The root of a parked chain a dependency leads to may be published too: its dependents wait for the merge.
+                var roots = new List<string>();
+                foreach (var dependency in info.DependsOn)
+                {
+                    var root = dependency;
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    while (seen.Add(root))
+                    {
+                        var next = parkedBehind.TryGetValue(root, out var behind) ? behind
+                            : rows.TryGetValue(root, out var row) && ParkCodes.CodeOf(row) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(row.Reason)
+                            : null;
+                        if (next is null)
+                        {
+                            break;
+                        }
+
+                        root = next;
+                    }
+
+                    if (root == dependency || unmergedBranches.ContainsKey(root) || pending.Contains(root)
+                        || running.Values.Any(r => r.Id == root) || rows.ContainsKey(root) && !staleParks.Contains(root) || parkedBehind.ContainsKey(root)
+                        || failedIds.Contains(root) || forPerson.Contains(root))
+                    {
+                        if (root != dependency && unmergedBranches.ContainsKey(root))
+                        {
+                            roots.Add(root);
+                        }
+
+                        continue;
+                    }
+
+                    if (await merger.PublishedBranchAsync(root, cancel).ConfigureAwait(false) is { } publishedRoot)
+                    {
+                        unmergedBranches[root] = publishedRoot;
+                        roots.Add(root);
+                    }
+                }
+
+                foreach (var dependency in info.DependsOn.Concat(roots).Where(unmergedBranches.ContainsKey).Distinct(StringComparer.Ordinal).ToList())
                 {
                     if (await merger.IsGoneAsync(dependency, cancel).ConfigureAwait(false))
                     {
