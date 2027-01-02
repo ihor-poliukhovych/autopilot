@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the agents' own full test runs are limited too since [0343](0343-a-full-test-run-of-an-agent-takes-a-test-slot-of-the-machine.md))
 
 ## Date
 

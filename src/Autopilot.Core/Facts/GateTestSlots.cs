@@ -6,14 +6,14 @@ namespace Autopilot.Core.Facts;
 /// Caps how many gate test steps run at once (<c>gate.maxConcurrentTestSteps</c>, ADR 0262). A gate takes a slot before its
 /// test projects start; they still run in parallel inside it. Gates of one process start in the order they asked. With a
 /// <see cref="Folder"/> the limit also holds between processes: a slot is a file in that folder held open with no sharing, so the
-/// operating system frees it when its process ends, however it ends.
+/// operating system frees it when its process ends, however it ends. A full test run of an agent takes a slot too (ADR 0343).
 /// </summary>
 public sealed class GateTestSlots
 {
     /// <summary>The line a gate writes to <c>gate-progress.txt</c> while it waits for a slot.</summary>
     public const string WaitingText = "waiting for another gate's tests";
 
-    /// <summary>The step a pool slot shows while its gate waits for a test slot.</summary>
+    /// <summary>The step a pool slot shows while its gate, or its agent, waits for a test slot.</summary>
     public const string StepName = "waits for a test slot";
 
     /// <summary>The folder of the slot files, inside the workspace folder.</summary>
@@ -233,7 +233,7 @@ public sealed class GateTestSlots
     }
 
     /// <summary>The file held with no sharing, or null when another holder has it. Every other failure is thrown.</summary>
-    private static FileStream? TryHold(string path)
+    public static FileStream? TryHold(string path)
     {
         try
         {
