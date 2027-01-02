@@ -14,7 +14,7 @@ public sealed class WizardSourceJsTests
         var source = new Uri(WwwrootFiles.FullPath("js/wizard-source.js")).AbsoluteUri;
         var nobuild = new Uri(WwwrootFiles.FullPath("js/wizard-nobuild.js")).AbsoluteUri;
         var script = $"const S = await import('{source}'); const N = await import('{nobuild}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, UseShellExecute = false };
         info.ArgumentList.Add("--input-type=module");
         info.ArgumentList.Add("-e");
         info.ArgumentList.Add(script);
