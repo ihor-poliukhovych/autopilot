@@ -119,6 +119,23 @@ public sealed class SignInSettingsTests
     }
 
     [Fact]
+    public async Task The_inbox_offers_to_remove_an_added_sign_in_with_an_ended_plan_and_never_the_default_one()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new ClaudeSignIns(new WorkspaceSettings(ui.Workspace)).AddKeepingDefault("second", Path.Combine(ui.Workspace.Root, "second"));
+        var rotation = new ClaudeSignInRotation(ui.Workspace);
+        rotation.MarkPlanEnded("default");
+        rotation.MarkPlanEnded("second");
+
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+
+        var texts = inbox.EnumerateArray().Where(i => i.GetProperty("kind").GetString() == "sign-in").ToDictionary(i => i.GetProperty("id").GetString()!, i => i.GetProperty("parkReason").GetString()!);
+        Assert.EndsWith("autopilot sign-in remove second.", texts["second"], StringComparison.Ordinal);
+        Assert.DoesNotContain("sign-in remove", texts["default"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_inbox_title_of_an_ended_plan_pause_says_why_and_promises_a_try_only_when_one_is_scheduled()
     {
         var now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);

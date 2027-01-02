@@ -43,7 +43,7 @@ internal static class LimitResumeStart
 
                 if (repeated)
                 {
-                    const string NoRun = "The last start by the start script led to no pool run: the same usage-limit pause is still there. It is started again.";
+                    const string NoRun = "The last start by the start script led to no pool run: the same pause is still there. It is started again.";
                     ScheduleFailureMarkers.Write(workspace.Root, project.Key, ScheduleFailureMarkers.ResumeJob,
                         new ScheduleFailure(now, AppVersion.Current().Display, NoRun));
                     await context.Out.WriteLineAsync(NoRun).ConfigureAwait(false);
