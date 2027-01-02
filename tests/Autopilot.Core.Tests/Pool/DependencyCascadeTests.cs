@@ -62,6 +62,7 @@ public sealed class DependencyCascadeTests : IDisposable
                 Master = _master,
                 Tasks = _tasks,
                 State = _state,
+                Events = new PoolRunEventStore(_workspace, "demo"),
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
@@ -306,6 +307,119 @@ public sealed class DependencyCascadeTests : IDisposable
 
         Assert.Empty(Started);
         AssertParkedBehind("3", "1");
+    }
+
+    [Fact]
+    public async Task A_dependency_that_merged_after_it_was_parked_is_done_and_loses_its_parked_entry()
+    {
+        // Issue 1168: 1 is left for a person, 2 was parked behind it, then 2 lost its dependency and was added again.
+        // 2 merges; 3 (depends on 2) must run, and the old entry of 2 must be gone.
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], []);
+        _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+        _state.Park("1", null, "A test assertion changed.", _clock.GetUtcNow().AddHours(-2), ParkCode.AssertionChanges);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("2");
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2", "3"], Started);
+        Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId is "2" or "3");
+    }
+
+    [Fact]
+    public async Task A_dependency_published_after_it_was_parked_holds_its_dependent_in_the_next_run_until_it_is_merged()
+    {
+        // No integration branch: 2 is published and its pull request is open. The next run must not take the publish for a merge.
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], []);
+        _tasks.UnmergedBranches.Add("autopilot/2");
+        _state.Park("1", null, "A test assertion changed.", _clock.GetUtcNow().AddHours(-2), ParkCode.AssertionChanges);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("2");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId == "2");
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        _pool.Add("3");
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2"], Started);
+        Assert.Equal(["3"], _pool.List().Select(e => e.WorkItemId));
+
+        _tasks.UnmergedBranches.Clear();
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2", "3"], Started);
+    }
+
+    // A workspace of an earlier version: task 2 has a parked entry and was merged or published after it.
+    private void StaleParkOfTwo()
+    {
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], []);
+        _state.Park("2", null, "It failed 2 time(s) and the retries are used up: the tests are red.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        new PoolRunEventStore(_workspace, "demo").Append("earlier-run", PoolRunEvent.TaskMerged, _clock.GetUtcNow().AddHours(-1), "2");
+    }
+
+    [Fact]
+    public async Task A_stale_parked_entry_of_a_published_dependency_does_not_hide_its_open_branch()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        StaleParkOfTwo();
+        _tasks.UnmergedBranches.Add("autopilot/2");
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(Started);
+        Assert.Equal(["3"], _pool.List().Select(e => e.WorkItemId));
+
+        _tasks.UnmergedBranches.Clear();
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["3"], Started);
+    }
+
+    [Fact]
+    public async Task A_dependency_merged_in_this_run_and_then_left_for_a_person_is_not_done()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], []);
+        _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+        _pool.Add("2");
+        _pool.Add("4");
+
+        await RunAsync(id =>
+        {
+            if (id == "4")
+            {
+                _pool.Add("2");
+                _pool.Add("3");
+            }
+
+            var again = id == "2" && Started.Count(s => s == "2") == 2;
+            return Result(id, again ? ImplementOutcome.NotReady : ImplementOutcome.Published);
+        });
+
+        Assert.Equal(["2", "4", "2"], Started);
+        AssertParkedBehind("3", "2");
+    }
+
+    [Fact]
+    public async Task A_dependency_with_a_stale_parked_entry_that_is_left_for_a_person_in_this_run_is_not_done()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        StaleParkOfTwo();
+        _pool.Add("2");
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.NotReady));
+
+        Assert.Equal(["2"], Started);
+        AssertParkedBehind("3", "2");
     }
 
     [Fact]

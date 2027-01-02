@@ -50,7 +50,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
         }
 
         new PushedHeadStore(scope.Workspace, scope.Project.Key).ClearRemoved(id);
-        var added = scope.Pool.Add(id);
+        var added = PoolUnpark.Add(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, id);
         if (added)
         {
             AutoStart(scope, id);
@@ -206,7 +206,7 @@ public sealed partial class PoolOperations(WebUiOptions options)
 
         foreach (var id in add ?? [])
         {
-            scope.Pool.Add(id);   // false when it is already in the pool
+            PoolUnpark.Add(state, scope.Pool, id);   // false when it is already in the pool
         }
 
         List<string> args = [.. options.Program.Arguments, "pool", "run", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];

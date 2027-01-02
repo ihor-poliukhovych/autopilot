@@ -71,6 +71,15 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace, string? pro
             Args(("$m", nameof(PoolRunEvent.TaskMerged)), ("$p", nameof(PoolRunEvent.TaskParked))));
     }
 
+    /// <summary>
+    /// When each task last got a <see cref="PoolRunEvent.TaskMerged"/> event, in any run. The pool records it also for a task
+    /// that is only published and waits for a person to merge it.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> LatestMerges() =>
+        Query("WHERE event = $e AND task_id IS NOT NULL" + Scope, PoolRunEvent.TaskMerged)
+            .GroupBy(e => e.TaskId!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Max(e => e.At), StringComparer.Ordinal);
+
     private IReadOnlyList<PoolRunEventRecord> Query(string where, PoolRunEvent kind)
     {
         using var connection = workspace.Open();

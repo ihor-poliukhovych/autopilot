@@ -173,6 +173,11 @@ public sealed partial class PoolRunner
                                 unmergedBranches.Remove(doneId);
                             }
 
+                            // Merged or published, the task is not parked any more: an old parked entry left here would hide
+                            // the published branch from the next run.
+                            state?.RemoveParked(doneId);
+                            parkedBehind.Remove(doneId);
+
                             // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.
                             Record(PoolRunEvent.TaskMerged, doneId, outcome.Message);
                             await ReleaseCheckAsync().ConfigureAwait(false);

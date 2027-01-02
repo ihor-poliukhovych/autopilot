@@ -53,6 +53,12 @@ public sealed class BackendCommandTests : IDisposable
 
         Assert.Contains("Added 1.", (await RunAsync("pool", "add", "1", "2", "3", "--project", "demo")).Out);
         Assert.Contains("already in the pool", (await RunAsync("pool", "add", "2", "--project", "demo")).Out);
+        Assert.Equal(0, (await RunAsync("pool", "remove", "3", "--project", "demo")).Exit);
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(WorkspacePath), "demo");
+        state.Park("3", null, "old reason", DateTimeOffset.UtcNow);
+        Assert.Contains(state.Parked(), p => p.WorkItemId == "3");
+        Assert.Contains("Added 3.", (await RunAsync("pool", "add", "3", "--project", "demo")).Out);
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "3");
         Assert.Equal(0, (await RunAsync("pool", "move", "3", "1", "--project", "demo")).Exit);
         using var json = JsonDocument.Parse((await RunAsync("pool", "list", "--json", "--project", "demo")).Out);
         Assert.Equal(["3", "1", "2"], json.RootElement.EnumerateArray().Select(e => e.GetProperty("workItemId").GetString()));

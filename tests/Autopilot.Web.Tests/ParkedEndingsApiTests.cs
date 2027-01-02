@@ -84,6 +84,31 @@ public sealed class ParkedEndingsApiTests
         Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "1");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Adding_a_parked_task_to_the_pool_takes_its_parked_entry_away_but_approves_no_held_assertion(bool byGroupRun)
+    {
+        var (ui, tasks, state) = await ParkedAsync();
+        await using var _ui = ui;
+        tasks.Add("group"); // 2
+        tasks.SetParent(1, 2);
+        var change = new Autopilot.Core.Gate.AssertionChange("tests/OldTests.cs", "Assert.Equal(3, X.Count);", "Assert.Equal(4, X.Count);");
+        var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(ui.Workspace.ProjectFolder("demo"));
+        approvals.Hold("1", "abc123", [change], DateTimeOffset.UtcNow);
+        state.Park("1", "other", Autopilot.Core.Gate.AssertionApprovals.HoldReason([change]), DateTimeOffset.UtcNow, ParkCode.AssertionChanges);
+
+        var (status, _) = byGroupRun
+            ? await ui.PostAsync("/api/projects/demo/pool/group/2/run", new { })
+            : await ui.PostAsync("/api/projects/demo/pool", new { id = "1" });
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, status);
+        Assert.Contains(new PoolService(ui.Workspace, "demo").List(), e => e.WorkItemId == "1");
+        Assert.Empty(state.Parked());
+        Assert.NotNull(approvals.Pending("1"));
+        Assert.NotEmpty(Autopilot.Core.Gate.AssertionApprovals.Unapproved([change], "1", null, approvals));
+    }
+
     [Fact]
     public async Task Retry_with_a_note_adds_the_comment_resets_the_retries_and_the_card_leaves()
     {
