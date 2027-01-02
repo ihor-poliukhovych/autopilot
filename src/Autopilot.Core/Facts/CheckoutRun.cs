@@ -40,9 +40,10 @@ public sealed record CheckoutRun(
     /// <summary>
     /// The named cause when this run failed because of the computer it ran on, else null (ADR 0346): its test host crashed, or a test
     /// that stands as failed met the inotify limit or the limit of open files. Such a run says nothing about the code.
+    /// Null for a run of only the failing tests: it is checked when it is read, and it keeps no report here, so its output must not be searched.
     /// </summary>
     public string? Environment =>
-        Test is { TimedOut: true } ? null
+        Test is { TimedOut: true } || BaseSource == GateFactsCollector.FilteredSource ? null
         : Counts.HostCrashed || (!Counts.Found && Test is { Succeeded: false } && BaseRunProof.SaysHostCrashed(Test.Output)) ? BaseRunProof.HostCrashCause
         : Counts.FailedDetails?.FirstOrDefault(d => d.Environment is not null
             && Counts.FailedNames?.Any(n => GateFactsCollector.SameTest(n, d.Name)) != false)?.Environment;

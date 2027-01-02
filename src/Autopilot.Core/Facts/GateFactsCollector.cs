@@ -266,6 +266,19 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         string? results = null;
+        // The first failure from the environment. Without a usable result from the repeat it still holds the change (ADR 0346).
+        string? met = null;
+        IReadOnlyList<BaseTestResult>? NoResult()
+        {
+            if (met is null)
+            {
+                return null;
+            }
+
+            log.AppendLine($"== gate-basetests: infrastructure failure: {met}, and the repeat gave no usable result, so nothing proves the change");
+            return All(BaseTestOutcome.EnvironmentOnBase);
+        }
+
         try
         {
             while (true)
@@ -329,10 +342,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             Directory.CreateDirectory(results);
             var started = DateTime.UtcNow.AddSeconds(-2);
             var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
-            var (passed, ran, environment) = await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false);
+            var (passed, ran, environment) = await RunClassesOnBaseAsync(qualified, path, results, cause => met ??= cause, log, ct).ConfigureAwait(false);
             if (passed is not { } succeeded)
             {
-                return null;
+                return NoResult();
             }
 
             if (environment is not null)
@@ -346,14 +359,9 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var failed = counts.FailedNames ?? TrxTestCounts.FailedTests(ran, started);
             if (failed.Count == 0 && (!counts.Found || !succeeded))
             {
-                if (environment is not null)
-                {
-                    return All(BaseTestOutcome.EnvironmentOnBase);
-                }
-
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
                 log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
-                return null;
+                return NoResult();
             }
 
             var filtered = BaseTestCommand.Filter is not null;
@@ -362,7 +370,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.AppendLine($"== gate-basetests: the step failed, so the run was not possible: {ex.Message}");
-            return null;
+            return NoResult();
         }
         finally
         {
@@ -483,7 +491,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         : testCommand;
 
     private const string FreshSource = "a fresh run of this gate";
-    private const string FilteredSource = "a run of only the branch's failing tests on the base";
+    internal const string FilteredSource = "a run of only the branch's failing tests on the base";
     private const string SharedSource = "the run of another task for the same base";
     private static string CacheSource(string tree) => $"the cache for base tree {tree[..Math.Min(12, tree.Length)]}";
 
