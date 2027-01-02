@@ -49,6 +49,7 @@ public static class DiffLineOperations
                 runId,
                 branch = run.Branch,
                 baseBranch = baseName,
+                head = head.Commit,
                 added = files.Sum(f => f.Added),
                 removed = files.Sum(f => f.Removed),
                 files,

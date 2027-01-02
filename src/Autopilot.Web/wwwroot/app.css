@@ -2898,6 +2898,29 @@ button.more { font-size: 12px; }
 .lc-change .lc-lost { margin-bottom: var(--sp-12); }
 .lc-change .lc-lost .lc-card, .lc-change .lc-lost .lc-editor { margin-left: 0; margin-right: 0; }
 .lc-change .lc-lost .lc-where { overflow-wrap: anywhere; }
+/* A very big change: folders with counts, a field that finds a file, and each file loaded when opened. */
+.lc-change .lc-big { min-width: 0; }
+.lc-change .lc-big .banner { margin-bottom: var(--sp-12); }
+.lc-change .lc-find { display: block; width: 100%; max-width: 420px; margin-bottom: var(--sp-12); box-sizing: border-box; }
+.lc-change .lc-big-group { border-top: 1px solid var(--line); }
+.lc-change .lc-big-folder, .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-height: 0; padding: 9px 6px; border: 0; border-radius: 0; background: transparent; color: var(--text); font: 12.5px/1.4 var(--mono); text-align: left; white-space: normal; cursor: pointer; }
+.lc-change .lc-big-folder { font-weight: 600; }
+.lc-change .lc-big-link { padding-left: 24px; color: var(--blue); }
+.lc-change .lc-big-more, .lc-change .lc-more { padding-left: 24px; color: var(--blue); font-family: var(--sans); }
+.lc-change .lc-more { width: 100%; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--sel); }
+.lc-change .lc-big-folder:hover, .lc-change .lc-big-link:hover, .lc-change .lc-big-more:hover, .lc-change .lc-more:hover { background: var(--raised); }
+.lc-change .lc-big-folder:focus-visible, .lc-change .lc-big-link:focus-visible, .lc-change .lc-big-more:focus-visible, .lc-change .lc-more:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.lc-change .lc-big-dir { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.lc-change .lc-big-count { flex: none; color: var(--muted); font: 12px/1.4 var(--sans); }
+.lc-change .lc-big-folder .lc-counts, .lc-change .lc-big-link .lc-counts { margin-left: auto; }
+.lc-change .lc-big-file { border-top: 1px solid var(--line-soft); }
+.lc-change .lc-big-body { margin: 0 0 var(--sp-8) 24px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+@media (max-width: 640px) {
+  .lc-change .lc-big-folder, .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { min-height: var(--h-touch); }
+  .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { padding-left: 12px; }
+  .lc-change .lc-big-body { margin-left: 0; }
+  .lc-change .lc-find { max-width: none; min-height: var(--h-touch); }
+}
 .lc-mark-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 11px/18px var(--sans); color: var(--muted); }
 .lc-mark-chip.new { color: var(--green); border-color: var(--green); }
 .lc-mark-chip.deleted { color: var(--red); border-color: var(--red); }

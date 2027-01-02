@@ -57,6 +57,15 @@ globalThis.fetch = async (url, options) => {
     const only = id === 'whole' ? diff.files : [{ ...diff.files[0], path: 'src/Step.cs', oldPath: 'src/Step.cs' }];
     return reply({ scope: id, scopes: [{ id: 'whole', label: 'Whole branch' }, { id: 'implement', label: 'Implement/Fix' }], diff: 'RAW GIT TEXT', truncated: false, files: only });
   }
+  if (method === 'GET' && path.includes('/diff-context?')) {
+    const u = new URL(path, 'http://x').searchParams;
+    const first = Number(u.get('first')); const last = Number(u.get('last'));
+    return reply({ path: u.get('path'), from: first, kind: 'text', total: 60, lines: Array.from({ length: last - first + 1 }, (_, i) => `text ${first + i}`) });
+  }
+  if (method === 'GET' && path.includes('/diff-file?')) {
+    const u = new URL(path, 'http://x').searchParams;
+    return reply({ path: u.get('path'), oldPath: u.get('path'), added: 1, removed: 0, hunks: [{ header: '@@ -1,1 +1,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 2, text: 'loaded ' + u.get('path') }] }] });
+  }
   if (method === 'GET' && path.includes('/rework-state')) return reply(server.state);
   if (method === 'POST' && path.endsWith('/line-comments')) {
     const saved = comment({ file: body.file, side: body.side, line: body.line, text: body.text.trim() });
@@ -531,6 +540,229 @@ if (scenario === 'scope-fails') {
   linesFail = true;
   const branchGone = snap(await open());
   console.log(JSON.stringify({ noBase, bothFail, afterRetry, cut, nothingFits, wholeCut, wholeNothingFits, wholeCutFails, branchGone }));
+}
+
+if (scenario === 'unchanged-lines') {
+  const ln = (kind, o, n, text) => ({ kind, oldNumber: o, newNumber: n, text });
+  const two = { path: 'src/X.cs', oldPath: 'src/X.cs', added: 2, removed: 1, newLineCount: 60, hunks: [
+    { header: '@@ -10,3 +10,3 @@', lines: [ln('ctx', 10, 10, 'a'), ln('del', 11, null, 'b'), ln('add', null, 11, 'B'), ln('ctx', 12, 12, 'c')] },
+    { header: '@@ -48,2 +50,3 @@', lines: [ln('ctx', 48, 50, 'd'), ln('add', null, 51, 'e'), ln('add', null, 52, 'f')] },
+  ] };
+  const root = await mountChange([two, oneLine('src/New.cs', { isNew: true })]);
+  const buttons = () => all(root, '[data-action="lc-more"]');
+  const before = buttons().map(b => b.textContent);
+  buttons()[1].click();
+  await wait();
+  const between = all(root, '.lc-row').filter(r => r.querySelector('.lc-code').textContent.startsWith('text ')).map(r => [...all(r, '.lc-no').map(t => t.textContent), r.querySelector('.lc-code').textContent]);
+  const afterLoad = buttons().map(b => b.textContent);
+  const asked = server.calls.filter(c => c.path.includes('/diff-context')).map(c => c.path.split('?')[1]);
+  // The last hunk adds a line, so the old numbers after it are one less than the new ones plus the earlier offset.
+  buttons()[1].click();
+  await wait();
+  const tail = all(root, '.lc-row').filter(r => r.querySelector('.lc-code').textContent === 'text 53').map(r => all(r, '.lc-no').map(t => t.textContent));
+  console.log(JSON.stringify({ before, between: [between[0], between.at(-1), between.length], afterLoad, asked, tail }));
+}
+
+// A file that is folded away or filtered out stays in the page with `hidden`: what a person sees are the others.
+const isSeen = (root, el) => { for (let n = el; n && n !== root; n = n.parentNode) if (n.hidden) return false; return true; };
+const seenLinks = root => all(root, '[data-action="lc-big-file"]').filter(b => isSeen(root, b));
+const bigEntry = (path, over = {}) => ({ path, oldPath: path, added: 1, removed: 0, hunks: [], folded: true, ...over });
+const mountBig = async (files, options = {}) => {
+  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files, large: true, ...options.data }, canComment: true, scope: 'whole', reload: options.reload });
+  document.body.append(root);
+  await wait();
+  return root;
+};
+const folderButton = (root, dir) => all(root, '[data-action="lc-big-folder"]').find(b => b.getAttribute('data-dir') === dir);
+const fileButton = (root, path) => all(root, '[data-action="lc-big-file"]').find(b => b.getAttribute('data-file') === path);
+const plusIn = (root, path, line) => all(root, '[data-action="lc-add"]').find(b => b.getAttribute('data-key') === m.lineKey(path, 'new', line));
+const textOf = root => all(root, '.lc-text').map(a => [a.value, isSeen(root, a)]);
+// Opens a file of a very big change and types a comment on its line 2 without saving it.
+const typeUnsaved = async (root, dir, path) => {
+  folderButton(root, dir).click();
+  fileButton(root, path).click();
+  await wait();
+  plusIn(root, path, 2).click();
+  typeInto(root.querySelector('.lc-text'), 'Not saved yet.');
+  await wait();
+};
+
+if (scenario === 'unsaved-reopened-file') {
+  const root = await mountBig([bigEntry('src/A.cs'), bigEntry('src/B.cs')]);
+  await typeUnsaved(root, 'src', 'src/A.cs');
+  fileButton(root, 'src/A.cs').click();
+  const closed = textOf(root);
+  fileButton(root, 'src/A.cs').click();
+  await wait();
+  console.log(JSON.stringify({ closed, reopened: textOf(root), reads: server.calls.filter(c => c.path.includes('/diff-file')).length }));
+}
+
+if (scenario === 'unsaved-folded-away') {
+  const root = await mountBig([bigEntry('src/A.cs'), bigEntry('lib/B.cs')]);
+  await typeUnsaved(root, 'src', 'src/A.cs');
+  folderButton(root, 'src').click();
+  const folded = textOf(root);
+  // Another "+" finds the unsaved text, opens its folder and gives it the focus; no second editor replaces it.
+  folderButton(root, 'lib').click();
+  fileButton(root, 'lib/B.cs').click();
+  await wait();
+  plusIn(root, 'lib/B.cs', 2).click();
+  const afterFolder = { texts: textOf(root), focus: document.activeElement === root.querySelector('.lc-text') };
+  typeInto(q(root, 'lc-find'), 'b.cs');
+  const filtered = textOf(root);
+  plusIn(root, 'lib/B.cs', 2).click();
+  console.log(JSON.stringify({ folded, afterFolder, filtered, afterFilter: { texts: textOf(root), focus: document.activeElement === root.querySelector('.lc-text'), query: q(root, 'lc-find').value } }));
+}
+
+if (scenario === 'unsaved-in-a-gap') {
+  const ctx = (o, n) => ({ kind: 'ctx', oldNumber: o, newNumber: n, text: 'c' });
+  const root = await mountChange([{ path: 'src/X.cs', oldPath: 'src/X.cs', added: 0, removed: 0, hunks: [
+    { header: '@@ -1,1 +1,1 @@', lines: [ctx(1, 1)] }, { header: '@@ -900,1 +900,1 @@', lines: [ctx(900, 900)] }] }]);
+  action(root, 'lc-more').click();
+  await wait();
+  plusIn(root, 'src/X.cs', 10).click();
+  typeInto(root.querySelector('.lc-text'), 'Not saved yet.');
+  const left = action(root, 'lc-more').textContent;
+  action(root, 'lc-more').click();
+  await wait();
+  const numbers = all(root, '.lc-row').map(r => Number(all(r, '.lc-no')[1].textContent));
+  console.log(JSON.stringify({ left, texts: textOf(root), rows: numbers.length, inOrder: numbers.every((n, i) => n === i + 1), more: !!action(root, 'lc-more') }));
+}
+
+if (scenario === 'big-comments') {
+  server.state = { ...server.state, comments: [comment({ text: 'On a changed line.' }), comment({ line: 500, text: 'Line is gone.' }), comment({ file: 'src/B.cs', reworkJobId: 'j1', text: 'Sent before.' })] };
+  const root = await mountBig([bigEntry('src/A.cs'), bigEntry('src/B.cs'), bigEntry('lib/C.cs')]);
+  const mark = el => el.querySelector('.lc-has').textContent;
+  const snap = () => ({ lost: lostOf(root).map(c => c.querySelector('.lc-body')?.textContent ?? 'editor'), src: mark(folderButton(root, 'src')), lib: mark(folderButton(root, 'lib')), a: mark(fileButton(root, 'src/A.cs')), b: mark(fileButton(root, 'src/B.cs')),
+    drawn: all(root, '[data-part="lc-comment"]').length, texts: textOf(root).map(t => t[0]) });
+  const before = snap();
+  // The comment is being edited in the list when its file is opened: the same editor moves under the line.
+  action(lostOf(root)[0], 'lc-edit').click();
+  typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+  folderButton(root, 'src').click();
+  fileButton(root, 'src/A.cs').click();
+  await wait();
+  const loaded = { ...snap(), under: !!fileButton(root, 'src/A.cs').parentNode.querySelector('.lc-text') };
+  action(root, 'lc-cancel').click();
+  fileButton(root, 'src/A.cs').click();
+  await tick();
+  server.state = { ...server.state, comments: [...server.state.comments, comment({ file: 'lib/C.cs', text: 'New.' })] };
+  await tick();
+  console.log(JSON.stringify({ before, loaded, closedAndRedrawn: snap() }));
+}
+
+if (scenario === 'gap-comments') {
+  const ln = n => ({ kind: 'ctx', oldNumber: n, newNumber: n, text: 'c' });
+  server.state = { ...server.state, comments: [comment({ file: 'src/X.cs', line: 5, text: 'On an unchanged line.' })] };
+  const root = await mountChange([{ path: 'src/X.cs', oldPath: 'src/X.cs', added: 0, removed: 0, hunks: [{ header: '@@ -10,1 +10,1 @@', lines: [ln(10)] }] }]);
+  const snap = () => ({ lost: lostOf(root).length, head: q(root, 'lc-has').textContent, drawn: all(root, '[data-part="lc-comment"]').length });
+  const before = snap();
+  action(root, 'lc-more').click();
+  await wait();
+  console.log(JSON.stringify({ before, after: snap(), title: !!q(root, 'lc-lost') }));
+}
+
+if (scenario === 'branch-moved') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const real = globalThis.fetch;
+  const answer = (status, data) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(data) });
+  const two = { ...oneLine('src/A.cs'), hunks: [{ header: '@@ -10,1 +10,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 11, text: 'x' }] }] };
+  let head = 'aaa'; let large = false; let noBase = false;
+  globalThis.fetch = async (url, options) => {
+    const u = new URL(String(url), 'http://x');
+    if (u.pathname.endsWith('/diff') && noBase) return answer(404, { error: 'Run 7 has no base commit to compare with.' });
+    if (u.pathname.endsWith('/diff-lines')) return answer(200, { files: [two] });
+    if (u.pathname.endsWith('/diff')) return answer(200, { scope: 'whole', scopes: [{ id: 'whole', label: 'Whole branch' }], diff: '', truncated: false, files: large ? [bigEntry('src/A.cs')] : [two], large, head });
+    if (/\/diff-(file|context)$/.test(u.pathname) && u.searchParams.get('head') !== head) { server.calls.push({ path: u.pathname + u.search }); return answer(409, { error: 'The branch of this run has changed.' }); }
+    return real(url, options);
+  };
+  const open = async () => { const block = p.rawDiff('demo', { id: 7, workItemId: '5' }); document.body.append(block); await wait(); return block; };
+  const block = await open();
+  plusIn(block, 'src/A.cs', 11).click();
+  typeInto(block.querySelector('.lc-text'), 'Not saved yet.');
+  head = 'bbb';
+  action(block, 'lc-more').click();
+  await wait();
+  const gap = { text: q(block, 'lc-moved').textContent, sent: new URL(server.calls.at(-1).path, 'http://x').searchParams.get('head') };
+  action(block, 'lc-reload').click();
+  await wait();
+  const kept = { texts: textOf(block).map(t => t[0]), toast: toasts.textContent, still: !!q(block, 'lc-moved') };
+  action(block, 'lc-cancel').click();
+  action(block, 'lc-more').click();
+  await wait();
+  action(block, 'lc-reload').click();
+  await wait();
+  action(block, 'lc-more').click();
+  await wait();
+  const reloaded = { moved: !!q(block, 'lc-moved'), rows: all(block, '.lc-row').length };
+  large = true;
+  const bigBlock = await open();
+  head = 'ccc';
+  folderButton(bigBlock, 'src').click();
+  fileButton(bigBlock, 'src/A.cs').click();
+  await wait();
+  const file = q(bigBlock, 'lc-moved').textContent;
+  action(bigBlock, 'lc-reload').click();
+  await wait();
+  folderButton(bigBlock, 'src').click();
+  fileButton(bigBlock, 'src/A.cs').click();
+  await wait();
+  const fileAfter = all(bigBlock, '.lc-code').map(c => c.textContent);
+  noBase = true;
+  const fallback = await open();
+  console.log(JSON.stringify({ gap, kept, reloaded, file, fileAfter, fallback: { boxes: all(fallback, '.lc-box').length, more: !!action(fallback, 'lc-more') } }));
+}
+
+if (scenario === 'big-find-and-rename') {
+  const root = await mountBig([bigEntry('src/New.cs', { oldPath: 'src/Old.cs' })]);
+  const find = q(root, 'lc-find');
+  find.focus();
+  typeInto(find, 'new');
+  document.activeElement = null; // a browser takes the focus from an element that a drawing moves
+  find.focus();
+  server.state = { ...server.state, comments: [comment()] };
+  await tick();
+  // No text node "null" may come from an empty part of a file's box.
+  seenLinks(root)[0].click();
+  await wait();
+  console.log(JSON.stringify({ focus: document.activeElement === q(root, 'lc-find'), value: q(root, 'lc-find').value, rename: seenLinks(root)[0].querySelector('.lc-path').textContent,
+    body: root.querySelector('.lc-big-body').textContent }));
+}
+
+if (scenario === 'big-change') {
+  const folded = (path, over = {}) => ({ path, oldPath: path, added: 2, removed: 1, hunks: [], folded: true, ...over });
+  const api = Array.from({ length: 24 }, (_, i) => folded(`src/Api/Controllers/C${String(i).padStart(2, '0')}.cs`));
+  const files = [folded('README.md'), folded('docs/guide.md'), ...api, folded('src/Api/logo.png', { isBinary: true }), folded('src/Api/Big.cs', { tooBig: true, added: 3000 })];
+  const root = m.changedLines('demo', { id: 7, workItemId: '5' }, { layout: 'change', data: { files, large: true }, canComment: true, scope: 'whole' });
+  document.body.append(root);
+  await wait();
+  const dirs = () => all(root, '[data-action="lc-big-folder"]').map(b => [b.getAttribute('data-dir'), b.querySelector('.lc-big-dir').textContent, b.querySelector('.lc-big-count').textContent, b.querySelector('.lc-counts').textContent]);
+  const links = () => seenLinks(root);
+  const folders = dirs();
+  const note = q(root, 'lc-big-note').textContent;
+  const fileCalls = () => server.calls.filter(c => c.path.includes('/diff-file')).map(c => c.path.split('?')[1]);
+  const asked0 = fileCalls().length;
+  all(root, '[data-action="lc-big-folder"]').find(b => b.getAttribute('data-dir') === 'src/Api').click();
+  const shown = links().length;
+  const moreButton = action(root, 'lc-big-more').textContent;
+  action(root, 'lc-big-more').click();
+  const shownAll = links().length;
+  const find = q(root, 'lc-find');
+  typeInto(find, 'c07');
+  const filtered = links().map(b => b.getAttribute('data-file'));
+  links()[0].click();
+  await wait();
+  const loaded = { calls: fileCalls(), rows: all(root, '.lc-code').map(c => c.textContent) };
+  const notes = [];
+  for (const name of ['logo', 'big.cs']) {
+    typeInto(find, name);
+    links()[0].click();
+    await wait();
+    notes.push(...all(root, '[data-part="lc-file-note"]').map(n => n.textContent));
+  }
+  typeInto(find, 'nothing-like-this');
+  const none = q(root, 'lc-big-none')?.textContent;
+  console.log(JSON.stringify({ note, folders, asked0, shown, moreButton, shownAll, filtered, loaded, callsAfter: fileCalls().length, notes, none }));
 }
 
 if (scenario === 'folds-of-another-list') {
