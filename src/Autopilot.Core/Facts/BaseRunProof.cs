@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 /// <summary>
 /// Whether one test command of a small base run in the extra test slot proves something about the code, so it counts at once
 /// (ADR 0290): it passed, every failed test failed on an assertion, or a C# compile error stopped the build of the tests. A busy
-/// computer can cause every other failure. When in doubt the answer is no, and the run is repeated in the normal queue.
+/// computer can cause every other failure. When in doubt the answer is no, and the run is repeated (ADR 0347).
 /// </summary>
 internal static partial class BaseRunProof
 {
@@ -20,19 +20,9 @@ internal static partial class BaseRunProof
     /// <summary>Null when the command proves something about the code, else the rule that refused it, with the first line of the message it refused.</summary>
     public static string? WhyNot(ProcessResult test, string results)
     {
-        if (test.TimedOut)
+        if (BreakSign(test) is { } sign)
         {
-            return "the run timed out";
-        }
-
-        if (BrokenRun().Match(test.Output) is { Success: true } broken)
-        {
-            return $"the test run crashed or was aborted: {LineAt(test.Output, broken.Index)}";
-        }
-
-        if (LoadBuildError().Match(test.Output) is { Success: true } build)
-        {
-            return $"an error of the build tools or of a file they could not use: {LineAt(test.Output, build.Index)}";
+            return sign;
         }
 
         var files = Directory.Exists(results) ? Directory.GetFiles(results, "*.trx", SearchOption.AllDirectories) : [];
@@ -69,6 +59,24 @@ internal static partial class BaseRunProof
         }
 
         return CompileError().IsMatch(test.Output) ? null : "the command failed without a failed test or a compile error";
+    }
+
+    /// <summary>The sign that a command did not run its tests to the end, else null: a timeout, a broken or aborted run, an error of the build tools.</summary>
+    public static string? BreakSign(ProcessResult test)
+    {
+        if (test.TimedOut)
+        {
+            return "the run timed out";
+        }
+
+        if (BrokenRun().Match(test.Output) is { Success: true } broken)
+        {
+            return $"the test run crashed or was aborted: {LineAt(test.Output, broken.Index)}";
+        }
+
+        return LoadBuildError().Match(test.Output) is { Success: true } build
+            ? $"an error of the build tools or of a file they could not use: {LineAt(test.Output, build.Index)}"
+            : null;
     }
 
     private static string LineAt(string text, int index)

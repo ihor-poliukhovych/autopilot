@@ -65,7 +65,7 @@ public sealed partial class GateFactsCollector
     /// Runs one gate command and tells the gate's <see cref="GateProgress"/> (when there is one) that it started and how it
     /// ended, so the run log and the pool status show what the gate is doing while it runs.
     /// </summary>
-    private async Task<T> Tracked<T>(string label, string step, string command, Func<Task<T>> run, Func<T, string> outcome)
+    private async Task<T> Tracked<T>(string label, string step, string command, Func<Task<T>> run, Func<T, string> outcome, TimeSpan? limit = null)
     {
         var progress = GateProgress.Current;
         if (progress is null)
@@ -79,7 +79,7 @@ public sealed partial class GateFactsCollector
             progress.CheckStarted(step == "build" ? GateCheckLog.Builds : GateCheckLog.Tests);
         }
 
-        var started = progress.Started(label, step, command, CommandTimeout);
+        var started = progress.Started(label, step, command, limit ?? CommandTimeout);
         var ended = "stopped";
         try
         {

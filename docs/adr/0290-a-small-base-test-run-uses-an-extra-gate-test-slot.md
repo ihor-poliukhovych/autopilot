@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the rule that a run which proves nothing is repeated in the normal queue is replaced by [0347](0347-a-run-in-the-extra-slot-that-proves-nothing-is-repeated-there-at-once.md))
 
 ## Date
 
