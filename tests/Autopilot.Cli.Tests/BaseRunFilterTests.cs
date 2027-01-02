@@ -41,7 +41,7 @@ public sealed class BaseRunFilterTests
             var named = command.Contains("FullyQualifiedName~", StringComparison.Ordinal);
             var failed = tests.Where(FailOnBase.Contains).ToList();
             var leaf = Display ?? "Works";
-            var results = named ? tests.Select(c => ($"{(MethodOnly ? string.Empty : $"Demo.Tests.{c}.")}{leaf}", failed.Contains(c) ? "Failed" : "Passed", c)) : [("Demo.Tests.Old.Works", "Passed", "Old")];
+            var results = named ? tests.Select(c => ($"{(MethodOnly || Display is not null ? string.Empty : $"Demo.Tests.{c}.")}{leaf}", failed.Contains(c) ? "Failed" : "Passed", c)) : [("Demo.Tests.Old.Works", "Passed", "Old")];
             var folder = FakeLauncher.ResultsFolder(command);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "result.trx"), $"""
