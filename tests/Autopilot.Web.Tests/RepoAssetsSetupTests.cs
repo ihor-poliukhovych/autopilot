@@ -162,7 +162,7 @@ public sealed class RepoAssetsSetupTests
     {
         var module = new Uri(WwwrootFiles.FullPath("js/repoassets-model.js")).AbsoluteUri;
         var script = $"import * as m from '{module}'; console.log(JSON.stringify({expression}));";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, UseShellExecute = false };
         info.ArgumentList.Add("--input-type=module");
         info.ArgumentList.Add("-e");
         info.ArgumentList.Add(script);
