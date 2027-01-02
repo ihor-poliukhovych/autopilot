@@ -84,12 +84,16 @@ code for this, and `Path.Combine(Path.GetTempPath(), "autopilot-tests", ...)` st
 - **The end of a run** deletes the folder after the last test (`TestHostFramework`), whatever the tests left in it. A test
   class still deletes what it makes: a run creates thousands of folders, and without that they would all stay until its end.
 - **A stopped run** leaves its folder, and the next test host deletes it. A host holds a lock on `h-....lock` while it
-  runs, and only a folder whose lock is free is deleted, so runs in other worktrees are safe (`OwnedHostFolder`).
+  runs, and only a folder whose lock is free is deleted, so runs in other worktrees are safe (`OwnedHostFolder`). Only
+  names of exactly that form are deleted, and nothing when `autopilot-tests` is a link.
+- **Folders of older builds** (`autopilot-tests/templates-<process id>-...`, `autopilot-tasks-<process id>-...`) have no
+  lock. They are deleted when no process with that id runs; one whose id is in use again stays. All other old folders stay.
 - **Shared on purpose:** `NUGET_SCRATCH` points at NuGet's normal scratch folder, because the locks of the user's package
   cache are in it.
 - **Not covered:** a child process that the product starts with a clean environment gets no `TMPDIR` on Linux
   (`ChildEnvironment`), so it writes to the system's temp folder.
-- **Keep names short.** A Unix socket path ends at 107 characters, and many Windows programs stop at 259.
+- **Keep names short.** A socket path ends at 107 characters on Linux and at about 103 on macOS, and many Windows programs
+  stop at 259.
 - **A server that outlives the run** loses its temp folder. A test that builds a real project switches off the MSBuild
   node reuse and the shared compiler, as the gate does.
 

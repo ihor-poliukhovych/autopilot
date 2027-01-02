@@ -41,6 +41,8 @@ public sealed class OwnedHostFolder : IDisposable
         FileStream? held = null;
         try
         {
+            // A relative temp path would point elsewhere, and the folder would stay, once a test changes the current folder.
+            path = System.IO.Path.GetFullPath(path);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
             held = TryLock(path + LockSuffix, FileMode.OpenOrCreate);
             if (held is null) return null;
@@ -67,16 +69,19 @@ public sealed class OwnedHostFolder : IDisposable
     }
 
     /// <summary>
-    /// Deletes the folders next to this one that start with <paramref name="prefix"/> and whose host has ended, and
-    /// their lock files. Never touches the folder of a running host and never throws.
+    /// Deletes the folders next to this one that a host with <paramref name="prefix"/> made and whose host has ended, and
+    /// their lock files. Never touches the folder of a running host or a name that no host makes, deletes nothing when the
+    /// parent folder is a link, and never throws.
     /// </summary>
     public int DeleteAbandoned(string prefix)
     {
         var deleted = 0;
         var parent = System.IO.Path.GetDirectoryName(Path)!;
+        if (HostFolders.IsLink(parent)) return 0;
+
         foreach (var folder in List(() => Directory.GetDirectories(parent, prefix + "*")))
         {
-            if (HostFolders.IsLink(folder)) continue;
+            if (!HostFolders.IsHostName(System.IO.Path.GetFileName(folder), prefix) || HostFolders.IsLink(folder)) continue;
 
             using var held = TryLock(folder + LockSuffix, FileMode.OpenOrCreate);
             if (held is null) continue;
@@ -89,7 +94,8 @@ public sealed class OwnedHostFolder : IDisposable
         // take the place of the lock that a starting host is about to hold.
         foreach (var file in List(() => Directory.GetFiles(parent, prefix + "*" + LockSuffix)))
         {
-            if (Directory.Exists(file[..^LockSuffix.Length])) continue;
+            var folder = file[..^LockSuffix.Length];
+            if (!HostFolders.IsHostName(System.IO.Path.GetFileName(folder), prefix) || Directory.Exists(folder)) continue;
 
             using var held = TryLock(file, FileMode.Open);
             if (held is not null) Release(held);
@@ -119,7 +125,8 @@ public sealed class OwnedHostFolder : IDisposable
         }
     }
 
-    private static FileStream? TryLock(string file, FileMode mode)
+    /// <summary>An exclusive lock on the file, or null. <paramref name="opened"/> lets a test act between opening and checking.</summary>
+    internal static FileStream? TryLock(string file, FileMode mode, Action? opened = null)
     {
         FileStream stream;
         try
@@ -130,6 +137,8 @@ public sealed class OwnedHostFolder : IDisposable
         {
             return null; // Held by its host, or by another host that cleans up at this moment.
         }
+
+        opened?.Invoke();
 
         // Opening and locking are two steps on Linux: another host may have deleted the file between them, and then this
         // lock is on a file that nobody else can see.

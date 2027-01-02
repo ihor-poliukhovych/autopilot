@@ -8,7 +8,7 @@ namespace Autopilot.TestSupport;
 /// </summary>
 public static class TestTempRoot
 {
-    /// <summary>Short on purpose: Unix socket paths end at 107 characters and many Windows paths at 259.</summary>
+    /// <summary>Short on purpose: socket paths end at 107 characters on Linux (about 103 on macOS), many Windows paths at 259.</summary>
     public const string Prefix = "h-";
 
     private static readonly string[] Variables = OperatingSystem.IsWindows() ? ["TMP", "TEMP"] : ["TMPDIR"];
@@ -33,7 +33,7 @@ public static class TestTempRoot
         {
             if (_folder is not null) return;
 
-            var temp = Path.GetTempPath();
+            var temp = Path.GetFullPath(Path.GetTempPath());
             var parent = Path.Combine(temp, "autopilot-tests");
 
             // A host that runs its tests twice gets the same path again: test classes keep temp paths in static fields.

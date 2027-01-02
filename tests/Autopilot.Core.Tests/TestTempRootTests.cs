@@ -96,6 +96,108 @@ public sealed class TestTempRootTests : IDisposable
         Assert.Null(OwnedHostFolder.TryClaim(running.Path));
     }
 
+    [Theory]
+    [InlineData("h-notes")]
+    [InlineData("h-111-notes")]
+    [InlineData("h-111-aaaaaaaab")]
+    [InlineData("h-111-AAAAAAAA")]
+    [InlineData("h-x-aaaaaaaa")]
+    public void A_folder_or_lock_file_that_no_host_can_have_made_stays(string name)
+    {
+        var folder = Abandoned(name, withLockFile: false);
+        var lockFile = Path.Combine(_parent, name + "0.lock");
+        File.WriteAllText(lockFile, "x");
+        using var owned = Create();
+
+        Assert.Equal(0, owned.DeleteAbandoned(Prefix));
+        Assert.Equal(0, HostFolders.DeleteEnded(_parent, Prefix, processId => processId == Environment.ProcessId));
+
+        Assert.True(Directory.Exists(folder));
+        Assert.True(File.Exists(lockFile));
+    }
+
+    [Fact]
+    public void Nothing_is_deleted_when_the_parent_folder_is_a_link()
+    {
+        if (OperatingSystem.IsWindows()) return; // See the link test below.
+
+        var folder = Abandoned(Prefix + "111-aaaaaaaa");
+        var link = _parent + "-link";
+        Directory.CreateSymbolicLink(link, _parent);
+        try
+        {
+            using var owned = OwnedHostFolder.TryCreate(link, Prefix);
+
+            Assert.NotNull(owned);
+            Assert.Equal(0, owned.DeleteAbandoned(Prefix));
+            Assert.Equal(0, HostFolders.DeleteEnded(link, Prefix, processId => processId != 111));
+            Assert.Equal(0, HostFolders.DeleteEnded(link + "/", Prefix, processId => processId != 111));
+            Assert.True(Directory.Exists(folder));
+            Assert.True(File.Exists(folder + ".lock"));
+        }
+        finally
+        {
+            File.Delete(link);
+        }
+    }
+
+    [Fact]
+    public void A_folder_under_a_relative_parent_has_an_absolute_path()
+    {
+        using var owned = OwnedHostFolder.TryCreate(Path.GetRelativePath(Environment.CurrentDirectory, _parent), Prefix);
+
+        Assert.NotNull(owned);
+        Assert.True(Path.IsPathFullyQualified(owned.Path));
+    }
+
+    [Fact]
+    public void A_lock_on_a_file_that_another_host_deleted_in_between_does_not_count()
+    {
+        if (OperatingSystem.IsWindows()) return; // An open file cannot be deleted there, so this cannot happen.
+
+        Directory.CreateDirectory(_parent);
+        var file = Path.Combine(_parent, "x.lock");
+
+        using var held = OwnedHostFolder.TryLock(file, FileMode.OpenOrCreate, opened: () => File.Delete(file));
+
+        Assert.Null(held);
+    }
+
+    [Fact]
+    public async Task A_finished_test_run_leaves_nothing_in_the_temp_folder()
+    {
+        var (result, temp) = await RunOneTestInAnotherHostAsync();
+
+        // The test that ran there passes only when that host had a folder of its own.
+        Assert.True(result.Succeeded, result.Output);
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(temp, "autopilot-tests")));
+    }
+
+    [Fact]
+    public async Task A_host_without_working_file_locks_takes_no_folder_of_its_own()
+    {
+        if (OperatingSystem.IsWindows()) return; // .NET can switch file locks off only on Unix.
+
+        var (result, _) = await RunOneTestInAnotherHostAsync(("DOTNET_SYSTEM_IO_DISABLEFILELOCKING", "1"));
+
+        Assert.False(result.Succeeded, result.Output);
+        Assert.Contains("Assert.NotNull() Failure", result.Output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs <see cref="The_temp_path_of_this_host_is_its_own_folder"/> in a new test host with an empty temp folder.</summary>
+    private async Task<(ProcessResult Result, string Temp)> RunOneTestInAnotherHostAsync(params (string Name, string Value)[] variables)
+    {
+        var temp = Path.Combine(_parent, "t");
+        Directory.CreateDirectory(temp);
+        var environment = new Dictionary<string, string?> { ["TMPDIR"] = temp, ["TMP"] = temp, ["TEMP"] = temp, ["AUTOPILOT_WORKSPACE"] = null };
+        foreach (var (name, value) in variables) environment[name] = value;
+
+        var test = $"{typeof(TestTempRootTests).FullName}.{nameof(The_temp_path_of_this_host_is_its_own_folder)}";
+        var result = await ProcessRunner.RunAsync(
+            "dotnet", ["vstest", typeof(TestTempRootTests).Assembly.Location, $"--TestCaseFilter:FullyQualifiedName={test}"], _parent, environment: environment);
+        return (result, temp);
+    }
+
     [Fact]
     public async Task Hosts_that_start_and_clean_at_the_same_moment_never_delete_each_other()
     {
@@ -148,6 +250,27 @@ public sealed class TestTempRootTests : IDisposable
         Assert.False(Directory.Exists(folder));
         Assert.True(File.Exists(kept));
         Assert.True(File.GetAttributes(kept).HasFlag(FileAttributes.ReadOnly));
+    }
+
+    [Fact]
+    public void Opening_the_permissions_of_a_folder_changes_nothing_behind_a_link_in_it()
+    {
+        if (OperatingSystem.IsWindows()) return; // See above.
+
+        const UnixFileMode readOnly = UnixFileMode.UserRead | UnixFileMode.UserExecute;
+        var outside = Path.Combine(_parent, "outside");
+        Directory.CreateDirectory(outside);
+        File.SetUnixFileMode(outside, readOnly);
+        var folder = Abandoned(Prefix + "111-aaaaaaaa");
+
+        // The link is in the folder that refuses to go, so the first try cannot delete it and the second one meets it.
+        var repo = Path.Combine(folder, "repo");
+        Directory.CreateSymbolicLink(Path.Combine(repo, "link"), outside);
+        File.SetUnixFileMode(repo, readOnly);
+
+        Assert.True(HostFolders.TryDelete(folder));
+
+        Assert.Equal(readOnly, File.GetUnixFileMode(outside));
     }
 
     [Fact]
