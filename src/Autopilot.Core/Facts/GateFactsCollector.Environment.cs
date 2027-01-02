@@ -59,7 +59,12 @@ public sealed partial class GateFactsCollector
     /// </summary>
     private static BaseTestOutcome OutcomeOf(string className, IReadOnlyList<string> failed, TrxCounts counts, bool filtered)
     {
-        static bool Names(string test, string name) => test.StartsWith(name + ".", StringComparison.Ordinal) || test.Contains("." + name + ".", StringComparison.Ordinal);
+        static bool Names(string test, string name)
+        {
+            var paren = test.IndexOf('(', StringComparison.Ordinal);
+            var head = paren > 0 ? test[..paren] : test;
+            return head.StartsWith(name + ".", StringComparison.Ordinal) || head.Contains("." + name + ".", StringComparison.Ordinal);
+        }
         var environment = counts.FailedDetails?.Where(d => d.Environment is not null).Select(d => d.Name).ToList() ?? [];
         var own = failed.Where(n => Names(n, className)).ToList();
         if (own.Any(n => !environment.Any(e => SameTest(n, e))))
