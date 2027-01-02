@@ -286,6 +286,26 @@ public sealed class TaskSignalTests : IDisposable
     }
 
     [Fact]
+    public void A_wait_for_a_test_slot_is_not_time_without_a_commit()
+    {
+        _config = _config with { SelfCheckMinutes = 60 };
+        Start("7");
+        Checkpoint("7", HeadA, 1);
+        var start = _clock.GetUtcNow();
+
+        // Two hours that are over, then one that goes on.
+        _state.AddTaskWait("7", start, TimeSpan.FromHours(2));
+        Assert.Empty(Check());
+        Assert.Empty(Check());
+        _state.SetStep("7", new Autopilot.Core.Facts.GateStepNote(Autopilot.Core.Facts.GateTestSlots.StepName, _clock.GetUtcNow(), 0));
+        Assert.Empty(Check());
+        Assert.Empty(Check());
+
+        _state.SetStep("7", null);
+        Assert.Equal(TaskSignalKinds.NoCommit, Assert.Single(Check()).Kind);
+    }
+
+    [Fact]
     public void The_hours_are_a_pool_setting_with_the_default_3_and_less_than_1_is_refused()
     {
         Assert.Equal(3, new PoolConfig().TaskSignalNoCommitHours);

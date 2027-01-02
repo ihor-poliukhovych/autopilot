@@ -325,7 +325,9 @@ public static class TrxTestCounts
                 if (full.Length > 0)
                 {
                     var testId = result.Attribute("testId")?.Value;
-                    var prefix = !full.Contains('.') && testId is not null && classes.TryGetValue(testId, out var owner)
+                    // A name with a dot that is not a qualified name (an xUnit display name such as "rounds 1.5 up") also gets its class.
+                    var prefix = testId is not null && classes.TryGetValue(testId, out var owner)
+                        && (!full.Contains('.') || (!full.StartsWith(owner + ".", StringComparison.Ordinal) && !full.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '+' or '`')))
                         ? owner + "."
                         : string.Empty;
                     names.Add(prefix + full);
