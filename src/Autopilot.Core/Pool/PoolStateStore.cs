@@ -137,7 +137,7 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
     /// <summary>The pause is a usage limit of the account: it ends at <see cref="RetryAt"/>. A sign-in error needs a person.</summary>
     public bool IsUsageLimit => string.Equals(Reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
 
-    /// <summary>No Claude sign-in can be used, and the plan of one ended: it is tried again at <see cref="RetryAt"/> (ADR 0348).</summary>
+    /// <summary>No Claude sign-in can be used, and the plan of one ended: it is tried again at <see cref="RetryAt"/> (ADR 0349).</summary>
     public bool IsPlanEnded => string.Equals(Reason, Evals.PlanEnded.Reason, StringComparison.Ordinal);
 
     /// <summary>A pause of the account that ends at <see cref="RetryAt"/> without a person: a usage limit or an ended plan. The pool starts again then.</summary>
@@ -1255,7 +1255,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
         // ADR 0127: a usage limit pause holds until its reset time. A shorter pause that comes after it (an overload,
         // a helper failure, a budget) never replaces it; a later usage limit message only moves the end later. The same holds for
-        // an ended plan (ADR 0348).
+        // an ended plan (ADR 0349).
         if (existing is { AccountEndsByItself: true, RetryAt: { } holdsUntil } && holdsUntil > at)
         {
             if (!Evals.InfrastructureErrors.EndsByItself(reason) || retryAt is not { } later || later <= holdsUntil)

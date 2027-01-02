@@ -1128,11 +1128,14 @@ public sealed class PoolUnattendedCliTests : IDisposable
     {
         public List<(string Script, string Folder)> Scripts { get; } = [];
 
+        public Action? OnLaunch { get; set; }
+
         public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory) => throw new InvalidOperationException("no plain launch");
 
         public Autopilot.Core.Jobs.StartedScript LaunchScript(string script, string workingDirectory)
         {
             Scripts.Add((script, workingDirectory));
+            OnLaunch?.Invoke();
             return new Autopilot.Core.Jobs.StartedScript(4242, _ => exit);
         }
     }
@@ -1224,6 +1227,48 @@ public sealed class PoolUnattendedCliTests : IDisposable
             Assert.Equal(2, launcher.Scripts.Count);
             Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
             Assert.Contains(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+            Assert.Contains("led to no pool run", nextDay.Out, StringComparison.Ordinal);
+            Assert.Contains("led to no pool run", Assert.Single(ScheduleInbox.StartFailures(new Ws(WorkspacePath).Root, "demo")).Detail, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_does_not_repeat_a_launch_whose_script_is_still_alive_a_day_later()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, _) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            new WorkspaceSettings(new Ws(WorkspacePath)).Set("pool.scriptStart.demo", "4242|" + DateTimeOffset.UtcNow.AddDays(-1).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            var launcher = new ScriptLauncher();
+            var result = await RunWithAsync(c => c with { JobLauncher = launcher, IsProcessAlive = _ => true }, "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+
+            Assert.Equal(0, result.Exit);
+            Assert.Contains("No second pool run is started", result.Out, StringComparison.Ordinal);
+            Assert.Empty(launcher.Scripts);
+        }
+    }
+
+    [Fact]
+    public async Task A_pause_of_a_person_set_while_the_resume_starts_keeps_its_reason_when_the_script_is_refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            var launcher = new ScriptLauncher(exit: 7) { OnLaunch = () => state.PauseByPerson(DateTimeOffset.UtcNow, now: true) };
+            var result = await ResumeAsync(launcher);
+
+            Assert.Equal(1, result.Exit);
+            Assert.Equal(PoolStateStore.PersonPauseNowReason, state.CurrentPause()?.Reason);
         }
     }
 

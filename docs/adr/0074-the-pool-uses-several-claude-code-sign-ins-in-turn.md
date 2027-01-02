@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted (the choice of the sign-in is extended by [0331](0331-the-pool-chooses-the-claude-sign-in-by-the-usage-that-is-left.md); turns remain the fallback; an ended plan is added by [0348](0348-a-claude-sign-in-whose-plan-ended-is-skipped-and-tried-again.md))
+accepted (the choice of the sign-in is extended by [0331](0331-the-pool-chooses-the-claude-sign-in-by-the-usage-that-is-left.md); turns remain the fallback; an ended plan is added by [0349](0349-a-claude-sign-in-whose-plan-ended-is-skipped-and-tried-again.md))
 
 ## Date
 

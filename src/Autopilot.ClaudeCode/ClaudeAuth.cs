@@ -7,7 +7,7 @@ namespace Autopilot.ClaudeCode;
 /// <summary>The Claude Code sign-in of this computer, as <c>claude auth status</c> and a real call report it. Never holds a token.</summary>
 public sealed record ClaudeAuthStatus(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem)
 {
-    /// <summary>The login is there, but its plan ended or a payment is due (ADR 0348): a new login does not help.</summary>
+    /// <summary>The login is there, but its plan ended or a payment is due (ADR 0349): a new login does not help.</summary>
     public bool PlanEnded { get; init; }
 }
 

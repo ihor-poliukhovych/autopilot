@@ -412,7 +412,7 @@ public enum AgentFailureKind
     Other,
     /// <summary>A timeout whose last shell calls were all the whole test suite.</summary>
     TestLoop,
-    /// <summary>The plan of the sign-in ended or a payment is due (ADR 0348).</summary>
+    /// <summary>The plan of the sign-in ended or a payment is due (ADR 0349).</summary>
     PlanEnded,
 }
 

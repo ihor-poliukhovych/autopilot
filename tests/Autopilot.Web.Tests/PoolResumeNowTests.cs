@@ -67,10 +67,14 @@ public sealed class PoolResumeNowTests
         var job = ScheduleService.ResumeJobName("demo");
         ui.Scheduler.Jobs[job] = new ScheduledJob(job, "22:10", "autopilot pool run");
         ui.Scheduler.Jobs["other"] = new ScheduledJob("other", "08:00", "something else");
+        ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", ScheduleFailureMarkers.ResumeJob, new ScheduleFailure(DateTimeOffset.UtcNow, "1.0.0", "unreadable"));
+        ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", ScheduleFailureMarkers.PoolJob, new ScheduleFailure(DateTimeOffset.UtcNow, "1.0.0", "other job"));
 
         var (status, body) = await ui.PostAsync(Resume);
 
         Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Null(ScheduleFailureMarkers.Read(ui.Workspace.Root, "demo", ScheduleFailureMarkers.ResumeJob));
+        Assert.NotNull(ScheduleFailureMarkers.Read(ui.Workspace.Root, "demo", ScheduleFailureMarkers.PoolJob));
         Assert.True(body.GetProperty("resumed").GetBoolean());
         Assert.True(body.GetProperty("scheduleRemoved").GetBoolean());
         Assert.True(body.GetProperty("started").GetBoolean());

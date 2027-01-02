@@ -157,7 +157,7 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
     /// <summary>One sign-in that is out of the rotation: why, and until when (null: until a person signs in again).</summary>
     public sealed record OutMark(string Name, bool LostLogin, DateTimeOffset? Until, string Reason, DateTimeOffset Since)
     {
-        /// <summary>Its plan ended or a payment is due (ADR 0348); a run tries it again after <see cref="Until"/>.</summary>
+        /// <summary>Its plan ended or a payment is due (ADR 0349); a run tries it again after <see cref="Until"/>.</summary>
         public bool PlanEnded { get; init; }
     }
 

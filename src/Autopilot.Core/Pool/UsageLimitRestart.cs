@@ -1,6 +1,6 @@
 namespace Autopilot.Core.Pool;
 
-/// <summary>What the start scheduled for the end of a usage limit, or for the next try of an ended plan (ADR 0348), has to do.</summary>
+/// <summary>What the start scheduled for the end of a usage limit, or for the next try of an ended plan (ADR 0349), has to do.</summary>
 public enum LimitRestart
 {
     /// <summary>The limit pause has passed: run the pool.</summary>

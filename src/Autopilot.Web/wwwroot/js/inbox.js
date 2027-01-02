@@ -745,7 +745,7 @@ export async function render({ view, key, rest = [] }) {
     }
 
     if (item.kind === 'sign-in') {
-      // A lost login (ADR 0074) or an ended plan (ADR 0348) of one sign-in: the pool runs on the others; the item ends when it works again.
+      // A lost login (ADR 0074) or an ended plan (ADR 0349) of one sign-in: the pool runs on the others; the item ends when it works again.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sign-in'), title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why wrap' }, item.parkReason || ''));

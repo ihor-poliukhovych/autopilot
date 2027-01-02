@@ -982,7 +982,7 @@ changes from `local`. Nothing is pushed without the command or the click.
   When all sign-ins are above the limit the turns go on until Claude Code reports the real limit. The Pool page row
   "Claude sign-ins" and Settings show both usages with the reset times and why a sign-in gets no new runs; an old
   reading is never shown. With one sign-in nothing is read.
-- **A sign-in whose plan ended (ADR 0348).** When a run ends with Claude Code's answer that it can't use the subscription (the plan
+- **A sign-in whose plan ended (ADR 0349).** When a run ends with Claude Code's answer that it can't use the subscription (the plan
   ended or a payment is past due), that sign-in is skipped and the run starts again at once on another one. It is no failure of the task and
   uses no retry. The sign-in is tried again after 30 minutes, when the pool is resumed, or with **Check** in Settings, so it comes back after
   the payment. The Inbox, the sign-in line, `autopilot pool status` and `autopilot doctor` name it until it works. The pool pauses only

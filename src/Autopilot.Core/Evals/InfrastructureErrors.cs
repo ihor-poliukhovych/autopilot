@@ -94,6 +94,6 @@ public static class InfrastructureErrors
     /// </summary>
     public static bool IsAccountProblem(string? reason) => reason is NotSignedIn or CouldNotAuthenticate || EndsByItself(reason);
 
-    /// <summary>True for an account problem that is tried again at a known time without a person: a usage limit or an ended plan (ADR 0348).</summary>
+    /// <summary>True for an account problem that is tried again at a known time without a person: a usage limit or an ended plan (ADR 0349).</summary>
     public static bool EndsByItself(string? reason) => reason is UsageLimit.Reason or PlanEnded.Reason;
 }

@@ -40,4 +40,4 @@ sign-in with its state (ready, at limit until HH:mm, plan ended or a payment is 
 See D-040 and D-041.
 
 A sign-in whose plan ended or whose payment is due still counts as signed in, but no run works on it. Pay or renew the plan; a new
-login does not help. The pool skips it, runs on the other sign-ins and tries it again after 30 minutes (ADR 0348).
+login does not help. The pool skips it, runs on the other sign-ins and tries it again after 30 minutes (ADR 0349).

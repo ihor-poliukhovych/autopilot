@@ -756,6 +756,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(repo.Root, "001", null)!;
         Assert.False(stored.Published);
+        Assert.False(stored.NotPublished);
         Assert.Equal(new AtResult(AcceptanceTest, AtStatus.NotCovered), Assert.Single(stored.Results) with { Detail = null });
     }
 
@@ -781,6 +782,7 @@ public sealed class PipelineGateFixTests
         var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(repo.Root, "001", null)!;
         Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "evidence.json")));
         Assert.False(stored.Published);
+        Assert.True(stored.NotPublished); // cancelled, network or another failure of the publisher: not refused for its results
         Assert.Equal(AtStatus.Passed, Assert.Single(stored.Results).Status);
 
         refuses = false;

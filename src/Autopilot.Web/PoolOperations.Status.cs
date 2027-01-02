@@ -656,6 +656,9 @@ public sealed partial class PoolOperations
             // The scheduler could not be asked; the resume itself goes on.
         }
 
+        // The job is gone, so nothing clears its failure file: the Inbox item and the doctor line would stay.
+        Autopilot.Core.Scheduling.ScheduleFailureMarkers.Clear(scope.Workspace.Root, scope.Project.Key, Autopilot.Core.Scheduling.ScheduleFailureMarkers.ResumeJob);
+
         if (scope.Lock.Holder(scope.Project.Key) is not null)
         {
             return new PoolResumeView(lifted, unscheduled, false, null, "Pause lifted. The running pool goes on with the next task.");

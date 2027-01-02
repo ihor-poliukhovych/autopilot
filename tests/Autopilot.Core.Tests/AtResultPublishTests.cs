@@ -105,6 +105,10 @@ public sealed class AtResultPublishTests : IDisposable
         var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "7", null)!;
         Assert.False(stored.Published);
         Assert.Equal("T.X", Assert.Single(stored.Results).Detail);
+        Assert.False(stored.NotPublished);
+
+        Autopilot.Core.Tasks.AtResultReader.WriteRefused(folder, [new AtResult("x", AtStatus.Passed, "T.X")], DateTimeOffset.UtcNow, notPublished: true);
+        Assert.True(Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "7", null)!.NotPublished);
     }
 
     [Theory]

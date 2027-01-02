@@ -631,7 +631,7 @@ export function poolStateLine(status, ctx = {}) {
     return m;
   }
   if (pause?.isPlanEnded) {
-    // ADR 0348: no sign-in has a working plan. Signing in again does not help; a payment or another sign-in does.
+    // ADR 0349: no sign-in has a working plan. Signing in again does not help; a payment or another sign-in does.
     const until = pause.retryAt ? new Date(pause.retryAt) : null;
     const scheduled = pause.restartScheduled === true && until && until > now;
     m.state = 'plan-ended';

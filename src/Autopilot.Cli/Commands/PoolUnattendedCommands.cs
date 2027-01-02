@@ -649,7 +649,7 @@ internal static class PoolUnattendedCommands
             var oldBeat = runAlive ? state.LiveWithOldBeat(TimeProvider.System.GetUtcNow(), PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId) : null;
             var runStart = new PoolRunEventStore(workspace, project.Key).LatestOfKind(PoolRunEvent.Start)?.At;
             var settingsChanged = PoolSettingsNotice.ChangedAfterStart(runAlive, runStart, ConfigLoader.ConfigPath(target.RepoRoot, target.DataFolder));
-            // ADR 0348: a sign-in with an ended plan is named here too; a person has to look at its plan.
+            // ADR 0349: a sign-in with an ended plan is named here too; a person has to look at its plan.
             var plansEnded = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace).PlansEnded().Values.OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => new { m.Name, m.Since, RetryAt = m.Until, m.Reason }).ToList();
             var run = new { alive = runAlive, heartbeatOld = oldBeat is not null, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine, settingsChangedAfterStart = settingsChanged };
             if (parse.GetValue(json))

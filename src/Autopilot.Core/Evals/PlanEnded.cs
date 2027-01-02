@@ -4,7 +4,7 @@ using Autopilot.Core.Pool;
 namespace Autopilot.Core.Evals;
 
 /// <summary>
-/// A Claude sign-in whose plan ended or whose payment is due (ADR 0348). <c>claude auth status</c> still says signed in, but
+/// A Claude sign-in whose plan ended or whose payment is due (ADR 0349). <c>claude auth status</c> still says signed in, but
 /// every run fails at once. It is a fault of the sign-in and never of the task.
 /// </summary>
 public static partial class PlanEnded

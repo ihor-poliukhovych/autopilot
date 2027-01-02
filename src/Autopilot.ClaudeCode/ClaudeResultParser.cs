@@ -58,7 +58,7 @@ public static class ClaudeResultParser
             AgentFailureKind? kind = null;
             if (isError || !string.Equals(subtype, "success", StringComparison.Ordinal))
             {
-                // ADR 0348: only the answer of a call that itself ended in an error says that the plan ended, never a quote in a good answer.
+                // ADR 0349: only the answer of a call that itself ended in an error says that the plan ended, never a quote in a good answer.
                 bool planEnded = isError && Autopilot.Core.Evals.PlanEnded.IsClaudeAnswer(resultText);
                 string terminal = GetString(root, "terminal_reason") is { Length: > 0 } t ? $", {t}" : string.Empty;
                 error = planEnded

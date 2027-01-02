@@ -11,7 +11,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>A sign-in whose plan ended is skipped and comes back by itself; the pool pauses only when no sign-in can be used (ADR 0348).</summary>
+/// <summary>A sign-in whose plan ended is skipped and comes back by itself; the pool pauses only when no sign-in can be used (ADR 0349).</summary>
 public sealed class PoolPlanEndedTests : IDisposable
 {
     private const string Sentence = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due";
