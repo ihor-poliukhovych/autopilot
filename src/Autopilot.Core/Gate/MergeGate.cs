@@ -377,7 +377,16 @@ public static class MergeGate
             else if (sourceChanged && onBase is { Count: > 0 })
             {
                 // .NET: an added or changed test class must fail on the base, or not build there, and pass on the branch.
-                if (!onBase.Any(r => r.Outcome != BaseTestOutcome.PassesOnBase))
+                var proven = onBase.Any(r => r.Outcome is BaseTestOutcome.FailsOnBase or BaseTestOutcome.DoesNotBuildOnBase);
+                // A class that the project's own test filter leaves out has no result there: it is no proof, and no reason to reject either.
+                var notRun = onBase.Where(r => r.Outcome == BaseTestOutcome.NotRunOnBase).Select(r => r.ClassName).Distinct(StringComparer.Ordinal).ToList();
+                if (notRun.Count > 0)
+                {
+                    warnings.Add(new(TestChangeRule,
+                        $"These added or changed test classes were not run on the base, because the filter of commands.test leaves them out: {string.Join(", ", notRun.Take(MaxNamesInMessage))}. They prove nothing about the change."
+                        + (proven ? string.Empty : " No other class fails there, so the rule only checked that a line was added to a test file.")));
+                }
+                else if (!proven)
                 {
                     var names = string.Join(", ", onBase.Select(r => r.ClassName).Distinct(StringComparer.Ordinal).Take(MaxNamesInMessage));
                     findings.Add(new(TestChangeRule,

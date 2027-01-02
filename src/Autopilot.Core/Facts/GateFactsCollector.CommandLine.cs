@@ -51,8 +51,11 @@ public sealed partial class GateFactsCollector
         return ((await RunClassesInSlotAsync(classes, path, results, false, log, ct).ConfigureAwait(false)).Value, results);
     }
 
+    /// <summary>The command that runs test classes on the base. It keeps the project's own filter, so the base run sees only what the branch run sees.</summary>
+    private DotnetTestFilter BaseTestCommand => DotnetTestFilter.Read(IsDotnetTest(config.Commands.Test) ? config.Commands.Test : "dotnet test");
+
     /// <summary>
-    /// One run of the classes. <c>Refused</c>: the shell did not start a command because its line is too long. <c>Proven</c>: with
+    /// One run of the classes. <c>Refused</c>: a command was not started because its line is too long. <c>Proven</c>: with
     /// <paramref name="prove"/>, every command of the run proves something about the code (<see cref="BaseRunProof"/>).
     /// </summary>
     private async Task<(bool? Value, bool Refused, bool Proven)> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results,
@@ -60,15 +63,23 @@ public sealed partial class GateFactsCollector
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
-        var plain = IsDotnetTest(config.Commands.Test) ? TrxTestCounts.WithoutFilter(config.Commands.Test) : "dotnet test";
-        var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
+        var own = BaseTestCommand;
+        // The project's filter is in every command, so it takes its room in each.
+        var room = CommandLineLimit.MaxCommandLength - own.With(string.Empty).Length;
+        if (own.Filter is not null && parts.Any(p => p.Length > room))
+        {
+            log.AppendLine("== gate-basetests: the filter of commands.test leaves no room for a test class on a command line, so the run was not possible");
+            return (null, true, false);
+        }
+
+        var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength - (own.Filter is null ? 0 : own.Filter.Length + "()&()".Length), room));
         var succeeded = true;
         var proven = prove;
         for (var i = 0; i < batches.Count; i++)
         {
             var folder = batches.Count == 1 ? results : Path.Combine(results, $"b{i}");
             Directory.CreateDirectory(folder);
-            var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{batches[i]}\"", folder)!;
+            var command = TrxTestCounts.WithTrxLogger(own.With(batches[i]), folder)!;
             log.AppendLine($"== gate-basetests: {command}");
             var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);

@@ -2567,12 +2567,11 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
-    public async Task A_filter_of_the_test_command_is_replaced_by_the_classes_of_the_new_tests()
+    public async Task A_filter_of_the_test_command_is_joined_with_the_classes_of_the_new_tests()
     {
         var (commands, _) = await NewTestsOnBaseCommandsAsync("dotnet test \"Autopilot.slnx\" --filter \"Category!=Slow\"");
 
-        Assert.StartsWith("dotnet test \"Autopilot.slnx\" --filter \"FullyQualifiedName~", commands[^1], StringComparison.Ordinal);
-        Assert.DoesNotContain("Category", commands[^1], StringComparison.Ordinal);
+        Assert.StartsWith("dotnet test \"Autopilot.slnx\" --filter \"(FullyQualifiedName~Demo.Tests.NewLibTests.|FullyQualifiedName~Demo.Tests.NewOtherTests.)&(Category!=Slow)\" --logger trx ", commands[^1], StringComparison.Ordinal);
     }
 
     [Fact]

@@ -113,17 +113,20 @@ public sealed class CommandLineLimitGateTests
     }
 
     [Theory]
-    [InlineData("dotnet test App.slnx --filter \"Category!=E2E\"")]
-    [InlineData("dotnet test App.slnx --filter Category!=E2E")]
-    [InlineData("dotnet test App.slnx --filter=Category!=E2E")]
-    [InlineData("dotnet test App.slnx")]
-    public async Task A_test_command_with_its_own_filter_gives_base_runs_with_one_filter_that_still_fit_a_command_line(string testCommand)
+    [InlineData("dotnet test App.slnx --filter \"Category!=E2E\"", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter=Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter:Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter {3000}", "{3000}")]
+    [InlineData("dotnet test App.slnx", null)]
+    public async Task A_test_command_with_its_own_filter_gives_base_runs_with_one_filter_that_still_fit_a_command_line(string testCommand, string? filter)
     {
+        string Long(string text) => text.Replace("{3000}", "Name!=" + new string('n', 3000), StringComparison.Ordinal);
         var launcher = new FakeLauncher();
 
-        var input = await CollectAsync(launcher, testCommand);
+        var input = await CollectAsync(launcher, Long(testCommand));
 
-        // The runs of the whole branch keep the project's own filter; only the runs of the new classes are looked at.
+        // Only the runs of the new classes are looked at, not those of the whole branch.
         var baseRuns = launcher.BaseTestRuns.Where(c => c.Contains("FullyQualifiedName~", StringComparison.Ordinal)).ToList();
         Assert.True(baseRuns.Count > 1, input.Tests.Log);
         Assert.All(baseRuns, c =>
@@ -131,8 +134,9 @@ public sealed class CommandLineLimitGateTests
             Assert.True(c.Length <= CommandLineLimit.MaxCommandLength, $"{c.Length} characters");
             Assert.Equal(1, Regex.Count(c, "--filter"));
             Assert.StartsWith("dotnet test App.slnx", c, StringComparison.Ordinal);
-            Assert.DoesNotContain("E2E", c, StringComparison.Ordinal);
-            Assert.Matches("--filter \"FullyQualifiedName~Demo\\.Tests\\.", c);
+            Assert.Matches(filter is null
+                ? "^dotnet test App\\.slnx --filter \"FullyQualifiedName~[^()&\"]+\" --logger"
+                : $"^dotnet test App\\.slnx --filter \"\\(FullyQualifiedName~[^()&\"]+\\)&\\({Regex.Escape(Long(filter))}\\)\" --logger", c);
         });
         Assert.Equal(ManyClasses, baseRuns.SelectMany(FakeLauncher.Classes));
         Assert.Equal(ManyClasses.Length, input.Tests.NewTestsOnBase?.Count);

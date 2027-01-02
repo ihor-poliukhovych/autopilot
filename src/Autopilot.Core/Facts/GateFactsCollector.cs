@@ -335,11 +335,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 return null;
             }
 
+            static bool Names(string test, string name) => test.StartsWith(name + ".", StringComparison.Ordinal) || test.Contains("." + name + ".", StringComparison.Ordinal);
+            // The project's filter can leave a class out. It then has no result, which is not the same as a class that passes.
+            var filtered = BaseTestCommand.Filter is not null;
             return classes
                 .Select(c => new BaseTestResult(c.Class, c.File,
-                    failed.Any(n => n.StartsWith(c.Class + ".", StringComparison.Ordinal) || n.Contains("." + c.Class + ".", StringComparison.Ordinal))
-                        ? BaseTestOutcome.FailsOnBase
-                        : BaseTestOutcome.PassesOnBase))
+                    failed.Any(n => Names(n, c.Class)) ? BaseTestOutcome.FailsOnBase
+                    : filtered && counts.Names?.Any(n => Names(n, c.Class)) != true ? BaseTestOutcome.NotRunOnBase
+                    : BaseTestOutcome.PassesOnBase))
                 .ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
