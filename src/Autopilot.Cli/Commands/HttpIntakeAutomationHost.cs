@@ -209,7 +209,7 @@ internal static class HttpIntakeAutomationHost
                     var outbox = new Autopilot.Core.Sync.SyncOutbox(Path.Combine(workspace.ProjectFolder(projectKey), "source-outbox"));
                     _relay = new HttpEventRelay(Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey), outbox, (clients ?? HttpTaskSourceClient.Create)(http), clock,
                         number => Autopilot.Core.Sync.TaskProgress.Read(workspace, projectKey, repoRoot, dataFolder, number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                        number => Autopilot.Core.Tasks.AtResultReader.Read(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder),
+                        number => Autopilot.Core.Tasks.AtResultReader.ReadPublished(repoRoot, number.ToString(System.Globalization.CultureInfo.InvariantCulture), dataFolder),
                         SourceClaimStore.For(workspace, projectKey), new LocalTaskService(workspace, projectKey))
                     { Say = say };
                     _built = http;

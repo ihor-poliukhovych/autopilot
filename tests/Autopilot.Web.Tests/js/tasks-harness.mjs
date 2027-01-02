@@ -111,7 +111,7 @@ globalThis.__api = {
     if (state.rich && path.endsWith('/tasks/2')) {
       return { task: { id: '2', number: 2, title: 'Tracker adapter', body: state.body ?? 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
         author: 'ipoli', createdAt: '2026-11-28T12:18:00Z', updatedAt: at, parentNumber: 10 },
-        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null, acceptanceResults: state.results,
+        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null, acceptanceResults: state.results, acceptanceRun: state.run,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
     if (state.closed && path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'done', closed: true, children: [] }, { id: 2, title: 'Task 2', status: 'done', closed: true, children: [] }];
@@ -424,6 +424,23 @@ switch (scenario) {
     result = { first, after, summary: part('at-summary')[0]?.textContent, tests: view.querySelectorAll('.at-row').slice(0, 5).map(r => r.textContent),
       reasons: part('at-list')[0].children.map(r => r.children[2].getAttribute('title')) };
     stop();
+    break;
+  }
+  case 'at-run': {
+    // The time of the run is shown in the time zone of the person: here another day than in UTC.
+    process.env.TZ = 'Asia/Tokyo';
+    state.rich = true;
+    state.body = 'Intro.\n\n## Acceptance tests\n\n- one\n';
+    const summaryOf = async (run, results) => {
+      state.run = run; state.results = results;
+      const { view, stop } = await mount(['2']);
+      const line = walk(view).find(e => e.getAttribute('data-part') === 'at-summary');
+      stop();
+      return [line.textContent, line.getAttribute('title')];
+    };
+    const passed = [{ text: 'one', status: 'passed' }];
+    result = { refused: await summaryOf({ at: '2027-01-02T23:30:00+00:00', published: false }, passed), published: await summaryOf({ at: '2027-01-02T23:30:00+00:00', published: true }, passed),
+      none: await summaryOf(null, []) };
     break;
   }
   case 'desc-all-folded': case 'desc-blank': {

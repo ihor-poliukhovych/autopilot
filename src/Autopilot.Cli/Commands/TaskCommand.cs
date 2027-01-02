@@ -483,12 +483,17 @@ public static class TaskCommand
             if (t.AcceptanceTests.Count > 0)
             {
                 var target = options.Resolve(parse);
-                var results = AtResultReader.Read(target.RepoRoot, t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), target.DataFolder);
-                if (results.Count > 0)
+                var stored = AtResultReader.ReadNewest(target.RepoRoot, t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), target.DataFolder);
+                if (stored is not null)
                 {
                     await Print(context, string.Empty).ConfigureAwait(false);
                     await Print(context, "Acceptance test results:").ConfigureAwait(false);
-                    foreach (var line in AtResultReader.Lines(results))
+                    if (!stored.Published)
+                    {
+                        await Print(context, $"  The last run ({stored.At.ToUniversalTime():u}) was refused and not published. Its results:").ConfigureAwait(false);
+                    }
+
+                    foreach (var line in AtResultReader.Lines(stored.Results))
                     {
                         await Print(context, line).ConfigureAwait(false);
                     }

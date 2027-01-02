@@ -137,6 +137,8 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
         }
 
         StorePullRequest(last.Id, published.Location);
+        // This path does not write evidence.json again, so a later refused file would keep saying that the run was not published.
+        AtResultReader.ClearRefused(ProjectPaths.RunFolder(projectRoot, taskId, dataFolder));
         return new DraftPublishOutcome(taskId, DraftPublishStatus.Published, $"Task {taskId}: published {published.Location}", published.Location);
     }
 

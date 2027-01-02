@@ -82,6 +82,28 @@ public sealed class HttpTaskSourceCliTests : IDisposable
     }
 
     [Fact]
+    public async Task An_event_for_the_source_carries_the_results_of_the_published_run_and_not_of_a_newer_refused_one()
+    {
+        using var repo = await ProjectAsync();
+        var data = Workspace.ProjectFolder("demo");
+        new LocalTaskService(Workspace, "demo").Import(new TaskImport("tasksource:t-7", "Held", "> Work.", [], false, null, 7));
+        var folder = ProjectPaths.RunFolder(repo.Root, "7", data);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), "{\"acceptanceTestResults\":[{\"acceptanceTest\":\"a\",\"status\":\"passed\"}]}");
+        AtResultReader.WriteRefused(folder, [new AtResult("a", AtStatus.Failed)], TimeProvider.System.GetUtcNow().AddMinutes(5));
+        Autopilot.Core.Sync.TaskEventLog.For(Workspace, "demo").Record(Autopilot.Core.Sync.TaskEventNames.Started, 7, "run-1");
+        var http = ConfigLoader.Load(repo.Root, data).Intake.Http;
+        var relays = new Autopilot.Cli.Commands.HttpIntakeAutomationHost.RelayHolder(Workspace, "demo", () => http, TimeProvider.System, repo.Root, data,
+            config => new HttpTaskSourceClient(new HttpClient(_source), config, _ => "test-token"));
+
+        await relays.FlushPendingAsync(default);
+
+        var sent = Assert.Single(_source.Bodies, b => b.Contains("\"started\"", StringComparison.Ordinal));
+        Assert.Contains("\"passed\"", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"failed\"", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_schedule_keeps_the_claim_of_a_task_that_waits_for_a_person_and_of_no_other()
     {
         using var repo = await ProjectAsync();
@@ -357,6 +379,8 @@ public sealed class HttpTaskSourceCliTests : IDisposable
 
         public List<string> Paths { get; } = [];
 
+        public List<string> Bodies { get; } = [];
+
         /// <summary>True: the ready list is never answered.</summary>
         public bool ReadyHangs { get; set; }
 
@@ -364,6 +388,11 @@ public sealed class HttpTaskSourceCliTests : IDisposable
         {
             var path = request.RequestUri!.PathAndQuery;
             Paths.Add(path);
+            if (request.Content is { } content)
+            {
+                Bodies.Add(await content.ReadAsStringAsync(cancellationToken));
+            }
+
             if (ReadyHangs && path.Contains("state=ready", StringComparison.Ordinal))
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken); // pause-allowed: until the caller's time limit ends the call

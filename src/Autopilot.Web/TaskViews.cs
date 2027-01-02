@@ -153,6 +153,9 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
 /// <summary>The result of one acceptance test: passed, failed, manual or not-covered, and the test's name or the reason.</summary>
 public sealed record AcceptanceResultView(string Text, string Status, string? Detail);
 
+/// <summary>The run a set of acceptance results comes from.</summary>
+public sealed record AcceptanceRunView(DateTimeOffset At, bool Published);
+
 /// <summary>A task with its text, comments, history, the stored triage and the last triage job.</summary>
 public sealed record TaskDetailView(
     LocalTask Task,
@@ -171,6 +174,9 @@ public sealed record TaskDetailView(
     /// result only for a test that still has that text. Empty when there is no such run.
     /// </summary>
     public IReadOnlyList<AcceptanceResultView> AcceptanceResults { get; init; } = [];
+
+    /// <summary>The run the <see cref="AcceptanceResults"/> come from: its time and whether it was published (false: refused). Null when there are none.</summary>
+    public AcceptanceRunView? AcceptanceRun { get; init; }
 
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;

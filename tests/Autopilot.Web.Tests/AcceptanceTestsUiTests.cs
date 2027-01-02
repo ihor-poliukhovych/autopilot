@@ -85,6 +85,30 @@ public sealed class AcceptanceTestsUiTests
     }
 
     [Fact]
+    public void A_note_or_an_assumed_block_is_story_not_tests_and_the_summary_names_the_run_of_the_results()
+    {
+        if (PipelineLiveStepsTests.RunNode("""
+            const { parseAcceptance, composeBody, resultsSource } = await import('./acceptance.js');
+            const note = parseAcceptance('Story\n\n## Acceptance tests\n\n- one\n- two\n\nNotes for the next attempt (pool master):\n- do this\n- and that\n\nMore');
+            const assumed = parseAcceptance('Story\n\n## Acceptance tests\n\n- one\n\nAssumed (pool master): option 1\nReason: because\n');
+            const saved = composeBody(note.story, note.items);
+            console.log(JSON.stringify({ note, assumed, again: parseAcceptance(saved), saved, refused: resultsSource({ at: '2027-01-02T10:30:00Z', published: false }), published: resultsSource({ at: '2027-01-02T10:30:00Z', published: true }) }));
+            """) is not { } v) return;
+        Assert.Equal(["one", "two"], Strings(v.GetProperty("note").GetProperty("items")));
+        Assert.Contains("Notes for the next attempt (pool master):\n- do this\n- and that", v.GetProperty("note").GetProperty("story").GetString());
+        Assert.Equal(["one"], Strings(v.GetProperty("assumed").GetProperty("items")));
+        Assert.Contains("Assumed (pool master): option 1\nReason: because", v.GetProperty("assumed").GetProperty("story").GetString());
+        Assert.Contains("- and that", v.GetProperty("saved").GetString());
+        Assert.Equal(["one", "two"], Strings(v.GetProperty("again").GetProperty("items")));
+        var refused = v.GetProperty("refused");
+        Assert.Contains("refused", refused.GetProperty("title").GetString());
+        Assert.Contains("2027-01-02 10:30", refused.GetProperty("title").GetString());
+        Assert.Contains("refused", refused.GetProperty("suffix").GetString());
+        Assert.Contains("published 2027-01-02 10:30", v.GetProperty("published").GetProperty("title").GetString());
+        Assert.Equal("", v.GetProperty("published").GetProperty("suffix").GetString());
+    }
+
+    [Fact]
     public void No_status_badge_count_or_result_type_is_added()
     {
         if (TasksHarness.Run("at-page") is not { } r) return;

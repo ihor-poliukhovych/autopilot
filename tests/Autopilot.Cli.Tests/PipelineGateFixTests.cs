@@ -72,6 +72,12 @@ public sealed class PipelineGateFixTests
 
         /// <summary>When set, the first implementer run writes the test but names none; a later round names this test as passed.</summary>
         public string? FixRoundNamesTest { get; set; }
+
+        /// <summary>What publishes after the local publisher; null publishes locally only.</summary>
+        public IPublisher? Remote { get; set; }
+
+        /// <summary>The clock of the pipeline's options; null is the real one.</summary>
+        public TimeProvider? Clock { get; set; }
     }
 
     private const string AcceptanceTest = "Add(2, 3) returns 5";
@@ -214,7 +220,8 @@ public sealed class PipelineGateFixTests
                 : PipelineTests.Config,
             WorkItems = new LocalWorkItemSource(repo.Root),
             Runner = runner,
-            Publisher = new LocalPublisher(repo.Root),
+            Publisher = world.Remote is { } remote ? new LocalThenRemotePublisher(new LocalPublisher(repo.Root), remote) : new LocalPublisher(repo.Root),
+            Clock = world.Clock,
             Git = repo.Git,
             Facts = new Facts(world),
             WorktreeRoot = repo.WorktreeRoot,
@@ -731,6 +738,56 @@ public sealed class PipelineGateFixTests
         Assert.Contains($"Acceptance test not-covered: {AcceptanceTest}", world.ImplementerPrompts[1], StringComparison.Ordinal);
         var gate = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve);
         Assert.Equal("fixed-after-acceptance", gate.Outcome);
+    }
+
+    private sealed class Remote(Func<PublishResult> answer) : IPublisher
+    {
+        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) => Task.FromResult(answer());
+    }
+
+    [Fact]
+    public async Task A_change_the_gate_rejects_stores_its_acceptance_results_as_refused()
+    {
+        var (repo, pipeline, _, _) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 100, SizeFails = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(repo.Root, "001", null)!;
+        Assert.False(stored.Published);
+        Assert.Equal(new AtResult(AcceptanceTest, AtStatus.NotCovered), Assert.Single(stored.Results) with { Detail = null });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the remote publisher throws
+    public async Task A_change_the_remote_publisher_refuses_is_stored_as_refused_until_a_later_run_is_published(bool throws)
+    {
+        var refuses = true;
+        var world = new World
+        {
+            AcceptanceCoveredFromReviewerRun = 2,
+            Remote = new Remote(() => !refuses ? new PublishResult(true, "https://example.test/pull/1", null)
+                : throws ? throw new InvalidOperationException("no network") : new PublishResult(false, string.Empty, "The text looks like it holds a secret.")),
+            Clock = Autopilot.TestSupport.TestClock.At(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero)), // the stored time is compared with a file time
+        };
+        var (repo, pipeline, _, _) = await SetupAsync(world);
+        using var _ = repo;
+
+        var result = await Record.ExceptionAsync(async () => Assert.Equal(ImplementOutcome.Failed, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome));
+
+        Assert.True(throws || result is null, result?.ToString());
+        var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(repo.Root, "001", null)!;
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "evidence.json")));
+        Assert.False(stored.Published);
+        Assert.Equal(AtStatus.Passed, Assert.Single(stored.Results).Status);
+
+        refuses = false;
+        await repo.GitAsync("branch", "-D", "autopilot/001");
+        Assert.Equal(ImplementOutcome.Published, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        Assert.True(Autopilot.Core.Tasks.AtResultReader.ReadNewest(repo.Root, "001", null)!.Published);
+        Assert.False(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), Autopilot.Core.Tasks.AtResultReader.RefusedFileName)));
     }
 
     [Fact]

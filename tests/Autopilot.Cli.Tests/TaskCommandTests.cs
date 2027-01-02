@@ -599,6 +599,23 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Show_says_when_the_results_are_of_a_refused_run()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "With AT", "--body", "Story.\n\n## Acceptance tests\n\n- one", "--project", "demo")).Exit);
+        var folder = Path.Combine(_temp.Combine("ws"), "projects", "demo", "out", "runs", "1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), "{\"acceptanceTestResults\":[{\"acceptanceTest\":\"one\",\"status\":\"passed\"}]}");
+        Assert.DoesNotContain("refused", (await RunAsync("task", "show", "1", "--project", "demo")).Out);
+
+        Autopilot.Core.Tasks.AtResultReader.WriteRefused(folder, [new Autopilot.Core.AtResult("one", Autopilot.Core.AtStatus.Failed, "One_works")], new DateTimeOffset(2999, 1, 2, 10, 30, 0, TimeSpan.Zero));
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.Contains("  The last run (2999-01-02 10:30:00Z) was refused and not published. Its results:", show);
+        Assert.Contains("  - [failed] one (test: One_works)", show);
+    }
+
+    [Fact]
     public async Task Show_of_a_task_without_acceptance_tests_is_unchanged_even_with_a_stored_run()
     {
         using var repo = await AddProjectAsync();

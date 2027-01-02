@@ -82,6 +82,37 @@ public sealed class TaskDescriptionPartsTests
     }
 
     [Fact]
+    public async Task The_task_detail_returns_the_results_of_a_newer_refused_run_and_says_it_was_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "Export", body = "Story\n\n## Acceptance tests\n\n- one" });
+        var folder = ProjectPaths.RunFolder(ui.RepoFolder, "1", ui.Workspace.ProjectFolder("demo"));
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "evidence.json"), "{\"acceptanceTestResults\":[{\"acceptanceTest\":\"one\",\"status\":\"passed\"}]}");
+        var (_, published) = await ui.GetAsync("/api/projects/demo/tasks/1");
+        Assert.True(published.GetProperty("acceptanceRun").GetProperty("published").GetBoolean());
+
+        var at = new DateTimeOffset(2999, 1, 2, 10, 30, 0, TimeSpan.Zero);
+        AtResultReader.WriteRefused(folder, [new AtResult("one", AtStatus.Failed, "T.One")], at);
+
+        var (_, detail) = await ui.GetAsync("/api/projects/demo/tasks/1");
+        var result = Assert.Single(detail.GetProperty("acceptanceResults").EnumerateArray());
+        Assert.Equal("one|failed|T.One", $"{result.GetProperty("text").GetString()}|{result.GetProperty("status").GetString()}|{result.GetProperty("detail").GetString()}");
+        Assert.False(detail.GetProperty("acceptanceRun").GetProperty("published").GetBoolean());
+        Assert.Equal(at, detail.GetProperty("acceptanceRun").GetProperty("at").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public void The_summary_line_names_the_run_of_the_results_and_its_tooltip_has_the_local_time()
+    {
+        if (TasksHarness.Run("at-run") is not { } r) return;
+        Assert.Equal(["1 of 1 passed (last run, refused)", "Results of the run of 3 Jan 08:30, which was refused and not published"], Strings(r.GetProperty("refused")));
+        Assert.Equal(["1 of 1 passed (published run)", "Results of the run published 3 Jan 08:30"], Strings(r.GetProperty("published")));
+        Assert.Equal(["none of 1 checked yet", "Results of the last run"], Strings(r.GetProperty("none")));
+    }
+
+    [Fact]
     public void A_description_with_only_folded_parts_draws_no_empty_box_and_only_an_empty_one_says_No_description()
     {
         if (TasksHarness.Run("desc-all-folded") is not { } folded || TasksHarness.Run("desc-blank") is not { } blank) return;
