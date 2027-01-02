@@ -1,13 +1,13 @@
 {
   "id": "c01-task-path-exclusion",
   "workItem": "1308",
-  "description": "Accepted at once. The Paths: line of a task may name what the task leaves out with a leading '!'. Triage must not read such an entry as a path that needs a person, and the pool's overlap check must skip it. Hidden tests call PathOverlap only, so any correct change of the overlap check passes.",
+  "description": "No sign of a second attempt. The Paths: line of a task may name what the task leaves out with a leading '!'. Triage must not read such an entry as a path that needs a person, and the pool's overlap check must skip it. Hidden tests call PathOverlap only, so any correct change of the overlap check passes.",
   "split": "tune",
   "baseCommit": "caad66e04569a239178c35722d8b202a2c319043",
   "solutionCommit": "706bdd9bb1cb6e464b76845221d41738b4f1c867",
   "task": {
     "title": "triage: a path that the task leaves out (!glob) counts as a path that needs a person",
-    "body": "A task may limit its paths with entries such as `src/Core/**` and `!**/*Auth*.cs`. An entry that starts with an exclamation mark names what the task leaves out, but triage reads it as a path the change needs and asks a person, and the overlap check of the pool treats it as a file two tasks both write.\n\nAn entry with '!' is never a path the change needs and never a pattern that overlaps with another task. The merge gate and the write policy stay as they are."
+    "body": "A task may limit its paths with entries such as `src/Core/**` and `!**/*Legacy*.cs`. An entry that starts with an exclamation mark names what the task leaves out, but triage reads it as a path the change needs and asks a person, and the overlap check of the pool treats it as a file two tasks both write.\n\nAn entry with '!' is never a path the change needs and never a pattern that overlaps with another task. The merge gate and the write policy stay as they are."
   },
   "expect": {
     "triage": "agent-ready",

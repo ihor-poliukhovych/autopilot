@@ -1,7 +1,7 @@
 {
   "id": "c08-depends-on-label-warning",
   "workItem": "1236",
-  "description": "Accepted at once. 'task label --add depends-on:N' warned that N is a tracker id in every project, although in a project with local tasks (also tasks imported from GitHub) the pool reads the Autopilot task number. Hidden tests run the CLI against a temp workspace and check the warning text and the labels, not the code.",
+  "description": "No sign of a second attempt. 'task label --add depends-on:N' warned that N is a tracker id in every project, although in a project with local tasks (also tasks imported from GitHub) the pool reads the Autopilot task number. Hidden tests run the CLI against a temp workspace and check the warning text and the labels, not the code.",
   "split": "tune",
   "baseCommit": "1445aa7e0cdd0e43ec01be1a16da048b65fd4d45",
   "solutionCommit": "a3658d75e1686e65e661142a0e264ca858db059e",

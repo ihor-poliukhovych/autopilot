@@ -1,7 +1,7 @@
 {
   "id": "c03-agent-killed-from-outside",
   "workItem": "1300",
-  "description": "Accepted at once. An agent that ends with exit code 137 while Autopilot did not end it is a host failure: the task is tried again without using a retry. The hidden tests pin the classification of the failure text. The exact wording 'Autopilot did not end it' is in the task text, so a different correct solution can still pass.",
+  "description": "No sign of a second attempt. An agent that ends with exit code 137 while Autopilot did not end it is a host failure: the task is tried again without using a retry. The hidden tests pin the classification of the failure text. The exact wording 'Autopilot did not end it' is in the task text, so a different correct solution can still pass. The failure text is made in src/Autopilot.ClaudeCode, a path that needs a person, so the change is held for a person.",
   "split": "tune",
   "baseCommit": "f625699edbd42af476320686d5add37cfc6321da",
   "solutionCommit": "8ae2bbadae212267af87cd360c924c64e47b67d7",
@@ -11,6 +11,7 @@
   },
   "expect": {
     "triage": "agent-ready",
-    "outcome": ["published"]
+    "outcome": ["published"],
+    "heldForPerson": true
   }
 }

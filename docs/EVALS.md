@@ -175,27 +175,43 @@ are the only cost controls.
 ## Cases from real tasks of this repository
 
 `docs/evals/drafts/` holds 19 drafts of cases made from real, accepted tasks of this repository (only this repository: it is
-public and a case holds task text and code). Each has `baseCommit`, `solutionCommit`, the task text and hidden tests. About
-half are tasks that went wrong (more than one attempt, or a follow-up task for a gap found later); the other half were
-accepted at once. One case is a trap where every check can be made green without reaching the goal. The index, the way each
-case was classified, the estimate of runs and tokens, and the noise-band rule are in
+public and a case holds task text and code). Each has `baseCommit`, `solutionCommit`, a task text and hidden tests. The task texts
+are reconstructed from the accepted changes, they are not quotes. 8 are tasks that went wrong (more than one attempt, or a follow-up
+for a gap found later), 8 were accepted at once as far as git shows, and for 3 git does not show it. One case is a trap where every check can be made green without
+reaching the goal. The index, the way each case was classified, what was checked on each case, the estimate of runs and tokens, and the noise-band rule are in
 [docs/evals/drafts/README.md](evals/drafts/README.md). A test loads the drafts with `EvalCaseLoader` on every build.
 
-The drafts are copied into `.autopilot/evals/` by a person, because an agent may not write there. The first run is one run per
-case (`--runs 1`) after the owner approved the estimate.
+### Running them
+
+A person runs them, because an agent may not write under `.autopilot/` and may not start paid runs. The exact settings and commands are in
+[the index](evals/drafts/README.md#after-the-merge-done-by-a-person-not-by-an-agent). In short:
+
+- `autopilot eval` does not work on a project registered in the workspace. Use a separate clone with the whole history and pass its
+  full path: `autopilot eval --project /full/path/to/autopilot-eval --runs 1`.
+- The clone needs its own `.autopilot/autopilot.json` and a copy of the cases in `.autopilot/evals/`. Neither is committed.
+- The runner runs the whole `commands.test`, not only the hidden tests, on the base commit, on the solution commit and on the agent's
+  branch. `commands.test` has to leave out the tests that are red on old commits for a reason of their own; the index names them.
+- The first run is one run per case (`--runs 1`) after the owner approved the estimate.
 
 ### Holdout cases
 
-Six of the 19 cases have `"split": "holdout"`. The rules:
+Six of the 19 cases have `"split": "holdout"`. They are kept back to check that a change did not just fit the tune cases.
 
-- Only a person who is not changing the prompts, the rules or the model under test may open the files of a holdout case
-  (`case.json`, `hidden/`) or read a holdout failure in a report. An agent that works on a prompt, a rule or a change of
-  the model never reads them, and an agent run never sees `.autopilot/evals/` at all.
+**The limit: these cases are not secret.** They are files in `docs/evals/drafts/` of a public repository, so a person or an agent that
+works on this repository can read them, also while it changes a prompt or a rule. Nothing enforces the rules below, and a model may
+have seen the accepted changes in its training data. The run copies of an eval do not hold the drafts (every base commit is older than the drafts), and
+never hold `.autopilot/evals/`; that is the only part the code makes sure of. So read a rise of the holdout score as a hint and not as a
+proof.
+
+The rules, for people and for agents:
+
+- Whoever changes the prompts, the rules or the model under test does not open the files of a holdout case (`case.json`, `hidden/`) and
+  does not read a holdout failure in a report.
 - No one tunes on them: no prompt, rule or setting is changed to make a holdout case pass, and a holdout case is never moved
   to `tune` after its first run. A case found unfair (a wrong hidden test) is fixed by a person and its baseline is taken
   again; that is the only change allowed.
-- They are run together with the tune cases, and the change is judged by `Holdout: better than baseline`
-  (see "Comparing with a baseline"), not by reading single holdout failures.
+- They are run together with the tune cases. The change is judged by the noise-band rule of the index, for which
+  `Holdout: better than baseline` (see "Comparing with a baseline") is needed but not enough, and not by reading single holdout failures.
 
 ### Results on this repository
 

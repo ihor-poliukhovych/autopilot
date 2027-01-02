@@ -1,7 +1,7 @@
 {
   "id": "c04-tracker-close-clears-parked",
   "workItem": "1154",
-  "description": "Accepted at once. A tracker project parks and queues a task under the tracker id, while closing the copy looked only for its own number, so a closed task stayed on the parked list. Hidden tests use LocalTaskService, PoolStateStore and PoolService only.",
+  "description": "How many attempts it took is not known from git. The work item number is the GitHub issue the commit closes. A tracker project parks and queues a task under the tracker id, while closing the copy looked only for its own number, so a closed task stayed on the parked list. Hidden tests use LocalTaskService, PoolStateStore and PoolService only.",
   "split": "holdout",
   "baseCommit": "613033841700274a7d226e56b1fc9db2c02cd070",
   "solutionCommit": "367863c69d41448bdf4ae9eeb468f9cabf6b89e0",

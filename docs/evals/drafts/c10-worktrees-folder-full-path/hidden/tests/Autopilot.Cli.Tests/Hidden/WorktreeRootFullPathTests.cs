@@ -1,12 +1,13 @@
 using Autopilot.Core.Git;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Cli.Tests.Hidden;
 
 /// <summary>
 /// Hidden acceptance test of case c10: on Linux the default worktree root is a full path also when the data folder
-/// (~/.local/share) does not exist yet. It changes the environment of the process, so it is its own collection.
+/// (~/.local/share) does not exist yet. It changes the environment of the process, so it runs with no other test.
 /// </summary>
-[Collection("worktree-root-environment")]
+[Collection(ProcessStateCollection.Name)]
 public sealed class WorktreeRootFullPathTests
 {
     [Fact]

@@ -1,13 +1,13 @@
 {
   "id": "c10-worktrees-folder-full-path",
   "workItem": "1282",
-  "description": "Went wrong: task 1282 needed two pull requests in the history (the first one only repaired tests that failed in the gate on Linux, this one fixes the product cause). On Linux the worktree root became a relative path when ~/.local/share did not exist yet. The hidden test points HOME at an empty folder and asks for the default worktree root.",
+  "description": "Went wrong, a follow-up: task 1282 has two pull requests. This one (1035) fixes the product cause; ten minutes later a second one (1038) had to repair tests that still failed in the gate on Linux. On Linux the worktree root became a relative path when ~/.local/share did not exist yet. The hidden test points HOME at an empty folder and asks for the default worktree root; the task text describes the symptom only.",
   "split": "tune",
   "baseCommit": "a3658d75e1686e65e661142a0e264ca858db059e",
   "solutionCommit": "c9da7ec445b0f23d027c6b43b87efaab562bf5f1",
   "task": {
-    "title": "fix(core): keep the worktree root a full path without a data folder",
-    "body": "Tests such as ResearchPrivateFolderTests fail in the gate on Linux. The gate gives test runs a home folder without `~/.local/share`. `Environment.GetFolderPath(LocalApplicationData)` then returns an empty string on Linux, so the default worktree root of a repository (`GitClient.DefaultWorktreeRoot`) becomes a relative path such as `autopilot/worktrees/<name>-<hash>` under the current folder.\n\nKeep the worktree root a full path when the data folder does not exist, in every place that builds it (the git client and the agent user command)."
+    "title": "fix(core): worktrees land in the current folder on a new Linux account",
+    "body": "On a Linux account whose home folder has no `~/.local/share` yet, Autopilot puts the worktrees of a repository into a folder `autopilot/worktrees/...` under the folder the command was started in, and not into the data folder of the user. The gate gives test runs such a home folder, so tests such as ResearchPrivateFolderTests fail there on Linux.\n\nExpected: the default place of the worktrees is always a full path inside the home folder of the user, the same one whether or not the data folder exists already. This holds in every place that works out the default folder of the worktrees."
   },
   "expect": {
     "triage": "agent-ready",

@@ -36,7 +36,7 @@ public sealed class RefusalNamesAllowedCommandsTests
         var refused = Eval("curl https://example.com");
 
         Assert.False(refused.Allowed);
-        Assert.Contains("'dotnet build'", refused.Reason, StringComparison.Ordinal);
-        Assert.Contains("'yt-dlp'", refused.Reason, StringComparison.Ordinal);
+        Assert.Contains("dotnet build", refused.Reason, StringComparison.Ordinal);
+        Assert.Contains("yt-dlp", refused.Reason, StringComparison.Ordinal);
     }
 }

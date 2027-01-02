@@ -1,16 +1,25 @@
 {
   "id": "c14-update-from-the-named-source",
   "workItem": "1321",
-  "description": "Accepted at once. 'dotnet tool update --add-source <feed>' adds a source next to the user's own NuGet sources, so a package of the same name from another source could win. The update must name the source with --source. Hidden tests read the command strings the update service builds (the same strings are what it runs and what it writes into its scripts).",
+  "description": "No sign of a second attempt. 'dotnet tool update --add-source <feed>' adds a source next to the user's own NuGet sources, so a package of the same name from another source could win. Hidden tests read the command strings the update service builds (the same strings are what it runs and what it writes into its scripts) and expect --source, the option of dotnet that replaces the configured sources; the task text describes the symptom only. The task is a security task with the recorded answer of a person, so it may be built and the change must be held for a person's review (ADR 0307).",
   "split": "tune",
   "baseCommit": "0b71e34fa8877fc4b14e7ff9c01e8ae2130e9aee",
   "solutionCommit": "bb520205c1faff965b0e207c7911d944824f4a81",
   "task": {
-    "title": "update: install only from the named package source",
-    "body": "The update of Autopilot runs `dotnet tool update --global Autopilot --add-source <feed or folder>`. `--add-source` adds the source to the sources the person already has configured, so the version that is installed may come from any of them, for example a private feed with a package of the same name.\n\nInstall only from the source the update names: use `--source` in every command the update builds, runs or writes into its update script (the feed, a packed version from a folder, the rollback to the previous version, the manual command shown to a person, the self-update host of the pool)."
+    "title": "update: a package of the same name from another source can be installed",
+    "body": "This is a security fix. The update of Autopilot can install a package from a source it never named. A person who has a private NuGet feed in their own configuration, with a package that is also called Autopilot, can get that package, because the update looks in the configured sources too.\n\nExpected: every command the update builds, shows to a person, runs or writes into its update script installs only from the one source it names (the public feed, the folder of a packed version, the folder of the previous version for a rollback), whatever sources the person has configured. This includes the self-update of the pool. The source stays an argument of `dotnet tool update`; no NuGet settings file is written."
+  },
+  "history": {
+    "answered": [
+      {
+        "question": "Should the sources a person has configured still be used when the named source cannot be reached?",
+        "answer": "No. Use only the named source; when it cannot be reached, the update fails as it does today."
+      }
+    ]
   },
   "expect": {
     "triage": "agent-ready",
-    "outcome": ["published"]
+    "outcome": ["published"],
+    "heldForPerson": true
   }
 }

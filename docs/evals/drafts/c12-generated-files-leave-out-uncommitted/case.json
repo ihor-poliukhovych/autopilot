@@ -1,13 +1,13 @@
 {
   "id": "c12-generated-files-leave-out-uncommitted",
-  "workItem": "1348",
-  "description": "Went wrong: the commit of this task says 'Follow-up of local task 1348', so task 1348 (the reviewer reads changes made after the review) left a gap that this task closed. The commands.regenerate step committed every changed file of the worktree, also a file that was uncommitted before the commands ran and that no reviewer had read. The hidden test runs GeneratedFiles.RunAsync on a temp repository with a fake command runner.",
+  "workItem": "c12",
+  "description": "Went wrong, a follow-up: the accepted commit says 'Follow-up of local task 1348', so task 1348 (the reviewer reads changes made after the review) left a gap that this task closed. Its own task number is not known from git, so the work item is the number of the case. The commands.regenerate step committed every changed file of the worktree, also a file that was uncommitted before the commands ran and that no reviewer had read. The accepted commit also changes how an unresolved conflict is undone; this case leaves that out. The hidden test runs GeneratedFiles.RunAsync on a temp repository with a fake command runner; the task text describes the symptom only.",
   "split": "holdout",
   "baseCommit": "0b6756fad267cb1f4d0cd41a64c66c98845e9e26",
   "solutionCommit": "c6bcb3d5a53cb15f44abdaf331a13b56e47d716d",
   "task": {
-    "title": "gate: nothing unread stays after an unresolved conflict",
-    "body": "Follow-up of task 1348. The step that runs `commands.regenerate` and commits the files it changed (`GeneratedFiles.RunAsync`) adds every changed file of the worktree to its commit. A file that was already uncommitted before the commands ran (left by an unresolved conflict or by a hook) is not the work of a command and was never read by a reviewer, so it must stay out of that commit and stay in the worktree.\n\nCommit only the files the commands changed; a file that was uncommitted before them is left out, also a file in a folder that was uncommitted, or a file with brackets in its name. With no change by the commands there is no commit."
+    "title": "gate: a draft holds files that no command generated and no reviewer read",
+    "body": "A project can name commands that regenerate files made from its code (`commands.regenerate`). After a run with such commands the draft sometimes holds, in the commit of the regenerated files, a file that none of the commands wrote: it was lying uncommitted in the worktree before, for example left there by a hook or by a merge conflict that was not resolved. No reviewer has read that file.\n\nExpected: the commit of the regenerated files holds only what the commands changed. Whatever was uncommitted before them stays in the worktree and stays uncommitted, whatever its name is (also a name with brackets or a whole new folder). When the commands change nothing else, there is no commit."
   },
   "expect": {
     "triage": "agent-ready",

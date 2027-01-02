@@ -1,5 +1,9 @@
 using System.Text.RegularExpressions;
+using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Paths;
+using Autopilot.Core.Pool;
 
 namespace Autopilot.Core.Tests;
 
@@ -78,7 +82,7 @@ public sealed partial class RepositoryEvalDraftsTests
     }
 
     [Fact]
-    public async Task The_index_names_every_case_and_says_which_went_wrong_and_which_was_accepted_at_once()
+    public async Task The_index_names_every_case_and_says_which_went_wrong_which_was_accepted_at_once_and_which_is_not_known()
     {
         var (cases, _) = await LoadAsync();
         var index = await File.ReadAllTextAsync(Path.Combine(Drafts, "README.md"));
@@ -87,7 +91,7 @@ public sealed partial class RepositoryEvalDraftsTests
         {
             var row = index.Split('\n').SingleOrDefault(l => l.StartsWith($"| `{c.Id}` |", StringComparison.Ordinal));
             Assert.NotNull(row);
-            Assert.True(row.Contains("went wrong", StringComparison.Ordinal) || row.Contains("accepted at once", StringComparison.Ordinal), c.Id);
+            Assert.Contains(row.Split('|')[3].Trim().Split(',')[0], new[] { "went wrong", "accepted at once", "not known" });
             Assert.Equal(c.Split, row.Contains("holdout", StringComparison.Ordinal) ? EvalCaseLoader.HoldoutSplit : EvalCaseLoader.TuneSplit);
         }
 
@@ -95,14 +99,79 @@ public sealed partial class RepositoryEvalDraftsTests
         Assert.InRange(wrong, cases.Count * 2 / 5, (cases.Count * 3 / 5) + 1);
     }
 
+    /// <summary>
+    /// Triage sends a security task to a person unless a person answered its question (ADR 0307). A case must not reward a run
+    /// that lets such a task through.
+    /// </summary>
     [Fact]
-    public void No_draft_holds_the_name_of_another_project()
+    public async Task A_security_case_that_is_built_has_an_answer_of_a_person_and_must_be_held()
     {
-        foreach (var file in Directory.EnumerateFiles(Drafts, "*", SearchOption.AllDirectories))
+        var (cases, _) = await LoadAsync();
+        var security = cases.Where(c => c.History is not null || SecurityTask.Is(c.Task!.Title, c.Task.Body, [])).ToList();
+
+        Assert.NotEmpty(security);
+        Assert.All(security, c =>
         {
-            var text = File.ReadAllText(file);
-            Assert.DoesNotContain("catalogue", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("Catalogue.Api", text, StringComparison.Ordinal);
+            Assert.True(SecurityTask.Is(c.Task!.Title, c.Task.Body, []), c.Id + ": the answer is used only when the text says that the task is about security");
+            if (c.Expect.Outcomes.Contains(EvalOutcome.Published))
+            {
+                Assert.True(c.History is { Answered.Count: > 0 }, c.Id + ": no answer of a person");
+                Assert.True(c.Expect.HeldForPerson == true, c.Id + ": the change must be held");
+            }
+        });
+    }
+
+    /// <summary>The runner refuses to start when a tracked file shows the expected answer of a case next to its name.</summary>
+    [Fact]
+    public async Task No_line_of_the_docs_names_a_case_together_with_its_expected_answer()
+    {
+        var (cases, _) = await LoadAsync();
+        string[] answers = ["agent-ready", "needs-human", "published", "rejected"];
+
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(FindRoot(), "docs"), "*", SearchOption.AllDirectories).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".json", StringComparison.Ordinal)))
+        {
+            Assert.DoesNotContain(File.ReadLines(file), line =>
+                cases.Any(c => line.Contains(c.Id, StringComparison.OrdinalIgnoreCase)) && answers.Any(a => line.Contains(a, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    /// <summary>A person copies these settings as they are; the guarded paths must stay out of the risk paths, which refuse a change instead of holding it.</summary>
+    [Fact]
+    public async Task The_settings_of_the_index_are_valid_and_let_a_guarded_path_be_changed_and_held()
+    {
+        var index = await File.ReadAllTextAsync(Path.Combine(Drafts, "README.md"));
+        var json = SettingsBlock().Match(index).Groups["json"].Value;
+
+        var config = ConfigLoader.Parse(json);
+
+        Assert.Empty(ConfigLoader.Validate(config));
+        const string guarded = "src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs";
+        Assert.True(GlobMatcher.IsMatch(guarded, MergeGate.NeedsPersonPaths));
+        Assert.False(GlobMatcher.IsMatch(guarded, config.RiskPaths));
+        Assert.True(GlobMatcher.IsMatch(guarded, config.WritablePaths));
+    }
+
+    [GeneratedRegex("```json\\s*(?<json>.*?)```", RegexOptions.Singleline)]
+    private static partial Regex SettingsBlock();
+
+    /// <summary>
+    /// A case of this repository names only commits and files of it. Code cannot know every other project, so this checks what a
+    /// draft copied from another one would show: hidden tests outside this repository's test projects and namespaces.
+    /// </summary>
+    [Fact]
+    public void Every_hidden_test_belongs_to_a_test_project_of_this_repository()
+    {
+        var root = FindRoot();
+        foreach (var hidden in Directory.EnumerateDirectories(Drafts).Select(d => Path.Combine(d, EvalCaseLoader.HiddenFolderName)))
+        {
+            foreach (var file in Directory.EnumerateFiles(hidden, "*", SearchOption.AllDirectories))
+            {
+                var parts = Path.GetRelativePath(hidden, file).Split(Path.DirectorySeparatorChar);
+
+                Assert.Equal("tests", parts[0]);
+                Assert.True(File.Exists(Path.Combine(root, "tests", parts[1], parts[1] + ".csproj")), file);
+                Assert.Contains($"namespace {parts[1]}.Hidden;", File.ReadAllText(file), StringComparison.Ordinal);
+            }
         }
     }
 }

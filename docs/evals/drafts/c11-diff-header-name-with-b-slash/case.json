@@ -1,13 +1,13 @@
 {
   "id": "c11-diff-header-name-with-b-slash",
-  "workItem": "1347",
-  "description": "Went wrong: the commit of this task says 'Follow-up of local task 1347', so the first change was found incomplete and a second task finished it (a regression found later). The accepted follow-up also changes the needs-person paths of the merge gate, which an agent may not write, so only one facet can be graded by hidden tests: the parser of git diff headers must read a file name that holds ' b/'. The hidden test calls UnifiedDiffParser.Parse.",
+  "workItem": "c11",
+  "description": "Went wrong, a follow-up: the accepted commit says 'Follow-up of local task 1347', so the change of task 1347 was found incomplete. Its own task number is not known from git, so the work item is the number of the case. The accepted commit also changes auto-merge and the list of paths that always need a person; that is a person's work and is not part of this case. The case asks only for the diff parser: a file name that holds ' b/' must be read whole. The hidden test calls UnifiedDiffParser.Parse.",
   "split": "tune",
   "baseCommit": "c6bcb3d5a53cb15f44abdaf331a13b56e47d716d",
   "solutionCommit": "1a51419b2c59b9b1688974e00e93b3e29ec9a32e",
   "task": {
-    "title": "automerge: merge only the commit the gate judged",
-    "body": "Auto-merge of a pull request must be bound to the commit the gate judged. Follow-up of task 1347: the list of changed files that the auto-merge guard reads from git must be the list of the judged commit, and a file name that itself holds ' b/' must not confuse the reading of a `diff --git a/<name> b/<name>` header (both halves are the same name; only a rename has two different names).\n\nA file that the gate did not see (a change by a hook, a second parent, a commit after the gate) means the list is not known, so the change is not auto-merged. Agents and git read CLAUDE.md, CLAUDE.local.md, AGENTS.md, .claude/** and .gitattributes in every folder, so the paths that always need a person name them in every folder too."
+    "title": "diff: a file name that holds \" b/\" is read wrong",
+    "body": "The System diff page shows a wrong name for a changed file whose path holds a space followed by `b/`, for example `docs/x b/y.md`: the name is cut in the middle, and the file looks like a rename.\n\nExpected: such a file is shown with its whole path, and its old path is the same. A renamed file still has its old and its new name. Only the reading of the diff text changes; auto-merge, the merge gate and the lists of guarded paths stay as they are."
   },
   "expect": {
     "triage": "agent-ready",
