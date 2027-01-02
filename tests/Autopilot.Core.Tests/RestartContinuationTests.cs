@@ -287,8 +287,11 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(first.SessionId, resumed.SessionId);
     }
 
-    [Fact]
-    public async Task A_resumed_session_on_a_sign_in_whose_plan_ended_starts_new_on_the_other_one()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public async Task A_resumed_session_on_a_sign_in_whose_plan_ended_starts_new_on_the_other_one_or_is_kept_without_one(int turns, bool otherIsOut)
     {
         await InitAsync();
         var workspace = new Ws(Path.Combine(_dir, "ws"));
@@ -308,11 +311,23 @@ public sealed class RestartContinuationTests : IDisposable
             }
 
             rotation.MarkPlanEnded("one");
-            return Failed(Autopilot.Core.Evals.PlanEnded.ErrorText("said so"), turns: 0) with { Kind = AgentFailureKind.PlanEnded };
+            if (otherIsOut)
+            {
+                rotation.MarkLost("two", "lost");
+            }
+
+            return Failed(Autopilot.Core.Evals.PlanEnded.ErrorText("said so"), turns: turns) with { Kind = AgentFailureKind.PlanEnded };
         }, signIns: rotation);
         var result = await next.ImplementAsync("001", CancellationToken.None);
 
         var runs = _requests.Where(r => r.Role == AgentRole.Implementer).Skip(1).ToList();
+        if (otherIsOut)
+        {
+            Assert.Equal([(true, "one")], runs.Select(r => (r.ResumeSession, r.SignIn!)));
+            Assert.Equal(first.SessionId, (await RunCheckpoint.LoadAsync(RunFolder))!.Session!.Id);
+            return;
+        }
+
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal([(true, "one"), (false, "two")], runs.Select(r => (r.ResumeSession, r.SignIn!)));
         Assert.NotEqual(first.SessionId, runs[1].SessionId);
