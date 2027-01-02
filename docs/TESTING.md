@@ -74,6 +74,29 @@ A test of work that the product itself limits by time (the regex match timeout o
 `RunsAlone` collection, and its input is no larger than the check needs. Other programs on the computer can still
 slow it down.
 
+## Temporary files
+
+Every test host has a temp folder of its own, `<temp>/autopilot-tests/h-<process id>-<random>`. A module initializer
+(`tests/Shared/TestWorkspaceIsolation.cs`) makes it before any test code runs and sets `TMPDIR` (on Windows `TMP` and
+`TEMP`), so `Path.GetTempPath()` in a test and the temp folder of its child processes are inside it. A test needs no
+code for this, and `Path.Combine(Path.GetTempPath(), "autopilot-tests", ...)` stays as it is.
+
+- **The end of a run** deletes the folder after the last test (`TestHostFramework`), whatever the tests left in it. A test
+  class still deletes what it makes: a run creates thousands of folders, and without that they would all stay until its end.
+- **A stopped run** leaves its folder, and the next test host deletes it. A host holds a lock on `h-....lock` while it
+  runs, and only a folder whose lock is free is deleted, so runs in other worktrees are safe (`OwnedHostFolder`). Only
+  names of exactly that form are deleted, and nothing when `autopilot-tests` is a link.
+- **Folders of older builds** (`autopilot-tests/templates-<process id>-...`, `autopilot-tasks-<process id>-...`) have no
+  lock. They are deleted when no process with that id runs; one whose id is in use again stays. All other old folders stay.
+- **Shared on purpose:** `NUGET_SCRATCH` points at NuGet's normal scratch folder, because the locks of the user's package
+  cache are in it.
+- **Not covered:** a child process that the product starts with a clean environment gets no `TMPDIR` on Linux
+  (`ChildEnvironment`), so it writes to the system's temp folder.
+- **Keep names short.** A socket path ends at 107 characters on Linux and at about 103 on macOS, and many Windows programs
+  stop at 259.
+- **A server that outlives the run** loses its temp folder. A test that builds a real project switches off the MSBuild
+  node reuse and the shared compiler, as the gate does.
+
 ## Parallel runs
 
 `tests/xunit.runner.json`, copied into every test project, limits each test host to four threads

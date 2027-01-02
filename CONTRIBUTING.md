@@ -12,7 +12,8 @@ Thanks for helping. This page is short on purpose.
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
    Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
    the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
-   temporary folder too.
+   temporary folder too. Every test host also gets a temp folder of its own, deleted after the run
+   ([docs/TESTING.md](docs/TESTING.md), "Temporary files").
 5. Open a pull request; the template asks for what changed, why, and how you checked it.
 
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`

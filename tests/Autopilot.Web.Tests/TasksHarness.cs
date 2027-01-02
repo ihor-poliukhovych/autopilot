@@ -26,7 +26,7 @@ internal static class TasksHarness
     }
 
     // One folder per test host, read only after it is built: copying 100 modules for every test made the antivirus
-    // scan each copy (D-099). The next test host deletes it once this one has ended (HostFolders).
+    // scan each copy (D-099). It goes with the temp folder of the host (TestTempRoot).
     private static readonly Lazy<string> Work = new(BuildWork);
 
     public static JsonElement? Run(string scenario) => Run(scenario, "tasks-harness.mjs");
@@ -55,7 +55,6 @@ internal static class TasksHarness
     /// <summary>The page modules with a fake api.js, the fake DOM and every harness script, in one new folder.</summary>
     private static string BuildWork()
     {
-        Autopilot.TestSupport.HostFolders.DeleteEnded(Path.GetTempPath(), "autopilot-tasks-");
         var work = Path.Combine(Path.GetTempPath(), Autopilot.TestSupport.HostFolders.NewName("autopilot-tasks-"));
         Directory.CreateDirectory(work);
 
