@@ -137,6 +137,12 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
     /// <summary>The pause is a usage limit of the account: it ends at <see cref="RetryAt"/>. A sign-in error needs a person.</summary>
     public bool IsUsageLimit => string.Equals(Reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
 
+    /// <summary>No Claude sign-in can be used, and the plan of one ended: it is tried again at <see cref="RetryAt"/> (ADR 0349).</summary>
+    public bool IsPlanEnded => string.Equals(Reason, Evals.PlanEnded.Reason, StringComparison.Ordinal);
+
+    /// <summary>A pause of the account that ends at <see cref="RetryAt"/> without a person: a usage limit or an ended plan. The pool starts again then.</summary>
+    public bool AccountEndsByItself => Evals.InfrastructureErrors.EndsByItself(Reason);
+
     /// <summary>How long a pause lasts, as the pool events and the report name it: "until 19:00, 97 minutes".</summary>
     public static string Length(DateTimeOffset retryAt, DateTimeOffset from, TimeZoneInfo zone)
     {
@@ -1080,6 +1086,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             return "usage-limit stop";
         }
 
+        if (CurrentPause() is { IsPlanEnded: true })
+        {
+            return "stop because a Claude plan ended";
+        }
+
         var booted = hostBooted ?? TimeProvider.System.GetUtcNow() - TimeSpan.FromMilliseconds(Environment.TickCount64);
         if (lastBeat is { } last && booted > last && booted <= now)
         {
@@ -1152,8 +1163,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     /// <summary>
     /// Records a pause a person asked for. With <paramref name="now"/> the tasks already running are stopped too,
-    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit pause only (so the
-    /// start scheduled for the reset does nothing); a budget or other infrastructure pause keeps its retry time, and
+    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit or ended plan pause only (so the
+    /// start scheduled for its end does nothing); a budget or other infrastructure pause keeps its retry time, and
     /// a person pause stays as it is. Returns true when the pause was newly set or changed.
     /// </summary>
     public bool PauseByPerson(DateTimeOffset at, bool now = false)
@@ -1164,9 +1175,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Db.Execute(connection,
             "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
             + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
-            + "WHERE pool_pause.reason = $limit OR instr(pool_pause.reason, $held) = 1 OR ($now = 1 AND pool_pause.reason <> $r)",
+            + "WHERE pool_pause.reason IN ($limit, $plan) OR instr(pool_pause.reason, $held) = 1 OR ($now = 1 AND pool_pause.reason <> $r)",
             ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
-            ("$limit", Evals.UsageLimit.Reason), ("$held", HeldStartPrefix), ("$now", now ? 1 : 0)) > 0;
+            ("$limit", Evals.UsageLimit.Reason), ("$plan", Evals.PlanEnded.Reason), ("$held", HeldStartPrefix), ("$now", now ? 1 : 0)) > 0;
     }
 
     private string UpdatePauseName => "pool.updatePause." + projectKey;
@@ -1243,11 +1254,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         // ADR 0127: a usage limit pause holds until its reset time. A shorter pause that comes after it (an overload,
-        // a helper failure, a budget) never replaces it; a later usage limit message only moves the end later.
-        if (existing is { IsUsageLimit: true, RetryAt: { } holdsUntil } && holdsUntil > at)
+        // a helper failure, a budget) never replaces it; a later usage limit message only moves the end later. The same holds for
+        // an ended plan (ADR 0349).
+        if (existing is { AccountEndsByItself: true, RetryAt: { } holdsUntil } && holdsUntil > at)
         {
-            var isUsageLimit = string.Equals(reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
-            if (!isUsageLimit || retryAt is not { } later || later <= holdsUntil)
+            if (!Evals.InfrastructureErrors.EndsByItself(reason) || retryAt is not { } later || later <= holdsUntil)
             {
                 return;
             }

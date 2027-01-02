@@ -45,7 +45,7 @@ public sealed partial class PoolRunner
             {
                 // Not signed in, claude missing, usage limit: the run stops once, as for the implementer.
                 // ADR 0127: a usage limit gives back the reserved research run too.
-                if (UsageLimit.IsUsageLimit(ex.Message))
+                if (InfrastructureErrors.EndsByItself(failure.Reason) || UsageLimit.IsUsageLimit(ex.Message))
                 {
                     _options.State?.ReleaseAgentRun(c.Id, "research");
                 }

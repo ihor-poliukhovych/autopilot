@@ -87,8 +87,8 @@ public sealed partial class PoolRunner
             // The agent ended in an error: say so on the task and in the events, and never count it as worked.
             var failure = AgentFailure.Describe(result.Message, result.Kind);
 
-            // A usage limit pauses the pool; it is not a failure of the task or the run, and the pause event says it.
-            if (!(c.Unattended && failure.Reason == UsageLimit.Reason))
+            // A usage limit or an ended plan pauses the pool; it is not a failure of the task or the run, and the pause event says it.
+            if (!(c.Unattended && InfrastructureErrors.EndsByItself(failure.Reason)))
             {
                 _options.State?.SetAgentFailure(c.Id, failure.Reason, _options.Clock.GetUtcNow());
                 c.Record(PoolRunEvent.AgentFailed, c.Id, failure.Reason);
@@ -98,7 +98,7 @@ public sealed partial class PoolRunner
             {
                 // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
                 // ADR 0086: a usage limit also gives back the run it had reserved; the agent never worked.
-                if (c.ReservedKind is { } held && (result.Kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(result.Message)))
+                if (c.ReservedKind is { } held && (InfrastructureErrors.EndsByItself(failure.Reason) || UsageLimit.IsUsageLimit(result.Message)))
                 {
                     _options.State?.ReleaseAgentRun(c.Id, held);
                 }

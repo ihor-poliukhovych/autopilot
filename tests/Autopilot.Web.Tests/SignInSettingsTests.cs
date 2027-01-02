@@ -92,6 +92,61 @@ public sealed class SignInSettingsTests
     }
 
     [Fact]
+    public async Task A_sign_in_whose_plan_ended_is_named_in_the_list_and_the_inbox_until_a_check_works()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = Path.Combine(ui.Workspace.Root, "second");
+        new ClaudeSignIns(new WorkspaceSettings(ui.Workspace)).AddKeepingDefault("second", folder);
+        ui.ClaudeAccount.FolderStatus[folder] = new ClaudeAccountView(false, null, null, null, "said so") { PlanEnded = true };
+
+        var (_, failed) = await ui.PostAsync(List + "/second/check");
+        new Autopilot.Core.Pool.PoolStateStore(ui.Workspace, "demo").Resume();
+        var (_, list) = await ui.GetAsync(List);
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+        ui.ClaudeAccount.FolderStatus.Remove(folder);
+        var (_, paid) = await ui.PostAsync(List + "/second/check");
+        var (_, after) = await ui.GetAsync("/api/projects/demo/inbox");
+
+        Assert.Equal("plan-ended", failed.GetProperty("signIn").GetProperty("state").GetString());
+        Assert.Equal("plan-ended", Row(list, "second").GetProperty("state").GetString());
+        Assert.Equal("ready", Row(list, "default").GetProperty("state").GetString());
+        var item = Assert.Single(inbox.EnumerateArray(), i => i.GetProperty("kind").GetString() == "sign-in");
+        Assert.Equal("The plan of the Claude Code sign-in \"second\" ended or a payment is due", item.GetProperty("title").GetString());
+        Assert.Contains("Pay or renew", item.GetProperty("parkReason").GetString(), StringComparison.Ordinal);
+        Assert.Equal("ready", paid.GetProperty("signIn").GetProperty("state").GetString());
+        Assert.DoesNotContain(after.EnumerateArray(), i => i.GetProperty("kind").GetString() == "sign-in");
+    }
+
+    [Fact]
+    public async Task The_inbox_offers_to_remove_an_added_sign_in_with_an_ended_plan_and_never_the_default_one()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new ClaudeSignIns(new WorkspaceSettings(ui.Workspace)).AddKeepingDefault("second", Path.Combine(ui.Workspace.Root, "second"));
+        var rotation = new ClaudeSignInRotation(ui.Workspace);
+        rotation.MarkPlanEnded("default");
+        rotation.MarkPlanEnded("second");
+
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+
+        var texts = inbox.EnumerateArray().Where(i => i.GetProperty("kind").GetString() == "sign-in").ToDictionary(i => i.GetProperty("id").GetString()!, i => i.GetProperty("parkReason").GetString()!);
+        Assert.EndsWith("autopilot sign-in remove second.", texts["second"], StringComparison.Ordinal);
+        Assert.DoesNotContain("sign-in remove", texts["default"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_inbox_title_of_an_ended_plan_pause_says_why_and_promises_a_try_only_when_one_is_scheduled()
+    {
+        var now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+        var pause = new Autopilot.Core.Pool.PoolPause(Autopilot.Core.Evals.PlanEnded.Reason, now.AddMinutes(30), now);
+
+        Assert.Equal("No Claude Code sign-in can be used: a plan ended or a payment is due. The pool is paused.", TaskOperations.PausedTitle(pause, TimeZoneInfo.Utc));
+        Assert.Equal("No Claude Code sign-in can be used: a plan ended or a payment is due. The pool is paused and tries again by itself at 12:30.",
+            TaskOperations.PausedTitle(pause with { RestartScheduled = true }, TimeZoneInfo.Utc));
+    }
+
+    [Fact]
     public async Task A_sign_in_at_its_limit_shows_its_reset_time_and_the_last_use_is_shown()
     {
         await using var ui = new UiFixture();

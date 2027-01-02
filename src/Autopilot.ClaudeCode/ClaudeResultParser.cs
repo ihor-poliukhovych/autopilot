@@ -58,9 +58,13 @@ public static class ClaudeResultParser
             AgentFailureKind? kind = null;
             if (isError || !string.Equals(subtype, "success", StringComparison.Ordinal))
             {
+                // ADR 0349: only the answer of a call that itself ended in an error says that the plan ended, never a quote in a good answer.
+                bool planEnded = isError && Autopilot.Core.Evals.PlanEnded.IsClaudeAnswer(resultText);
                 string terminal = GetString(root, "terminal_reason") is { Length: > 0 } t ? $", {t}" : string.Empty;
-                error = $"Claude Code reported an error ({(subtype.Length > 0 ? subtype : "no subtype")}{terminal}): {Truncate(resultText)}";
-                kind = KindOf(error, AgentFailureKind.Other);
+                error = planEnded
+                    ? Autopilot.Core.Evals.PlanEnded.ErrorText(Truncate(resultText))
+                    : $"Claude Code reported an error ({(subtype.Length > 0 ? subtype : "no subtype")}{terminal}): {Truncate(resultText)}";
+                kind = planEnded ? AgentFailureKind.PlanEnded : KindOf(error, AgentFailureKind.Other);
             }
             else if (exitCode != 0)
             {

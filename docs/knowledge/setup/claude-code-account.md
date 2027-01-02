@@ -3,7 +3,7 @@ title: The Claude Code account the agent runs use
 kind: feature
 tags: [setup, settings, claude-code, sign-in, usage-limit]
 status: current
-updated: 2026-12-01
+updated: 2027-01-02
 sources: [569, 209]
 roles: [implementer, reviewer, pool-master]
 ---
@@ -36,5 +36,8 @@ the pool pauses at the first agent that meets the error, whether it is triage, t
 master. The task keeps its place in the queue and no retry is used; the pool waits until the reset time in the
 message. The Inbox shows one "paused" item for the whole pause; that item and the banner offer "Add a sign-in", which
 opens a new login in its own config folder and leaves the others as they are (ADR 0074). Settings, Sign-ins, lists every
-sign-in with its state (ready, at limit until HH:mm, signed out) and last use, and removes one after a confirmation.
+sign-in with its state (ready, at limit until HH:mm, plan ended or a payment is due, signed out) and last use, and removes one after a confirmation.
 See D-040 and D-041.
+
+A sign-in whose plan ended or whose payment is due still counts as signed in, but no run works on it. Pay or renew the plan; a new
+login does not help. The pool skips it, runs on the other sign-ins and tries it again after 30 minutes (ADR 0349).

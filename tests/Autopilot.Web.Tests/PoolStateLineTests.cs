@@ -99,6 +99,27 @@ public sealed class PoolStateLineTests
     }
 
     [Fact]
+    public void One_sign_in_with_an_ended_plan_is_named_on_the_sign_in_line_without_sign_in_again()
+    {
+        if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('running', null, [{{ name: 'second', state: 'plan-ended', until: '2026-12-23T10:30:00Z' }}, {{ name: 'account-1', state: 'ready' }}], {NowMs})") is not { } v) return;
+        Assert.Equal("""[{"name":"second","text":"has a plan that ended or a payment that is due"}]""", v.GetProperty("out").GetRawText());
+        Assert.Empty(v.GetProperty("again").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("true", "tried again by itself at ")]
+    [InlineData("false", "pay or renew it, then resume")]
+    public void An_ended_plan_pause_says_why_and_never_signed_out(string scheduled, string end)
+    {
+        if (Line($"{{ status: 'Running', busy: false, pause: {{ reason: 'The plan ended.', accountProblem: true, isPlanEnded: true, retryAt: '2099-01-01T10:00:00Z', restartScheduled: {scheduled} }} }}") is not { } v) return;
+        var text = v.GetProperty("text").GetString()!;
+        Assert.Equal("plan-ended", v.GetProperty("state").GetString());
+        Assert.Contains("plan of the Claude sign-in ended or a payment is due", text, StringComparison.Ordinal);
+        Assert.Contains(end, text, StringComparison.Ordinal);
+        Assert.StartsWith("Resume now (", Step(v), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void One_sign_in_at_its_limit_is_a_warning_with_the_reset_time_and_no_button()
     {
         if (PoolPageLookTests.EvalPublic($"m.poolAccountLine('running', null, [{{ name: 'second', state: 'limit', until: '2026-12-23T12:30:00Z' }}, {{ name: 'account-1', state: 'ready', lastUse: '2026-12-23T09:59:30Z' }}], {NowMs})") is not { } v) return;

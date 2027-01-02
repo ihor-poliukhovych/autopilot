@@ -18,9 +18,10 @@ export function clockTime(at) {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-/** The state of a row as words: "ready", "at limit until 19:00", "signed out". */
+/** The state of a row as words: "ready", "at limit until 19:00", "plan ended or a payment is due", "signed out". */
 export function stateText(row) {
   if (row.state === 'limit') return row.until ? `at limit until ${clockTime(row.until)}` : 'at limit';
+  if (row.state === 'plan-ended') return 'plan ended or a payment is due';
   return row.state === 'signed-out' ? 'signed out' : 'ready';
 }
 
@@ -83,7 +84,7 @@ export function signInsBlock({ getJson = get, postJson = post, putJson = put, re
       btn({ label: 'Check', attrs: { 'data-action': 'check' }, onclick: e => busy(e.currentTarget, async () => {
         try {
           const checked = await postJson(path(row, '/check'));
-          toast(checked.account.loggedIn ? `"${row.name}" is signed in as ${checked.account.email || 'an account'}.` : `"${row.name}" is not signed in. ${checked.account.problem || ''}`.trim(), !checked.account.loggedIn);
+          toast(checked.account.loggedIn ? `"${row.name}" is signed in as ${checked.account.email || 'an account'}.` : checked.account.planEnded ? `"${row.name}": its plan ended or a payment is due. Pay or renew it, then press Check.` : `"${row.name}" is not signed in. ${checked.account.problem || ''}`.trim(), !checked.account.loggedIn);
           await load();
         } catch (err) { toast(err.message, true); }
       }) }));

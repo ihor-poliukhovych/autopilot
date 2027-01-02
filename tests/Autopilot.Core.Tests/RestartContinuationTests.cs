@@ -287,6 +287,52 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(first.SessionId, resumed.SessionId);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public async Task A_resumed_session_on_a_sign_in_whose_plan_ended_starts_new_on_the_other_one_or_is_kept_without_one(int turns, bool otherIsOut)
+    {
+        await InitAsync();
+        var workspace = new Ws(Path.Combine(_dir, "ws"));
+        var signIns = new Autopilot.Core.Workspace.ClaudeSignIns(new Autopilot.Core.Workspace.WorkspaceSettings(workspace));
+        signIns.Add("one", Path.Combine(_dir, "one"));
+        signIns.Add("two", Path.Combine(_dir, "two"));
+        var rotation = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace);
+        await InterruptDuringImplementerAsync(rotation);
+        var first = Assert.Single(_requests);
+        await ReleaseAsync();
+
+        var next = await PipelineAsync(r =>
+        {
+            if (!r.ResumeSession)
+            {
+                return Implemented();
+            }
+
+            rotation.MarkPlanEnded("one");
+            if (otherIsOut)
+            {
+                rotation.MarkLost("two", "lost");
+            }
+
+            return Failed(Autopilot.Core.Evals.PlanEnded.ErrorText("said so"), turns: turns) with { Kind = AgentFailureKind.PlanEnded };
+        }, signIns: rotation);
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        var runs = _requests.Where(r => r.Role == AgentRole.Implementer).Skip(1).ToList();
+        if (otherIsOut)
+        {
+            Assert.Equal([(true, "one")], runs.Select(r => (r.ResumeSession, r.SignIn!)));
+            Assert.Equal(first.SessionId, (await RunCheckpoint.LoadAsync(RunFolder))!.Session!.Id);
+            return;
+        }
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([(true, "one"), (false, "two")], runs.Select(r => (r.ResumeSession, r.SignIn!)));
+        Assert.NotEqual(first.SessionId, runs[1].SessionId);
+    }
+
     [Fact]
     public async Task A_killed_run_keeps_the_edits_of_its_worktree_even_with_a_stale_index_lock()
     {

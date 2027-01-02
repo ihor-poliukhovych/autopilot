@@ -18,7 +18,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         var status = await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync(ClaudeExecutable, ct, configFolder: configFolder).ConfigureAwait(false);
         var setup = Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable);
         return new ClaudeAccountView(status.LoggedIn, status.Email, status.Subscription, status.Plan, status.Problem,
-            setup.Executable, configFolder ?? setup.ConfigFolder, configFolder is null ? setup.ConfigFolderVariable : null, SignInCommandFor(setup, configFolder));
+            setup.Executable, configFolder ?? setup.ConfigFolder, configFolder is null ? setup.ConfigFolderVariable : null, SignInCommandFor(setup, configFolder)) { PlanEnded = status.PlanEnded };
     }
 
     public ClaudeLoginStart StartLogin(string? configFolder = null)

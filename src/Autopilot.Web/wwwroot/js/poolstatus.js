@@ -630,6 +630,16 @@ export function poolStateLine(status, ctx = {}) {
     m.step = { action: 'resume', label: 'Resume now', kind: left && scheduled ? 'bt' : 'p' };
     return m;
   }
+  if (pause?.isPlanEnded) {
+    // ADR 0349: no sign-in has a working plan. Signing in again does not help; a payment or another sign-in does.
+    const until = pause.retryAt ? new Date(pause.retryAt) : null;
+    const scheduled = pause.restartScheduled === true && until && until > now;
+    m.state = 'plan-ended';
+    m.text = join('Paused', 'the plan of the Claude sign-in ended or a payment is due', scheduled ? `tried again by itself at ${hhmm(until)}` : 'pay or renew it, then resume');
+    m.links = [{ action: 'account-settings', label: 'Settings → account' }];
+    m.step = { action: 'resume', label: 'Resume now', kind: scheduled ? 'bt' : 'p' };
+    return m;
+  }
   if ((pause && pause.accountProblem) || (!live && ctx.signInFailure)) {
     m.state = 'signed-out';
     m.text = join('Paused', 'Claude is signed out', 'sign in and the pool goes on');
@@ -747,13 +757,15 @@ export function usageWhy(row, now = Date.now()) {
 
 // The usage fields of a line; none at all without a current reading.
 const extras = (row, now) => ({ ...(usageText(row, now) ? { usage: usageText(row, now) } : {}), ...(usageWhy(row, now) ? { why: usageWhy(row, now) } : {}) });
+const planText = 'has a plan that ended or a payment that is due';
 const outText = row => row.state === 'signed-out' ? 'is signed out'
+  : row.state === 'plan-ended' ? planText
   : row.state === 'limit' ? (row.until ? `is at its usage limit until ${clockOf(row.until)}` : 'is at its usage limit') : 'is ready';
 
 /**
  * The account line under the state bar. Pure: lineState is poolStateLine(...).state, account the answer of
  * GET /claude/account or null, signIns the rows of GET /claude/sign-ins in turn order (null before the first read).
- * Quiet while no sign-in needs anything; a warning when one is signed out or at its limit, or the single default one failed
+ * Quiet while no sign-in needs anything; a warning when one is signed out, at its limit or has an ended plan, or the single default one failed
  * the account check. again: the signed-out names that get Sign in again; none while the state bar says signed-out, its Sign
  * in is then the page's one.
  */
@@ -768,6 +780,9 @@ export function poolAccountLine(lineState, account, signIns, now = Date.now()) {
     if (lineState === 'signed-out') return warn('Claude Code: signed out');
     if (row && row.state !== 'ready') return warn('Sign-ins:', [{ name: row.name, text: outText(row) }], [], signedOut(rows));
     // The account check is a real call: it can fail while the pool still counts the sign-in as ready.
+    if (account?.planEnded === true || (!row && lineState === 'plan-ended')) {
+      return row ? warn('Sign-ins:', [{ name: row.name, text: planText }]) : warn('Claude Code: the plan ended or a payment is due');
+    }
     if (account?.loggedIn === false) {
       return row ? warn('Sign-ins:', [{ name: row.name, text: 'is signed out' }], [], [row.name]) : warn('Claude Code: signed out');
     }

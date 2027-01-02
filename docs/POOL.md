@@ -58,12 +58,12 @@ with its button at the right: "Release 2.4 has no final PR yet" with "Open the f
 "3 drafts wait to be published" with "Publish waiting drafts" (the button only when the publisher can publish), and
 "2 pull requests wait for a merge decision" with the win and risk of each (no button). The merge rate ("N merged an hour")
 stands beside the estimate at the top right of the card. A self-check problem, or a warning with a target, is a strip at
-the top of the card. The sign-in line under the page heading shows only while a sign-in is signed out or at its limit.
+the top of the card. The sign-in line under the page heading shows only while a sign-in is signed out, at its limit or has an ended plan.
 
 "Settings in effect" holds the calm facts as rows: Pipeline, and after "Stop at usage" a divider and then the release
 branches (or the Integration branch) with their merged tasks and final PR link, an Earlier branch only when it is a real
 branch, the Publisher ("local, nothing is pushed", "github"), Auto-merge (one line per pull request), Claude sign-ins (one
-line per sign-in with its last use, in amber when signed out or at its limit, and the link to the sign-in settings) and
+line per sign-in with its last use, in amber when signed out, at its limit or with an ended plan, and the link to the sign-in settings) and
 Last self-check ("4 min ago, ok · next in 16 min"). "Started" and "no integration branch" are no longer shown.
 
 Ages read "just now", "5 min ago", "3 h ago", "5 days ago", never "8356 min ago". An old check right after a run started
@@ -982,6 +982,11 @@ changes from `local`. Nothing is pushed without the command or the click.
   When all sign-ins are above the limit the turns go on until Claude Code reports the real limit. The Pool page row
   "Claude sign-ins" and Settings show both usages with the reset times and why a sign-in gets no new runs; an old
   reading is never shown. With one sign-in nothing is read.
+- **A sign-in whose plan ended (ADR 0349).** When a run ends with Claude Code's answer that it can't use the subscription (the plan
+  ended or a payment is past due), that sign-in is skipped and the run starts again at once on another one. It is no failure of the task and
+  uses no retry. The sign-in is tried again after 30 minutes, when the pool is resumed, or with **Check** in Settings, so it comes back after
+  the payment. The Inbox, the sign-in line, `autopilot pool status` and `autopilot doctor` name it until it works. The pool pauses only
+  when no sign-in can be used; the pause says why, and an unattended pool starts again by itself for the next try.
 - **API-key runner (ADR 0195).** `runner` (project) and `roles.<role>.runner` choose `subscription` (default), `api`,
   `bedrock` or `vertex`. With `api` the key is read from the environment variable named by `apiKeyVariable` (default
   `ANTHROPIC_API_KEY`) and goes to the `claude` process of that run only; gate, build and test commands never get

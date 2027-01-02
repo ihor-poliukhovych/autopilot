@@ -101,4 +101,20 @@ public sealed class SignInCommandTests : IDisposable
         Assert.Null(env["CLAUDE_SECURESTORAGE_CONFIG_DIR"]);
         Assert.Null(ClaudeAuth.ConfigFolderEnvironment(null));
     }
+
+    [Fact]
+    public async Task Doctor_names_the_sign_in_whose_plan_ended_and_does_not_ask_for_a_new_login()
+    {
+        var problem = Autopilot.Core.Evals.PlanEnded.ErrorText("said so");
+
+        var line = await DoctorCommand.SignInCheckAsync(new ClaudeSignIn("b", Path.Combine(_root, "b")),
+            (_, _) => Task.FromResult(new ClaudeAuthStatus(false, null, null, null, problem) { PlanEnded = true }), CancellationToken.None);
+
+        Assert.Equal(CheckStatus.Fail, line.Status);
+        Assert.Equal("claude sign-in b", line.Name);
+        Assert.Contains("ended or a payment is due", line.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("not signed in", line.Detail, StringComparison.Ordinal);
+        Assert.Contains("Pay or renew", line.Fix, StringComparison.Ordinal);
+        Assert.DoesNotContain("auth login", line.Fix, StringComparison.Ordinal);
+    }
 }

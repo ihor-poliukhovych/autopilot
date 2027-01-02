@@ -1155,6 +1155,12 @@ public static partial class DoctorCommand
             return new CheckResult(CheckStatus.Ok, name, $"signed in{(status.Email is { } email ? " as " + email : string.Empty)} ({where})");
         }
 
+        if (status.PlanEnded)
+        {
+            return new CheckResult(CheckStatus.Fail, name, $"{status.Problem} ({where})",
+                signIn.ConfigFolder is null ? "Pay or renew the Claude plan of this account." : $"Pay or renew its Claude plan, or remove it: autopilot sign-in remove {signIn.Name}.");
+        }
+
         var fix = signIn.ConfigFolder is null
             ? "Run 'claude auth login'."
             : $"Sign in with CLAUDE_CONFIG_DIR set to {signIn.ConfigFolder}: claude auth login.";

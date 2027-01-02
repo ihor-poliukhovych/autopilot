@@ -4,7 +4,7 @@ namespace Autopilot.Web;
 
 /// <summary>
 /// One row of the Settings list of Claude Code sign-ins (ADR 0074): <paramref name="State"/> is <c>ready</c>, <c>limit</c>
-/// (at its usage limit until <paramref name="Until"/>) or <c>signed-out</c>. <paramref name="DeletesFolder"/> is true when removing
+/// (at its usage limit until <paramref name="Until"/>), <c>plan-ended</c> (its plan ended or a payment is due; tried again at <paramref name="Until"/>) or <c>signed-out</c>. <paramref name="DeletesFolder"/> is true when removing
 /// it also deletes its folder (a folder Autopilot made inside its sign-ins root).
 /// </summary>
 public sealed record SignInView(
@@ -41,7 +41,7 @@ public sealed class SignInOperations(WebUiOptions options)
     {
         var rotation = Rotation;
         var folders = new ClaudeSignInFolders(_workspace);
-        var marks = rotation.Out();
+        var marks = Marks(rotation);
         var last = rotation.LastUse();
         var usage = rotation.UsageStates();
         var limit = rotation.UsageLimitPercent;
@@ -91,7 +91,7 @@ public sealed class SignInOperations(WebUiOptions options)
             ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem);
     }
 
-    /// <summary>A real Claude call in the sign-in's folder: signed in puts it back in the rotation, not signed in takes it out.</summary>
+    /// <summary>A real Claude call in the sign-in's folder: one that works puts it back in the rotation, not signed in or an ended plan takes it out.</summary>
     public async Task<SignInChecked> CheckAsync(string name, CancellationToken ct)
     {
         var signIn = Find(name);
@@ -102,6 +102,10 @@ public sealed class SignInOperations(WebUiOptions options)
         if (account.LoggedIn)
         {
             rotation.ClearLostLogin(signIn.Name);
+        }
+        else if (account.PlanEnded)
+        {
+            rotation.MarkPlanEnded(signIn.Name);
         }
         else
         {
@@ -132,10 +136,14 @@ public sealed class SignInOperations(WebUiOptions options)
     private ClaudeSignIn Find(string name) =>
         Rotation.List().FirstOrDefault(s => s.Name == name) ?? throw new ArgumentException($"There is no sign-in named \"{name}\".");
 
+    // An ended plan stays named after its time, until a run or a check on the sign-in works.
+    private static Dictionary<string, ClaudeSignInRotation.OutMark> Marks(ClaudeSignInRotation rotation) =>
+        rotation.Out().Values.Concat(rotation.PlansEnded().Values).DistinctBy(m => m.Name).ToDictionary(m => m.Name, StringComparer.Ordinal);
+
     private SignInView Row(string name)
     {
         var rotation = Rotation;
-        return View(Find(name), rotation.Out(), rotation.LastUse(), new ClaudeSignInFolders(_workspace), rotation.UsageStates(), rotation.UsageLimitPercent);
+        return View(Find(name), Marks(rotation), rotation.LastUse(), new ClaudeSignInFolders(_workspace), rotation.UsageStates(), rotation.UsageLimitPercent);
     }
 
     private static SignInView View(
@@ -146,7 +154,7 @@ public sealed class SignInOperations(WebUiOptions options)
         SignInUsageView? shown = usage.TryGetValue(signIn.Name, out var u) && u is { Current: true, Row: { ReadAt: { } readAt } row }
             ? new SignInUsageView(row.Reading.SessionPercent, row.Reading.SessionResetsAt, row.Reading.WeekPercent, row.Reading.WeekResetsAt, readAt, u.Blocked, limit)
             : null;
-        var state = mark is null ? "ready" : mark.LostLogin ? "signed-out" : "limit";
+        var state = mark is null ? "ready" : mark.LostLogin ? "signed-out" : mark.PlanEnded ? "plan-ended" : "limit";
         return new SignInView(signIn.Name, signIn.ConfigFolder is null, signIn.ConfigFolder, state, mark?.Until, mark?.Reason,
             last.TryGetValue(signIn.Name, out var at) ? at : null, signIn.ConfigFolder is not null,
             signIn.ConfigFolder is not null && folders.IsOwned(signIn.ConfigFolder), shown);
