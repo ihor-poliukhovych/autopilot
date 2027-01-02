@@ -386,13 +386,28 @@ internal static partial class AssertionStatements
 
                 depth--;
             }
-            else if (arrow && c == ';' && depth == 0)
+            else if (arrow && depth == 0 && (c == ';' || (c == '\n' && StatementEndsAt(text, to))))
             {
                 break;
             }
         }
 
         return [.. text[from..to].Split('\n')];
+    }
+
+    // A line of an expression body that ends before the next line, in a file that writes no semicolons: the line does not end with an
+    // operator or comma and the next line does not continue it.
+    private static bool StatementEndsAt(string text, int newline)
+    {
+        var lineStart = text.LastIndexOf('\n', Math.Max(0, newline - 1)) + 1;
+        var line = text[lineStart..newline].TrimEnd();
+        var next = newline + 1;
+        while (next < text.Length && char.IsWhiteSpace(text[next]))
+        {
+            next++;
+        }
+
+        return line.Length > 0 && !Continues(line, python: false) && (next >= text.Length || !Continuation(text[next..Math.Min(text.Length, next + 4)]));
     }
 
     /// <param name="mask">A copy of the content with LF line ends, or null. Every character of a comment becomes a space there and

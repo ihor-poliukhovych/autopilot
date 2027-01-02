@@ -509,6 +509,29 @@ public sealed class AssertionShapeTests : IDisposable
     }
 
     [Fact]
+    public void A_line_added_inside_a_fetch_stub_outside_any_test_holds_nothing_but_a_lost_expect_is_held()
+    {
+        const string path = "web/a.test.ts";
+        var before = "import { expect, test, vi } from 'vitest'\n\n"
+            + "const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status })\n"
+            + "const server = vi.fn(async (path: string, options?: RequestInit): Promise<Response> => {\n"
+            + "  if (path === '/api/v1/a') return world.a === null ? json({}, 503) : json({ items: world.a })\n"
+            + "  if (path === '/api/v1/b') return world.b === null ? json({}, 503) : json({ items: world.b })\n"
+            + "  return json({}, 404)\n})\n\n"
+            + "test('one', async () => {\n  const r = await load()\n  expect(r).toBe(1)\n  expect(r).not.toBeNull()\n})\n";
+        var added = "  if (path === '/api/v1/new') return world.check === null ? json({}, 503) : json(world.check)\n";
+
+        // Without semicolons the body of an arrow helper ends with its statement, not with the file: json asserts nothing.
+        Assert.Empty(AssertionStatements.Helpers(before, path, new AssertionStatements.Reading(new System.Text.RegularExpressions.Regex(@"\bexpect\s*\("))));
+
+        var grown = Check(before, "  if (path === '/api/v1/b')", added + "  if (path === '/api/v1/b')", path);
+        Assert.Empty(grown.Findings);
+        Assert.True(grown.Passed);
+
+        Assert.Equal([RedTestGuard.ExistingRemovedRule], Rules(Check(before, "  expect(r).not.toBeNull()\n", "", path)));
+    }
+
+    [Fact]
     public void A_removed_assertion_inside_a_wrapping_assertion_is_still_removed()
     {
         var before = Class("""
