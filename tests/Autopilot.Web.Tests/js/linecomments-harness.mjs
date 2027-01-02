@@ -733,6 +733,105 @@ if (scenario === 'scope-unsaved') {
   console.log(JSON.stringify({ kept, switched: snap() }));
 }
 
+if (scenario === 'scope-typed-while-loading') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const real = globalThis.fetch;
+  let arrive = null; let fail = false;
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).includes('scope=implement')) return real(url, options);
+    await new Promise(r => { arrive = r; });
+    return fail ? { ok: false, status: 500, headers: { get: () => null }, text: async () => JSON.stringify({ error: 'No answer.' }) } : real(url, options);
+  };
+  const run = async failing => {
+    fail = failing;
+    toasts.replaceChildren();
+    const block = p.rawDiff('demo', { id: 7, workItemId: '5' });
+    document.body.append(block);
+    await wait();
+    all(block, '.bt-seg-item').find(b => b.getAttribute('data-scope') === 'implement').click();
+    await wait();
+    plusOf(block, 'new', 2).click();
+    typeInto(block.querySelector('.lc-text'), 'Typed while loading.');
+    arrive();
+    await wait();
+    return { texts: textOf(block), focus: document.activeElement === block.querySelector('.lc-text'), toast: toasts.textContent,
+      pressed: all(block, '.bt-seg-item').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.getAttribute('data-scope')) };
+  };
+  console.log(JSON.stringify([await run(false), await run(true)]));
+}
+
+if (scenario === 'scope-refused-toast') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const block = p.rawDiff('demo', { id: 7, workItemId: '5' });
+  document.body.append(block);
+  await wait();
+  plusOf(block, 'new', 2).click();
+  typeInto(block.querySelector('.lc-text'), 'Not saved yet.');
+  all(block, '.bt-seg-item').find(b => b.getAttribute('data-scope') === 'implement').click();
+  console.log(JSON.stringify({ toast: toasts.textContent }));
+}
+
+if (scenario === 'first-file-over-the-limit') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const real = globalThis.fetch;
+  const answer = data => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(data) });
+  const two = { ...oneLine('src/A.cs'), hunks: [{ header: '@@ -10,1 +10,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 11, text: 'x' }] }] };
+  globalThis.fetch = async (url, options) => {
+    const u = new URL(String(url), 'http://x');
+    if (u.pathname.endsWith('/diff-lines')) return answer({ files: [two], head: 'aaa' });
+    if (u.pathname.endsWith('/diff')) return answer({ scope: 'whole', scopes: [], diff: 'cut', truncated: true, omittedFiles: 1, files: [], head: 'aaa' });
+    return real(url, options);
+  };
+  const block = p.rawDiff('demo', { id: 7, workItemId: '5' });
+  document.body.append(block);
+  await wait();
+  console.log(JSON.stringify({ more: action(block, 'lc-more')?.textContent ?? null }));
+}
+
+if (scenario === 'closed-folder-editor') {
+  const gone = text => comment({ file: 'src/Gone.cs', text });
+  server.state = { ...server.state, comments: [comment({ text: 'On a changed line.' }), gone('one'), gone('two')] };
+  const open = async () => {
+    const root = await mountBig([bigEntry('src/A.cs')]);
+    action(lostOf(root)[0], 'lc-edit').click();
+    typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+    folderButton(root, 'src').click();
+    fileButton(root, 'src/A.cs').click();
+    return root;
+  };
+  let root = await open();
+  folderButton(root, 'src').click(); // the folder is closed before the lines arrive, the file is not
+  await wait();
+  const closed = { texts: textOf(root), expanded: folderButton(root, 'src').getAttribute('aria-expanded') };
+  // The lines arrive for a drawing that was replaced (a comment was deleted), so the next drawing is what moves the editor.
+  root = await open();
+  fileButton(root, 'src/A.cs').click();
+  folderButton(root, 'src').click();
+  const deleteLost = async () => { action(lostOf(root)[0], 'lc-delete').click(); await wait(); };
+  await deleteLost();
+  await deleteLost();
+  console.log(JSON.stringify({ closed, redrawn: textOf(root) }));
+}
+
+if (scenario === 'folded-gap-editor') {
+  const ln = n => ({ kind: 'ctx', oldNumber: n, newNumber: n, text: 'c' });
+  const file = path => ({ path, oldPath: path, added: 0, removed: 0, hunks: [{ header: '@@ -10,1 +10,1 @@', lines: [ln(10)] }] });
+  server.state = { ...server.state, comments: [comment({ file: 'src/X.cs', line: 5, text: 'On an unchanged line.' })] };
+  const root = await mountChange([file('src/X.cs'), file('src/Y.cs')]);
+  const fold = () => all(root, '.lc-fold')[0];
+  action(lostOf(root)[0], 'lc-edit').click();
+  typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+  action(root, 'lc-more').click();
+  fold().click(); // folded before the lines arrive
+  await wait();
+  const moved = { texts: textOf(root), expanded: fold().getAttribute('aria-expanded') };
+  // Folded on purpose now: lines of another file do not open it again.
+  fold().click();
+  action(root, 'lc-more').click();
+  await wait();
+  console.log(JSON.stringify({ moved, foldedLater: textOf(root), rows: all(root, '.lc-row').length }));
+}
+
 if (scenario === 'no-local-branch') {
   const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
   const real = globalThis.fetch;

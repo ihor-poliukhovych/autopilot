@@ -83,7 +83,8 @@ const CONTEXT_WHY = { binary: 'Binary file, its content is not shown', toobig: '
  * One row "Show N unchanged lines" and the lines it has loaded so far. A click loads the next (at most 500) lines through
  * `more.load(path, first, last)` and adds them with their old and new numbers; the rest keeps a row. Rows that are there stay
  * as they are, because one of them can hold an editor. What was loaded is kept in `more.cache`, so a new drawing (a comment
- * saved) shows the same lines; `more.live` has the rows of the current drawing, which may be newer than the clicked one.
+ * saved) shows the same lines; `more.live` has the rows of the current drawing, which may be newer than the clicked one. An
+ * editor that moves into the loaded rows is shown (`more.reveal`): its file can be folded since the click.
  */
 function gapView(file, gap, row, more) {
   const id = `${file.path}\u0000${gap.first}`;
@@ -101,8 +102,9 @@ function gapView(file, gap, row, more) {
         if (!got.lines.length) { el.disabled = false; return; }
         const have = more.cache.get(id) || [];
         if (have.length === next - gap.first) more.cache.set(id, [...have, ...got.lines]); // not twice when a new drawing asked too
-        more.live.get(id)?.();
+        const editor = more.live.get(id)?.();
         more.loaded();
+        if (editor) more.reveal(editor);
       } catch (err) {
         const moved = more.moved(err);
         if (moved) { control.replaceChildren(moved); return; }
@@ -114,12 +116,16 @@ function gapView(file, gap, row, more) {
   };
   const grow = () => {
     const have = more.cache.get(id) || [];
+    let editor = null; // the one that came with a new row; an editor that was here already may be folded away on purpose
     for (; drawn < have.length; drawn++) {
       const number = gap.first + drawn;
-      rows.append(row(file.path, { kind: 'ctx', oldNumber: number + gap.offset, newNumber: number, text: have[drawn] }));
+      const line = row(file.path, { kind: 'ctx', oldNumber: number + gap.offset, newNumber: number, text: have[drawn] });
+      rows.append(line);
+      editor ??= line.querySelector('.lc-editor');
     }
     const next = gap.first + drawn;
     control.replaceChildren(...(next <= gap.last ? [button(next, gap.last - next + 1)] : []));
+    return editor;
   };
   more.live.set(id, grow);
   grow();
@@ -157,7 +163,7 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
   let filesOpen = false; // the fold of the list of files on a phone
   let drawing = 0; // tells a load that a newer drawing has replaced its place
   const loaded = () => { markers.forEach(set => set()); onLoad(); };
-  const gapSource = more && { ...more, cache: new Map(), live: new Map(), loaded, moved };
+  const gapSource = more && { ...more, cache: new Map(), live: new Map(), loaded, moved, reveal: node => draw.reveal(node) };
 
   const commentMark = count => {
     const el = h('span', { class: 'lc-has', 'data-part': 'lc-has' });
@@ -230,7 +236,7 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
   // A file or folder that is not shown is hidden and not taken out of the page: it can hold an editor with unsaved text.
   const PREVIEW = 9;
   const groupOf = path => folderOf(path).split('/').slice(0, 2).join('/');
-  const big = { query: '', openGroups: new Set(), allGroups: new Set(), openFiles: new Set(), loaded: new Map(), loading: new Map(), reveal: () => {} };
+  const big = { query: '', openGroups: new Set(), allGroups: new Set(), openFiles: new Set(), loaded: new Map(), loading: new Map(), reveal: () => {}, movedIn: null };
   const total = list => ({ added: list.reduce((n, f) => n + f.added, 0), removed: list.reduce((n, f) => n + f.removed, 0) });
   // One field for all drawings, so what is typed and the place of the cursor stay.
   const find = h('input', { type: 'text', class: 'lc-find', 'data-part': 'lc-find', 'data-action': 'lc-find', placeholder: 'Find a file by name', 'aria-label': 'Find a file by name', autocomplete: 'off' });
@@ -264,8 +270,11 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
       }
       slot.replaceChildren(...fileBody(big.loaded.get(key) || f, row, gapSource).filter(Boolean));
       if (read) loaded();
-      // An editor of a comment that was in the list of lines not shown moved in here: its file must be open to show it.
-      if (slot.hidden && slot.querySelector('.lc-editor')) set(true);
+      // An editor of a comment that was in the list of lines not shown moved in here: what hides it must open. While the view
+      // is being built (nothing was read) its folders do not exist yet, so bigView does it at the end.
+      const editor = slot.querySelector('.lc-editor');
+      if (editor && read) big.reveal(editor);
+      else if (editor && slot.hidden) big.movedIn = editor;
     };
     const caret = h('span', { class: 'lc-caret', 'aria-hidden': 'true' }, '▸');
     const set = open => {
@@ -333,6 +342,8 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
     big.update = () => { none.hidden = groups.filter(g => g.update()).length > 0; };
     big.reveal = node => groups.forEach(g => g.reveal(node));
     big.update();
+    if (big.movedIn) big.reveal(big.movedIn);
+    big.movedIn = null;
     return h('div', { class: 'lc-big', 'data-part': 'lc-big' },
       h('div', { class: 'banner info', 'data-part': 'lc-big-note' }, 'This change is very big, so all files are folded. Open the ones you need: each file loads when you open it.'),
       find, h('div', { class: 'lc-big-list', 'data-part': 'lc-big-list' }, ...groups.map(g => g.group), none));

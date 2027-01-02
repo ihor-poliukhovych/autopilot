@@ -978,9 +978,11 @@ export function rawDiff(key, run) {
   let latest = 0;
   let scopes = [];
   let shown = null; // the drawn change: it knows whether a comment holds text that is not saved
+  const SWITCH = 'choose the diff scope again';
+  const holds = then => shown?.keepsUnsaved?.(then) === true;
   const drawScopes = current => {
     bar.replaceChildren(...scopes.map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
-      'aria-pressed': String(s.id === current), onclick: () => { if (shown?.keepsUnsaved?.()) return; show(s.id); } }, s.label)));
+      'aria-pressed': String(s.id === current), onclick: () => { if (!holds(SWITCH)) show(s.id); } }, s.label)));
     bar.hidden = !scopes.length;
   };
   const change = async options => (await import('./linecomments.js')).changedLines(key, run, { layout: 'change', ...options });
@@ -990,24 +992,27 @@ export function rawDiff(key, run) {
   // files: that read says why there is nothing to draw.
   const drawn = async (r, scope) => {
     const whole = scope === 'whole';
-    const reload = () => show(scope);
+    const reload = () => show(scope, 'reload the change');
     if (!Array.isArray(r.files)) return null;
-    // Without files the diff read found no branch to compare (for example only a remote one): diff-lines resolves it its own
-    // way, so the read of unchanged lines would answer 409 on every click. Those rows are not offered then.
-    if (whole && (r.truncated || !r.files.length)) return change({ reload, unchanged: r.files.length > 0 });
+    // Without `head` the diff read found no local branch: diff-lines also takes a remote one, but the read of unchanged lines
+    // does not and would answer 409 on every click, so those rows are not offered. An empty `files` does not say that: it is
+    // empty too when the first file alone is over the size limit.
+    if (whole && (r.truncated || !r.files.length)) return change({ reload, unchanged: !!r.head });
     return r.files.length ? change({ data: { files: r.files, large: r.large === true, head: r.head }, canComment: whole, scope, reload }) : null;
   };
   const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
-  const show = scope => {
+  // A person can type a comment while the answer is on its way, so the question is asked again just before the drawing is
+  // replaced. When text is kept, the old drawing and the pressed button stay as they are.
+  const show = (scope, then = SWITCH) => {
     const mine = ++latest;
     return get(rawDiffUrl(key, run.id, scope)).then(async r => {
       if (mine !== latest) return;
-      scopes = r.scopes || [];
-      drawScopes(r.scope);
       const current = r.scope || 'whole';
       let view = null;
       try { view = await drawn(r, current); } catch { view = null; }
-      if (mine !== latest) return;
+      if (mine !== latest || holds(then)) return;
+      scopes = r.scopes || [];
+      drawScopes(r.scope);
       note.replaceChildren(r.truncated && !(view && current === 'whole') ? cutNote(r.omittedFiles) : '');
       if (!view) body.replaceChildren(r.diff || 'No changes in this scope.');
       shown = view;
@@ -1019,7 +1024,7 @@ export function rawDiff(key, run) {
       if (mine === latest && (scope || 'whole') === 'whole') {
         try { view = await change({ unchanged: false }); } catch { /* the drawing cannot load: the reason is shown as text below */ }
       }
-      if (mine !== latest) return;
+      if (mine !== latest || holds(then)) return;
       if (view) drawScopes('whole');
       note.replaceChildren(view ? `Only the whole branch can be shown here: ${e.message}` : '');
       shown = view;
