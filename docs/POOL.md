@@ -163,6 +163,14 @@ the job tries again at the same time on the next day. Windows may not start it o
 be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
 is working, start it with **Run pool**.
 
+With `pool.startCommand` set, the job starts that script instead of `pool run` (ADR 0344; what is accepted is in
+[UPDATE.md](UPDATE.md)). The script gets no arguments, so `--limit`, `--until` and `--release` of the stopped run are not
+passed on. It must call `pool run --unattended`, or the next usage limit schedules nothing. A refused script, or one that
+fails within three seconds, holds the pool paused with `Not started automatically: ...` on the Pool page. A script that
+fails later, before its pool run, leaves the pause and the job, and the job tries again the next day. When the settings
+cannot be read nothing starts, the job stays, and the reason is in the Inbox. Without the
+setting the job runs the pool without the environment of the earlier run and says so.
+
 **One slot stops them all** (ADR 0127). The pause is checked right before every Claude Code step, so once one slot meets the limit no other slot starts a step until the reset time. A shorter pause that comes later (an overload, a helper failure) never shortens it, and a run that failed with the limit does not count against the task's run budget.
 
 **What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
@@ -362,7 +370,7 @@ that commit, not from the broken head of the kept `-attempt-N` branch; the kept 
 | --- | --- | --- |
 | `roles.<role>.maxToolCalls` | 300 for the implementer and the red-test agent, 40 for triage, reviewer, research and spec | The **hard ceiling**: every call after it is denied, and the message says it is the ceiling. A value from an older config is read as the ceiling. |
 | `roles.<role>.stallCalls` | 40 | The **stall check**: a role that can change files stops after this many tool calls in a row with no new file change and no new build or test run. The message says it is a stall. A role that only reads has no stall check (reading is its work), only the ceiling. |
-| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. |
+| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. Time the agent waits for a test slot does not count (ADR 0343). |
 
 - **Always allowed.** The read-only git commands (`git log`, `git show`, `git diff`, `git status`, `git rev-parse`,
   `git ls-files`, and `git branch` to list only) are allowed for every role that has the shell. The project's own

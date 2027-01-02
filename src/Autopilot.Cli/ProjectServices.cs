@@ -328,6 +328,10 @@ public static class ProjectServices
         return new ClaudeCodeRunnerOptions
         {
             HookCommand = HookCommandLine.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location),
+            PostHookCommand = HookCommandLine.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location, hook: HookCommandLine.PostToolUse),
+            // A full test run of an agent takes the same slots as the gates (ADR 0343).
+            TestSlots = TestSlotsOf(workspace),
+            MaxConcurrentTestSteps = config.Gate.MaxConcurrentTestSteps,
             PassEnvironment = config.PassEnvironment,
             Model = resolved.Model,
             Effort = resolved.Effort,
@@ -491,8 +495,11 @@ public static class ProjectServices
         {
             BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder),
             SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder),
-            TestSlots = workspace is null ? GateTestSlots.Shared : GateTestSlots.For(Path.Combine(workspace.Root, GateTestSlots.FolderName)),
+            TestSlots = TestSlotsOf(workspace),
         };
+
+    private static GateTestSlots TestSlotsOf(Autopilot.Core.Workspace.Workspace? workspace) =>
+        workspace is null ? GateTestSlots.Shared : GateTestSlots.For(Path.Combine(workspace.Root, GateTestSlots.FolderName));
 
     public static McpServerSpec? DiagnosticsServerFor(string projectRoot, AutopilotConfig config, string? dataFolder = null)
     {

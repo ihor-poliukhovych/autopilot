@@ -107,10 +107,15 @@ public sealed record ToolPolicy(
     /// Folders that hold run folders (a project's out folder): the <c>mcp.json</c> of any run in them is neither read, searched nor
     /// written. Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? RunConfigFolders = null);
+    IReadOnlyList<string>? RunConfigFolders = null,
+    /// <summary>
+    /// The project's test command (empty: none is set) when a full test run of this agent takes a test slot of the machine
+    /// (ADR 0343). It limits the load and is no security rule: it never decides whether a call is allowed. Null: no limit.
+    /// </summary>
+    string? TestSlotCommand = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
-public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);
+public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null, string? ToolUseId = null);
 
 public sealed record PolicyDecision(bool Allowed, string Reason)
 {

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Autopilot.ClaudeCode.TestSlots;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
@@ -92,7 +93,8 @@ public static class ClaudeRunFileWriter
             HiddenFiles: [Path.GetFullPath(files.McpConfigFile)],
             KnowledgeFolder: string.IsNullOrWhiteSpace(request.KnowledgeFolder) ? null : request.KnowledgeFolder,
             WorkspaceProjectsFolder: new Autopilot.Core.Workspace.Workspace(workspaceRoot ?? Autopilot.Core.Workspace.Workspace.ResolveRoot(null)).ProjectsFolder,
-            RunConfigFolders: request.RunConfigFolders is { Count: > 0 } runConfigs ? runConfigs : null);
+            RunConfigFolders: request.RunConfigFolders is { Count: > 0 } runConfigs ? runConfigs : null,
+            TestSlotCommand: request.TestSlotCommand);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>
@@ -114,35 +116,36 @@ public static class ClaudeRunFileWriter
     /// Settings passed with <c>--settings</c>: one PreToolUse hook for every tool. It enforces the tool policy, so it has
     /// <c>onFailure: "block"</c> (Claude Code 2.1.295 or later): a hook that times out, cannot start or exits with a code other
     /// than 0 or 2 then blocks the call instead of letting it through (ADR 0299). A hook that only records something must not get
-    /// this field, so a failure of it never stops a run; today the policy hook is the only generated hook.
+    /// this field, so a failure of it never stops a run. With <paramref name="postHookCommandLine"/> there is such a hook after every
+    /// shell command, whether it worked or not: it records that the command ended (ADR 0343).
     /// </summary>
-    public static string BuildSettingsJson(string hookCommandLine, int hookTimeoutSeconds)
+    public static string BuildSettingsJson(string hookCommandLine, int hookTimeoutSeconds, string? postHookCommandLine = null)
     {
-        var settings = new JsonObject
+        var hooks = new JsonObject
         {
-            ["hooks"] = new JsonObject
-            {
-                ["PreToolUse"] = new JsonArray
-                {
-                    new JsonObject
-                    {
-                        ["matcher"] = "*",
-                        ["hooks"] = new JsonArray
-                        {
-                            new JsonObject
-                            {
-                                ["type"] = "command",
-                                ["command"] = hookCommandLine,
-                                ["timeout"] = hookTimeoutSeconds,
-                                ["onFailure"] = "block",
-                            },
-                        },
-                    },
-                },
-            },
+            ["PreToolUse"] = HookEntry("*", hookCommandLine, hookTimeoutSeconds, blocks: true),
         };
+        if (postHookCommandLine is not null)
+        {
+            hooks["PostToolUse"] = HookEntry("Bash", postHookCommandLine, PostHookTimeoutSeconds, blocks: false);
+            hooks["PostToolUseFailure"] = HookEntry("Bash", postHookCommandLine, PostHookTimeoutSeconds, blocks: false);
+        }
 
+        var settings = new JsonObject { ["hooks"] = hooks };
         return settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private const int PostHookTimeoutSeconds = 60;
+
+    private static JsonArray HookEntry(string matcher, string commandLine, int timeoutSeconds, bool blocks)
+    {
+        var hook = new JsonObject { ["type"] = "command", ["command"] = commandLine, ["timeout"] = timeoutSeconds };
+        if (blocks)
+        {
+            hook["onFailure"] = "block";
+        }
+
+        return [new JsonObject { ["matcher"] = matcher, ["hooks"] = new JsonArray { hook } }];
     }
 
     public static string EmptyMcpConfigJson => "{\n  \"mcpServers\": {}\n}";
@@ -210,10 +213,18 @@ public static class ClaudeRunFileWriter
         ClaudeRunFiles files = ClaudeRunFiles.For(request.RunDirectory);
         Directory.CreateDirectory(files.RunDirectory);
 
-        File.WriteAllText(files.PolicyFile, PolicyJson.Serialize(BuildPolicy(request, files, options.WorkspaceRoot)));
+        // Without slots in this runner nobody would answer the hook, so the policy does not make it ask.
+        bool limited = options.TestSlots is not null && request.TestSlotCommand is not null;
+        ToolPolicy policy = BuildPolicy(request, files, options.WorkspaceRoot);
+        File.WriteAllText(files.PolicyFile, PolicyJson.Serialize(limited ? policy : policy with { TestSlotCommand = null }));
         File.WriteAllText(
             files.SettingsFile,
-            BuildSettingsJson(BuildHookCommand(options.HookCommand, files.PolicyFile), options.HookTimeoutSeconds));
+            limited
+                ? BuildSettingsJson(
+                    BuildHookCommand(options.HookCommand, files.PolicyFile),
+                    options.HookTimeoutSeconds + (int)AgentTestSlotTiming.Default.MaxWait.TotalSeconds,
+                    options.PostHookCommand is { } post ? BuildHookCommand(post, files.PolicyFile) : null)
+                : BuildSettingsJson(BuildHookCommand(options.HookCommand, files.PolicyFile), options.HookTimeoutSeconds));
         File.WriteAllText(files.McpConfigFile, BuildMcpConfigJson(request.McpServers, options.GetEnvironmentVariable));
         File.WriteAllText(files.SystemPromptFile, request.SystemPrompt ?? string.Empty);
 
