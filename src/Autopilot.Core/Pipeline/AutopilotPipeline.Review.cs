@@ -23,6 +23,43 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null, string? runFolder = null)
     {
+        WorktreeSnapshot? snapshot = null;
+        try
+        {
+            snapshot = await WorktreeSnapshot.TakeAsync(worktree, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"{item.Id}: could not record the worktree before the review ({ex.Message})");
+        }
+
+        try
+        {
+            return await ReviewRoundAsync(item, triage, baseCommit, branch, worktree, context, round, ct, depth, delta, runFolder).ConfigureAwait(false);
+        }
+        finally
+        {
+            // A reviewer only reads: whatever it left in the worktree must not reach the next commit of the task.
+            if (snapshot is not null)
+            {
+                try
+                {
+                    var changed = await snapshot.RestoreAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (changed.Count > 0)
+                    {
+                        Write($"{item.Id}: the reviewer left changes in the worktree; removed or restored: {string.Join(", ", changed)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Write($"{item.Id}: could not clean the worktree after the review ({ex.Message})");
+                }
+            }
+        }
+    }
+
+    private async Task<ReviewResult?> ReviewRoundAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth, DeltaRun? delta, string? runFolder)
+    {
         ReportStage(item.Id, Pool.PoolStages.Review(round));
         // From the second round on the reviewer sees the findings still open from earlier rounds, with their ids, and gives each a status.
         IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding> earlier = runFolder is null
