@@ -220,9 +220,19 @@ public sealed partial class PoolRunner
                                 decisionHeld.Remove(id);
                             }
 
-                            var info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
+                            // Labels change while the pool runs. A waiting task is read again on a slow timer (so a removed label is seen
+                            // without a tracker call per pass); one that would start now is always read again right before it starts.
+                            var refreshedNow = InfoRefreshDue(id);
+                            var info = await InfoAsync(id, refresh: refreshedNow).ConfigureAwait(false);
                             await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                             var wait = WaitReason(id, info, out var heldBy);
+                            if (wait is null && !refreshedNow)
+                            {
+                                info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
+                                await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
+                                wait = WaitReason(id, info, out heldBy);
+                            }
+
                             rootWaits.Remove(id);
                             mergeWaits.Remove(id);
                             if (wait is not null)
@@ -557,10 +567,14 @@ public sealed partial class PoolRunner
             state?.SetSlotDetail(id, $"slot {number}");
         }
 
+        bool InfoRefreshDue(string id) =>
+            infos.ContainsKey(id) && (!infoReadAt.TryGetValue(id, out var at) || clock.GetUtcNow() - at >= InfoRefreshInterval);
+
         async Task<PoolTaskInfo> InfoAsync(string id, bool refresh = false)
         {
             if (refresh && infos.TryGetValue(id, out var cached))
             {
+                infoReadAt[id] = clock.GetUtcNow();
                 // Labels change while the pool runs: read the task again before it may start; keep the old copy when that fails.
                 try
                 {
@@ -593,6 +607,7 @@ public sealed partial class PoolRunner
 
                 info = described ?? new PoolTaskInfo(id, string.Empty, ["**"], []);
                 infos[id] = info;
+                infoReadAt[id] = clock.GetUtcNow();
             }
 
             return info;

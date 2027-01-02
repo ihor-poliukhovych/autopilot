@@ -175,6 +175,7 @@ public sealed class DependencyCascadeTests : IDisposable
     public async Task A_depends_on_label_added_while_the_pool_runs_keeps_the_task_waiting()
     {
         // Issue 1173: 2 waits for 1; while 1 runs, 2 gets depends-on:3, and 3 is still queued behind 1.
+        _config = new PoolConfig { Unattended = true, Concurrency = 1, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
         DescribeTwoLive();
         _pool.Add("1");
         _pool.Add("2");
@@ -212,6 +213,8 @@ public sealed class DependencyCascadeTests : IDisposable
 
             if (id == "3")
             {
+                // A waiting task is read again on a 30 s timer: move the clock past it while 3 runs.
+                _clock.Advance(TimeSpan.FromSeconds(31));
                 WaitUntil(() => { lock (_log) { return _log.Contains("start 2"); } });
             }
 
