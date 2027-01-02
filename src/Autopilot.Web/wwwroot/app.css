@@ -89,6 +89,7 @@
   /* the button system and the compact cards: :root raises the weight over the base rules defined further down */
   :root .bt { height: var(--h-touch); min-height: var(--h-touch); }
   :root .bt.i { width: var(--h-touch); }
+  :root .bt.desc-fold-head { height: auto; min-height: var(--h-touch); } /* a long title may need two lines */
   /* Insights funnel */
   .pool-insights .funnel-head .bt-seg { width: 100%; }
   .pool-insights .funnel-head .bt-seg-item { flex: 1; min-height: 44px; }
@@ -191,7 +192,8 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .faint { color: var(--faint); }
 .small { font-size: var(--fs-sm); }
 .spacer { flex: 1; }
-[hidden] { display: none !important; }
+/* until-found stays out: display: none would hide folded text from the browser's own search (the browser hides it itself) */
+[hidden]:not([hidden="until-found"]) { display: none !important; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
 /* shell: the header, the tabs and main share one centred column (--page-max) with the same side padding */
@@ -2522,6 +2524,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .at-row .st { font-size: 11px; white-space: nowrap; color: var(--muted); margin-top: 3px; }
 .at-row .st.ok { color: var(--green); }
 .at-row .st.bad { color: var(--red); }
+.at-row .st.warn { color: var(--amber-text); }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .clamped { display: grid; gap: 2px; justify-items: start; min-width: 0; }
 .clamped .clamp, .cm-main .clamp { max-width: 100%; }
@@ -2549,9 +2552,32 @@ button.more { font-size: 12px; }
 .cm.person .kind { background: var(--blue-soft); color: var(--blue); }
 @media (max-width: 640px) {
   .at-list.ol .at-row { grid-template-columns: 26px minmax(0, 1fr); }
-  .at-list.ol .at-row .st { grid-column: 2; margin-top: 0; }
+  .at-list.ol .at-row .st { grid-column: 2; justify-self: start; margin-top: 0; }
   button.more { min-height: 44px; }
 }
+
+/* ===== Task tab: the description in parts ===== */
+/* Only the text has the reading width: a mockup, a file preview, a picture, a table or code uses the whole panel. */
+:is(.task-body, .desc-fold) .desc-md :is(p, li, h1, h2, h3, h4, h5, h6):not(:has(.desc-mockup)), .at-list.ol .at-row > :nth-child(2) { max-width: 75ch; }
+.at-compact .at-row .st.unchecked { display: none; }
+.desc-sec:first-child > .task-sec { margin-top: 0; padding-top: 0; border-top: 0; }
+.task-sec code { text-transform: none; letter-spacing: 0; }
+/* A heading with its summary or link right beside it; on a narrow screen they go to the next line together. */
+.sec-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-10); min-height: 28px; margin: 20px 0 8px; padding-top: var(--sp-8); border-top: 1px solid var(--line-soft); }
+.sec-top .task-sec { margin: 0; padding: 0; border-top: 0; }
+.sec-side { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.at-summary { margin: 0; font-size: var(--fs-sm); }
+.desc-fold-rows { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
+.desc-fold-row + .desc-fold-row { border-top: 1px solid var(--line-soft); }
+/* .bt would draw each row as a boxed button: the fold row is a plain full-width line, also when open */
+.bt.desc-fold-head { display: flex; width: 100%; height: auto; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 0; background: transparent; color: var(--text); justify-content: flex-start; text-align: left; white-space: normal; gap: 10px; }
+.bt.desc-fold-head:hover:not(:disabled) { background: var(--raised); }
+.desc-fold-chev { flex: none; width: 12px; color: var(--muted); transition: transform .12s; }
+.desc-fold-head[aria-expanded="true"] .desc-fold-chev { transform: rotate(90deg); }
+.desc-fold-title { flex: 1 1 auto; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.desc-fold-meta { flex: none; font-weight: 400; font-size: var(--fs-sm); }
+/* The padding is on the inner element: the padding of a hidden="until-found" element itself is still drawn. */
+.desc-fold-in { padding: 4px 12px 12px 34px; }
 
 /* ===== Task page: questions, gate report and result as clear rows ===== */
 .q-list { display: grid; gap: 8px; }
@@ -2898,6 +2924,29 @@ button.more { font-size: 12px; }
 .lc-change .lc-lost { margin-bottom: var(--sp-12); }
 .lc-change .lc-lost .lc-card, .lc-change .lc-lost .lc-editor { margin-left: 0; margin-right: 0; }
 .lc-change .lc-lost .lc-where { overflow-wrap: anywhere; }
+/* A very big change: folders with counts, a field that finds a file, and each file loaded when opened. */
+.lc-change .lc-big { min-width: 0; }
+.lc-change .lc-big .banner { margin-bottom: var(--sp-12); }
+.lc-change .lc-find { display: block; width: 100%; max-width: 420px; margin-bottom: var(--sp-12); box-sizing: border-box; }
+.lc-change .lc-big-group { border-top: 1px solid var(--line); }
+.lc-change .lc-big-folder, .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-height: 0; padding: 9px 6px; border: 0; border-radius: 0; background: transparent; color: var(--text); font: 12.5px/1.4 var(--mono); text-align: left; white-space: normal; cursor: pointer; }
+.lc-change .lc-big-folder { font-weight: 600; }
+.lc-change .lc-big-link { padding-left: 24px; color: var(--blue); }
+.lc-change .lc-big-more, .lc-change .lc-more { padding-left: 24px; color: var(--blue); font-family: var(--sans); }
+.lc-change .lc-more { width: 100%; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--sel); }
+.lc-change .lc-big-folder:hover, .lc-change .lc-big-link:hover, .lc-change .lc-big-more:hover, .lc-change .lc-more:hover { background: var(--raised); }
+.lc-change .lc-big-folder:focus-visible, .lc-change .lc-big-link:focus-visible, .lc-change .lc-big-more:focus-visible, .lc-change .lc-more:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.lc-change .lc-big-dir { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.lc-change .lc-big-count { flex: none; color: var(--muted); font: 12px/1.4 var(--sans); }
+.lc-change .lc-big-folder .lc-counts, .lc-change .lc-big-link .lc-counts { margin-left: auto; }
+.lc-change .lc-big-file { border-top: 1px solid var(--line-soft); }
+.lc-change .lc-big-body { margin: 0 0 var(--sp-8) 24px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+@media (max-width: 640px) {
+  .lc-change .lc-big-folder, .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { min-height: var(--h-touch); }
+  .lc-change .lc-big-link, .lc-change .lc-big-more, .lc-change .lc-more { padding-left: 12px; }
+  .lc-change .lc-big-body { margin-left: 0; }
+  .lc-change .lc-find { max-width: none; min-height: var(--h-touch); }
+}
 .lc-mark-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 11px/18px var(--sans); color: var(--muted); }
 .lc-mark-chip.new { color: var(--green); border-color: var(--green); }
 .lc-mark-chip.deleted { color: var(--red); border-color: var(--red); }

@@ -2,6 +2,7 @@
 // (paste, drag and drop, file picker). The server checks the type and the size again.
 import { upload } from './api.js';
 import { h, clear, toast } from './dom.js';
+import { NAME, attachmentName, trackerImageUrl } from './imagerefs.js';
 import { renderMarkdownNodes } from './markdown.js';
 import { openImageViewer } from './imageviewer.js';
 import { repoFilePreview } from './repofile.js';
@@ -9,25 +10,9 @@ import { repoFilePreview } from './repofile.js';
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-// Only a name the server's store can have made: no slash, no dot segment, a known extension.
-const NAME = '[0-9a-f]{32}\\.(?:png|jpg|gif|webp)';
-const REFERENCE = new RegExp(`^attachment:(${NAME})$`);
 const IN_TEXT = () => new RegExp(`!\\[([^\\]\\n]*)\\]\\(attachment:(${NAME})\\)`, 'g');
 
-/** The stored name of "attachment:<name>", or null for any other address. */
-export const attachmentName = reference => REFERENCE.exec(String(reference ?? ''))?.[1] ?? null;
-
-/**
- * The page's address of an image that lives in the tracker (the attachment endpoint of a work item), or null for any other
- * address. The server fetches it with the tracker's own sign-in, so the browser never asks the tracker and holds no token.
- */
-export const trackerImageUrl = (key, reference) => {
-  try {
-    const url = new URL(String(reference ?? ''));
-    if (url.protocol !== 'https:' || !/\/_apis\/wit\/attachments\//i.test(url.pathname)) return null;
-    return `/api/projects/${encodeURIComponent(key)}/tracker-image?url=${encodeURIComponent(url.href)}`;
-  } catch { return null; }
-};
+export { attachmentName, trackerImageUrl };
 
 export const attachmentUrl = (key, name) => `/api/projects/${encodeURIComponent(key)}/attachments/${name}`;
 
@@ -95,7 +80,9 @@ export function descriptionNodes(text, key, taskId = null, options = {}) {
     },
     block: target => mockupPreview(key, target) ?? repoFilePreview(key, taskId, target, options),
   });
-  return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];
+  const root = h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes);
+  root.images = images; // joinImages (imagerefs.js) makes one list of the parts of a description
+  return [root];
 }
 
 /** Why a picked file cannot be added, or null. */

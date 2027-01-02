@@ -222,4 +222,87 @@ public sealed class DiffScopesTests : IDisposable
         var gone = (await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", "selfreview", 100_000)).Files.Single(f => f.Path == "gone-empty.txt");
         Assert.Equal((false, true, false, 0), (gone.IsNew, gone.IsDeleted, gone.IsBinary, gone.Hunks.Count));
     }
+
+    private static string Lines(int count, string text = "x") => string.Concat(Enumerable.Repeat(text + "\n", count));
+
+    [Fact]
+    public async Task A_change_of_exactly_5000_lines_has_its_lines_and_one_line_more_lists_the_files_only()
+    {
+        await CommitAsync("base.txt", "base\n", "base");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("a.txt", Lines(DiffScopes.MaxChangedLines), DiffScopes.Implement);
+
+        var limit = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 10_000_000);
+        Assert.False(limit.Large);
+        Assert.Equal(DiffScopes.MaxChangedLines, limit.Files.Single().Hunks.Sum(h => h.Lines.Count));
+
+        var head = await CommitAsync("b.txt", "one\n", DiffScopes.Implement);
+        var over = await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 10_000_000);
+        Assert.True(over.Large);
+        Assert.Equal(head, over.Head);
+        Assert.Equal(string.Empty, over.Diff);
+        Assert.Equal(2, over.Files.Count);
+        Assert.All(over.Files, f => Assert.Empty(f.Hunks));
+    }
+
+    [Fact]
+    public async Task A_file_over_2000_changed_lines_or_over_the_byte_limit_is_too_big_and_has_no_lines()
+    {
+        await CommitAsync("base.txt", "base\n", "base");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("fits.txt", Lines(DiffScopes.MaxFileLines), DiffScopes.Implement);
+        await CommitAsync("lines.txt", Lines(DiffScopes.MaxFileLines + 1), DiffScopes.Implement);
+        await CommitAsync("long.txt", new string('x', (int)DiffScopes.MaxFileBytes) + "\n", DiffScopes.Implement);
+        await CommitAsync("longer.txt", new string('x', (int)DiffScopes.MaxFileBytes + 1) + "\n", DiffScopes.Implement);
+        // Two bytes a letter: the limit counts bytes, as the size of a file does.
+        await CommitAsync("letters.txt", new string('\u00e9', ((int)DiffScopes.MaxFileBytes / 2) + 1) + "\n", DiffScopes.Implement);
+        await CommitAsync("more.txt", Lines(1000), DiffScopes.Implement);
+
+        var listed = (await DiffScopes.ReadAsync(_git, _runs, baseCommit, "task", null, 1000)).Files;
+        foreach (var (path, tooBig) in new[] { ("fits.txt", false), ("lines.txt", true), ("long.txt", false), ("longer.txt", true), ("letters.txt", true) })
+        {
+            var file = await DiffScopes.ReadFileAsync(_git, _runs, baseCommit, "task", null, path, 0);
+            Assert.Equal((path, tooBig), (path, file!.TooBig));
+            Assert.Equal(tooBig, file.Hunks.Count == 0);
+            Assert.Equal(tooBig, listed.Single(f => f.Path == path).TooBig);
+        }
+    }
+
+    [Fact]
+    public async Task Unchanged_lines_of_a_binary_file_or_one_over_1_MB_are_not_given_and_the_answer_says_why()
+    {
+        await CommitAsync("big.txt", Lines(600_000), "base");
+        await CommitAsync("data.bin", "a\0b\n", "base");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("big.txt", Lines(600_000) + "end\n", DiffScopes.Implement);
+        await CommitAsync("data.bin", "a\0c\n", DiffScopes.Implement);
+
+        var big = await DiffScopes.ReadContextAsync(_git, baseCommit, "task", "big.txt", 1, 10);
+        Assert.Equal(("toobig", 0), (big!.Kind, big.Lines.Count));
+        var binary = await DiffScopes.ReadContextAsync(_git, baseCommit, "task", "data.bin", 1, 10);
+        Assert.Equal(("binary", 0), (binary!.Kind, binary.Lines.Count));
+    }
+
+    [Fact]
+    public async Task One_file_of_a_step_scope_has_only_what_that_commit_of_the_step_changed()
+    {
+        await CommitAsync("base.txt", "base\n", "base");
+        var baseCommit = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "-b", "task");
+        await CommitAsync("Fix.cs", "one\n", DiffScopes.Implement);
+        await CommitAsync("Fix.cs", "one\ntwo\n", DiffScopes.Implement);
+        await CommitAsync("Fix.cs", "one\ntwo\nthree\n", DiffScopes.SelfReview);
+
+        async Task<string[]> AddedAsync(string scope, int occurrence) =>
+            (await DiffScopes.ReadFileAsync(_git, _runs, baseCommit, "task", scope, "Fix.cs", occurrence))?.Hunks.SelectMany(h => h.Lines).Where(l => l.Kind == "add").Select(l => l.Text).ToArray() ?? ["no such file"];
+
+        Assert.Equal(["one"], await AddedAsync(DiffScopes.Implement, 0));
+        Assert.Equal(["two"], await AddedAsync(DiffScopes.Implement, 1));
+        Assert.Equal(["no such file"], await AddedAsync(DiffScopes.Implement, 2));
+        Assert.Equal(["three"], await AddedAsync(DiffScopes.SelfReview, 0));
+        Assert.Equal(["one", "two", "three"], await AddedAsync(DiffScopes.Whole, 0));
+    }
 }

@@ -1,0 +1,16 @@
+{
+  "id": "c11-diff-header-name-with-b-slash",
+  "workItem": "c11",
+  "description": "Went wrong, a follow-up: the accepted commit says 'Follow-up of local task 1347', so the change of task 1347 was found incomplete. Its own task number is not known from git, so the work item is the number of the case. The accepted commit also changes auto-merge and the list of paths that always need a person; that is a person's work and is not part of this case. The case asks only for the diff parser: a file name that holds ' b/' must be read whole. The hidden test calls UnifiedDiffParser.Parse.",
+  "split": "tune",
+  "baseCommit": "c6bcb3d5a53cb15f44abdaf331a13b56e47d716d",
+  "solutionCommit": "1a51419b2c59b9b1688974e00e93b3e29ec9a32e",
+  "task": {
+    "title": "diff: a file name that holds \" b/\" is read wrong",
+    "body": "The System diff page shows a wrong name for a changed file whose path holds a space followed by `b/`, for example `docs/x b/y.md`: the name is cut in the middle, and the file looks like a rename.\n\nExpected: such a file is shown with its whole path, and its old path is the same. A renamed file still has its old and its new name. Only the reading of the diff text changes; auto-merge, the merge gate and the lists of guarded paths stay as they are."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

@@ -14,6 +14,16 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace Autopilot.Web.Tests;
 
+/// <summary>
+/// Every test host would watch its appsettings files (one inotify instance each). Switched off before any host is built, so many
+/// hosts in one run cannot use up the per-user limit.
+/// </summary>
+internal static class NoConfigWatching
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Init() => Environment.SetEnvironmentVariable("DOTNET_hostBuilder__reloadConfigOnChange", "false");
+}
+
 public sealed class FakeChecker : ISetupChecker
 {
     public List<SetupCheckRequest> Requests { get; } = [];
