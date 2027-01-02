@@ -4,6 +4,7 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Process;
+using Autopilot.Core.PullRequests;
 using FakeLauncher = Autopilot.Cli.Tests.CommandLineLimitGateTests.FakeLauncher;
 
 namespace Autopilot.Cli.Tests;
@@ -51,6 +52,13 @@ public sealed class BaseRunFilterTests
 
     private static async Task<(List<string> Outcomes, List<GateFinding> Findings, List<GateFinding> Warnings)> JudgeAsync(string testCommand, string[] classes, params string[] failOnBase)
     {
+        var (outcomes, decision) = await DecideAsync(testCommand, classes, failOnBase);
+        static List<GateFinding> Rule(IEnumerable<GateFinding> all) => [.. all.Where(f => f.RuleId == MergeGate.TestChangeRule)];
+        return (outcomes, Rule(decision.Findings), Rule(decision.Warnings));
+    }
+
+    private static async Task<(List<string> Outcomes, GateDecision Decision)> DecideAsync(string testCommand, string[] classes, string[] failOnBase)
+    {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
         repo.Write("src/Code.cs", "class Code { }\n");
@@ -63,9 +71,7 @@ public sealed class BaseRunFilterTests
         var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = testCommand } };
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = new Platform { FailOnBase = failOnBase } }
             .CollectAsync("001", baseCommit, head, new Evidence("001", null, null, null), CancellationToken.None);
-        var decision = MergeGate.Evaluate(input, config);
-        static List<GateFinding> Rule(IEnumerable<GateFinding> all) => [.. all.Where(f => f.RuleId == MergeGate.TestChangeRule)];
-        return ([.. classes.Select(c => input.Tests.NewTestsOnBase?.Single(r => r.ClassName == c).Outcome.ToString() ?? "no run")], Rule(decision.Findings), Rule(decision.Warnings));
+        return ([.. classes.Select(c => input.Tests.NewTestsOnBase?.Single(r => r.ClassName == c).Outcome.ToString() ?? "no run")], MergeGate.Evaluate(input, config));
     }
 
     [Fact]
@@ -88,6 +94,15 @@ public sealed class BaseRunFilterTests
         Assert.Equal([nameof(BaseTestOutcome.FailsOnBase), nameof(BaseTestOutcome.NotRunOnBase)], outcomes);
         Assert.Empty(findings);
         Assert.DoesNotContain("FixTests", Assert.Single(warnings).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_class_that_passes_on_the_base_next_to_one_left_out_holds_the_change_for_a_person()
+    {
+        var (outcomes, decision) = await DecideAsync(Filtered, ["NoopTests", "NewE2ETests"], ["NewE2ETests"]);
+
+        Assert.Equal([nameof(BaseTestOutcome.PassesOnBase), nameof(BaseTestOutcome.NotRunOnBase)], outcomes);
+        Assert.Equal(MergeGate.TestsNotRunRule, AutoMergeRules.PersonHold(decision)?.RuleId);
     }
 
     [Fact]
