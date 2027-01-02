@@ -1109,6 +1109,103 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("does nothing today", result.Out, StringComparison.Ordinal);
     }
 
+    private sealed class ScriptLauncher(int? exit = null) : Autopilot.Core.Jobs.IJobLauncher
+    {
+        public List<(string Script, string Folder)> Scripts { get; } = [];
+
+        public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory) => throw new InvalidOperationException("no plain launch");
+
+        public Autopilot.Core.Jobs.StartedScript LaunchScript(string script, string workingDirectory)
+        {
+            Scripts.Add((script, workingDirectory));
+            return new Autopilot.Core.Jobs.StartedScript(4242, _ => exit);
+        }
+    }
+
+    private async Task<(TestRepo Repo, PoolStateStore State)> LimitPausedProjectAsync(string? startCommand, bool makeScript = true)
+    {
+        var repo = await AddProjectAsync();
+        var folder = new Ws(WorkspacePath).ProjectFolder("demo");
+        if (startCommand is not null)
+        {
+            var path = Path.Combine(folder, startCommand);
+            if (makeScript)
+            {
+                File.WriteAllText(path, "#!/bin/sh\nexit 0\n");
+            }
+
+            if (makeScript && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            var settings = new ProjectSettingsService(repo.Root, folder);
+            settings.Save(JsonNode("{ \"commands\": { \"build\": \"echo build\", \"test\": \"echo test\" }, \"writablePaths\": [\"src/**\"], \"pool\": { \"startCommand\": \"" + startCommand + "\" } }"));
+        }
+
+        _scheduler.Jobs[ScheduleService.ResumeJobName("demo")] = new ScheduledJob(ScheduleService.ResumeJobName("demo"), "06:00", "autopilot pool run --unattended --resume-limit");
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        state.Pause(Autopilot.Core.Evals.UsageLimit.Reason, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(-1));
+        return (repo, state);
+    }
+
+    [Fact]
+    public async Task The_resume_after_a_limit_starts_the_start_script_and_takes_down_the_pause_and_the_job()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            var launcher = new ScriptLauncher();
+            var result = await RunWithAsync(c => c with { JobLauncher = launcher, IsProcessAlive = _ => false }, "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+
+            Assert.Equal(0, result.Exit);
+            Assert.Contains("started by its start script", result.Out, StringComparison.Ordinal);
+            var (script, folder) = Assert.Single(launcher.Scripts);
+            Assert.EndsWith("start.sh", script, StringComparison.Ordinal);
+            Assert.Equal(repo.Root, folder);
+            Assert.Null(state.CurrentPause());
+            Assert.DoesNotContain(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+            Assert.DoesNotContain("Done ", result.Out, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_with_a_refused_script_holds_the_pool_and_never_runs_it_plain()
+    {
+        var (repo, state) = await LimitPausedProjectAsync("missing.sh", makeScript: false);
+        using (repo)
+        {
+            var launcher = new ScriptLauncher();
+            var result = await RunWithAsync(c => c with { JobLauncher = launcher, IsProcessAlive = _ => false }, "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+
+            Assert.NotEqual(0, result.Exit);
+            Assert.Empty(launcher.Scripts);
+            Assert.Contains("does not exist", result.Out, StringComparison.Ordinal);
+            Assert.DoesNotContain("Done ", result.Out, StringComparison.Ordinal);
+            Assert.StartsWith(PoolStateStore.HeldStartPrefix, state.CurrentPause()!.Reason, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_without_a_start_script_runs_the_pool_and_says_it_has_no_earlier_environment()
+    {
+        var (repo, _) = await LimitPausedProjectAsync(null);
+        using (repo)
+        {
+            var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+            var result = await PoolRunAsync(runner, "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+
+            Assert.Contains("without the environment of the earlier run", result.Out, StringComparison.Ordinal);
+            Assert.Contains("pool.startCommand", result.Out, StringComparison.Ordinal);
+            Assert.Contains("Done ", result.Out, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task A_pool_run_saves_its_options_and_stop_time_and_a_run_the_lock_refuses_leaves_the_record_alone()
     {

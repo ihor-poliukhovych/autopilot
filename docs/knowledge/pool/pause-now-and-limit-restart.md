@@ -15,6 +15,10 @@ roles: [triage, implementer, reviewer]
 - A usage limit: `PoolRunOptions.ScheduleRestart` is called at the end of the run; the CLI installs
   `ScheduleService.InstallResumeAsync` with `pool run --resume-limit`. `UsageLimitRestart.Decide` says whether
   that start runs, waits or removes its job. See `docs/POOL.md`.
+- When the limit has reset and `pool.startCommand` is set, the resume starts that checked script through
+  `PoolScriptStarter` (ADR 0343, extends 0293) and runs no pool itself; the script start lifts the limit pause and removes
+  the resume job. A refused script holds the pool paused with `Not started automatically:`. Without the setting the resume
+  runs the pool and says it started without the environment of the earlier run.
 - An infrastructure or budget pause recorded by a running unattended pool ends inside the run (task 664): each tick,
   when the pause's `RetryAt` has passed or the record is gone (Resume now, `pool resume`), the run removes the record,
   records `PoolRunEvent.Resume`, goes back to Working and starts new tasks; running tasks are not touched. Only
