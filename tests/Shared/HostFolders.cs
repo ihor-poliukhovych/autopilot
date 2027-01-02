@@ -3,10 +3,9 @@ using System.Diagnostics;
 namespace Autopilot.TestSupport;
 
 /// <summary>
-/// Temporary folders that one test host builds once and shares between its tests (the template repositories, the
-/// Node harness folder). The test runner ends a test host without running its exit handlers, so a host cannot delete
-/// its own folder. Instead each folder name carries the host's process id, and the next host to start deletes the
-/// folders of hosts that are no longer running.
+/// Names and deletes the temporary folders of test hosts. A name carries the process id of its host, which shows a
+/// person whose folder it is. Whether the host still runs is decided by a lock (<see cref="OwnedHostFolder"/>); only the
+/// folders of older builds, which have no lock, are still judged by the process id.
 /// </summary>
 public static class HostFolders
 {
@@ -33,7 +32,7 @@ public static class HostFolders
             {
                 var rest = Path.GetFileName(folder)[prefix.Length..];
                 var dash = rest.IndexOf('-');
-                if (dash <= 0 || !int.TryParse(rest[..dash], out var processId) || isRunning(processId))
+                if (dash <= 0 || !int.TryParse(rest[..dash], out var processId) || isRunning(processId) || IsLink(folder))
                 {
                     continue;
                 }
@@ -74,22 +73,63 @@ public static class HostFolders
         }
     }
 
-    private static bool TryDelete(string folder)
+    /// <summary>
+    /// Deletes a folder with everything in it. A link in it is deleted, never followed. False, and never an exception,
+    /// when something could not be deleted.
+    /// </summary>
+    public static bool TryDelete(string folder)
     {
         try
         {
-            // Git writes its objects read-only, and Windows does not delete a read-only file.
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
             Directory.Delete(folder, recursive: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            // Something in it refuses to go; the second try below comes after the permissions are opened.
+        }
+
+        if (!Directory.Exists(folder)) return true;
+
+        try
+        {
+            OpenPermissions(new DirectoryInfo(folder));
+            Directory.Delete(folder, recursive: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // A folder that vanishes between two steps has no valid permissions, which .NET reports as a bad argument.
+            return !Directory.Exists(folder);
+        }
+    }
+
+    /// <summary>Whether the path itself is a symbolic link or a Windows junction.</summary>
+    public static bool IsLink(string path) => new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
+
+    /// <summary>
+    /// Windows does not delete a read-only file (git writes its objects so), and Linux deletes nothing from a folder that
+    /// its owner may not write. Goes into no link: behind it are files that do not belong to the test.
+    /// </summary>
+    private static void OpenPermissions(DirectoryInfo folder)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            folder.UnixFileMode |= UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        }
+
+        foreach (var entry in folder.EnumerateFileSystemInfos())
+        {
+            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+
+            if (entry is DirectoryInfo inner)
+            {
+                OpenPermissions(inner);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                entry.Attributes = FileAttributes.Normal;
+            }
         }
     }
 }
