@@ -813,6 +813,35 @@ if (scenario === 'closed-folder-editor') {
   console.log(JSON.stringify({ closed, redrawn: textOf(root) }));
 }
 
+if (scenario === 'editor-arrives-with-typed-find') {
+  server.state = { ...server.state, comments: [comment({ text: 'On a changed line.' })] };
+  const root = await mountBig([bigEntry('src/A.cs'), bigEntry('lib/B.cs')]);
+  action(lostOf(root)[0], 'lc-edit').click();
+  typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+  folderButton(root, 'src').click();
+  fileButton(root, 'src/A.cs').click();
+  typeInto(q(root, 'lc-find'), 'b.cs'); // typed after the file was opened, before its lines arrive
+  await wait();
+  console.log(JSON.stringify({ query: q(root, 'lc-find').value, expanded: fileButton(root, 'src/A.cs').getAttribute('aria-expanded'), texts: all(root, '.lc-text').map(a => a.value) }));
+}
+
+if (scenario === 'folded-file-with-editor') {
+  const gone = text => comment({ file: 'src/Gone.cs', text });
+  server.state = { ...server.state, comments: [comment({ text: 'On a changed line.' }), gone('one')] };
+  const root = await mountBig([bigEntry('src/A.cs')]);
+  action(lostOf(root)[0], 'lc-edit').click();
+  typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+  folderButton(root, 'src').click();
+  fileButton(root, 'src/A.cs').click();
+  await wait(); // the editor is under its line now
+  const before = textOf(root);
+  typeInto(q(root, 'lc-find'), 'a.cs');
+  fileButton(root, 'src/A.cs').click(); // folded on purpose
+  action(lostOf(root)[0], 'lc-delete').click();
+  await wait();
+  console.log(JSON.stringify({ before, texts: textOf(root), expanded: fileButton(root, 'src/A.cs').getAttribute('aria-expanded'), query: q(root, 'lc-find').value }));
+}
+
 if (scenario === 'folded-gap-editor') {
   const ln = n => ({ kind: 'ctx', oldNumber: n, newNumber: n, text: 'c' });
   const file = path => ({ path, oldPath: path, added: 0, removed: 0, hunks: [{ header: '@@ -10,1 +10,1 @@', lines: [ln(10)] }] });

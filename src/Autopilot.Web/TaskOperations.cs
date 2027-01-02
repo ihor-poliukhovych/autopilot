@@ -347,7 +347,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
             ReadOnly = tracker,
             Investigation = investigation,
             AcceptanceResults = [.. (stored?.Results ?? []).Select(r => new AcceptanceResultView(r.AcceptanceTest, Autopilot.Core.AtResult.StatusText(r.Status), r.Detail))],
-            AcceptanceRun = stored is null ? null : new AcceptanceRunView(stored.At, stored.Published),
+            AcceptanceRun = stored is null ? null : new AcceptanceRunView(stored.At, stored.Published, stored.NotPublished),
         };
     }
 

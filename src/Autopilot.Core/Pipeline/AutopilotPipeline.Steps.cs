@@ -1138,14 +1138,15 @@ public sealed partial class AutopilotPipeline
             catch (Exception ex)
             {
                 publishStep?.End(false, ex.Message);
-                StoreRefused();
+                StoreRefused(notPublished: true);
                 throw;
             }
 
             publishStep?.End(published.Succeeded, published.Error);
             if (!published.Succeeded)
             {
-                StoreRefused();
+                // Refused for its results only when a result blocks it; any other failure is a run that was not published.
+                StoreRefused(notPublished: Local.LocalPublisher.BlockingResults(run.Evidence!).Count == 0);
                 return ImplementResult.PublishFailed(id, published, run.Branch, run.RunFolder, decision);
             }
 
@@ -1161,7 +1162,7 @@ public sealed partial class AutopilotPipeline
 
             // The local publisher writes evidence.json before the remote one can refuse, and the page takes that file for a published
             // run. So the results are stored as refused, later than that file (the real clock: it is compared with a file time).
-            void StoreRefused() => Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, run.Evidence!.AcceptanceTestResults, TimeProvider.System.GetUtcNow());
+            void StoreRefused(bool notPublished) => Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, run.Evidence!.AcceptanceTestResults, TimeProvider.System.GetUtcNow(), notPublished);
         }
 
         /// <summary>
