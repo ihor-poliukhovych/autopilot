@@ -109,7 +109,8 @@ public sealed partial class RepositoryEvalDraftsTests
         var (cases, _) = await LoadAsync();
         var security = cases.Where(c => c.History is not null || SecurityTask.Is(c.Task!.Title, c.Task.Body, [])).ToList();
 
-        Assert.NotEmpty(security);
+        // By name, so a case that loses both its answer and its security text is missed here and not left out without a word.
+        Assert.Equal(["c02", "c06", "c07", "c13", "c14", "c16", "c17", "c18", "c19"], security.Select(c => c.Id[..3]).Order(StringComparer.Ordinal));
         Assert.All(security, c =>
         {
             Assert.True(SecurityTask.Is(c.Task!.Title, c.Task.Body, []), c.Id + ": the answer is used only when the text says that the task is about security");

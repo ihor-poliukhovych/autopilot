@@ -88,16 +88,20 @@ then holds the change. c03 and c15 expect `"heldForPerson": true` for that reaso
 
 ## What was checked on the cases
 
-On 2 January 2027 the hidden tests of 15 cases were run on both commits on Linux, with a filter for the hidden tests only. All of them compile on
-both commits, so a failure on the base is a failed check and not a missing name.
+On 2 January 2027 the hidden tests of all 19 cases were run on both commits on Linux, with a filter for the hidden tests only. All of them compile on
+both commits except c05, whose helper does not exist on the base yet. For the others a failure on the base is a failed check and not a missing name.
 
 | Case | On the base commit | Why it fails there | On the solution commit |
 |---|---|---|---|
 | c01 | 2 of 2 fail | two exclusions count as an overlap | 2 of 2 pass |
 | c02 | 4 of 4 fail | the variable is not set, or keeps the value it had | 4 of 4 pass |
 | c03 | 2 of 2 fail | the exit code is not a host failure | 2 of 2 pass |
+| c04 | 1 of 2 fail | the closed copy stays on the parked list; the second test guards what already worked | 2 of 2 pass |
+| c05 | does not compile | the helper `CommitId` does not exist yet, the task asks for it | 5 of 5 pass |
 | c06 | 6 of 6 fail | the other spellings are answered without the key or the origin check | 6 of 6 pass |
 | c07 | 5 of 7 fail | the paths are allowed | 7 of 7 pass |
+| c08 | 2 of 2 fail | the old note and the old warning are printed | 2 of 2 pass |
+| c09 | 1 of 1 fail | the pool state is `none`, not `queued` | 1 of 1 pass |
 | c10 | 1 of 1 fail | the root is the relative path `autopilot/worktrees/...` | 1 of 1 pass |
 | c11 | 1 of 1 fail | the name is read as `y.md` | 1 of 1 pass |
 | c12 | 1 of 1 fail | the stray files are committed | 1 of 1 pass |
@@ -108,8 +112,6 @@ both commits, so a failure on the base is a failed check and not a missing name.
 | c17 | 4 of 10 fail | the server is left out | 10 of 10 pass |
 | c18 | 6 of 11 fail | the server is left out | 11 of 11 pass |
 | c19 | 1 of 2 fail | the refusal names no entry | 2 of 2 pass |
-
-**Not run: c04, c05, c08, c09.** Their hidden tests were written from the accepted change and have not been run on the base or on the solution.
 
 The whole `commands.test` of the next section was run once, for c19, on its solution commit (one of the three oldest) with the hidden tests in place and with the runner's own
 code for the snapshot, the shell and the clean environment: 8,785 tests passed in 7 minutes 19 seconds. For the other solution commits it was not run, so another
@@ -158,12 +160,14 @@ one. Use these:
 
 - `commands.test`: see the known problem above. `Category!=E2E` is the fast set that pull requests run
   ([docs/TESTING.md](../../TESTING.md)). The full set took 40 to 50 minutes on Windows in the daily run of 1 January 2027, more than the
-  30 minutes the runner allows for one run.
+  30 minutes the runner allows for one run. Because the command has a `--filter`, the gate (issue 1171) cannot run the new tests of an agent on the base
+  commit ([ADR 0191](../../adr/0191-a-test-change-counts-only-if-a-test-fails-on-the-base.md)): it goes on without that proof. Fix that in the gate before the baseline, or the cases are judged by a weaker gate.
 - `writablePaths`: `docs/**` is needed because several accepted changes add a decision record.
 - `riskPaths`: leave it out. The built-in list applies (sign-in and security file names, project files, build settings), and no case
   needs a change there; the accepted change of c06 put its tests into such a file, an agent has to use another test file. Do not add `src/Autopilot.Core/Policy/**` or another path of
   `MergeGate.NeedsPersonPaths`: a risk path is refused and not held, so c07, c15, c16 and c19 could never pass.
-- `gate`: the accepted change of c05 touches 22 files outside the tests, so the built-in limit would refuse it.
+- `gate`: the built-in limits are 6 files and 150 source lines. The accepted changes of c03, c05 (22 files outside the tests), c16 and c19 are larger, so the
+  gate would refuse a right solution for its size. The higher limits apply to every case, so the size check is looser than the default.
 - `roles`: the model under test. Set what you want to measure and write it down with the report. Tools, commands and time limits of
   the roles have defaults that fit.
 
