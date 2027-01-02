@@ -327,7 +327,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             }
 
             var counts = ReadCounts(ran, started, log);
-            var failed = TrxTestCounts.FailedTests(ran, started);
+            // FailedNames carry the class; FailedTests name NUnit and MSTest results by their method only.
+            var failed = counts.FailedNames ?? TrxTestCounts.FailedTests(ran, started);
             if (failed.Count == 0 && (!counts.Found || !succeeded))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
