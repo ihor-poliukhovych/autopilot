@@ -13,6 +13,9 @@ internal static partial class SameFailure
 {
     private const int MatchTimeoutMs = 2000;
 
+    /// <summary>A file name that looks generated: a name of .NET for a temporary file, or five digits or eight hexadecimal ones in a row.</summary>
+    private const string Generated = @"(?:tmp\w{6}\.tmp|[^/\\\s'"":;,()]*(?:\d{5}|[0-9a-fA-F]{8})[^/\\\s'"":;,()]*)";
+
     private sealed record Result(string Test, string Outcome, string Message);
 
     /// <summary>
@@ -24,6 +27,11 @@ internal static partial class SameFailure
         if (BaseRunProof.BreakSign(test) is { } sign)
         {
             return sign;
+        }
+
+        if (test.ExitCode is 137 or 143)
+        {
+            return $"the command was stopped from outside (exit code {test.ExitCode})";
         }
 
         if (environment is not null)
@@ -63,6 +71,11 @@ internal static partial class SameFailure
             if (TimeoutWords().IsMatch(message))
             {
                 return $"{name} failed on a timeout or a cancelled task";
+            }
+
+            if (ShortageWords().IsMatch(message))
+            {
+                return $"{name} failed with a sign that the computer was short of something or stopped a program";
             }
         }
 
@@ -130,20 +143,33 @@ internal static partial class SameFailure
         return [.. all.OrderBy(r => r.Test, StringComparer.Ordinal).ThenBy(r => r.Outcome, StringComparer.Ordinal).ThenBy(r => r.Message, StringComparer.Ordinal)];
     }
 
-    // A busy computer makes the same timeout twice, so it is never accepted here.
-    [GeneratedRegex(@"time(d|s)?[ -]?out|TaskCanceledException|OperationCanceledException|\bETIMEDOUT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // A busy computer makes the same timeout twice, so a wait that gave up is never accepted here. A wrong hit costs only the normal queue.
+    [GeneratedRegex(@"time(?:d|s)?[ -]?out|TaskCanceledException|OperationCanceledException|\bETIMEDOUT\b|\b(?:was|were|been) cancell?ed\b|\bg(?:ave|iving|iven) up\b|\bwait(?:ing|ed) for\b"
+        + @"|\b(?:in|within|after|for) (?:\d\d:\d\d:\d\d|\d[\d.,]*\s?(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex TimeoutWords();
 
-    // The folder for temporary files and the first name under it. Names further down stay. Node writes the path as file:///tmp/...
-    [GeneratedRegex(@"(?:(?<![\w.\\/-])|(?<=\bfile://))(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T)/[^/\s'"":;,()]+|\b[A-Za-z]:\\Users\\[^\\\n]+\\AppData\\Local\\Temp\\[^\\\s'"":;,()]+",
+    // Wider than the signs of ADR 0346, which say that the environment is the cause. These only send a run to the normal queue.
+    [GeneratedRegex(@"\b(?:EMFILE|ENFILE|ENOSPC|ENOMEM)\b|too many open files|no space left|cannot allocate memory|inotify|file watchers"
+        + @"|\b(?:exit(?:ed)?|code|status)\b[^\n\d]{0,20}\b(?:137|143)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex ShortageWords();
+
+    // The first name under the folder for temporary files, when it is a folder or looks generated. Names further down stay, and so does a
+    // file with a name of its own. Node writes the path as file:///tmp/...
+    [GeneratedRegex(@"(?:(?<![\w.\\/-])|(?<=\bfile://))(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T)/(?:[^/\s'"":;,()]+(?=/)|" + Generated + @")"
+        + @"|\b[A-Za-z]:\\Users\\[^\\\n]+\\AppData\\Local\\Temp\\(?:[^\\\s'"":;,()]+(?=\\)|" + Generated + ")",
         RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex TempFolder();
 
-    [GeneratedRegex(@"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b\d\d:\d\d:\d\d(?:\.\d+)?\b", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // With a date, or in brackets at the start of a line as a log writes it. Any other time may be measured, and stays.
+    [GeneratedRegex(@"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|(?<=^[ \t]*\[)\d\d:\d\d:\d\d(?:\.\d+)?(?=\])",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ClockTime();
 
-    // Only as a test reporter writes how long a test took: "(12 ms)", "[1.5 s]", "duration_ms 12.3". A bare "812 ms" may be the reason of the failure and stays.
-    [GeneratedRegex(@"(?<before>[(\[])(?:< ?)?\d+(?:\.\d+)? ?(?:ms|s)(?<after>[)\]])|(?<before>\bduration_ms:? )\d+(?:\.\d+)?", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Only on a line of a test reporter: "✖ name (12 ms)" at its end, or a line that starts with "duration_ms 12.3". Any other duration may
+    // be the reason of the failure, and stays.
+    [GeneratedRegex(@"^(?<before>[ \t]*[✔✖✓✗×√][^\n]*\()\d+(?:\.\d+)? ?(?:ms|s)(?<after>\)[ \t]*)$|^(?<before>[ \t#ℹ]*duration_ms:? )\d+(?:\.\d+)?",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ReportedDuration();
 
     // A GUID, with or without dashes.
@@ -156,6 +182,7 @@ internal static partial class SameFailure
     [GeneratedRegex(@"(?<before>(?:\blocalhost|\b127\.0\.0\.1|\b0\.0\.0\.0|\[::1?\]|::1):|\bport[ :=]{1,2})\d{2,5}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex Port();
 
-    [GeneratedRegex(@"\b0x[0-9a-fA-F]{6,16}\b", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Eight digits are left alone: they are an error code such as 0x80070005.
+    [GeneratedRegex(@"\b0x[0-9a-fA-F]{9,16}\b", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex MemoryAddress();
 }

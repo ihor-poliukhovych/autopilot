@@ -93,11 +93,13 @@ public sealed class RepeatAtOnceTests
         public string Said(string start) => Assert.Single(Lines, l => l.Contains(start, StringComparison.Ordinal)).Split(start)[1];
     }
 
-    private static async Task<Run> RunAsync(params Answer[] answers)
+    private static Task<Run> RunAsync(params Answer[] answers) => RunClassesAsync(["FixTests"], answers);
+
+    private static async Task<Run> RunClassesAsync(string[] classes, params Answer[] answers)
     {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
-        repo.Write("tests/Demo.Tests/FixTests.cs", "namespace Demo.Tests; public class FixTests { [Fact] public void Works() { } }\n");
+        repo.Write("tests/Demo.Tests/FixTests.cs", "namespace Demo.Tests;\n" + string.Concat(classes.Select(c => $"public class {c} {{ [Fact] public void Works() {{ }} }}\n")));
         var head = (await repo.Git.CommitAllAsync(repo.Root, "add a test"))!;
         var clock = new FakeTimeProvider();
         var machine = new Machine(clock, answers);
@@ -107,7 +109,7 @@ public sealed class RepeatAtOnceTests
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = machine, TestSlots = new GateTestSlots(), Clock = clock }
             .CollectAsync("001", baseCommit, head, new Evidence("001", null, null, null), CancellationToken.None);
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
-        return new Run(input.Tests.NewTestsOnBase?.Single().Outcome, machine.Limits.Count, machine.Limits, [.. lines], input.Tests.Log);
+        return new Run(input.Tests.NewTestsOnBase?[0].Outcome, machine.Limits.Count, machine.Limits, [.. lines], input.Tests.Log);
     }
 
     [Theory]
@@ -220,6 +222,75 @@ public sealed class RepeatAtOnceTests
         Assert.Equal(BaseTestOutcome.FailsOnBase, run.Outcome);
     }
 
+    [Theory]
+    [InlineData("Gave up waiting for: the other gate to wait.")]
+    [InlineData("gave up after 3 tries")]
+    [InlineData("still waiting for the page")]
+    [InlineData("The Node script did not finish in 30 s.")]
+    [InlineData("the panel did not appear within 5 s")]
+    [InlineData("the server didn't answer after 200 ms")]
+    [InlineData("the page was not ready within 00:00:05")]
+    [InlineData("the operation was canceled")]
+    [InlineData("The run was cancelled by its token")]
+    public Task A_wait_that_gave_up_goes_to_the_normal_queue_at_once(string message) => NeverAcceptedAsync(message, "Demo.Tests.FixTests.Works failed on a timeout or a cancelled task");
+
+    [Theory]
+    [InlineData("Error: EMFILE: too many files, watch '/w/src'")]
+    [InlineData("Error: ENFILE: file table overflow, open '/w/a.js'")]
+    [InlineData("Error: ENOSPC: cannot write, write")]
+    [InlineData("Error: spawn ENOMEM")]
+    [InlineData("Error: Too many open files")]
+    [InlineData("Error: System limit for number of file watchers reached")]
+    [InlineData("No space left on device")]
+    [InlineData("fork: Cannot allocate memory")]
+    [InlineData("the number of inotify instances")]
+    [InlineData("node exited with code 137")]
+    [InlineData("the process ended, exit code: 143")]
+    public Task A_sign_that_the_computer_was_short_of_something_goes_to_the_normal_queue_at_once(string message) =>
+        NeverAcceptedAsync(message, "Demo.Tests.FixTests.Works failed with a sign that the computer was short of something or stopped a program");
+
+    [Theory]
+    [InlineData(137)]
+    [InlineData(143)]
+    public async Task A_command_that_was_killed_goes_to_the_normal_queue_at_once(int exitCode)
+    {
+        var run = await RunAsync(Fails(Node) with { ExitCode = exitCode }, Fails(Node));
+
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal($"the command was stopped from outside (exit code {exitCode})", run.Said(NotRepeated));
+    }
+
+    private static async Task NeverAcceptedAsync(string message, string why)
+    {
+        var run = await RunAsync(Fails(message), Fails(message));
+
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal(why, run.Said(NotRepeated));
+    }
+
+    [Theory]
+    [InlineData("it took less than 00:00:02, but found 00:00:05.12", "it took less than 00:00:02, but found 00:00:07.90")]
+    [InlineData("the answer was slow (5012 ms)", "the answer was slow (7441 ms)")]
+    public async Task Two_measured_times_are_a_difference(string first, string second)
+    {
+        var run = await RunAsync(Fails(first), Fails(second), Pass);
+
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal("Demo.Tests.FixTests.Works failed with another message", run.Said(NotAccepted));
+    }
+
+    [Fact]
+    public async Task A_command_that_has_no_time_left_in_the_extra_slot_is_not_started()
+    {
+        // Two class names that are too long for one filter, so each run has two commands.
+        string[] classes = [new string('A', 4000), new string('B', 4000)];
+        var run = await RunClassesAsync(classes, Fails(Node) with { Takes = TimeSpan.FromMinutes(30) }, Pass, Pass);
+
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal("the run timed out", run.Said(NotRepeated));
+        Assert.Equal([TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30)], run.Limits);
+    }
+
     [Fact]
     public async Task The_result_of_the_normal_queue_is_still_checked_for_the_environment()
     {
@@ -282,6 +353,15 @@ public sealed class RepeatAtOnceTests
     [InlineData("http://localhost:41234/x gave 404", "http://localhost:41234/x gave 500", false)]
     [InlineData("http://site:41234/x", "http://site:51234/x", false)]
     [InlineData("commit 1a2b3c4d", "commit 9a2b3c4d", false)]
+    [InlineData("error 0x80070020", "error 0x80070005", false)]
+    [InlineData("object at 0x00007F3A5C001230", "object at 0x00007F11AA001230")]
+    [InlineData("no file /tmp/settings.json", "no file /tmp/result.json", false)]
+    [InlineData("no file C:\\Users\\Jo\\AppData\\Local\\Temp\\settings.json", "no file C:\\Users\\Jo\\AppData\\Local\\Temp\\result.json", false)]
+    [InlineData("no file /tmp/tmpAbC1x9.tmp", "no file /tmp/tmpQwE2y8.tmp")]
+    [InlineData("no file /tmp/app-1999504-b85dbfd8", "no file /tmp/app-2030212-b9d17972")]
+    [InlineData("started at 10:00:01", "started at 10:00:04", false)]
+    [InlineData("a duration_ms 12", "a duration_ms 14", false)]
+    [InlineData("✖ took (5 ms) too long", "✖ took (7 ms) too long", false)]
     [InlineData("flags 0x01", "flags 0x02", false)]
     [InlineData("due 2027-01-02", "due 2027-01-03", false)]
     [InlineData("a\nb", "b\na", false)]

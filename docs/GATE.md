@@ -76,10 +76,10 @@ that the branch grew.
   from the whole failure message), or a C# compile error stopped the build of the tests (the outcome is then "run not
   possible", as in the normal queue). Every other run is repeated at once in the extra slot
   ([ADR 0347](adr/0347-a-run-in-the-extra-slot-that-proves-nothing-is-repeated-there-at-once.md)). The repeat counts only when
-  the same tests failed in the same way: each with the same message, apart from times of day, reported durations, temporary folders, local
+  the same tests failed in the same way: each with the same message, apart from dates with a time, durations of a test reporter, temporary folders, local
   ports, GUIDs, process ids and memory addresses. Otherwise, also when the repeat passes, the run goes to the normal queue and only that result counts. A run goes
   there without the repeat at once when it can never be accepted: a timeout, a crash, a failure from the environment, a message that names
-  a timeout or a cancelled task, a failed test without a message, no or unreadable result files, an `MSB`, `NETSDK` or `NU` error, or when a
+  a timeout, a wait that gave up, a cancelled task, a shortage of the computer (`EMFILE`, `ENOSPC`, no memory) or a killed program, a failed test without a message, no or unreadable result files, an `MSB`, `NETSDK` or `NU` error, or when a
   second run does not fit. Both runs share one `gate.commandTimeoutMinutes`, so the extra slot is held for at most that time. An
   assertion that waits (`Assert.True` on a wait, `Assert.InRange` on an elapsed time) still counts when only the load made it
   fail, more likely in the extra slot, because it often runs beside a full test run. A command line that the shell refuses is

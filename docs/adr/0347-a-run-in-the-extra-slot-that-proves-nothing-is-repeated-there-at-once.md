@@ -32,14 +32,19 @@ once, also a first run that passes, the limit of 5 classes, and one small run at
 **In the same way** (`SameFailure`) means all of this:
 
 - The same tests ran, by class and name with the arguments, and each had the same outcome.
-- Each failed test has a message, and both messages are equal, letter by letter, after these parts are taken out: a time of day, with or
-  without a date; the time a test took, as a reporter writes it (`(12 ms)`, `[1.5 s]`, `duration_ms 12`); the folder for temporary files with
-  the first name under it, and the results folder of the run; the port after a local address or after the word "port"; a GUID and the process id
-  after "(node:" or "pid"; a memory address (`0x` with at least 6 digits).
+- Each failed test has a message, and both messages are equal, letter by letter, after these parts are taken out: a time of day with its
+  date, or in brackets at the start of a line; the time a test took, only on a line of a test reporter (`✖ name (12 ms)`, `duration_ms 12`);
+  the first name under the folder for temporary files, when it is a folder or looks generated, and the results folder of the run; the port
+  after a local address or after the word "port"; a GUID and the process id after "(node:" or "pid"; a memory address (`0x` with at
+  least 9 digits, so an error code stays).
 - Neither run has a sign of ADR 0346, ran out of time, crashed, was aborted, or met an error of the build tools.
-- No failed test names a timeout or a cancelled task. A busy computer makes the same timeout twice.
+- No failed test names a timeout, a cancelled task or a wait that gave up ("gave up", "waiting for", "within 5 s"). A busy computer makes
+  the same timeout twice.
+- No failed test names a shortage (`EMFILE`, `ENFILE`, `ENOSPC`, `ENOMEM`, "too many open files", "no space left", "cannot allocate memory",
+  inotify, file watchers) or exit code 137 or 143, and the test command did not end with such a code. This list is wider than the signs of
+  ADR 0346 and is used only here: a wrong hit costs the wait for the normal queue, nothing more.
 
-Everything else is a difference: a bare number or duration, another order of lines, a date, a short id, a message of more than 50,000
+Everything else is a difference: a bare number, a measured time or duration, another order of lines, a date, a short id, a message of more than 50,000
 characters, and a message that cannot be compared in time.
 
 A first run that can never be half of such a pair goes to the normal queue without the repeat at once.
@@ -53,7 +58,7 @@ started when the first run took more than half. So a gate holds the extra slot f
 
 Good: most failing runs of new tests no longer wait for the normal slot. A new test tool needs no new rule.
 
-Bad: both runs are close in time and on the same busy computer. A failure that only the load causes, and that names no timeout, can come
+Bad: both runs are close in time and on the same busy computer. A failure that only the load causes, and that names no timeout or shortage, can come
 twice with the same message and then counts as proof. In the normal queue it was less likely.
 
 Bad: a test whose message holds something else that changes, such as a random name, costs one more run than before.
