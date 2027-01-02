@@ -59,8 +59,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             : Launcher ?? DefaultProcessLauncher.Instance;
 
     /// <summary>Runs one build or test command through the launcher the project's sandbox setting picks.</summary>
-    private Task<ProcessResult> Shell(string command, string workingDirectory, CancellationToken ct) =>
-        CommandLauncher.RunShellAsync(new ShellLaunch(command, workingDirectory, CommandTimeout, CommandEnvironment, config.PassEnvironment), ct);
+    private Task<ProcessResult> Shell(string command, string workingDirectory, CancellationToken ct, TimeSpan? limit = null) =>
+        CommandLauncher.RunShellAsync(new ShellLaunch(command, workingDirectory, limit ?? CommandTimeout, CommandEnvironment, config.PassEnvironment), ct);
 
     private async Task<GateInput> CollectCoreAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
     {
@@ -370,6 +370,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             {
                 DeleteFolder(results);
                 DeleteFolder(results + RepeatSuffix);
+                DeleteFolder(results + AtOnceSuffix);
             }
 
             if (created)
