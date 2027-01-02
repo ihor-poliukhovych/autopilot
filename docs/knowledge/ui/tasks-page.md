@@ -109,8 +109,10 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    changed since has no result. A row says passed, failed, "check by hand" (manual) or "not covered by a test"; the test
    or the reason is its tooltip. Manual and not covered count as neither passed nor failed. "Not checked yet" is said
    only in the summary.
-   The line ends with the run the results are from, "(last run, refused)" or "(published run)", and its tooltip has the local
-   time of that run (`acceptanceRun`: `at`, `published`; `resultsSource`). A published run stores its results in `evidence.json`.
+   The line ends with the run the results are from, "(last run, refused)", "(last run, not published)" or "(published run)", and
+   its tooltip has the local time of that run (`acceptanceRun`: `at`, `published`, `notPublished`; `resultsSource`). "Not published"
+   is a run whose publish threw (cancelled, network) or whose publisher failed with no failed or not covered acceptance test
+   (`notPublished` in `refused-at-results.json`); `task show` says "was not published" for it. A published run stores its results in `evidence.json`.
    A run that the merge gate or the publisher refused (GitHub and Azure DevOps too, which can refuse after the local publisher
    wrote `evidence.json`) stores them in `refused-at-results.json`; a later publish, also of a waiting draft, removes that file.
    A run that ends before the merge gate decides stores nothing, so the results of the run before stay: a red test step, a goal

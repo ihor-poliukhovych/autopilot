@@ -225,6 +225,25 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void Text_typed_in_the_find_field_stays_when_an_editor_arrives_in_a_file_it_does_not_match()
+    {
+        var r = Run("editor-arrives-with-typed-find");
+        Assert.Equal("b.cs", r.GetProperty("query").GetString());
+        Assert.Equal("true", r.GetProperty("expanded").GetString());
+        Assert.Equal(["Edited, not saved."], r.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public void A_file_with_an_editor_that_a_person_folded_stays_folded_after_a_comment_is_deleted()
+    {
+        var r = Run("folded-file-with-editor");
+        Assert.Equal([("Edited, not saved.", true)], Editors(r.GetProperty("before")));
+        Assert.Equal([("Edited, not saved.", false)], Editors(r.GetProperty("texts")));
+        Assert.Equal("false", r.GetProperty("expanded").GetString());
+        Assert.Equal("a.cs", r.GetProperty("query").GetString());
+    }
+
+    [Fact]
     public void An_editor_that_moves_to_an_unchanged_line_of_a_folded_file_opens_that_file_once()
     {
         var r = Run("folded-gap-editor");

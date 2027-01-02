@@ -490,7 +490,8 @@ public static class TaskCommand
                     await Print(context, "Acceptance test results:").ConfigureAwait(false);
                     if (!stored.Published)
                     {
-                        await Print(context, $"  The last run ({stored.At.ToUniversalTime():u}) was refused and not published. Its results:").ConfigureAwait(false);
+                        var why = stored.NotPublished ? "was not published" : "was refused and not published";
+                        await Print(context, $"  The last run ({stored.At.ToUniversalTime():u}) {why}. Its results:").ConfigureAwait(false);
                     }
 
                     foreach (var line in AtResultReader.Lines(stored.Results))

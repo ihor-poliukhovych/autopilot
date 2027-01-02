@@ -154,7 +154,7 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
 public sealed record AcceptanceResultView(string Text, string Status, string? Detail);
 
 /// <summary>The run a set of acceptance results comes from.</summary>
-public sealed record AcceptanceRunView(DateTimeOffset At, bool Published);
+public sealed record AcceptanceRunView(DateTimeOffset At, bool Published, bool NotPublished = false);
 
 /// <summary>A task with its text, comments, history, the stored triage and the last triage job.</summary>
 public sealed record TaskDetailView(

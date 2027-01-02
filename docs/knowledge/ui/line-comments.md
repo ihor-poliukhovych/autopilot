@@ -77,7 +77,9 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   Nor are they when `/diff` answers without `head`, which means there is no local branch: `diff-lines` also takes a remote one,
   `diff-context` does not. An empty `files` does not mean that: it is empty too when the first file alone is over the size limit.
 - **An editor moves to its line** when the lines of a comment from "Comments on lines not shown" arrive. If the file box, file or
-  folder was closed meanwhile, it opens (`draw.reveal`). An editor that was there already stays folded away.
+  folder was closed meanwhile, it opens (`draw.reveal`). An editor that was there already, in the view a redraw replaces, stays
+  folded away (`big.had`), and the find field keeps its text. Text a person typed in the field after opening the file also stays
+  when the lines arrive: the file opens but may stay hidden by the field.
 - **The branch moves while the tab is open.** `/diff` and `diff-lines` return `head`, the commit that was read. The page sends it as
   `&head=` with `diff-file` and `diff-context`. The server only compares it with the commit the branch is at, and answers 409 when
   they differ. The page shows that text with "Reload the change"; while a comment has unsaved text it gives that text the focus and says so in a toast instead.

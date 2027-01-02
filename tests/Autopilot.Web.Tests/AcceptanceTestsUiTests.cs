@@ -92,7 +92,7 @@ public sealed class AcceptanceTestsUiTests
             const note = parseAcceptance('Story\n\n## Acceptance tests\n\n- one\n- two\n\nNotes for the next attempt (pool master):\n- do this\n- and that\n\nMore');
             const assumed = parseAcceptance('Story\n\n## Acceptance tests\n\n- one\n\nAssumed (pool master): option 1\nReason: because\n');
             const saved = composeBody(note.story, note.items);
-            console.log(JSON.stringify({ note, assumed, again: parseAcceptance(saved), saved, refused: resultsSource({ at: '2027-01-02T10:30:00Z', published: false }), published: resultsSource({ at: '2027-01-02T10:30:00Z', published: true }) }));
+            console.log(JSON.stringify({ note, assumed, again: parseAcceptance(saved), saved, refused: resultsSource({ at: '2027-01-02T10:30:00Z', published: false }), published: resultsSource({ at: '2027-01-02T10:30:00Z', published: true }), notPublished: resultsSource({ at: '2027-01-02T10:30:00Z', published: false, notPublished: true }) }));
             """) is not { } v) return;
         Assert.Equal(["one", "two"], Strings(v.GetProperty("note").GetProperty("items")));
         Assert.Contains("Notes for the next attempt (pool master):\n- do this\n- and that", v.GetProperty("note").GetProperty("story").GetString());
@@ -106,6 +106,10 @@ public sealed class AcceptanceTestsUiTests
         Assert.Contains("refused", refused.GetProperty("suffix").GetString());
         Assert.Contains("published 2027-01-02 10:30", v.GetProperty("published").GetProperty("title").GetString());
         Assert.Equal("", v.GetProperty("published").GetProperty("suffix").GetString());
+        var notPublished = v.GetProperty("notPublished");
+        Assert.Equal(" (last run, not published)", notPublished.GetProperty("suffix").GetString());
+        Assert.DoesNotContain("refused", notPublished.GetProperty("title").GetString());
+        Assert.Contains("not published", notPublished.GetProperty("title").GetString());
     }
 
     [Fact]
