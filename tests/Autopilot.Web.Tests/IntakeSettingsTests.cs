@@ -287,7 +287,7 @@ public sealed class IntakeSettingsTests
     [InlineData("off")]
     public async Task The_github_issues_block_shows_the_write_back_mode_and_the_last_result_and_saves_the_mode(string stored)
     {
-        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true };
         info.ArgumentList.Add(KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "intake-harness.mjs"));
         info.ArgumentList.Add(KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js"));
         info.ArgumentList.Add(stored);

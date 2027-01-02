@@ -253,7 +253,9 @@ public sealed partial class AutopilotPipeline
             Runner: Config.RunnerKinds.Resolve(_config, roleConfig),
             ApiKeyVariable: Config.RunnerKinds.KeyVariable(_config),
             AllowedUrlHosts: _config.AllowedUrlHosts,
-            KnowledgeFolder: _config.Kb?.Folder);
+            KnowledgeFolder: _config.Kb?.Folder,
+            TestSlotCommand: _config.Commands?.Test ?? string.Empty,
+            TestSlotWait: () => new AgentTestSlotWait(id, roleName, note => ReportGateStep(id, note), Write, GateWaited));
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? (roleName == "implementer" ? Runs.AgentRunRoles.Builder : roleName), round, slice);

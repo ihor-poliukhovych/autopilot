@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Autopilot.ClaudeCode.Hooks;
+using Autopilot.ClaudeCode.TestSlots;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
@@ -257,6 +258,13 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         BeginSession(stored, request, signInFolder, startInfo.WorkingDirectory);
         Options.ConfigureProcess?.Invoke(startInfo);
 
+        // The project's roles.<role>.timeoutMinutes wins; without it the runner's own timeout, then the role's default.
+        TimeSpan limit = request.RoleConfig.TimeoutMinutes is { } minutes
+            ? TimeSpan.FromMinutes(minutes)
+            : Options.Timeout ?? request.RoleConfig.TimeoutFor(request.Role);
+        using var deadline = new AgentRunDeadline(limit, Options.Clock);
+        await using var testSlots = ServeTestSlots(request, files, deadline);
+
         var containment = Autopilot.Core.Process.ProcessContainment.Current;
         Process startedProcess;
         try
@@ -278,12 +286,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         TextCapture stdoutCapture = TextCapture.Start(process.StandardOutput);
         TextCapture stderrCapture = TextCapture.Start(process.StandardError);
 
-        // The project's roles.<role>.timeoutMinutes wins; without it the runner's own timeout, then the role's default.
-        TimeSpan limit = request.RoleConfig.TimeoutMinutes is { } minutes
-            ? TimeSpan.FromMinutes(minutes)
-            : Options.Timeout ?? request.RoleConfig.TimeoutFor(request.Role);
-        using var timeout = new CancellationTokenSource(limit);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
 
         bool expectAnswer = !string.IsNullOrWhiteSpace(request.OutputJsonSchema);
         (System.Text.Json.JsonElement Answer, string Text)? answered = null;
@@ -338,6 +341,12 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         {
             Kill(process);
             killed = true;
+        }
+
+        // The agent is gone, so its test run is too: another run of the machine may start now.
+        if (testSlots is not null)
+        {
+            await testSlots.DisposeAsync().ConfigureAwait(false);
         }
 
         // A grandchild can keep the pipes open after Claude Code is gone; wait for the readers for a
@@ -419,6 +428,12 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             Kind = AgentFailureKind.Policy,
         };
     }
+
+    /// <summary>Answers the full test runs of this agent, which wait for a test slot of the machine (ADR 0343). Null: they are not limited.</summary>
+    private AgentTestSlotServer? ServeTestSlots(AgentRunRequest request, ClaudeRunFiles files, AgentRunDeadline deadline) =>
+        Options.TestSlots is not { } slots || request.TestSlotCommand is null
+            ? null
+            : AgentTestSlotServer.Start(files.RunDirectory, slots, Options.MaxConcurrentTestSteps, () => new TestSlotPause(deadline, request.TestSlotWait), Options.Log);
 
     private static string? Validate(AgentRunRequest request)
     {

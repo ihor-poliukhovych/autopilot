@@ -56,9 +56,9 @@ public sealed record PoolConfig
 
     /// <summary>
     /// pool.startCommand (ADR 0293): the plain name of a script directly in the project's folder in the Autopilot workspace (a regular
-    /// file, not a link) that starts this project's pool. Every automatic start (update, auto-start, watchdog) runs it in the
-    /// repository folder instead of the plain <c>pool run</c>, so the environment the script sets is kept. Never a command line, never
-    /// taken from the repository's settings. Unset: the pool restarts without the environment of the earlier run, and the output says so.
+    /// file, not a link) that starts this project's pool. Every automatic start (update, auto-start, watchdog, the resume
+    /// after a usage limit) runs it in the repository folder instead of the plain <c>pool run</c>, so the environment the script
+    /// sets is kept. Never a command line, never taken from the repository's settings. Unset: the pool restarts without the environment of the earlier run, and the output says so.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? StartCommand { get; init; }

@@ -252,7 +252,7 @@ public sealed class ReleaseReportTests : IDisposable
         File.WriteAllText(Path.Combine(_folder, "scenario.json"), scenario.ToJsonString());
         File.Delete(calls);
 
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, UseShellExecute = false };
         info.ArgumentList.Add(Script());
         foreach (var (name, value) in new Dictionary<string, string>
         {

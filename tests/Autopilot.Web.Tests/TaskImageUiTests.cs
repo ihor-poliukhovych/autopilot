@@ -42,7 +42,7 @@ public sealed class TaskImageUiTests
         var module = new Uri(WwwrootFiles.FullPath("js/attachments.js")).AbsoluteUri;
         var editor = new Uri(WwwrootFiles.FullPath("js/taskedit-editor.js")).AbsoluteUri;
         var script = Setup + $"\nconst m = await import('{module}'); const md = await import('{editor}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, UseShellExecute = false };
         info.ArgumentList.Add("--input-type=module");
         info.ArgumentList.Add("-e");
         info.ArgumentList.Add(script);

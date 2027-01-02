@@ -35,7 +35,7 @@ public sealed class SharedTreeBehaviourTests
             var harness = Path.Combine(work, "tree-harness.mjs");
             File.Copy(Find("tests", "Autopilot.Web.Tests", "js", "tree-harness.mjs"), harness);
 
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             foreach (var arg in new[] { harness, scenario, work }) info.ArgumentList.Add(arg);
             Process process;
             try { process = Process.Start(info)!; }
