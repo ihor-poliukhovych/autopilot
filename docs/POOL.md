@@ -360,7 +360,7 @@ that commit, not from the broken head of the kept `-attempt-N` branch; the kept 
 | --- | --- | --- |
 | `roles.<role>.maxToolCalls` | 300 for the implementer and the red-test agent, 40 for triage, reviewer, research and spec | The **hard ceiling**: every call after it is denied, and the message says it is the ceiling. A value from an older config is read as the ceiling. |
 | `roles.<role>.stallCalls` | 40 | The **stall check**: a role that can change files stops after this many tool calls in a row with no new file change and no new build or test run. The message says it is a stall. A role that only reads has no stall check (reading is its work), only the ceiling. |
-| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. |
+| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. Time the agent waits for a test slot does not count (ADR 0343). |
 
 - **Always allowed.** The read-only git commands (`git log`, `git show`, `git diff`, `git status`, `git rev-parse`,
   `git ls-files`, and `git branch` to list only) are allowed for every role that has the shell. The project's own
