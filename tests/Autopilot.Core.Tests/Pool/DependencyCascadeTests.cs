@@ -195,6 +195,54 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_depends_on_label_added_while_the_pool_runs_for_a_task_parked_for_a_person_parks_the_task_with_that_root()
+    {
+        // 2 waits for 1; while 1 runs, 2 gets depends-on:3, and 3 is parked for a person. Not a dependency cycle.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        DescribeTwoLive();
+        _state.Park("3", null, "It failed 2 time(s) and the retries are used up: the tests are red.", _clock.GetUtcNow().AddHours(-1), ParkCode.RetriesUsedUp);
+        _pool.Add("1");
+        _pool.Add("2");
+
+        await RunAsync(id =>
+        {
+            _dependsOfTwo = ["1", "3"];
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.Equal(["1"], Started);
+        AssertParkedBehind("2", "3");
+        Assert.DoesNotContain("dependency cycle", ParkedRow("2").Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dependency_added_to_the_pool_after_the_pending_list_was_read_holds_its_dependent()
+    {
+        // 2 waits for 1. Right before 2 would start, its labels are read again: it now depends on 3, which was added to the pool
+        // only after the pass read the queue. 3 is not merged, so 2 starts after it.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        var reads = 0;
+        _tasks.Describe = (id, _) =>
+        {
+            if (id == "2" && ++reads == 2)
+            {
+                _pool.Add("3");
+                return Task.FromResult<PoolTaskInfo?>(new PoolTaskInfo("Two", string.Empty, ["src/2/**"], ["1", "3"]));
+            }
+
+            return Task.FromResult<PoolTaskInfo?>(id == "2"
+                ? new PoolTaskInfo("Two", string.Empty, ["src/2/**"], ["1"])
+                : new PoolTaskInfo("Task " + id, string.Empty, ["src/" + id + "/**"], []));
+        };
+        _pool.Add("1");
+        _pool.Add("2");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.True(_log.IndexOf("end 3") < _log.IndexOf("start 2"), string.Join(", ", _log));
+    }
+
+    [Fact]
     public async Task A_depends_on_label_removed_while_the_pool_runs_no_longer_holds_the_task()
     {
         // 2 waits for 1 and 3; 3 runs until 2 has started. Without a fresh read 2 would wait for 3 for ever.
