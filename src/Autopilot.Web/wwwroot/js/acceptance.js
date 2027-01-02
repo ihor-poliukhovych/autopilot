@@ -104,9 +104,10 @@ const utcTime = at => `${new Date(at).toISOString().slice(0, 16).replace('T', ' 
 export function resultsSource(run, when = utcTime) {
   if (!run || !run.at) return { suffix: '', title: 'Results of the last run' };
   const time = when(run.at);
-  return run.published
-    ? { suffix: '', title: `Results of the run published ${time}` }
-    : { suffix: ' (last run, refused)', title: `Results of the run of ${time}, which was refused and not published` };
+  if (run.published) return { suffix: '', title: `Results of the run published ${time}` };
+  // A publish that was cancelled or failed for another reason than the results was not refused.
+  if (run.notPublished) return { suffix: ' (last run, not published)', title: `Results of the run of ${time}, which was not published` };
+  return { suffix: ' (last run, refused)', title: `Results of the run of ${time}, which was refused and not published` };
 }
 
 /** The numbered criteria from triage (long rows cut, 5 first), or null when there are none. */
