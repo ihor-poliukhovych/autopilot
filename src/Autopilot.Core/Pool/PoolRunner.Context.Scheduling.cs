@@ -866,10 +866,26 @@ public sealed partial class PoolRunner
             }
 
             var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
+            // A task that merged after its parked entry was written is done: the entry, and the root it names, are stale.
+            bool MergedAfterPark(string task) =>
+                !unmergedBranches.ContainsKey(task)
+                && (mergedAt.ContainsKey(task) || rows.ContainsKey(task))
+                && MergedSince(task, rows.TryGetValue(task, out var parkedRow) ? parkedRow.ParkedAt : DateTimeOffset.MinValue);
+
+            if (MergedAfterPark(dependency))
+            {
+                return null;
+            }
+
             var root = dependency;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             while (seen.Add(root))
             {
+                if (root != dependency && MergedAfterPark(root))
+                {
+                    break;
+                }
+
                 var next = parkedBehind.TryGetValue(root, out var behind) ? behind
                     : rows.TryGetValue(root, out var row) && ParkCodes.CodeOf(row) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(row.Reason)
                     : null;
@@ -882,6 +898,12 @@ public sealed partial class PoolRunner
             }
 
             var via = root == dependency ? null : dependency;
+            if (via is not null && MergedAfterPark(root))
+            {
+                // The root merged: the task parked behind it is put back by the re-check.
+                return new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false);
+            }
+
             if (via is not null && closedDeps.Contains(root))
             {
                 // The root is closed: the re-check puts the task parked behind it back.

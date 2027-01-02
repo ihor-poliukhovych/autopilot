@@ -141,6 +141,12 @@ public static class BackendCommands
 
                 new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key).ClearRemoved(id);
                 var isNew = pool.Add(id);
+                if (isNew && new PoolStateStore(workspace, project.Key) is { } store && store.Parked().Any(p => p.WorkItemId == id))
+                {
+                    // Put back in the queue: the old parked entry goes, as "pool unpark" removes it.
+                    store.Unpark(id);
+                }
+
                 await context.Out.WriteLineAsync(isNew ? $"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
                 firstAdded ??= isNew ? id : null;
             }

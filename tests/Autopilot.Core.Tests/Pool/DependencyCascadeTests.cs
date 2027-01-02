@@ -195,6 +195,25 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dependency_that_merged_after_it_was_parked_is_done_and_loses_its_parked_entry()
+    {
+        // Issue 1168: 1 is left for a person, 2 was parked behind it, then 2 lost its dependency and was added again.
+        // 2 merges; 3 (depends on 2) must run, and the old entry of 2 must be gone.
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], []);
+        _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+        _state.Park("1", null, "A test assertion changed.", _clock.GetUtcNow().AddHours(-2), ParkCode.AssertionChanges);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("2");
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2", "3"], Started);
+        Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId is "2" or "3");
+    }
+
+    [Fact]
     public async Task A_closed_dependency_with_a_stale_parked_record_is_done_and_the_dependent_runs()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };

@@ -171,6 +171,9 @@ public sealed partial class PoolRunner
                             else
                             {
                                 unmergedBranches.Remove(doneId);
+                                // Merged: its old parked entry and the root it waited behind are stale.
+                                state?.RemoveParked(doneId);
+                                parkedBehind.Remove(doneId);
                             }
 
                             // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.
