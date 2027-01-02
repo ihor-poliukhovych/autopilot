@@ -140,7 +140,7 @@ public static class BackendCommands
                 }
 
                 new Autopilot.Core.Pool.PushedHeadStore(workspace, project.Key).ClearRemoved(id);
-                var isNew = pool.Add(id);
+                var isNew = PoolUnpark.Add(new PoolStateStore(workspace, project.Key), pool, id);
                 await context.Out.WriteLineAsync(isNew ? $"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
                 firstAdded ??= isNew ? id : null;
             }
