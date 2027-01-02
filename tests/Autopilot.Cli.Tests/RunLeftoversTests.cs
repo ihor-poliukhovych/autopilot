@@ -44,6 +44,24 @@ public sealed class RunLeftoversTests
         Assert.True(await repo.Git.BranchExistsAsync("autopilot/7-attempt-2"));
     }
 
+    [Fact]
+    public async Task What_a_review_left_when_Autopilot_was_killed_is_named_in_the_sentence_for_the_log()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var worktree = Path.Combine(repo.WorktreeRoot, "7");
+        await repo.Git.AddWorktreeAsync(worktree, "autopilot/7", "main");
+        File.WriteAllText(Path.Combine(worktree, "work.txt"), "half done\n");
+        _ = await WorktreeSnapshot.TakeAsync(repo.Git, worktree); // no restore: the process was killed during the review
+        File.WriteAllText(Path.Combine(worktree, "reviewer.txt"), "x\n");
+
+        var said = await new RunLeftovers(repo.Git, "autopilot/", () => ["main"]).ReleaseAsync("7", default);
+
+        Assert.StartsWith("Kept the branch autopilot/7 left over from an earlier run as autopilot/7-attempt-1", said, StringComparison.Ordinal);
+        Assert.Contains("may have been left by the reviewer: reviewer.txt", said, StringComparison.Ordinal);
+        Assert.DoesNotContain("work.txt", said, StringComparison.Ordinal);
+        Assert.Contains("reviewer.txt", await repo.GitAsync("log", "-1", "--format=%B", "autopilot/7-attempt-1"), StringComparison.Ordinal);
+    }
+
     // A branch git cannot rename: its reflog file is gone (the machine stopped while it was written).
     private static async Task<string> BranchWithWorkAndNoReflogAsync(TestRepo repo, string branch, string id)
     {

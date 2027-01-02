@@ -43,10 +43,18 @@ public sealed class LockedFolderRetry
     public static bool IsLock(Exception ex) => ex is IOException and not DirectoryNotFoundException and not FileNotFoundException or UnauthorizedAccessException;
 
     /// <summary>
-    /// True only for a file that another process holds (an <see cref="IOException"/>). A refusal for lack of rights
-    /// (<see cref="UnauthorizedAccessException"/>) is no lock: no retry, shutdown or wait helps it.
+    /// Like <see cref="IsLock"/>, without a refusal for lack of rights (<see cref="UnauthorizedAccessException"/>) where that is
+    /// known to be no lock: no retry helps it. On Windows a file in use, such as a loaded DLL, gives the same error, so it counts there.
     /// </summary>
-    public static bool IsHeldFile(Exception ex) => ex is IOException and not DirectoryNotFoundException and not FileNotFoundException;
+    public static bool IsHeldFile(Exception ex) => IsHeldFile(ex, OperatingSystem.IsWindows());
+
+    internal static bool IsHeldFile(Exception ex, bool windows) => IsLock(ex) && (windows || ex is not UnauthorizedAccessException);
+
+    /// <summary>The same rule for git's error text: git says "Permission denied" for both, and only on Windows it can be a file in use.</summary>
+    public static bool LooksHeld(string gitError) => LooksHeld(gitError, OperatingSystem.IsWindows());
+
+    internal static bool LooksHeld(string gitError, bool windows) =>
+        LooksLocked(gitError) && (windows || !gitError.Contains("Permission denied", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Runs <paramref name="operation"/>. When it throws a lock error, shuts the build servers down once, waits and tries again.

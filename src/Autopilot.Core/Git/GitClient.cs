@@ -1049,12 +1049,11 @@ public sealed partial class GitClient
 
             // A marker means Autopilot was killed during a review: what a reviewer left is not the task's work, and is never
             // saved silently. Losing work is worse, so it is still committed, named in the log and in the commit.
-            var interrupted = await ReviewMarker.ReadAsync(this, worktreePath, ct).ConfigureAwait(false);
+            var interrupted = await ReviewMarker.ReadAsync(worktreePath, ct).ConfigureAwait(false);
             if (interrupted is { Leftovers.Count: > 0 })
             {
-                var (notice, suffix) = ReviewMarker.Describe(worktreePath, interrupted.Value.Leftovers);
+                (var notice, message) = ReviewMarker.Describe(worktreePath, interrupted.Value.Leftovers, message);
                 (warn ?? (text => System.Diagnostics.Trace.TraceWarning(text))).Invoke(notice);
-                message += suffix;
             }
 
             var commit = await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false);

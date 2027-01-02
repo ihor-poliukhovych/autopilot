@@ -351,7 +351,7 @@ criterion, a broken or weakened test, a security problem) and `notes` (everythin
 Only a blocking finding makes `request-changes`. The notes go into the draft ("Reviewer notes (not blocking)") and never
 block. What an approving reviewer lists as findings is read as notes.
 
-A reviewer only reads: after each review, also one that failed or was stopped, the files it created in the worktree are deleted and the files it changed are restored, and the log names what was undone and what could not be (a commit the reviewer made, and a review cut off by a killed Autopilot process, are not undone).
+A reviewer only reads: after each review, also one that failed or was stopped, the files it created in the worktree are deleted and the files it changed are restored, and the log names what was undone and what could not be (a commit the reviewer made is not undone). After a review cut off by a killed Autopilot process nothing is undone: the next run commits the files with the unfinished work, and names those the reviewer may have left in the log and in the commit message.
 
 **Findings carry evidence (task 203, [ADR 0029](adr/0029-review-findings-need-evidence-and-code-drops-the-rest.md)).** A finding is an
 object: `severity` (`blocker`, `major`, `minor`), `file`, `line`, `text`, `scenario` or `ruleId`, `fix`. An answer that does not match is

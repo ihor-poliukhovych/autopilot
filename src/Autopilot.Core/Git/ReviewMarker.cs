@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Autopilot.Core.Git;
 
 /// <summary>
@@ -57,7 +59,7 @@ internal sealed class KnownPaths(StringComparison comparison)
 /// "save unfinished work" commit reads it and names what the reviewer left. It is outside the tracked tree and outside
 /// <c>.autopilot/</c>, so it never reaches a commit.
 /// </summary>
-internal static class ReviewMarker
+internal static partial class ReviewMarker
 {
     private const string FileName = "autopilot-review-marker";
 
@@ -87,13 +89,20 @@ internal static class ReviewMarker
         }
     }
 
-    /// <summary>The log line and the text added to the commit message for the paths an interrupted review may have left.</summary>
-    public static (string Notice, string Suffix) Describe(string worktree, IReadOnlyList<string> leftovers)
+    /// <summary>The log line and the commit message with the paths an interrupted review may have left.</summary>
+    public static (string Notice, string Message) Describe(string worktree, IReadOnlyList<string> leftovers, string message)
     {
-        var names = string.Join(", ", leftovers.Take(10)) + (leftovers.Count > 10 ? $" and {leftovers.Count - 10} more" : string.Empty);
+        var names = WorktreeCleanup.Names(leftovers);
+        var paragraph = $"\n\nLeft by a review that was interrupted (may not be the task's work): {names}";
+        // git reads trailers such as "Refs: #7" only in the last paragraph, so the names go before it.
+        var last = message.LastIndexOf("\n\n", StringComparison.Ordinal);
+        var at = last > 0 && message[last..].Trim().Split('\n').All(l => TrailerLine().IsMatch(l)) ? last : message.Length;
         return ($"A review was interrupted in {worktree}; these uncommitted paths are not from before it and may have been left by the reviewer: {names}",
-            $"\n\nLeft by a review that was interrupted (may not be the task's work): {names}");
+            message.Insert(at, paragraph));
     }
+
+    [GeneratedRegex(@"^[A-Za-z0-9-]+: ", RegexOptions.CultureInvariant)]
+    private static partial Regex TrailerLine();
 
     public static void Delete(string? file)
     {
@@ -114,7 +123,7 @@ internal static class ReviewMarker
     /// The uncommitted paths that are not among those of the marker, or null when no review was interrupted. The marker is
     /// deleted by the caller when the files are committed.
     /// </summary>
-    public static async Task<(string File, IReadOnlyList<string> Leftovers)?> ReadAsync(GitClient git, string worktree, CancellationToken ct)
+    public static async Task<(string File, IReadOnlyList<string> Leftovers)?> ReadAsync(string worktree, CancellationToken ct)
     {
         var file = await LocateAsync(worktree, ct).ConfigureAwait(false);
         if (file is null || !File.Exists(file))
@@ -135,7 +144,7 @@ internal static class ReviewMarker
             // Not readable: the review is known to have been interrupted, but not what was there before, so every path is named.
         }
 
-        var leftovers = (await git.UncommittedPathsAsync(worktree, ct).ConfigureAwait(false)).Where(p => !known.Covers(p)).ToList();
+        var leftovers = (await WorktreeSnapshot.StatusAsync(worktree, "--ignored=no", ct).ConfigureAwait(false)).Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(p => !known.Covers(p)).ToList();
         return (file, leftovers);
     }
 }

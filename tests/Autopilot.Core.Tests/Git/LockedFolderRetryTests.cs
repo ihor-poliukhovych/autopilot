@@ -63,14 +63,32 @@ public sealed class LockedFolderRetryTests
         {
             calls++;
             throw new UnauthorizedAccessException("denied");
-        }, isLock: LockedFolderRetry.IsHeldFile));
+        }, isLock: ex => LockedFolderRetry.IsHeldFile(ex, windows: false)));
 
         Assert.Equal(1, calls);
         Assert.Empty(events);
 
-        await Policy(events).RunAsync("wt", "repo", () => ++calls < 3 ? throw new IOException("being used by another process") : Task.CompletedTask, isLock: LockedFolderRetry.IsHeldFile);
+        await Policy(events).RunAsync("wt", "repo", () => ++calls < 3 ? throw new IOException("being used by another process") : Task.CompletedTask, isLock: ex => LockedFolderRetry.IsHeldFile(ex, windows: false));
 
         Assert.Equal(["shutdown", "delay1"], events);
+    }
+
+    [Fact]
+    public async Task On_Windows_a_refusal_is_retried_because_a_file_in_use_gives_the_same_error()
+    {
+        const string Denied = "error: unable to unlink old 'a.dll': Permission denied";
+        var events = new List<string>();
+        var calls = 0;
+
+        await Policy(events).RunAsync("wt", "repo", () => ++calls < 2 ? throw new UnauthorizedAccessException("a loaded DLL") : Task.CompletedTask,
+            isLock: ex => LockedFolderRetry.IsHeldFile(ex, windows: true));
+
+        Assert.Equal(["shutdown", "delay1"], events);
+        Assert.True(LockedFolderRetry.LooksHeld(Denied, windows: true));
+        Assert.False(LockedFolderRetry.LooksHeld(Denied, windows: false));
+        Assert.True(LockedFolderRetry.LooksHeld("error: unable to unlink old 'a.dll': Device or resource busy", windows: false));
+        Assert.Equal(OperatingSystem.IsWindows(), LockedFolderRetry.LooksHeld(Denied));
+        Assert.Equal(OperatingSystem.IsWindows(), LockedFolderRetry.IsHeldFile(new UnauthorizedAccessException()));
     }
 
     [Fact]
