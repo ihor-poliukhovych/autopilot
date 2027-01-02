@@ -27,6 +27,8 @@ public sealed class EnvironmentFailureTests
 
         public bool NoReport { get; init; }
 
+        public bool TimedOut { get; init; }
+
         public string? Output { get; init; }
     }
 
@@ -67,7 +69,7 @@ public sealed class EnvironmentFailureTests
                 Write(folder, result);
             }
 
-            return Ended(result.Failed.Length > 0 || result.Crashed || result.NoReport ? 1 : 0, result.Output ?? (result.Crashed ? CrashLine : "ran"));
+            return Ended(result.Failed.Length > 0 || result.Crashed || result.NoReport ? 1 : 0, result.Output ?? (result.Crashed ? CrashLine : "ran")) with { TimedOut = result.TimedOut };
         }
 
         private static void Write(string folder, Answer answer)
@@ -247,6 +249,22 @@ public sealed class EnvironmentFailureTests
         Assert.Contains("Demo.Tests.Broken.Works", Assert.Single(decision.Findings, f => f.RuleId == "tests.pass").Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_words_of_a_crash_in_the_output_of_a_run_of_only_the_failing_tests_do_not_stop_the_gate()
+    {
+        using var change = await ChangeAsync();
+        var broken = new Answer(("Demo.Tests.Broken.Works", Assertion), ("Demo.Tests.Old2.Works", Assertion));
+        var machine = new Machine((step, _) => step is "head" or "rerun" ? broken
+            : step == "base-filtered" ? new Answer(("Demo.Tests.Old2.Works", Assertion)) { Output = "first\n" + CrashLine } : Good);
+
+        var (input, decision) = await change.JudgeAsync(machine);
+
+        Assert.Equal(1, machine.Runs("base-filtered"));
+        Assert.Equal(0, machine.Runs("base"));
+        Assert.Equal(["Demo.Tests.Old2.Works"], input.Tests.FailedTestsBefore);
+        Assert.Contains("Demo.Tests.Broken.Works", Assert.Single(decision.Findings, f => f.RuleId == "tests.pass").Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("inotify")]
     [InlineData("crash without a report")]
@@ -327,6 +345,31 @@ public sealed class EnvironmentFailureTests
 
         Assert.All(input.Tests.NewTestsOnBase!, r => Assert.Equal(BaseTestOutcome.FailsOnBase, r.Outcome));
         Assert.Null(AutoMergeRules.PersonHold(decision));
+    }
+
+    [Theory]
+    [InlineData(1, "timeout")]
+    [InlineData(6, "timeout")]
+    [InlineData(1, "no report")]
+    [InlineData(6, "no report")]
+    [InlineData(1, "not started")]
+    [InlineData(6, "not started")]
+    public async Task A_new_test_that_failed_from_the_environment_holds_the_change_when_the_repeat_gives_no_usable_result(int classes, string repeat)
+    {
+        var names = Enumerable.Range(0, classes).Select(i => $"Fix{i}Tests").ToArray();
+        using var change = await ChangeAsync(names);
+        var machine = new Machine((step, n) => step != "new" ? Good
+            : n == 1 ? NewTests([.. names.Select(c => (c, Inotify))])
+            : repeat == "timeout" ? new Answer { TimedOut = true }
+            : repeat == "no report" ? new Answer { NoReport = true, Output = "stopped" }
+            : throw new IOException("the shell could not be started"));
+
+        var (input, decision) = await change.JudgeAsync(machine);
+
+        Assert.Equal(2, machine.Runs("new"));
+        Assert.Equal(classes, input.Tests.NewTestsOnBase?.Count);
+        Assert.All(input.Tests.NewTestsOnBase!, r => Assert.Equal(BaseTestOutcome.EnvironmentOnBase, r.Outcome));
+        Assert.Equal(MergeGate.TestsNotRunRule, AutoMergeRules.PersonHold(decision)?.RuleId);
     }
 
     [Fact]

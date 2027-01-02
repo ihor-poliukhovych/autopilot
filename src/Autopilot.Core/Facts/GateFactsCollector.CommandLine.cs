@@ -15,9 +15,10 @@ public sealed partial class GateFactsCollector
     /// one, and every command writes under one folder, so they are read together. Returns whether all commands passed (null
     /// when the run was not possible) and the folder whose result files are those of that run: <paramref name="results"/>, or
     /// for a repeated run a new one beside it (<see cref="RepeatSuffix"/>). <c>Environment</c>: the cause when that run failed from
-    /// the environment, which a repeat does not rule out (ADR 0346).
+    /// the environment, which a repeat does not rule out (ADR 0346). <paramref name="met"/> hears the cause of every command that failed
+    /// so, also when the run that counts gives no result.
     /// </summary>
-    private async Task<(bool? Succeeded, string Results, string? Environment)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    private async Task<(bool? Succeeded, string Results, string? Environment)> RunClassesOnBaseAsync(IReadOnlyList<string> classes, string path, string results, Action<string> met, StringBuilder log, CancellationToken ct)
     {
         // A small run takes the extra slot and does not wait behind a full test step. A run there that proves nothing about the code
         // (BaseRunProof) is repeated at once, and in the normal queue when that does not settle it (ADR 0290, ADR 0347).
@@ -29,25 +30,25 @@ public sealed partial class GateFactsCollector
                     if (slot != GateTestSlots.ExtraSlotName)
                     {
                         var repeat = results + RepeatSuffix;
-                        var again = await RunClassesInSlotAsync(classes, path, repeat, false, log, ct).ConfigureAwait(false);
+                        var again = await RunClassesInSlotAsync(classes, path, repeat, false, met, log, ct).ConfigureAwait(false);
                         return ((again.Value, repeat, again.Environment), false);
                     }
 
-                    return await RunInExtraSlotAsync(classes, path, results, log, ct).ConfigureAwait(false);
+                    return await RunInExtraSlotAsync(classes, path, results, met, log, ct).ConfigureAwait(false);
                 },
                 slot => TestSlotAsync("gate-basetests", ct, slot),
                 text => GateProgress.Current?.Note($"gate-basetests {text}")).ConfigureAwait(false);
         }
 
         using var normal = await TestSlotAsync("gate-basetests", ct).ConfigureAwait(false);
-        var run = await RunClassesInSlotAsync(classes, path, results, false, log, ct).ConfigureAwait(false);
+        var run = await RunClassesInSlotAsync(classes, path, results, false, met, log, ct).ConfigureAwait(false);
         if (run.Environment is not { } cause)
         {
             return (run.Value, results, null);
         }
 
         NoteRepeat("gate-basetests", cause, log);
-        var second = await RunClassesInSlotAsync(classes, path, results + RepeatSuffix, false, log, ct).ConfigureAwait(false);
+        var second = await RunClassesInSlotAsync(classes, path, results + RepeatSuffix, false, met, log, ct).ConfigureAwait(false);
         return (second.Value, results + RepeatSuffix, second.Environment);
     }
 
@@ -64,7 +65,7 @@ public sealed partial class GateFactsCollector
 
     /// <summary>Runs the classes once. <paramref name="left"/> is the time the commands still have; null gives each its own full limit.</summary>
     private async Task<ClassRun> RunClassesInSlotAsync(IReadOnlyList<string> classes, string path, string results,
-        bool prove, StringBuilder log, CancellationToken ct, Func<TimeSpan>? left = null)
+        bool prove, Action<string> met, StringBuilder log, CancellationToken ct, Func<TimeSpan>? left = null)
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
@@ -112,7 +113,12 @@ public sealed partial class GateFactsCollector
             succeeded &= test.Succeeded;
             whyNot ??= prove ? BaseRunProof.WhyNot(test, folder) : null;
             var cause = EnvironmentOf(test, folder);
-            environment ??= cause;
+            if (cause is not null)
+            {
+                met(cause);
+                environment ??= cause;
+            }
+
             incomparable ??= prove ? SameFailure.WhyNotComparable(test, folder, cause) : null;
         }
 

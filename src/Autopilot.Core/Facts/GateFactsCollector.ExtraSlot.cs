@@ -15,7 +15,7 @@ public sealed partial class GateFactsCollector
     /// Otherwise <c>Untrusted</c> is true and the run goes to the normal queue. All runs here share one
     /// <c>gate.commandTimeoutMinutes</c>, so the slot is never held for longer than one command may take.
     /// </summary>
-    private async Task<((bool?, string, string?) Value, bool Untrusted)> RunInExtraSlotAsync(IReadOnlyList<string> classes, string path, string results, StringBuilder log, CancellationToken ct)
+    private async Task<((bool?, string, string?) Value, bool Untrusted)> RunInExtraSlotAsync(IReadOnlyList<string> classes, string path, string results, Action<string> met, StringBuilder log, CancellationToken ct)
     {
         void Say(string text)
         {
@@ -28,7 +28,7 @@ public sealed partial class GateFactsCollector
             var started = Clock.GetTimestamp();
             TimeSpan Left() => CommandTimeout - Clock.GetElapsedTime(started);
 
-            var first = await RunClassesInSlotAsync(classes, path, results, true, log, ct, Left).ConfigureAwait(false);
+            var first = await RunClassesInSlotAsync(classes, path, results, true, met, log, ct, Left).ConfigureAwait(false);
             if (first.WhyNot is null || first.Refused)
             {
                 return ((first.Value, results, first.Environment), false);
@@ -50,7 +50,7 @@ public sealed partial class GateFactsCollector
 
             var folder = results + AtOnceSuffix;
             Say("repeats the run at once in the extra test slot");
-            var second = await RunClassesInSlotAsync(classes, path, folder, true, log, ct, Left).ConfigureAwait(false);
+            var second = await RunClassesInSlotAsync(classes, path, folder, true, met, log, ct, Left).ConfigureAwait(false);
             var value = (second.Value, folder, second.Environment);
             if (second.Incomparable is null && second.Value == true)
             {

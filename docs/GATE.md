@@ -404,7 +404,9 @@ judge the change:
 - No finding is made: no `tests.pass`, no `tests.build`, and no `tests.count` "drop" from the partial result files of the
   stopped run. Those files are not read, and the run is never kept as a cached base result.
 - The run ends with the infrastructure error "The gate timed out after N minutes ...". The pool handles it like a usage limit
-  or a lost network: the task stays queued, no retry is used, and the pool pauses for the `network` wait of `onFailure`.
+  or a lost network: the task stays queued, no failure is counted, and the pool pauses for the `network` wait of `onFailure`.
+- The next run goes straight to the gate on the same head, without the implementer and the reviewer. Only the first stop on a head is
+  free in this way: after the second one the task starts a normal attempt, which uses a run of its budget.
 - The gate log (`gate-log.txt` in the run folder) holds the output up to the timeout.
 
 ```json
@@ -425,9 +427,10 @@ The number of failed tests is never a sign. What happens then:
 
 - The base run is repeated once in the normal queue. The gate log and `gate-progress.txt` say `infrastructure failure: <cause>`.
 - When the repeat fails from the environment too, the gate ends with the infrastructure error "The gate's base run failed twice because of
-  the computer ...", handled like the timeout above: no finding, no retry, and the base is not reported as red.
+  the computer ...", handled like the timeout above: no finding, no failure counted, and the base is not reported as red.
 - The result is never cached and never compared with.
-- A new test that fails on the base only this way does not prove the change, also after its repeat. The report says "not proved", and the
+- A new test that fails on the base only this way does not prove the change, also after its repeat or when the
+  repeat gives no usable result. The report says "not proved", and the
   change is held for a person when no other class proves it.
 
 A failure of this kind in the branch's own run is still a failed test.

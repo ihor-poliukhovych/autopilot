@@ -220,6 +220,15 @@ public sealed class RepeatAtOnceTests
     }
 
     [Fact]
+    public async Task A_failure_from_the_environment_in_the_repeat_at_once_still_holds_the_change_when_the_normal_queue_gives_no_result()
+    {
+        var run = await RunAsync(Fails(Node), Fails(Inotify), new Answer { TimedOut = true });
+
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal(BaseTestOutcome.EnvironmentOnBase, run.Outcome);
+    }
+
+    [Fact]
     public async Task Both_runs_in_the_extra_slot_share_one_time_limit_and_the_normal_queue_has_its_own()
     {
         var run = await RunAsync(Fails(Node) with { Takes = TimeSpan.FromMinutes(10) }, Fails(Node + " again"), Pass);
