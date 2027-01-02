@@ -221,17 +221,12 @@ public sealed partial class PoolRunner
                             }
 
                             // Labels change while the pool runs. A waiting task is read again on a slow timer (so a removed label is seen
-                            // without a tracker call per pass); one that would start now is always read again right before it starts.
+                            // without a tracker call per pass); one that has passed every slot and load check is read again right before it starts.
+                            var firstSeen = !infos.ContainsKey(id);
                             var refreshedNow = InfoRefreshDue(id);
                             var info = await InfoAsync(id, refresh: refreshedNow).ConfigureAwait(false);
                             await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                             var wait = WaitReason(id, info, out var heldBy);
-                            if (wait is null && !refreshedNow)
-                            {
-                                info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
-                                await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
-                                wait = WaitReason(id, info, out heldBy);
-                            }
 
                             rootWaits.Remove(id);
                             mergeWaits.Remove(id);
@@ -313,6 +308,31 @@ public sealed partial class PoolRunner
                                 SetWait(id, busy);
                                 i++;
                                 continue;
+                            }
+
+                            // Right before it starts: read the labels again (not when they were read in this pass) and check the waits once more.
+                            if (!refreshedNow && !firstSeen)
+                            {
+                                info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
+                                await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
+                                var lateWait = WaitReason(id, info, out var lateHeld);
+                                if (lateWait is not null)
+                                {
+                                    // A dependency that fails or parks is handled by the first check of the next pass, on the fresh copy.
+                                    if (lateHeld is { ParkedRoot: true })
+                                    {
+                                        rootWaits.Add(id);
+                                    }
+
+                                    if (lateHeld is { Unmerged: true })
+                                    {
+                                        mergeWaits.Add(id);
+                                    }
+
+                                    SetWait(id, lateWait);
+                                    i++;
+                                    continue;
+                                }
                             }
 
                             // A published task whose pull request is merged is closed, never started again.
