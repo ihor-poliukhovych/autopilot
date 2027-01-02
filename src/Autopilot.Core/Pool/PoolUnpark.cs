@@ -58,6 +58,26 @@ public static class PoolUnpark
         return new PoolUnparkResult(removed, removed, [], fromTracker);
     }
 
+    /// <summary>
+    /// A person adds a task to the queue ("pool add", the web page). A parked entry it still has goes first, as "pool unpark"
+    /// removes it. False, and nothing changes, when the task is already in the pool. No hold ends here: the gate and the
+    /// pipeline check an assertion approval, a blocked path and the security label again when the task runs.
+    /// </summary>
+    public static bool Add(PoolStateStore state, PoolService pool, string taskId)
+    {
+        if (pool.List().Any(e => string.Equals(e.WorkItemId, taskId, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        if (state.Parked().Any(p => string.Equals(p.WorkItemId, taskId, StringComparison.Ordinal)))
+        {
+            state.Unpark(taskId);
+        }
+
+        return pool.Add(taskId);
+    }
+
     private static List<string> Blockers(Workspace.Workspace workspace, string projectKey, string taskId, PoolStateStore state, PoolService pool)
     {
         var blocked = new List<string>();
