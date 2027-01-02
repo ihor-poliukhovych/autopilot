@@ -1,4 +1,5 @@
 using Autopilot.Core.Gate;
+using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Prompts;
@@ -25,9 +26,9 @@ public sealed class SecuritySubjectTests
     private static WorkItem Item(string title = "Import daily prices", string body = Forbids, params string[] labels) => new("1", title, body, labels);
 
     private static string? Hold(WorkItem item, IReadOnlyList<TaskQuestion>? questions = null, IReadOnlyList<FileChange>? changes = null,
-        string[]? writePaths = null, string[]? taskPaths = null, string[]? localAnswers = null)
+        string[]? writePaths = null, string[]? taskPaths = null, string[]? localAnswers = null, RiskLevel risk = RiskLevel.Low)
     {
-        var triage = new TriageResult(TriageLabel.AgentReady, "ok", [], RiskLevel.Low, WritePaths: writePaths, TaskPaths: taskPaths);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", [], risk, WritePaths: writePaths, TaskPaths: taskPaths);
         var sources = SecuritySources.Read(item, _ => questions ?? [Answered], _ => localAnswers ?? [], triage, changes ?? [Plain], RiskPaths);
         return NeedsPersonHold.AnsweredSecurity(item, () => true, sources)?.Message;
     }
@@ -40,6 +41,57 @@ public sealed class SecuritySubjectTests
 
     [Fact]
     public void A_prohibition_in_the_body_is_no_sign_of_security() => Assert.Null(Hold(Item()));
+
+    [Theory]
+    [InlineData(RiskLevel.Low, false)]
+    [InlineData(RiskLevel.Medium, false)]
+    [InlineData(RiskLevel.High, true)]
+    [InlineData((RiskLevel)7, true)]
+    public void A_word_in_the_body_counts_only_for_a_task_triage_did_not_rate_low_or_medium(RiskLevel risk, bool held)
+    {
+        var message = Hold(Item(), risk: risk);
+
+        if (held)
+        {
+            AssertNames("the word \"tokens\" in the description of a high-risk task", message);
+        }
+        else
+        {
+            Assert.Null(message);
+        }
+
+        // High risk alone is no sign, and a sign that is there keeps its own place.
+        Assert.Null(Hold(Item(body: "Import them."), risk: risk));
+        AssertNames("the word \"Login\" in the title", Hold(Item("Login page"), risk: risk));
+    }
+
+    [Theory]
+    [InlineData("\"risk\": \"high\",", "the description of a high-risk task")]
+    [InlineData("", "the description of a high-risk task")]
+    [InlineData("\"risk\": \"medium\",", null)]
+    [InlineData("\"Risk\": \"low\",", null)]
+    public void A_stored_triage_without_a_risk_counts_as_high_risk(string stored, string? place)
+    {
+        var record = TriageStore.ReadRecord("""{"id":"1","title":"T","triagedAt":"2027-01-01T00:00:00Z","result":{"label":"agent-ready",RISK"reason":"ok","acceptanceCriteria":[]}}"""
+            .Replace("RISK", stored, StringComparison.Ordinal));
+
+        var message = Hold(Item(), risk: record!.Result.Risk);
+
+        Assert.Equal(place is not null, message?.Contains(place ?? string.Empty, StringComparison.Ordinal) ?? false);
+    }
+
+    [Fact]
+    public void An_answer_of_triage_without_a_readable_risk_counts_as_high_risk()
+    {
+        foreach (var risk in new[] { string.Empty, "\"risk\":\"unclear\",", "\"risk\":null," })
+        {
+            var json = System.Text.Json.JsonDocument.Parse($$"""{"label":"agent-ready",{{risk}}"reason":"ok","acceptanceCriteria":["A"]}""").RootElement;
+            var run = new AgentRunResult(true, "done", json, 1, TokenUsage.Zero, TimeSpan.FromSeconds(1), "m", null);
+
+            Assert.True(OutputParser.TryParseTriage(run, out var triage, out var error), error);
+            Assert.NotNull(Hold(Item(), risk: triage!.Risk));
+        }
+    }
 
     [Fact]
     public void The_reason_names_the_word_and_the_place()
@@ -143,6 +195,7 @@ public sealed class SecuritySubjectTests
         // Triage and the pool master decide before a change exists, so a word in the body still counts there.
         Assert.True(SecurityTask.Is("Import daily prices", Forbids, []));
         Assert.Contains(PromptLibrary.AnsweredSecurityRule, PromptLibrary.TriagePrompt(Item(), earlierAnswers: [Answered]), StringComparison.Ordinal);
+        Assert.Contains("only for the risk `high`", PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal);
         Assert.NotNull(SignalGuard.PersonReason(new PoolTaskInfo("Import daily prices", Forbids, ["src/Prices/**"], []), [], []));
     }
 

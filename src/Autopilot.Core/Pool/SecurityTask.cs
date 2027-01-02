@@ -23,7 +23,8 @@ internal static class SecurityTask
     /// <summary>
     /// What makes a finished change one about security, each sign with the place it was found in; null when there is none. The body
     /// is searched only when a source is missing (<see cref="SecuritySources.Missing"/>), so a gap never lets a task through that
-    /// the wide rule holds. Without <paramref name="sources"/> everything is missing.
+    /// the wide rule holds, or when triage did not rate the task low or medium risk: triage is asked
+    /// to rate a description that asks for a security change high, and one that only forbids it by its real risk. Without <paramref name="sources"/> everything is missing.
     /// </summary>
     public static string? Signs(WorkItem item, SecuritySources? sources)
     {
@@ -69,6 +70,10 @@ internal static class SecurityTask
             {
                 Word($"the text of the task, searched because {missing}", item.Body);
             }
+            else if (sources!.Risk is not (RiskLevel.Low or RiskLevel.Medium))
+            {
+                Word("the description of a high-risk task", item.Body);
+            }
         }
 
         return signs.Count == 0 ? null : string.Join("; ", signs);
@@ -85,6 +90,7 @@ internal sealed record SecuritySources(
     IReadOnlyList<string> WritePaths,
     IReadOnlyList<string> ChangedFiles,
     IReadOnlyList<string> RiskPaths,
+    RiskLevel Risk,
     string? Missing)
 {
     /// <summary>Reads the sources of a finished change. A read that fails is a missing source, never an error of the gate step.</summary>
@@ -136,6 +142,7 @@ internal sealed record SecuritySources(
             [.. PoolTaskHints.PathsFrom(item.Body), .. triage.WritePaths ?? [], .. triage.TaskPaths ?? []],
             files,
             riskPaths,
+            triage.Risk,
             missing);
     }
 

@@ -30,6 +30,9 @@ of ADR 0307 stays: who must have spoken, and what being held means.
 - The body is no such place. It is searched as before when a source is missing: no answered question is stored, the questions or the
   answers cannot be read, the pool master answered a question of the task too (its answer is not in the history), or the list of
   changed files is empty or not given. So a gap holds what ADR 0307 held.
+- The body is also searched when there is no sign and triage rated the task high risk (`the description of a high-risk task`). Triage
+  is asked to rate a description that asks for a security change high, and one that only forbids it by its real risk. A rating that
+  is missing counts as high, in the answer of triage and in a stored result (`TriageStore.ReadRecord`).
 - The reason names every sign with its place, for example `the word "token" in the title`, and says why the body was searched when
   it was. The reason of the parked task and the one for no auto-merge are this text.
 - The wide rule of ADR 0307 (`SecurityTask.Is`, `MasterGuard.IsSecurityOrAuth`) stays wherever no change exists yet: the triage
@@ -41,12 +44,11 @@ Good: a sentence that forbids to touch security no longer holds a change, and a 
 
 Bad:
 
-- This narrows a security rule. A task with a harmless title whose body alone asks for a security change, in files no path rule
-  knows, is not held any more when its question and answer have no word of the list. "This is a security fix" in the body is not
-  seen either. Such a task needs the label `security`, or its files in `riskPaths`. The gate, the reviewer's rating and the other
-  rules for auto-merge still apply to it.
-- The triage prompt still tells triage of a task found by its body that a person reviews the pull request. For a task that only its
-  body makes one about security this is no longer certain.
+- This narrows a security rule, and what stays open depends on a model's rating: a task that only its body makes one about security
+  ("This is a security fix") and that triage rates low or medium risk is not held any more. Such a task needs the label `security`,
+  or its files in `riskPaths`. The gate, the reviewer's rating and the other rules for auto-merge still apply to it.
+- The triage prompt of an answered security task (`PromptLibrary.AnsweredSecurityRule`) says this limit and asks for the risk `high`
+  when the description asks for a change to security.
 - A tracker item keeps no history of its questions: once it is triaged again after the answer, its question is not stored any more,
   the body is searched, and a prohibition there still holds the change.
 - A comment that is no answer to triage is not searched, as before.

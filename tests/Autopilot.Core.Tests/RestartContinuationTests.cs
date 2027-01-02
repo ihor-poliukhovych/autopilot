@@ -1111,6 +1111,38 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains(sign, result.NeedsPersonHold!.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("low", false)]
+    [InlineData("medium", false)]
+    [InlineData("high", true)]
+    [InlineData(null, true)]
+    public async Task The_gate_step_holds_a_word_in_the_body_by_the_risk_triage_gave(string? risk, bool held)
+    {
+        await InitAsync(ForbiddingTask);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, adjust: o => o with
+        {
+            EarlierQuestions = _ => [new("Which prices?", DateTimeOffset.UnixEpoch, "Closing prices.", DateTimeOffset.UnixEpoch.AddHours(1))],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts("src/a.txt"),
+        });
+        var path = ProjectPaths.TriageFolder(Root) + "/001.json";
+        var stored = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        stored["result"]!.AsObject().Remove("risk");
+        if (risk is not null)
+        {
+            stored["result"]!["risk"] = risk;
+        }
+
+        await File.WriteAllTextAsync(path, stored.ToJsonString());
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(held, result.NeedsPersonHold?.Message.Contains("in the description of a high-risk task", StringComparison.Ordinal) == true);
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+    }
+
     [Fact]
     public async Task The_gate_step_searches_the_body_when_the_question_cannot_be_read()
     {
