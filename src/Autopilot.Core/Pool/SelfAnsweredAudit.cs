@@ -114,7 +114,7 @@ public static class SelfAnsweredAudit
         if (triage is not null && state.Review().Triage(decision.Id) is { } json)
         {
             // The verdict is for the text as it was; the text is back, so the verdict holds for it (its hash is read again).
-            var record = System.Text.Json.JsonSerializer.Deserialize<Autopilot.Core.Local.TriageStore.TriageRecord>(json, Autopilot.Core.Config.ConfigLoader.JsonOptions);
+            var record = Autopilot.Core.Local.TriageStore.ReadRecord(json);
             if (record is not null && tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var again) && tasks.Get(again) is { } current)
             {
                 record = record with { TextHash = Autopilot.Core.Local.TriageStore.TextHash(new WorkItem(decision.WorkItemId, current.Title, current.Body, [])) };

@@ -769,7 +769,7 @@ public sealed partial class AutopilotPipeline
                     }
 
                     decision = NeedsPersonHold.Strip(decision, out needsPerson); // ADR 0258: never a failure to fix; see NeedsPersonHold (ADR 0307: answered security task)
-                    needsPerson ??= NeedsPersonHold.AnsweredSecurity(run.Item, () => p.PersonSpoke(id));
+                    needsPerson ??= NeedsPersonHold.AnsweredSecurity(run.Item, () => p.PersonSpoke(id), Pool.SecuritySources.Read(run.Item, p.Options.EarlierQuestions, p.Options.LocalAnswers, run.Triage, input.Changes, p._config.RiskPaths));
 
                     foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
                     {

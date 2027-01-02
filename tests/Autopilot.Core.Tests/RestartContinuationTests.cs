@@ -1077,6 +1077,158 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
     }
 
+    private const string ForbiddingTask = "# Import daily prices\nImport them.\n\nDo not change anything about tokens or access.\n";
+
+    private sealed class ChangedFacts(string path) : IGateFactsCollector
+    {
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            Task.FromResult(new GateInput([new FileChange(path, FileChangeKind.Modified, 1, 0)], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
+    }
+
+    // ADR 0345: the gate step gives the hold the question, the answer, the changed files and the risk paths of the project.
+    [Theory]
+    [InlineData("Which scope?", "Only closing prices.", "src/a.txt", null)]
+    [InlineData("May the login page change?", "No.", "src/a.txt", "the word `login` in the question of triage")]
+    [InlineData("Which scope?", "Rotate the password too.", "src/a.txt", "the word `password` in the answer")]
+    [InlineData("Which scope?", "Only closing prices.", "src/Auth/Session.cs", "a changed file on a risk path: `src/Auth/Session.cs`")]
+    public async Task The_gate_step_judges_an_answered_task_by_its_subject_and_not_by_its_body(string question, string answer, string changed, string? sign)
+    {
+        var result = await RunGateStepAsync(ForbiddingTask, o => o with
+        {
+            EarlierQuestions = _ => [new(question, DateTimeOffset.UnixEpoch, answer, DateTimeOffset.UnixEpoch.AddHours(1))],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts(changed),
+        });
+
+        if (sign is null)
+        {
+            Assert.Null(result.NeedsPersonHold);
+            return;
+        }
+
+        await AssertHeldAsync(result);
+        Assert.Contains(sign, result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class ChangedFactsWithTest(string path) : IGateFactsCollector
+    {
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            Task.FromResult(new GateInput(
+                [new FileChange(path, FileChangeKind.Modified, 1, 0), new FileChange("tests/PriceTests.cs", FileChangeKind.Modified, 5, 0)],
+                new TestFacts(true, true, 1, 2, 0, "log"), evidence));
+    }
+
+    // The real gate decides first: it refuses a change on a risk path, so only what it passes can be held.
+    [Theory]
+    [InlineData("src/Prices/Import.cs", false)]
+    [InlineData("src/Author/List.cs", false)]
+    [InlineData("src/Login/LoginController.cs", true)]
+    [InlineData("src/Accounts/PasswordHasher.cs", true)]
+    [InlineData("src/Tokens/JwtValidator.cs", true)]
+    [InlineData("src/Identity/SignIn.cs", true)]
+    [InlineData("src/Permissions/RolePolicy.cs", true)]
+    [InlineData("src/web/auth.ts", true)]
+    [InlineData("src/Crypto/Encryption.cs", true)]
+    [InlineData("src/Auth/Session.cs", null)]
+    public async Task With_the_real_gate_a_change_is_held_by_the_names_of_its_files(string changed, bool? held)
+    {
+        await InitAsync(ForbiddingTask);
+        var config = Config() with { WritablePaths = ["src/**", "tests/**"] };
+        Assert.Equal(new AutopilotConfig().RiskPaths, config.RiskPaths);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, config: config, gate: MergeGate.Evaluate, adjust: o => o with
+        {
+            EarlierQuestions = _ => [new("Which prices?", DateTimeOffset.UnixEpoch, "Closing prices.", DateTimeOffset.UnixEpoch.AddHours(1))],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFactsWithTest(changed),
+        });
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        if (held is null)
+        {
+            Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+            Assert.Equal(["paths.risk"], result.Decision!.Findings.Select(f => f.RuleId));
+            Assert.Null(result.NeedsPersonHold);
+            return;
+        }
+
+        Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+        if (held == true)
+        {
+            Assert.Contains($"named after security: `{changed}`", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("low", false)]
+    [InlineData("medium", false)]
+    [InlineData("high", true)]
+    [InlineData(null, true)]
+    public async Task The_gate_step_holds_a_word_in_the_body_by_the_risk_triage_gave(string? risk, bool held)
+    {
+        await InitAsync(ForbiddingTask);
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, adjust: o => o with
+        {
+            EarlierQuestions = _ => [new("Which prices?", DateTimeOffset.UnixEpoch, "Closing prices.", DateTimeOffset.UnixEpoch.AddHours(1))],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts("src/a.txt"),
+        });
+        var path = ProjectPaths.TriageFolder(Root) + "/001.json";
+        var stored = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        stored["result"]!.AsObject().Remove("risk");
+        if (risk is not null)
+        {
+            stored["result"]!["risk"] = risk;
+        }
+
+        await File.WriteAllTextAsync(path, stored.ToJsonString());
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(held, result.NeedsPersonHold?.Message.Contains("in the description of a high-risk task", StringComparison.Ordinal) == true);
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+    }
+
+    [Fact]
+    public async Task The_gate_step_searches_the_body_when_triage_rated_the_task_before_a_person_answered()
+    {
+        await InitAsync(ForbiddingTask);
+        var answered = false;
+        var pipeline = await PipelineAsync(r => { Edit(r.WorkingDirectory); return Implemented(); }, adjust: o => o with
+        {
+            EarlierQuestions = _ => answered ? [new("Which prices?", DateTimeOffset.UnixEpoch, "Closing prices.", DateTimeOffset.UnixEpoch.AddHours(1))] : [],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts("src/a.txt"),
+        });
+        answered = true;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        await AssertHeldAsync(result);
+        Assert.Contains("rated without the rule of this hold", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_gate_step_searches_the_body_when_the_question_cannot_be_read()
+    {
+        var result = await RunGateStepAsync(ForbiddingTask, o => o with
+        {
+            EarlierQuestions = _ => throw new IOException("locked"),
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts("src/a.txt"),
+        });
+
+        await AssertHeldAsync(result);
+        Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
+
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.
     private async Task<int> StopDuringSliceReviewAsync(bool duringFix)
     {

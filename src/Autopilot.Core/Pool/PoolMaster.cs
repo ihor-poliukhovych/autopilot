@@ -262,6 +262,13 @@ public static class MasterGuard
     /// <summary>True when the text is about security or authentication.</summary>
     public static bool IsSecurityOrAuth(string text) => SecurityOrAuth.IsMatch(text);
 
+    /// <summary>The first word of security or authentication in the text, as it is written there; null when there is none.</summary>
+    public static string? SecurityWord(string text) => SecurityOrAuth.Match(text) is { Success: true } match ? match.Value : null;
+
+    /// <summary>True when the file is one of the sensitive paths that hold secrets (an environment file, a key, a secrets folder).</summary>
+    public static bool IsSecretPath(string path) =>
+        SensitivePaths.Any(s => s.Category == PoolCategories.Secrets && Autopilot.Core.Paths.GlobMatcher.IsMatch(path, [s.Pattern]));
+
     /// <summary>True when one of the paths the task writes matches a risk path (a glob counts through the folder it starts in).</summary>
     public static bool TouchesRiskPath(IReadOnlyList<string> paths, IReadOnlyList<string> riskPaths)
     {
