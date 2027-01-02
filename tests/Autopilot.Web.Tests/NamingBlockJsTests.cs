@@ -102,7 +102,7 @@ public sealed class NamingBlockJsTests
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
             foreach (var name in new[] { "naming.js", "dom.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
             Process process;
             try { process = Process.Start(info)!; }

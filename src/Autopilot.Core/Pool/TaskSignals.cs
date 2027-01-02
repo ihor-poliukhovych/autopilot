@@ -275,7 +275,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
 
         // (c) No new commit for the configured hours while the task runs.
         var quietHours = Math.Max(settings.TaskSignalNoCommitHours, PoolConfig.MinTaskSignalNoCommitHours);
-        var quiet = now - seen.Since;
+        var quiet = now - seen.Since - TestSlotWaits(slot, seen.Since, now);
         if (quiet >= TimeSpan.FromHours(quietHours))
         {
             signals.Add(Signal(TaskSignalKinds.NoCommit,
@@ -298,6 +298,11 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
 
         return signals;
     }
+
+    // A wait for a test slot is not the task's time (ADR 0343): the stored waits and the one that goes on now.
+    private TimeSpan TestSlotWaits(PoolSlot slot, DateTimeOffset since, DateTimeOffset now) =>
+        state.TaskWaits(slot.WorkItemId).Where(w => w.Kind == TaskWaitKinds.Gate && w.StartedAt >= since).Aggregate(TimeSpan.Zero, (sum, w) => sum + w.Waited)
+        + (slot.Step is { Name: Facts.GateTestSlots.StepName } wait && wait.Since >= since ? now - wait.Since : TimeSpan.Zero);
 
     /// <summary>
     /// What makes two findings the same one: the file a reviewer finding names (the text and the line change from

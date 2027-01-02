@@ -1,8 +1,10 @@
+using System.Text.RegularExpressions;
+
 namespace Autopilot.Core.Tests.Conventions;
 
 /// <summary>The time and skip rules of docs/TESTING.md, checked on the source of every test project.</summary>
 [Trait("Category", "Convention")]
-public sealed class TestConventionTests
+public sealed partial class TestConventionTests
 {
     [Fact]
     public void Every_test_class_of_the_convention_docs_and_prompt_budget_namespaces_carries_the_convention_trait()
@@ -28,10 +30,7 @@ public sealed class TestConventionTests
     public void Test_sources_have_no_unmarked_pauses_time_asserts_or_skips_without_an_issue()
     {
         var root = RepositoryRoot();
-        var files = Directory.EnumerateFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
-            .Order(StringComparer.Ordinal)
-            .ToList();
+        var files = TestFiles(root);
         Assert.NotEmpty(files);
 
         var findings = files
@@ -41,6 +40,28 @@ public sealed class TestConventionTests
 
         Assert.True(findings.Count == 0, "See docs/TESTING.md.\n" + string.Join('\n', findings));
     }
+
+    /// <summary>Node writes UTF-8. Windows reads it in the code page of the console without this setting, and every other letter comes out broken.</summary>
+    [Fact]
+    public void Every_test_that_reads_the_output_of_node_reads_it_as_utf8()
+    {
+        var root = RepositoryRoot();
+        var findings = TestFiles(root)
+            .SelectMany(file => NodeStart().Matches(File.ReadAllText(file))
+                .Where(m => !m.Value.Contains("StandardOutputEncoding", StringComparison.Ordinal))
+                .Select(_ => Path.GetRelativePath(root, file).Replace('\\', '/')))
+            .ToList();
+
+        Assert.True(findings.Count == 0, "Set StandardOutputEncoding to UTF-8 where these files start node:\n" + string.Join('\n', findings));
+    }
+
+    [GeneratedRegex("""(?:ProcessStartInfo|ProcessStartInfo \w+ = new)\("node"[^;]*;""")]
+    private static partial Regex NodeStart();
+
+    private static List<string> TestFiles(string root) =>
+        [.. Directory.EnumerateFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
+            .Order(StringComparer.Ordinal)];
 
     private static string RepositoryRoot()
     {

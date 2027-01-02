@@ -333,7 +333,11 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.RunConfigFolders"/>.</summary>
     IReadOnlyList<string>? RunConfigFolders = null,
     /// <summary>Names of extra environment variables for this run only (a prompt schedule's setting, ADR 0334), on top of the project's <c>passEnvironment</c>. ANTHROPIC_* and AUTOPILOT_* are never passed. Null: none.</summary>
-    IReadOnlyList<string>? PassEnvironment = null);
+    IReadOnlyList<string>? PassEnvironment = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.TestSlotCommand"/>. Null: full test runs of this agent are not limited.</summary>
+    string? TestSlotCommand = null,
+    /// <summary>Called when the agent has to wait for a test slot (ADR 0343); the result is disposed when the wait ends. Null: nobody is told.</summary>
+    Func<IDisposable>? TestSlotWait = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in

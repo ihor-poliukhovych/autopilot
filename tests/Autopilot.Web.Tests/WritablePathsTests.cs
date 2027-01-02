@@ -44,7 +44,7 @@ public sealed class WritablePathsTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.Copy(source!, Path.Combine(work, "writablepaths.js"));
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
             Process process;
             try { process = Process.Start(info)!; }

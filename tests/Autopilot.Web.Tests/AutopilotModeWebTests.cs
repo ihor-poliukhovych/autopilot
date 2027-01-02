@@ -273,7 +273,7 @@ public sealed class AutopilotModeWebTests
                 File.WriteAllText(Path.Combine(work, name), WwwrootFiles.Read("js/" + name));
             }
 
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "harness.mjs"));
             Process process;
             try { process = Process.Start(info)!; }

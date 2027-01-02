@@ -5,7 +5,7 @@ namespace Autopilot.Cli.Commands;
 
 /// <summary>
 /// <c>autopilot hook pre-tool-use --policy &lt;file&gt;</c>: the PreToolUse hook Claude Code runs before
-/// every tool call. Not meant to be run by hand.
+/// every tool call. <c>autopilot hook post-tool-use</c> records that a shell command ended. Not meant to be run by hand.
 /// </summary>
 public static class HookCommand
 {
@@ -13,10 +13,14 @@ public static class HookCommand
     {
         var policy = new Option<string>("--policy") { Description = "Policy file written by the harness for this run.", Required = true };
         var preToolUse = new Command("pre-tool-use", "Decide one Claude Code tool call (reads the hook JSON from stdin).") { policy };
-        preToolUse.SetAction(async (parse, _) =>
-            await PreToolUseHook.RunAsync(parse.GetRequiredValue(policy), context.In, context.Out, context.Error).ConfigureAwait(false));
+        preToolUse.SetAction(async (parse, ct) =>
+            await PreToolUseHook.RunAsync(parse.GetRequiredValue(policy), context.In, context.Out, context.Error, ct).ConfigureAwait(false));
 
-        var hook = new Command("hook", "Hooks that Claude Code calls during an agent run.") { preToolUse };
+        var postToolUse = new Command("post-tool-use", "Record that a shell command of the agent ended (reads the hook JSON from stdin).") { policy };
+        postToolUse.SetAction(async (parse, _) =>
+            await PostToolUseHook.RunAsync(parse.GetRequiredValue(policy), context.In).ConfigureAwait(false));
+
+        var hook = new Command("hook", "Hooks that Claude Code calls during an agent run.") { preToolUse, postToolUse };
         hook.Hidden = true;
         return hook;
     }
@@ -30,13 +34,17 @@ public static class HookCommand
 
 public static class HookCommandLine
 {
+    public const string PreToolUse = "pre-tool-use";
+
+    public const string PostToolUse = "post-tool-use";
+
     /// <summary>
     /// The command Claude Code runs for the hook, without the policy argument. When the tool runs on the
     /// dotnet host (<c>dotnet autopilot.dll</c>), the apphost next to the assembly (<c>autopilot.exe</c>,
     /// or <c>autopilot</c> outside Windows) is preferred because it starts faster; only when there is
     /// none is the assembly path added after the host.
     /// </summary>
-    public static string Build(string? processPath, string? entryAssemblyPath, Func<string, bool>? fileExists = null)
+    public static string Build(string? processPath, string? entryAssemblyPath, Func<string, bool>? fileExists = null, string hook = PreToolUse)
     {
         if (string.IsNullOrEmpty(processPath))
         {
@@ -50,13 +58,13 @@ public static class HookCommandLine
             var appHost = AppHostPath(entryAssemblyPath, OperatingSystem.IsWindows());
             if (appHost is not null && fileExists(appHost))
             {
-                return $"{Quote(appHost)} hook pre-tool-use";
+                return $"{Quote(appHost)} hook {hook}";
             }
 
-            return $"{Quote(processPath)} {Quote(entryAssemblyPath)} hook pre-tool-use";
+            return $"{Quote(processPath)} {Quote(entryAssemblyPath)} hook {hook}";
         }
 
-        return $"{Quote(processPath)} hook pre-tool-use";
+        return $"{Quote(processPath)} hook {hook}";
     }
 
     /// <summary>The apphost next to an assembly: same folder and name, <c>.exe</c> on Windows, no extension elsewhere.</summary>
