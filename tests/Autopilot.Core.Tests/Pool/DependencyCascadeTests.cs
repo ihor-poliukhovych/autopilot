@@ -222,11 +222,17 @@ public sealed class DependencyCascadeTests : IDisposable
         // only after the pass read the queue. 3 is not merged, so 2 starts after it.
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
         var reads = 0;
+        var added = false;
         _tasks.Describe = (id, _) =>
         {
-            if (id == "2" && ++reads == 2)
+            if (id == "2" && !added && ++reads == 2)
             {
+                added = true;
                 _pool.Add("3");
+            }
+
+            if (id == "2" && added)
+            {
                 return Task.FromResult<PoolTaskInfo?>(new PoolTaskInfo("Two", string.Empty, ["src/2/**"], ["1", "3"]));
             }
 

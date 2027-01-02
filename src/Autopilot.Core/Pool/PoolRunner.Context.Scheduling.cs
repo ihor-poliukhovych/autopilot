@@ -429,6 +429,15 @@ public sealed partial class PoolRunner
                         // held tasks start as soon as it has room. Not past --until; a pause or Ctrl+C still ends the run.
                         var waitForWindow = unattended && stopped is null && !limitReached && waitingForLimit.Count > 0 && pending.All(StaysQueued)
                             && decisionLimit.HasRoomBy(deadline);
+                        // A task added to the pool after the queue was read is not in the list yet: look at the queue again (once per task).
+                        var newlyAdded = stopped is null && !limitReached
+                            ? pool.List().Select(e => e.WorkItemId).Where(t => !handled.Contains(t) && !pending.Contains(t) && !otherRelease.Contains(t) && addedLate.Add(t)).ToList()
+                            : [];
+                        if (newlyAdded.Count > 0)
+                        {
+                            continue;
+                        }
+
                         if (!waitForWindow)
                         {
                             if (pending.Any(p => !StaysQueued(p)) && stopped is null && !limitReached)
