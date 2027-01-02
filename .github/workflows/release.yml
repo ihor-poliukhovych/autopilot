@@ -41,7 +41,7 @@ jobs:
       - name: Build
         run: dotnet build Autopilot.slnx --configuration Release
       - name: Test
-        run: dotnet test Autopilot.slnx --configuration Release --no-build --blame-hang-timeout 10m --logger "trx;LogFileName=results.trx" --results-directory test-results
+        run: dotnet test Autopilot.slnx --configuration Release --no-build --blame-hang-timeout 10m --logger "trx;LogFilePrefix=results" --results-directory test-results
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
