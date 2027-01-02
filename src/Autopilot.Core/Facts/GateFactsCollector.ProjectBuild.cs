@@ -105,14 +105,32 @@ public sealed partial class GateFactsCollector
         // A failed setup has nothing to do with what is built.
         if (attempt is not { Used: true } || run.SetupFailed || IsWhollyGood(run))
         {
-            await HoldKeptBaseAsync(name, keep).ConfigureAwait(false);
-            return run;
+            return await RepeatedAsync(run, already: false).ConfigureAwait(false);
         }
 
         log.AppendLine($"== {label}: the run that built only the test projects was not wholly good, so it does not count: the base is built and tested again as configured");
+        if (run.Environment is { } first)
+        {
+            NoteRepeat(label, first, log);
+        }
+
+        var repeated = run.Environment is not null;
         run = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, null, keep).ConfigureAwait(false);
-        await HoldKeptBaseAsync(name, keep).ConfigureAwait(false);
-        return run;
+        return await RepeatedAsync(run, repeated).ConfigureAwait(false);
+
+        // ADR 0346: only the base is repeated, and only once. The project-only run that the configured run followed was the first try.
+        async Task<CheckoutRun> RepeatedAsync(CheckoutRun made, bool already)
+        {
+            if (label == "gate-base" && !already && made.Environment is { } cause)
+            {
+                NoteRepeat(label, cause, log);
+                keep = new BaseKeep();
+                made = await CheckoutCommitAsync(name, label, commit, log, ct, planner, fixedPlan, changedPaths, baseFailed, null, keep).ConfigureAwait(false);
+            }
+
+            await HoldKeptBaseAsync(name, keep).ConfigureAwait(false);
+            return made;
+        }
     }
 
     private async Task HoldKeptBaseAsync(string workItemId, BaseKeep? keep)

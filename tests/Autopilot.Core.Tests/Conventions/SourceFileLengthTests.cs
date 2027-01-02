@@ -31,7 +31,6 @@ public sealed class SourceFileLengthTests
         "src/Autopilot.Core/Contracts.cs",
         "src/Autopilot.Core/Evals/EvalRunner.cs",
         "src/Autopilot.Core/Facts/GateFactsCollector.cs",
-        "src/Autopilot.Core/Facts/TestReportCounts.cs",
         "src/Autopilot.Core/Gate/GateScopeSelector.cs",
         "src/Autopilot.Core/Gate/MergeGate.cs",
         "src/Autopilot.Core/Git/GitClient.cs",

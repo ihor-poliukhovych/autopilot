@@ -95,6 +95,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             ThrowIfTimedOut(before, "the base", log);
         }
 
+        ThrowIfEnvironment(before, log);
+
         // The round stopped after the always-run tests, but every test that failed there fails on the base too: the base
         // is red on them (ADR 0130), so the head runs in full as before and the merge gate judges the failures.
         if (after.EarlyStop && after.Counts.FailedNames is { Count: > 0 } early
@@ -207,7 +209,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// limited to their classes. The result decides <c>evidence.test-change</c> (ADR 0191). Returns an empty list for a .NET
     /// stack when the changed test files declare no test class (so the gate can reject), and null when the base run was not
     /// possible: another stack, only web code or Python files among the changed tests (ADR 0264, ADR 0336), a file that could not be read, no
-    /// worktree, a failed setup, a timeout, a crash or a run without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase. Never throws except for a
+    /// worktree, a failed setup, a timeout or a run without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase, and only failures
+    /// from the environment, a crashed test host too, as EnvironmentOnBase (ADR 0346). Never throws except for a
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
@@ -263,6 +266,19 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
 
         string? results = null;
+        // The first failure from the environment. Without a usable result from the repeat it still holds the change (ADR 0346).
+        string? met = null;
+        IReadOnlyList<BaseTestResult>? NoResult()
+        {
+            if (met is null)
+            {
+                return null;
+            }
+
+            log.AppendLine($"== gate-basetests: infrastructure failure: {met}, and the repeat gave no usable result, so nothing proves the change");
+            return All(BaseTestOutcome.EnvironmentOnBase);
+        }
+
         try
         {
             while (true)
@@ -306,6 +322,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
                 if (!reused)
                 {
+                    if (BaseRunProof.BuildEnvironmentCause(build) is { } buildCause)
+                    {
+                        log.AppendLine($"== gate-basetests: infrastructure failure: the build failed on the base because {buildCause}, so it proves nothing");
+                        return All(BaseTestOutcome.EnvironmentOnBase);
+                    }
+
                     return All(BaseTestOutcome.DoesNotBuildOnBase);
                 }
 
@@ -320,10 +342,16 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             Directory.CreateDirectory(results);
             var started = DateTime.UtcNow.AddSeconds(-2);
             var qualified = files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).ToList();
-            var (passed, ran) = await RunClassesOnBaseAsync(qualified, path, results, log, ct).ConfigureAwait(false);
+            var (passed, ran, environment) = await RunClassesOnBaseAsync(qualified, path, results, cause => met ??= cause, log, ct).ConfigureAwait(false);
             if (passed is not { } succeeded)
             {
-                return null;
+                return NoResult();
+            }
+
+            if (environment is not null)
+            {
+                log.AppendLine($"== gate-basetests: infrastructure failure: {environment}; a test that failed from it does not prove the change");
+                GateProgress.Current?.Note($"gate-basetests infrastructure failure: {environment}; a test that failed from it does not prove the change");
             }
 
             var counts = ReadCounts(ran, started, log);
@@ -333,23 +361,16 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
                 log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
-                return null;
+                return NoResult();
             }
 
-            static bool Names(string test, string name) => test.StartsWith(name + ".", StringComparison.Ordinal) || test.Contains("." + name + ".", StringComparison.Ordinal);
-            // The project's filter can leave a class out. It then has no result, which is not the same as a class that passes.
             var filtered = BaseTestCommand.Filter is not null;
-            return classes
-                .Select(c => new BaseTestResult(c.Class, c.File,
-                    failed.Any(n => Names(n, c.Class)) ? BaseTestOutcome.FailsOnBase
-                    : filtered && counts.Names?.Any(n => Names(n, c.Class)) != true ? BaseTestOutcome.NotRunOnBase
-                    : BaseTestOutcome.PassesOnBase))
-                .ToList();
+            return classes.Select(c => new BaseTestResult(c.Class, c.File, OutcomeOf(c.Class, failed, counts, filtered))).ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.AppendLine($"== gate-basetests: the step failed, so the run was not possible: {ex.Message}");
-            return null;
+            return NoResult();
         }
         finally
         {
@@ -470,7 +491,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         : testCommand;
 
     private const string FreshSource = "a fresh run of this gate";
-    private const string FilteredSource = "a run of only the branch's failing tests on the base";
+    internal const string FilteredSource = "a run of only the branch's failing tests on the base";
     private const string SharedSource = "the run of another task for the same base";
     private static string CacheSource(string tree) => $"the cache for base tree {tree[..Math.Min(12, tree.Length)]}";
 
@@ -558,6 +579,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             AppendLog(log, test);
             if (test.TimedOut)
             {
+                return null;
+            }
+
+            if (EnvironmentOf(test, results) is { } cause)
+            {
+                // A test that fails here from the environment would excuse a test the branch broke.
+                log.AppendLine($"== gate-base: infrastructure failure: {cause}, so the run of only the failing tests does not count and the full base suite runs");
                 return null;
             }
 
@@ -651,6 +679,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 if (shared.Build is { TimedOut: true } || shared.Test is { TimedOut: true })
                 {
                     // The same base timed out for the other task: running it again here would use up another timeout for nothing.
+                    return shared with { BaseSource = SharedSource };
+                }
+
+                if (shared.Environment is not null)
+                {
+                    // The other task ran it twice; the gate stops here as it does there (ADR 0346).
                     return shared with { BaseSource = SharedSource };
                 }
 
@@ -757,6 +791,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             return null;
         }
 
+        if (MayHoldEnvironmentFailures(cached))
+        {
+            log.AppendLine($"== {label} ({CommitId.Short(baseCommit, 12)}): the cached result in {file} is not used: it holds {cached.Failed} failed test(s) and does not say whether the environment caused them");
+            return null;
+        }
+
         var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
         log.AppendLine($"== {label} ({CommitId.Short(baseCommit, 12)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
@@ -788,8 +828,14 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             return;
         }
 
+        if (run.Environment is { } cause)
+        {
+            log.AppendLine($"-> {what} result not cached: infrastructure failure: {cause}");
+            return;
+        }
+
         var file = CacheFile(tree, testKey);
-        var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
+        var entry = new BaseCacheEntry(CacheEntryVersion, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
             run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, Clock.GetUtcNow())
         { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit, FlakyTests = run.FlakyTests is { Count: > 0 } ? run.FlakyTests : null };
         if (WriteCache(file, entry))
@@ -797,38 +843,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"-> {what} result cached in {file}");
         }
     }
-
-    private string CacheFile(string tree, string testKey) =>
-        Path.Combine(BaseCacheFolder!, BaseCacheKey(tree, config.Commands.Build, testKey, ToolVersion) + ".json");
-
-    private static BaseCacheEntry? ReadCache(string file)
-    {
-        try
-        {
-            return File.Exists(file) ? JsonSerializer.Deserialize<BaseCacheEntry>(File.ReadAllText(file), CacheJson) : null;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private static bool WriteCache(string file, BaseCacheEntry entry)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, JsonSerializer.Serialize(entry, CacheJson));
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    private static readonly JsonSerializerOptions CacheJson = SharedFormats.IndentedWebJson;
-
 
     /// <summary>The clock the waiting time is measured with.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -838,34 +852,6 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         waited.TotalMinutes >= 1
             ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{(int)Math.Round(waited.TotalMinutes)} min")
             : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Max(0, (int)Math.Round(waited.TotalSeconds))} s");
-
-    /// <summary>What the cache file holds.</summary>
-    public sealed record BaseCacheEntry(
-        int Version,
-        string Tree,
-        string Build,
-        string Test,
-        string ToolVersion,
-        bool BuildSucceeded,
-        bool TestsSucceeded,
-        int TrxFiles,
-        int Total,
-        int Skipped,
-        int Failed,
-        DateTimeOffset CreatedAt)
-    {
-        /// <summary>The names of the tests that ran (ADR 0088); null when they were not readable.</summary>
-        public IReadOnlyList<string>? TestNames { get; init; }
-
-        /// <summary>The names of the failed tests; null when unknown, as in an entry written before they were stored.</summary>
-        public IReadOnlyList<string>? FailedNames { get; init; }
-
-        /// <summary>The head commit whose own gate run made this entry; null for a base result and for an older entry.</summary>
-        public string? HeadCommit { get; init; }
-
-        /// <summary>The tests that passed only on a rerun in this run; null for none and for an older entry.</summary>
-        public IReadOnlyList<string>? FlakyTests { get; init; }
-    }
 
     /// <summary>
     /// Builds and tests one commit in a fresh detached worktree of its own, the way the gate does: the
@@ -1301,6 +1287,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var details = new List<FailedTestDetail>();
         var succeeded = true;
         var everyProjectRanTests = true;
+        var hostCrashed = false;
         ProcessResult? last = null;
         var projects = new List<(string Folder, string Command)>();
         foreach (var project in plan.TestProjects)
@@ -1363,6 +1350,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             TrxCounts.CollectDetails(details, counts);
             // A project that failed without a failed test (crash), or was aborted, has failures nobody can name.
             failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
+            hostCrashed |= counts.HostCrashed || (!counts.Found && !test.Succeeded && BaseRunProof.SaysHostCrashed(test.Output));
             files += counts.Files;
             total += counts.Total;
             everyProjectRanTests &= counts.Total > counts.Skipped;
@@ -1384,6 +1372,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 Names = namesComplete && found ? [.. names] : null,
                 FailedNames = failedComplete && found ? [.. failedNames] : null,
                 FailedDetails = details.Count > 0 ? details : null,
+                HostCrashed = hostCrashed,
             };
         return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan) { EveryProjectRanTests = everyProjectRanTests };

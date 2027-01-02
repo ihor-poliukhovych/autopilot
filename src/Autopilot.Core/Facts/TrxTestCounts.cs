@@ -13,6 +13,26 @@ public sealed record FailedTestDetail(string Name, string Message)
 {
     private const int MaxMessageLength = 200;
 
+    /// <summary>The named cause when the whole message says the computer ran out of something (<see cref="BaseRunProof.EnvironmentCause"/>), else null.</summary>
+    public string? Environment { get; init; }
+
+    /// <summary>The detail of a failed test with this whole failure message.</summary>
+    public static FailedTestDetail Of(string name, string? message) => new(name, FirstLine(message)) { Environment = BaseRunProof.EnvironmentCause(message) };
+
+    /// <summary>Keeps the first message of a name. A failure of the same name from the environment is kept too, so it is never lost behind another.</summary>
+    internal static void Add(List<FailedTestDetail> all, FailedTestDetail detail)
+    {
+        var at = all.FindIndex(d => string.Equals(d.Name, detail.Name, StringComparison.Ordinal));
+        if (at < 0)
+        {
+            all.Add(detail);
+        }
+        else if (all[at].Environment is null && detail.Environment is not null)
+        {
+            all[at] = all[at] with { Environment = detail.Environment };
+        }
+    }
+
     /// <summary>The first non-empty line of a failure message, without terminal colour codes, cut to a length a finding can carry.</summary>
     public static string FirstLine(string? text)
     {
@@ -71,6 +91,9 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     /// </summary>
     public IReadOnlyDictionary<string, int>? ProjectTotals { get; init; }
 
+    /// <summary>True when a result file says that its test host crashed. Written by the test platform, apart from the messages of the tests.</summary>
+    public bool HostCrashed { get; init; }
+
     // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
     public bool Equals(TrxCounts? other) =>
         other is not null && Files == other.Files && Total == other.Total && Skipped == other.Skipped && Failed == other.Failed;
@@ -94,10 +117,7 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     {
         foreach (var detail in file.FailedDetails ?? [])
         {
-            if (!all.Any(d => string.Equals(d.Name, detail.Name, StringComparison.Ordinal)))
-            {
-                all.Add(detail);
-            }
+            FailedTestDetail.Add(all, detail);
         }
     }
 
@@ -174,6 +194,7 @@ public static class TrxTestCounts
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
         var details = new List<FailedTestDetail>();
+        var hostCrashed = false;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -185,6 +206,7 @@ public static class TrxTestCounts
             TrxCounts.Collect(names, ref complete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
             TrxCounts.CollectDetails(details, counts);
+            hostCrashed |= counts.HostCrashed;
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -196,6 +218,7 @@ public static class TrxTestCounts
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
             FailedDetails = details.Count > 0 ? details : null,
+            HostCrashed = hostCrashed,
         };
     }
 
@@ -339,10 +362,7 @@ public static class TrxTestCounts
                         failedResults++;
                         var message = result.Descendants().FirstOrDefault(e => e.Name.LocalName == "ErrorInfo")?
                             .Elements().FirstOrDefault(e => e.Name.LocalName == "Message")?.Value;
-                        if (!details.Any(d => d.Name == prefix + name.Trim()))
-                        {
-                            details.Add(new FailedTestDetail(prefix + name.Trim(), FailedTestDetail.FirstLine(message)));
-                        }
+                        FailedTestDetail.Add(details, FailedTestDetail.Of(prefix + name.Trim(), message));
                     }
                 }
             }
@@ -356,6 +376,7 @@ public static class TrxTestCounts
             Names = names.Count > 0 || total == 0 ? [.. names] : null,
             FailedNames = allNamed ? [.. failedNames] : null,
             FailedDetails = details.Count > 0 ? details : null,
+            HostCrashed = document.Descendants().Any(e => e.Name.LocalName == "RunInfo" && BaseRunProof.SaysHostCrashed(e.Value.TrimStart())),
         };
     }
 

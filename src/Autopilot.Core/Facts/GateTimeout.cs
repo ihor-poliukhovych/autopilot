@@ -38,13 +38,29 @@ public static partial class GateTimeout
         $"{CutOffMarker} while testing {what}: the test command ended without complete results (stopped, killed or crashed). "
         + "The change was not judged and no test count was compared: the gate runs again on the same commit.";
 
-    /// <summary>The first sentence of a gate timeout or cut-off message, or null when <paramref name="message"/> is another error.</summary>
+    private const string EnvironmentMarker = "The gate's base run failed twice because of the computer";
+
+    /// <summary>
+    /// The message of a base run that failed from the environment and again when it was repeated (ADR 0346): an infrastructure stop
+    /// like a timeout; the first sentence is the reason the pool shows.
+    /// </summary>
+    public static string EnvironmentMessage(string cause) =>
+        $"{EnvironmentMarker}, not because of the code: {cause}. "
+        + "The change was not judged and nothing was compared: this is an infrastructure failure, not a task failure.";
+
+    /// <summary>The first sentence of a gate timeout, cut-off or environment message, or null when <paramref name="message"/> is another error.</summary>
     public static string? Reason(string? message)
     {
         if (!string.IsNullOrEmpty(message) && message.Contains(CutOffMarker, StringComparison.Ordinal))
         {
             var cut = CutOffSentence().Match(message);
             return cut.Success ? cut.Value : CutOffMarker + ".";
+        }
+
+        if (!string.IsNullOrEmpty(message) && message.Contains(EnvironmentMarker, StringComparison.Ordinal))
+        {
+            var environment = EnvironmentSentence().Match(message);
+            return environment.Success ? environment.Value : EnvironmentMarker + ".";
         }
 
         if (string.IsNullOrEmpty(message) || !message.Contains(Marker, StringComparison.Ordinal))
@@ -61,4 +77,7 @@ public static partial class GateTimeout
 
     [GeneratedRegex(@"The gate's test run was cut off[^.]*\.", RegexOptions.CultureInvariant)]
     private static partial Regex CutOffSentence();
+
+    [GeneratedRegex(@"The gate's base run failed twice because of the computer[^.]*\.", RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentSentence();
 }
