@@ -151,6 +151,9 @@ public enum BaseTestOutcome
 
     /// <summary>The base with the class copied in does not build, or its run timed out or gave no result.</summary>
     DoesNotBuildOnBase,
+
+    /// <summary>The filter of <c>commands.test</c> left the class out, so nothing is known about it. It proves nothing.</summary>
+    NotRunOnBase,
 }
 
 /// <summary>One test class from a test file the branch added or changed, and its outcome on the base commit.</summary>

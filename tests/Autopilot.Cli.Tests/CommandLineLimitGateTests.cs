@@ -84,14 +84,14 @@ public sealed class CommandLineLimitGateTests
             Task.FromResult(new ProcessResult(exitCode, output, string.Empty, output, false, TimeSpan.Zero));
     }
 
-    private static async Task<GateInput> CollectAsync(FakeLauncher launcher)
+    private static async Task<GateInput> CollectAsync(FakeLauncher launcher, string testCommand = "dotnet test")
     {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
         repo.Write("tests/Demo.Tests/ManyTests.cs",
             "namespace Demo.Tests;\n" + string.Concat(ManyClasses.Select(c => $"public class {c} {{ [Fact] public void Works() {{ }} }}\n")));
         var head = (await repo.Git.CommitAllAsync(repo.Root, "add tests"))!;
-        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = "dotnet test" } };
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = testCommand } };
         return await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = launcher }
             .CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
     }
@@ -110,6 +110,36 @@ public sealed class CommandLineLimitGateTests
         Assert.NotNull(result);
         Assert.Equal(ManyClasses.Length, result.Count);
         Assert.Equal(ManyClasses[^1], Assert.Single(result, r => r.Outcome == BaseTestOutcome.FailsOnBase).ClassName);
+    }
+
+    [Theory]
+    [InlineData("dotnet test App.slnx --filter \"Category!=E2E\"", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter=Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter:Category!=E2E", "Category!=E2E")]
+    [InlineData("dotnet test App.slnx --filter {3000}", "{3000}")]
+    [InlineData("dotnet test App.slnx", null)]
+    public async Task A_test_command_with_its_own_filter_gives_base_runs_with_one_filter_that_still_fit_a_command_line(string testCommand, string? filter)
+    {
+        string Long(string text) => text.Replace("{3000}", "Name!=" + new string('n', 3000), StringComparison.Ordinal);
+        var launcher = new FakeLauncher();
+
+        var input = await CollectAsync(launcher, Long(testCommand));
+
+        // Only the runs of the new classes are looked at, not those of the whole branch.
+        var baseRuns = launcher.BaseTestRuns.Where(c => c.Contains("FullyQualifiedName~", StringComparison.Ordinal)).ToList();
+        Assert.True(baseRuns.Count > 1, input.Tests.Log);
+        Assert.All(baseRuns, c =>
+        {
+            Assert.True(c.Length <= CommandLineLimit.MaxCommandLength, $"{c.Length} characters");
+            Assert.Equal(1, Regex.Count(c, "--filter"));
+            Assert.StartsWith("dotnet test App.slnx", c, StringComparison.Ordinal);
+            Assert.Matches(filter is null
+                ? "^dotnet test App\\.slnx --filter \"FullyQualifiedName~[^()&\"]+\" --logger"
+                : $"^dotnet test App\\.slnx --filter \"\\(FullyQualifiedName~[^()&\"]+\\)&\\({Regex.Escape(Long(filter))}\\)\" --logger", c);
+        });
+        Assert.Equal(ManyClasses, baseRuns.SelectMany(FakeLauncher.Classes));
+        Assert.Equal(ManyClasses.Length, input.Tests.NewTestsOnBase?.Count);
     }
 
     [Fact]

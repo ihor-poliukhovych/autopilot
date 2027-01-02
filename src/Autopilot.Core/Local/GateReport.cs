@@ -372,6 +372,7 @@ public sealed record GateReport(
     {
         BaseTestOutcome.FailsOnBase => "fails on base (proves the fix)",
         BaseTestOutcome.PassesOnBase => "passes on base (proves nothing)",
+        BaseTestOutcome.NotRunOnBase => "not run on base (the test filter leaves it out)",
         _ => "does not build on base",
     };
 

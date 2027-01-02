@@ -271,6 +271,8 @@ public static class TrxTestCounts
 
         // A filter of the command (the end-to-end exclusion of an affected run, ADR 0165) gives way: the named tests are run, not the filter.
         var bare = System.Text.RegularExpressions.Regex.Replace(testCommand.Trim(), "\\s--filter\\s+(\"[^\"]*\"|\\S+)", string.Empty);
+        // "--filter=value" and "--filter:value" are the same option.
+        bare = DotnetTestFilter.Read(bare) is { Filter: not null } own ? own.Before + own.After : bare;
         var command = $"{bare} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
         return command.Length > CommandLineLimit.MaxCommandLength ? null : command;
     }
