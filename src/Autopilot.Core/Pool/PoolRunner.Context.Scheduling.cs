@@ -220,9 +220,14 @@ public sealed partial class PoolRunner
                                 decisionHeld.Remove(id);
                             }
 
-                            var info = await InfoAsync(id).ConfigureAwait(false);
+                            // Labels change while the pool runs. A waiting task is read again on a slow timer (so a removed label is seen
+                            // without a tracker call per pass); one that has passed every slot and load check is read again right before it starts.
+                            var firstSeen = !infos.ContainsKey(id);
+                            var refreshedNow = InfoRefreshDue(id);
+                            var info = await InfoAsync(id, refresh: refreshedNow).ConfigureAwait(false);
                             await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                             var wait = WaitReason(id, info, out var heldBy);
+
                             rootWaits.Remove(id);
                             mergeWaits.Remove(id);
                             if (wait is not null)
@@ -303,6 +308,31 @@ public sealed partial class PoolRunner
                                 SetWait(id, busy);
                                 i++;
                                 continue;
+                            }
+
+                            // Right before it starts: read the labels again (not when they were read in this pass) and check the waits once more.
+                            if (!refreshedNow && !firstSeen)
+                            {
+                                info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
+                                await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
+                                var lateWait = WaitReason(id, info, out var lateHeld);
+                                if (lateWait is not null)
+                                {
+                                    // A dependency that fails or parks is handled by the first check of the next pass, on the fresh copy.
+                                    if (lateHeld is { ParkedRoot: true })
+                                    {
+                                        rootWaits.Add(id);
+                                    }
+
+                                    if (lateHeld is { Unmerged: true })
+                                    {
+                                        mergeWaits.Add(id);
+                                    }
+
+                                    SetWait(id, lateWait);
+                                    i++;
+                                    continue;
+                                }
                             }
 
                             // A published task whose pull request is merged is closed, never started again.
@@ -557,8 +587,32 @@ public sealed partial class PoolRunner
             state?.SetSlotDetail(id, $"slot {number}");
         }
 
-        async Task<PoolTaskInfo> InfoAsync(string id)
+        bool InfoRefreshDue(string id) =>
+            infos.ContainsKey(id) && (!infoReadAt.TryGetValue(id, out var at) || clock.GetUtcNow() - at >= InfoRefreshInterval);
+
+        async Task<PoolTaskInfo> InfoAsync(string id, bool refresh = false)
         {
+            if (refresh && infos.TryGetValue(id, out var cached))
+            {
+                infoReadAt[id] = clock.GetUtcNow();
+                // Labels change while the pool runs: read the task again before it may start; keep the old copy when that fails.
+                try
+                {
+                    if (_options.Tasks is { } current
+                        && await current.DescribeAsync(id, ct).ConfigureAwait(false) is { } fresh)
+                    {
+                        infos[id] = fresh;
+                        return fresh;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The earlier copy stays: a failed read must not stop the loop.
+                }
+
+                return cached;
+            }
+
             if (!infos.TryGetValue(id, out var info))
             {
                 PoolTaskInfo? described = null;
@@ -573,6 +627,7 @@ public sealed partial class PoolRunner
 
                 info = described ?? new PoolTaskInfo(id, string.Empty, ["**"], []);
                 infos[id] = info;
+                infoReadAt[id] = clock.GetUtcNow();
             }
 
             return info;

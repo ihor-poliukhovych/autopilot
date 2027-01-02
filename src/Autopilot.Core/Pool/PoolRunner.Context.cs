@@ -67,6 +67,8 @@ public sealed partial class PoolRunner
         private Task<IReadOnlyList<string>>? sourceClaimTick;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
+        private readonly Dictionary<string, DateTimeOffset> infoReadAt = new(StringComparer.Ordinal);
+        private static readonly TimeSpan InfoRefreshInterval = TimeSpan.FromSeconds(30);
         private List<string> pending = null!;
         private HashSet<string> handled = null!;
         private HashSet<string> handledGone = null!;
