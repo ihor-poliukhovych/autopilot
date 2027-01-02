@@ -713,6 +713,55 @@ if (scenario === 'branch-moved') {
   console.log(JSON.stringify({ gap, kept, reloaded, file, fileAfter, fallback: { boxes: all(fallback, '.lc-box').length, more: !!action(fallback, 'lc-more') } }));
 }
 
+if (scenario === 'scope-unsaved') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const block = p.rawDiff('demo', { id: 7, workItemId: '5' });
+  document.body.append(block);
+  await wait();
+  const scopeButton = () => all(block, '.bt-seg-item').find(b => b.getAttribute('data-scope') === 'implement');
+  const snap = () => ({ texts: textOf(block).map(t => t[0]), focus: document.activeElement === block.querySelector('.lc-text'),
+    pressed: all(block, '.bt-seg-item').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.getAttribute('data-scope')),
+    asked: server.calls.filter(c => c.path.includes('scope=implement')).length });
+  plusOf(block, 'new', 2).click();
+  typeInto(block.querySelector('.lc-text'), 'Not saved yet.');
+  scopeButton().click();
+  await wait();
+  const kept = snap();
+  typeInto(block.querySelector('.lc-text'), '   ');
+  scopeButton().click();
+  await wait();
+  console.log(JSON.stringify({ kept, switched: snap() }));
+}
+
+if (scenario === 'no-local-branch') {
+  const p = await import(pathToFileURL(join(jsDir, 'pipeline.js')).href);
+  const real = globalThis.fetch;
+  const answer = data => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(data) });
+  const two = { ...oneLine('src/A.cs'), hunks: [{ header: '@@ -10,1 +10,2 @@', lines: [{ kind: 'add', oldNumber: null, newNumber: 11, text: 'x' }] }] };
+  globalThis.fetch = async (url, options) => {
+    const u = new URL(String(url), 'http://x');
+    if (u.pathname.endsWith('/diff-lines')) return answer({ files: [two] });
+    if (u.pathname.endsWith('/diff')) return answer({ scope: 'whole', scopes: [], diff: '', truncated: false, files: [] });
+    return real(url, options);
+  };
+  const block = p.rawDiff('demo', { id: 7, workItemId: '5' });
+  document.body.append(block);
+  await wait();
+  console.log(JSON.stringify({ boxes: all(block, '.lc-box').length, more: !!action(block, 'lc-more'), plus: all(block, '[data-action="lc-add"]').length }));
+}
+
+if (scenario === 'closed-file-editor') {
+  server.state = { ...server.state, comments: [comment({ text: 'On a changed line.' })] };
+  const root = await mountBig([bigEntry('src/A.cs')]);
+  action(lostOf(root)[0], 'lc-edit').click();
+  typeInto(root.querySelector('.lc-text'), 'Edited, not saved.');
+  folderButton(root, 'src').click();
+  fileButton(root, 'src/A.cs').click();
+  fileButton(root, 'src/A.cs').click(); // closed before its lines arrive
+  await wait();
+  console.log(JSON.stringify({ texts: textOf(root), expanded: fileButton(root, 'src/A.cs').getAttribute('aria-expanded') }));
+}
+
 if (scenario === 'big-find-and-rename') {
   const root = await mountBig([bigEntry('src/New.cs', { oldPath: 'src/Old.cs' })]);
   const find = q(root, 'lc-find');

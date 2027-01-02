@@ -162,6 +162,36 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
+    public void Pressing_another_diff_scope_keeps_unsaved_comment_text_and_switches_when_there_is_none()
+    {
+        var r = Run("scope-unsaved");
+        var kept = r.GetProperty("kept");
+        Assert.Equal(["Not saved yet."], kept.GetProperty("texts").EnumerateArray().Select(x => x.GetString()));
+        Assert.True(kept.GetProperty("focus").GetBoolean());
+        Assert.Equal(["whole"], kept.GetProperty("pressed").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, kept.GetProperty("asked").GetInt32());
+        var switched = r.GetProperty("switched");
+        Assert.Equal(["implement"], switched.GetProperty("pressed").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, switched.GetProperty("asked").GetInt32());
+    }
+
+    [Fact]
+    public void Without_a_local_branch_the_change_from_diff_lines_offers_no_unchanged_lines()
+    {
+        var r = Run("no-local-branch");
+        Assert.Equal(1, r.GetProperty("boxes").GetInt32());
+        Assert.False(r.GetProperty("more").GetBoolean());
+    }
+
+    [Fact]
+    public void An_editor_that_moves_into_a_file_closed_before_its_lines_arrived_opens_that_file()
+    {
+        var r = Run("closed-file-editor");
+        Assert.Equal([("Edited, not saved.", true)], Editors(r.GetProperty("texts")));
+        Assert.Equal("true", r.GetProperty("expanded").GetString());
+    }
+
+    [Fact]
     public void In_a_very_big_change_the_find_field_keeps_the_focus_over_a_redraw_and_a_rename_shows_both_paths()
     {
         var r = Run("big-find-and-rename");

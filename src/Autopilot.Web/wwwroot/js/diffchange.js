@@ -264,6 +264,8 @@ export function changeView(row, placed, { more = null, loadFile = null, comments
       }
       slot.replaceChildren(...fileBody(big.loaded.get(key) || f, row, gapSource).filter(Boolean));
       if (read) loaded();
+      // An editor of a comment that was in the list of lines not shown moved in here: its file must be open to show it.
+      if (slot.hidden && slot.querySelector('.lc-editor')) set(true);
     };
     const caret = h('span', { class: 'lc-caret', 'aria-hidden': 'true' }, '▸');
     const set = open => {

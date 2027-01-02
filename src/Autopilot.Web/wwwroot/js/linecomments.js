@@ -327,6 +327,7 @@ export function changedLines(key, run, options = {}) {
     takeFocus();
   };
 
+  root.keepsUnsaved = keepsUnsaved; // the scope buttons ask before they replace this drawing
   reload();
   return root;
 }

@@ -977,9 +977,10 @@ export function rawDiff(key, run) {
   const block = h('div', { class: 'raw-diff-block' }, bar, body, note);
   let latest = 0;
   let scopes = [];
+  let shown = null; // the drawn change: it knows whether a comment holds text that is not saved
   const drawScopes = current => {
     bar.replaceChildren(...scopes.map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
-      'aria-pressed': String(s.id === current), onclick: () => show(s.id) }, s.label)));
+      'aria-pressed': String(s.id === current), onclick: () => { if (shown?.keepsUnsaved?.()) return; show(s.id); } }, s.label)));
     bar.hidden = !scopes.length;
   };
   const change = async options => (await import('./linecomments.js')).changedLines(key, run, { layout: 'change', ...options });
@@ -991,7 +992,9 @@ export function rawDiff(key, run) {
     const whole = scope === 'whole';
     const reload = () => show(scope);
     if (!Array.isArray(r.files)) return null;
-    if (whole && (r.truncated || !r.files.length)) return change({ reload });
+    // Without files the diff read found no branch to compare (for example only a remote one): diff-lines resolves it its own
+    // way, so the read of unchanged lines would answer 409 on every click. Those rows are not offered then.
+    if (whole && (r.truncated || !r.files.length)) return change({ reload, unchanged: r.files.length > 0 });
     return r.files.length ? change({ data: { files: r.files, large: r.large === true, head: r.head }, canComment: whole, scope, reload }) : null;
   };
   const cutNote = n => (n ? `The diff is cut here: ${n} ${n === 1 ? 'file is' : 'files are'} left out. Open the branch for the rest.` : 'The diff is cut here; open the branch for the rest.');
@@ -1007,6 +1010,7 @@ export function rawDiff(key, run) {
       if (mine !== latest) return;
       note.replaceChildren(r.truncated && !(view && current === 'whole') ? cutNote(r.omittedFiles) : '');
       if (!view) body.replaceChildren(r.diff || 'No changes in this scope.');
+      shown = view;
       block.replaceChildren(bar, view || body, note);
     }).catch(async e => {
       // Without a base commit that can be read there are no scopes, but the diff-lines read falls back to the base branch.
@@ -1018,6 +1022,7 @@ export function rawDiff(key, run) {
       if (mine !== latest) return;
       if (view) drawScopes('whole');
       note.replaceChildren(view ? `Only the whole branch can be shown here: ${e.message}` : '');
+      shown = view;
       body.replaceChildren(`The diff could not be read: ${e.message}`);
       block.replaceChildren(bar, view || body, note);
     });
