@@ -134,8 +134,8 @@ internal static partial class SameFailure
     [GeneratedRegex(@"time(d|s)?[ -]?out|TaskCanceledException|OperationCanceledException|\bETIMEDOUT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex TimeoutWords();
 
-    // The folder for temporary files and the first name under it. Names further down stay.
-    [GeneratedRegex(@"(?<![\w.\\/-])(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T)/[^/\s'"":;,()]+|\b[A-Za-z]:\\Users\\[^\\\n]+\\AppData\\Local\\Temp\\[^\\\s'"":;,()]+",
+    // The folder for temporary files and the first name under it. Names further down stay. Node writes the path as file:///tmp/...
+    [GeneratedRegex(@"(?:(?<![\w.\\/-])|(?<=\bfile://))(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T)/[^/\s'"":;,()]+|\b[A-Za-z]:\\Users\\[^\\\n]+\\AppData\\Local\\Temp\\[^\\\s'"":;,()]+",
         RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex TempFolder();
 
