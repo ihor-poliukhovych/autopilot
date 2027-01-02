@@ -39,7 +39,7 @@ public static class PoolScriptStarter
     /// only when the script is about to be launched (the update lifts its pause there).
     /// </summary>
     public static ScriptStart? TryStart(Workspace.Workspace workspace, string projectKey, string repository, IJobLauncher launcher,
-        Func<int, bool> isProcessAlive, DateTimeOffset now, Action? beforeLaunch = null, PoolPause? replaceable = null)
+        Func<int, bool> isProcessAlive, DateTimeOffset now, Action? beforeLaunch = null, PoolPause? replaceable = null, TimeSpan? claimedFor = null)
     {
         var script = PoolStartScript.Resolve(workspace, projectKey);
         if (script.IsPlain)
@@ -63,7 +63,7 @@ public static class PoolScriptStarter
         var claim = "pool.scriptStart." + projectKey;
         var mine = Claim(0, now);
         var old = settings.Get(claim);
-        if (Holds(old, isProcessAlive, now) || !settings.Swap(claim, old, mine))
+        if (Holds(old, isProcessAlive, now, claimedFor ?? Claimed) || !settings.Swap(claim, old, mine))
         {
             beforeLaunch?.Invoke();
             return new ScriptStart(ScriptStartOutcome.AlreadyStarting, "The start script of this pool was launched a moment ago.", null, script);
@@ -104,9 +104,9 @@ public static class PoolScriptStarter
     private static string Claim(int pid, DateTimeOffset at) =>
         pid.ToString(CultureInfo.InvariantCulture) + "|" + at.ToString("O", CultureInfo.InvariantCulture);
 
-    private static bool Holds(string? claim, Func<int, bool> isProcessAlive, DateTimeOffset now) =>
+    private static bool Holds(string? claim, Func<int, bool> isProcessAlive, DateTimeOffset now, TimeSpan claimed) =>
         claim?.Split('|') is [var id, var stamp]
         && int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var pid)
         && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
-        && (pid == 0 ? now - at < Launching : now - at < Claimed && isProcessAlive(pid));
+        && (pid == 0 ? now - at < Launching : now - at < claimed && isProcessAlive(pid));
 }
