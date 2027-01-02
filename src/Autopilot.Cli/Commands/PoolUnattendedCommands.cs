@@ -68,6 +68,11 @@ internal static class PoolUnattendedCommands
                     await context.Out.WriteLineAsync("There is no usage limit pause to resume from. The scheduled start is removed.").ConfigureAwait(false);
                     return ExitCodes.Ok;
             }
+
+            if (await LimitResumeStart.TryAsync(target, context, schedule, clock.GetUtcNow(), limit, until, releaseScope, ct).ConfigureAwait(false) is { } ended)
+            {
+                return ended;
+            }
         }
 
         // ADR 0293: a scheduled start runs without the start script's environment, so it does not lift that hold.
