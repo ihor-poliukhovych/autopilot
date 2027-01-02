@@ -1150,7 +1150,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
-    public async Task The_resume_after_a_limit_starts_the_start_script_and_takes_down_the_pause_and_the_job()
+    public async Task The_resume_after_a_limit_starts_the_start_script_and_leaves_the_pause_and_the_job_to_its_run()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -1168,9 +1168,175 @@ public sealed class PoolUnattendedCliTests : IDisposable
             var (script, folder) = Assert.Single(launcher.Scripts);
             Assert.EndsWith("start.sh", script, StringComparison.Ordinal);
             Assert.Equal(repo.Root, folder);
-            Assert.Null(state.CurrentPause());
-            Assert.DoesNotContain(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+            Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
+            Assert.Contains(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
             Assert.DoesNotContain("Done ", result.Out, StringComparison.Ordinal);
+            Assert.DoesNotContain("Not passed to the script", result.Out, StringComparison.Ordinal);
+
+            // The script's own pool run is not held by the passed pause and lifts it; the job then removes itself.
+            var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+            var own = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
+            Assert.Contains("Done ", own.Out, StringComparison.Ordinal);
+            Assert.Null(state.CurrentPause());
+
+            Assert.Equal(0, (await ResumeAsync(launcher)).Exit);
+            Assert.Single(launcher.Scripts);
+            Assert.DoesNotContain(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+        }
+    }
+
+    private Task<(int Exit, string Out, string Err)> ResumeAsync(ScriptLauncher launcher, params string[] more) =>
+        RunWithAsync(c => c with { JobLauncher = launcher, IsProcessAlive = _ => false },
+            ["pool", "run", "--unattended", "--resume-limit", "--project", "demo", .. more]);
+
+    [Fact]
+    public async Task The_resume_tries_the_start_script_again_when_it_died_before_its_pool_run()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            // Alive after the three seconds of the start check, dead later: no pool run ever begins.
+            var launcher = new ScriptLauncher();
+            await ResumeAsync(launcher);
+            var nextDay = await ResumeAsync(launcher);
+
+            Assert.Equal(0, nextDay.Exit);
+            Assert.Equal(2, launcher.Scripts.Count);
+            Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
+            Assert.Contains(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_starts_the_script_when_the_scheduler_refuses_to_remove_the_job()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            _scheduler.RemoveFails = true;
+            var launcher = new ScriptLauncher();
+            var result = await ResumeAsync(launcher);
+
+            Assert.Equal(0, result.Exit);
+            Assert.Single(launcher.Scripts);
+            Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_with_a_refused_script_says_when_the_job_could_not_be_removed()
+    {
+        var (repo, state) = await LimitPausedProjectAsync("missing.sh", makeScript: false);
+        using (repo)
+        {
+            _scheduler.RemoveFails = true;
+            var result = await ResumeAsync(new ScriptLauncher());
+
+            Assert.Equal(1, result.Exit);
+            Assert.Contains("does not exist", result.Out, StringComparison.Ordinal);
+            Assert.Contains("could not be removed (crontab is locked)", result.Err, StringComparison.Ordinal);
+            Assert.True(PoolStateStore.IsHeldStart(state.CurrentPause()));
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_holds_the_pool_when_the_script_fails_within_three_seconds()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            var launcher = new ScriptLauncher(exit: 7);
+            var result = await ResumeAsync(launcher);
+
+            Assert.Equal(1, result.Exit);
+            Assert.Single(launcher.Scripts);
+            Assert.Contains("exited with code 7", result.Out, StringComparison.Ordinal);
+            Assert.True(PoolStateStore.IsHeldStart(state.CurrentPause()));
+            Assert.DoesNotContain(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_changes_nothing_while_the_script_is_already_being_started()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, state) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            var launcher = new ScriptLauncher();
+            await ResumeAsync(launcher);
+            var second = await RunWithAsync(c => c with { JobLauncher = launcher, IsProcessAlive = _ => true }, "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+
+            Assert.Equal(0, second.Exit);
+            Assert.Contains("No second pool run is started", second.Out, StringComparison.Ordinal);
+            Assert.Single(launcher.Scripts);
+            Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
+            Assert.Contains(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_with_unreadable_settings_starts_nothing_and_leaves_the_reason_for_the_site()
+    {
+        var (repo, state) = await LimitPausedProjectAsync(null);
+        using (repo)
+        {
+            var workspace = new Ws(WorkspacePath);
+            var path = ConfigLoader.ConfigPath(workspace.ProjectFolder("demo"), workspace.ProjectFolder("demo"));
+            var good = File.ReadAllText(path);
+            File.WriteAllText(path, "{ \"pool\": ");
+            var launcher = new ScriptLauncher();
+            var result = await ResumeAsync(launcher);
+
+            Assert.Equal(0, result.Exit);
+            Assert.Contains("Nothing is started", result.Out, StringComparison.Ordinal);
+            Assert.Empty(launcher.Scripts);
+            Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, state.CurrentPause()?.Reason);
+            Assert.Contains(ScheduleService.ResumeJobName("demo"), _scheduler.Jobs.Keys);
+            Assert.Contains("cannot be read", Assert.Single(ScheduleInbox.StartFailures(workspace.Root, "demo")).Detail, StringComparison.Ordinal);
+
+            // The next run of the job with readable settings clears it.
+            File.WriteAllText(path, good);
+            await PoolRunAsync(new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() })),
+                "pool", "run", "--unattended", "--resume-limit", "--project", "demo");
+            Assert.Empty(ScheduleInbox.StartFailures(workspace.Root, "demo"));
+        }
+    }
+
+    [Fact]
+    public async Task The_resume_names_the_options_it_does_not_pass_to_the_script()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (repo, _) = await LimitPausedProjectAsync("start.sh");
+        using (repo)
+        {
+            var result = await ResumeAsync(new ScriptLauncher(), "--limit", "3", "--until", "06:00", "--release", "none");
+
+            Assert.Contains("Not passed to the script: --limit 3, --until 06:00, --release none", result.Out, StringComparison.Ordinal);
+            Assert.Contains("pool run --unattended", result.Out, StringComparison.Ordinal);
         }
     }
 
@@ -1709,7 +1875,10 @@ public sealed class PoolUnattendedCliTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<bool> RemoveAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.Remove(name));
+        public bool RemoveFails { get; set; }
+
+        public Task<bool> RemoveAsync(string name, CancellationToken ct) =>
+            RemoveFails ? throw new WorkspaceException("crontab is locked") : Task.FromResult(Jobs.Remove(name));
 
         public Task<bool> ExistsAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.ContainsKey(name));
     }

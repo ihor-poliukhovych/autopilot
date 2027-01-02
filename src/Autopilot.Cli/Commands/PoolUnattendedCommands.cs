@@ -69,39 +69,9 @@ internal static class PoolUnattendedCommands
                     return ExitCodes.Ok;
             }
 
-            // ADR 0343: the resume starts the project's checked start script when it has one, never a plain run in this process.
-            var state0 = new PoolStateStore(workspace, project.Key);
-            var limitPause = state0.CurrentPause();
-            var start = PoolScriptStarter.TryStart(workspace, project.Key, target.RepoRoot, context.JobLauncher ?? new Autopilot.Core.Jobs.DetachedProcessLauncher(),
-                context.IsProcessAlive ?? ProjectRunLock.IsAlive, clock.GetUtcNow(),
-                () =>
-                {
-                    state0.Resume();
-                    schedule.RemoveResumeAsync(ct).GetAwaiter().GetResult();
-                }, limitPause);
-            if (start is null)
+            if (await LimitResumeStart.TryAsync(target, context, schedule, clock.GetUtcNow(), limit, until, releaseScope, ct).ConfigureAwait(false) is { } ended)
             {
-                await context.Out.WriteLineAsync(
-                    "The pool is started without the environment of the earlier run. Set pool.startCommand to start it with a script that keeps it.").ConfigureAwait(false);
-            }
-            else
-            {
-                switch (start.Outcome)
-                {
-                    case ScriptStartOutcome.Started:
-                        await context.Out.WriteLineAsync($"The pool was started by its start script {start.Script.Setting}.").ConfigureAwait(false);
-                        return ExitCodes.Ok;
-                    case ScriptStartOutcome.AlreadyStarting:
-                        await context.Out.WriteLineAsync($"No second pool run is started: {start.Message}").ConfigureAwait(false);
-                        return ExitCodes.Ok;
-                    case ScriptStartOutcome.Skipped:
-                        await context.Out.WriteLineAsync($"Nothing is started, and the pause stays as it is: {start.Message}").ConfigureAwait(false);
-                        return ExitCodes.Ok;
-                    default:
-                        await schedule.RemoveResumeAsync(ct).ConfigureAwait(false);
-                        await context.Out.WriteLineAsync($"{PoolStateStore.HeldStartPrefix}{start.Message}. The pool stays paused.").ConfigureAwait(false);
-                        return ExitCodes.Failure;
-                }
+                return ended;
             }
         }
 
