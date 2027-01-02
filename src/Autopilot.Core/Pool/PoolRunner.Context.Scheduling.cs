@@ -662,14 +662,27 @@ public sealed partial class PoolRunner
         async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
         {
             closedDeps.Clear();
+            staleParks.Clear();
+            var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
+            var candidates = new HashSet<string>(info.DependsOn, StringComparer.Ordinal);
+            candidates.UnionWith(parkedBehind.Values);
+            candidates.UnionWith(rows.Values.Where(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked)
+                .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
+            // A task that failed or was left for a person in this run is not done, whatever an earlier run recorded.
+            var parkedCandidates = candidates.Where(c => rows.ContainsKey(c) && !failedIds.Contains(c) && !forPerson.Contains(c)).ToList();
+            if (parkedCandidates.Count > 0 && _options.Events?.LatestMerges() is { } merges)
+            {
+                staleParks.UnionWith(parkedCandidates.Where(c => merges.TryGetValue(c, out var at) && at > rows[c].ParkedAt));
+            }
+
             if (_options.Tasks is { } merger)
             {
                 // Issue 726: a dependency published but not merged by the pool holds its dependents until its branch is in
                 // the base or integration branch, or the task is closed (ADR 0148).
                 // This run's memory is not enough: an earlier run may have published the dependency, so ask the repository too.
-                var parkedIds = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+                // The merge event is recorded for a task that is only published too, so a stale parked entry does not skip the question.
                 foreach (var dependency in info.DependsOn.Where(d => !unmergedBranches.ContainsKey(d) && !pending.Contains(d)
-                    && !running.Values.Any(r => r.Id == d) && !parkedIds.Contains(d) && !parkedBehind.ContainsKey(d)
+                    && !running.Values.Any(r => r.Id == d) && (!rows.ContainsKey(d) || staleParks.Contains(d)) && !parkedBehind.ContainsKey(d)
                     && !failedIds.Contains(d) && !forPerson.Contains(d)).ToList())
                 {
                     if (await merger.PublishedBranchAsync(dependency, cancel).ConfigureAwait(false) is { } published)
@@ -696,11 +709,6 @@ public sealed partial class PoolRunner
                 return;
             }
 
-            var rows = state.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
-            var candidates = new HashSet<string>(info.DependsOn, StringComparer.Ordinal);
-            candidates.UnionWith(parkedBehind.Values);
-            candidates.UnionWith(rows.Values.Where(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked)
-                .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
             // A task rejected or left for a person in this run has no parked row, but a person may close it afterwards.
             foreach (var candidate in candidates.Where(c => rows.ContainsKey(c) || parkedBehind.ContainsKey(c)
                 || forPerson.Contains(c) || failedIds.Contains(c)))
@@ -920,10 +928,16 @@ public sealed partial class PoolRunner
                 return new($"waits for task {dependency} (depends-on): it is queued for another release", null, false);
             }
 
+            // It merged after its parked entry was written (a published one was held above): the entry, and the root it names, are stale.
+            if (staleParks.Contains(dependency))
+            {
+                return null;
+            }
+
             var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
             var root = dependency;
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            while (seen.Add(root))
+            while (seen.Add(root) && !staleParks.Contains(root))
             {
                 var next = parkedBehind.TryGetValue(root, out var behind) ? behind
                     : rows.TryGetValue(root, out var row) && ParkCodes.CodeOf(row) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(row.Reason)
@@ -937,9 +951,9 @@ public sealed partial class PoolRunner
             }
 
             var via = root == dependency ? null : dependency;
-            if (via is not null && closedDeps.Contains(root))
+            if (via is not null && (staleParks.Contains(root) || closedDeps.Contains(root)))
             {
-                // The root is closed: the re-check puts the task parked behind it back.
+                // The root merged or is closed: the re-check puts the task parked behind it back.
                 return new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false);
             }
 
