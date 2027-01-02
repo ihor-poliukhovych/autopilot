@@ -270,9 +270,16 @@ public static class TrxTestCounts
         }
 
         // A filter of the command (the end-to-end exclusion of an affected run, ADR 0165) gives way: the named tests are run, not the filter.
-        var bare = System.Text.RegularExpressions.Regex.Replace(testCommand.Trim(), "\\s--filter\\s+(\"[^\"]*\"|\\S+)", string.Empty);
+        var bare = WithoutFilter(testCommand);
         var command = $"{bare} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
         return command.Length > CommandLineLimit.MaxCommandLength ? null : command;
+    }
+
+    /// <summary>The trimmed command without its own <c>--filter</c>: quoted, unquoted or in the form <c>--filter=value</c>.</summary>
+    public static string WithoutFilter(string testCommand)
+    {
+        ArgumentNullException.ThrowIfNull(testCommand);
+        return System.Text.RegularExpressions.Regex.Replace(testCommand.Trim(), "\\s--filter(?:\\s+|=)(\"[^\"]*\"|\\S+)", string.Empty);
     }
 
     public static TrxCounts ReadFile(string path)

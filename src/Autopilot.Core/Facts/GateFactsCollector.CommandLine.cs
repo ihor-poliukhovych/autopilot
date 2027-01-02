@@ -60,7 +60,7 @@ public sealed partial class GateFactsCollector
     {
         // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
         var parts = classes.Select(c => "FullyQualifiedName~" + c + ".").ToList();
-        var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
+        var plain = IsDotnetTest(config.Commands.Test) ? TrxTestCounts.WithoutFilter(config.Commands.Test) : "dotnet test";
         var batches = FilterBatches(parts, Math.Min(GateScopeSelector.MaxFilterLength, CommandLineLimit.MaxCommandLength - plain.Length - " --filter \"\"".Length));
         var succeeded = true;
         var proven = prove;
