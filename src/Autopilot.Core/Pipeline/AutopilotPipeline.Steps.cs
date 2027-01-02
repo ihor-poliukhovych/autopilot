@@ -886,6 +886,8 @@ public sealed partial class AutopilotPipeline
                 await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
+                // The page shows the results of the newest run, refused or published.
+                Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, evidence.AcceptanceTestResults, (p.Options.Clock ?? TimeProvider.System).GetUtcNow());
                 // Held for a person (ADR 0203): the changed assertions are all that rejects the change.
                 var holdReason = held is { Count: > 0 } && decision.Findings.All(existingCheck.Approvable.Contains) ? AssertionApprovals.HoldReason(held) : null;
                 if (holdReason is not null)

@@ -950,7 +950,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : !story.trim() ? h('p', { class: 'muted task-nobody' }, 'No description.')
           : parts.open.length ? h('div', { class: 'task-body', 'data-part': 'task-body' }, parts.open) : null, // every part may be folded
-      editing && !locked ? null : acceptanceBlock(atItems, criteria, { compact: true, criteriaFolded: !!parts.fold, states: statesOf(atItems, detail.acceptanceResults), ...(locked ? {} : { onEdit: () => { editing = true; load(); } }) }),
+      editing && !locked ? null : acceptanceBlock(atItems, criteria, { compact: true, criteriaFolded: !!parts.fold, states: statesOf(atItems, detail.acceptanceResults), run: detail.acceptanceRun, ...(locked ? {} : { onEdit: () => { editing = true; load(); } }) }),
       editing && !locked ? null : parts.fold,
       commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime })]);
     // Only a change made here (save, close, comment, triage) refreshes the list; the first paint must not.

@@ -65,6 +65,33 @@ public sealed class AtResultPublishTests : IDisposable
     }
 
     [Fact]
+    public async Task The_newest_stored_results_win_whether_refused_or_published()
+    {
+        var folder = ProjectPaths.RunFolder(_temp, "1", null);
+        var published = await new LocalPublisher(_temp).PublishAsync(Request(new AtResult("a", AtStatus.Passed, "T")), default);
+        Assert.True(published.Succeeded);
+        var first = Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "1", null)!;
+        Assert.True(first.Published);
+
+        Autopilot.Core.Tasks.AtResultReader.WriteRefused(folder, [new AtResult("a", AtStatus.Failed, "T"), new AtResult("b", AtStatus.NotCovered)], first.At.AddMinutes(5));
+        var refused = Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "1", null)!;
+        Assert.False(refused.Published);
+        Assert.Equal([AtStatus.Failed, AtStatus.NotCovered], refused.Results.Select(r => r.Status));
+        Assert.Equal(first.At.AddMinutes(5), refused.At);
+        Assert.Equal(2, Autopilot.Core.Tasks.AtResultReader.Read(_temp, "1", null).Count);
+    }
+
+    [Fact]
+    public void Results_of_a_refused_run_without_any_published_run_are_read()
+    {
+        var folder = ProjectPaths.RunFolder(_temp, "7", null);
+        Autopilot.Core.Tasks.AtResultReader.WriteRefused(folder, [new AtResult("x", AtStatus.Failed, "T.X")], DateTimeOffset.UtcNow);
+        var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "7", null)!;
+        Assert.False(stored.Published);
+        Assert.Equal("T.X", Assert.Single(stored.Results).Detail);
+    }
+
+    [Fact]
     public async Task Not_covered_blocks_the_publish()
     {
         var result = await new LocalPublisher(_temp).PublishAsync(Request(new AtResult("a", AtStatus.NotCovered)), default);

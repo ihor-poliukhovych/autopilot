@@ -10,6 +10,8 @@ const HEADING = /^\s{0,3}##\s+acceptance\s+tests\s*#*\s*$/i;
 const ANY_HEADING = /^\s{0,3}#{1,6}\s+\S/;
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
 
+const NOTE_PREFIX = 'Notes for the next attempt (pool master):';
+
 export const AT_HINT = 'given X, when Y, then Z';
 
 /** Splits a body into the story (without the section) and the ordered AT. */
@@ -20,16 +22,26 @@ export function parseAcceptance(body) {
   const start = lines.findIndex(l => HEADING.test(l));
   if (start < 0) return { story: text, items: [] };
   const items = [];
+  const answers = [];
+  let inAnswer = false;
+  let inNote = false;
   let end = start + 1;
   for (; end < lines.length; end++) {
     const line = lines[end];
     const m = BULLET.exec(line);
     if (ANY_HEADING.test(line) && !m) break;
+    // Like Core: the master's note (with every line after it) and an answer block are story, not tests.
+    if (line.startsWith(NOTE_PREFIX)) { inNote = true; inAnswer = false; answers.push(line); continue; }
+    if (inNote) { answers.push(line); continue; }
+    if (line.startsWith('Assumed (pool master):') || (line.startsWith('Answer:') && line.includes('(pool master)'))) { inAnswer = true; answers.push(line); continue; }
+    if (inAnswer && (line.startsWith('Reason:') || line.startsWith('Decided (pool master):'))) { answers.push(line); continue; }
+    inAnswer = false;
     if (m) { const t = m[1].trim(); if (t) items.push(t); }
     else if (line.trim() && items.length && /^\s/.test(line)) items[items.length - 1] += ' ' + line.trim();
   }
   const before = lines.slice(0, start).join('\n').trimEnd();
-  const after = lines.slice(end).join('\n').trim();
+  const rest = lines.slice(end).join('\n').trim();
+  const after = answers.length ? (answers.join('\n') + (rest ? '\n\n' + rest : '')).trim() : rest;
   const story = before && after ? before + '\n\n' + after : before + after;
   return { story: story.trim(), items };
 }
@@ -83,6 +95,15 @@ function clampedText(text, long = LONG_ROW) {
   return h('span', { class: 'clamped' }, body, more);
 }
 
+/** Which run the results are from: the summary suffix and the tooltip. `run` is { at, published } from the task detail; null when unknown. */
+export function resultsSource(run) {
+  if (!run || !run.at) return { suffix: '', title: 'Results of the last run' };
+  const when = String(run.at).slice(0, 16).replace('T', ' ');
+  return run.published
+    ? { suffix: '', title: `Results of the run published ${when}` }
+    : { suffix: ' (last run, refused)', title: `Results of the run of ${when}, which was refused and not published` };
+}
+
 /** The numbered criteria from triage (long rows cut, 5 first), or null when there are none. */
 export function criteriaList(criteria) {
   if (!criteria || !criteria.length) return null;
@@ -107,6 +128,7 @@ export function criteriaList(criteria) {
 export function acceptanceBlock(items, criteria, opts = {}) {
   const list = items || [];
   const states = opts.states || [];
+  const source = resultsSource(opts.run);
   // Edit is the same ✎ as the panel head: it opens the task's edit form.
   const edit = opts.onEdit ? h('button', { type: 'button', class: 'bt i pico act', 'data-action': 'edit-at', title: 'Edit the acceptance tests', 'aria-label': 'Edit the acceptance tests', onclick: opts.onEdit }, '✎') : null;
   const at = list.length
@@ -122,6 +144,6 @@ export function acceptanceBlock(items, criteria, opts = {}) {
   return h('section', { class: opts.compact ? 'at-block at-compact' : 'at-block', 'data-part': 'at-block' },
     h('div', { class: 'sec-top' }, h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`),
       list.length ? h('div', { class: 'sec-side' },
-        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary', title: 'Results of the last published run' }, testsSummary(list.length, states)) : null, edit) : null), at,
+        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary', title: source.title }, testsSummary(list.length, states) + source.suffix) : null, edit) : null), at,
     tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }
