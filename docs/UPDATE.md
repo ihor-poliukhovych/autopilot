@@ -110,13 +110,15 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
      the repository and the script runs outside the sandbox.
 
    **Who uses it.** Every start Autopilot makes by itself: after `update --wait`, `update --force` and Update on the
-   site, the auto-start when a task is queued, and the pool watchdog of the UI. The script runs with the repository
+   site, the auto-start when a task is queued, the pool watchdog of the UI, and the resume after a usage limit (ADR 0344,
+   [POOL.md](POOL.md)). The script runs with the repository
    folder as its working directory and gets no arguments. It is checked right before every start.
    `pool self-update` starts the new build's own program, which your script does not, so it does **not** start such a
    pool: it holds it paused and says so.
 
    **When the settings cannot be read** (a file half written, or with an error), that one start is skipped and the
-   reason is logged. No pause is stored: the next automatic start tries again.
+   reason is logged (for the resume after a usage limit it is in the Inbox). No pause is
+   stored: the next automatic start tries again.
 
    **Two updates at once.** A pool paused by several updates is started by the last one to end. A pause left by an
    update that did not finish (a closed terminal) is lifted by the next update.
@@ -153,9 +155,11 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    **Not covered**
 
    - Whoever can write to the project's folder can change the script, also between the check and the start.
-   - A scheduled start, a usage-limit restart, the Run button of the Pool page and your own `pool run` run the plain
+   - A scheduled start, the Run button of the Pool page and your own `pool run` run the plain
      command, without the environment of your script.
-   - The limit, stop time, release and integration branch of the earlier run are not passed to the script.
+   - The limit, stop time, release and integration branch of the earlier run are not passed to the script. Write them into the
+     script if you need them.
+   - The script must call `pool run --unattended`. A run without it schedules no start at the next usage limit.
    - On Windows the update helper starts the script later than the check: a script refused in between may still start.
    - On Linux the script inherits an ignored `SIGPIPE`, so a pipeline inside it such as `yes | head -1` sees a write
      error instead of being ended.

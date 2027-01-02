@@ -55,7 +55,7 @@ public sealed class RunsRedirectTests
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
             foreach (var name in new[] { "pipelinelink.js", "pipeline.js", "release.js", "releasemodel.js", "dom.js", "taskdetails.js", "markdown.js","ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
             Process process;
             try { process = Process.Start(info)!; }

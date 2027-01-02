@@ -69,6 +69,11 @@ that the branch grew.
   `pool status` shows `waits for a test slot` with the minutes, and the wait does not count against the task's hours or a
   command's time limit. Its own test projects still run in parallel once it has the slot, and a cancelled, failed or timed-out
   gate releases it. A test project that takes over twice its median writes a slow-step line with the CPU and memory readings.
+- A full test run that an agent starts (the configured test command, or a `dotnet test` without `--filter`) takes a slot of the
+  same limit (ADR 0343). It waits before the command starts, so the wait uses up neither the command's timeout nor the agent's
+  `timeoutMinutes` nor the task's hours, and its pool slot shows `waits for a test slot` too. A filtered run never waits. When no
+  slot can be had (nobody answers, or after 6 hours), the run starts without one. `test-slot-log.txt` in the agent's run folder
+  has one line for each full test run.
 - One exception to that limit (ADR 0290): the run of only the new and changed tests on the old code (`gate-basetests`) with at
   most 5 test classes takes an extra slot of its own, so one more test step may run than the limit says, and it does not wait
   behind a full test step. At most one such run holds the extra slot in a workspace. A run there counts at once only when it
@@ -103,7 +108,8 @@ The implementer and the reviewer are then denied the configured test command and
 `dotnet test --filter FullyQualifiedName~<TestClass>` is allowed. The gate still runs the tests, in the scope of
 `gate.scope`. Off by default (ADR 0068, ADR 0093).
 
-Also without the setting: after three unfiltered test runs of about 10 minutes in one implementer run, further ones are
+Also without the setting: a full test run of an agent waits for a test slot of the machine (`gate.maxConcurrentTestSteps`, see
+above), and after three unfiltered test runs of about 10 minutes in one implementer run, further ones are
 denied. A run stopped by `roles.<role>.timeoutMinutes` keeps its last tool calls and the worktree's diff stat in its
 error; when it ended repeating the test suite it has the kind `TestLoop`, and the task's next implementer prompt asks
 for filtered tests only.

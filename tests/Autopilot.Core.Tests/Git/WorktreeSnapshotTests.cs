@@ -1,0 +1,457 @@
+using Autopilot.Core.Git;
+using static Autopilot.Core.Tests.Pipeline.GreenTestStepTests;
+
+namespace Autopilot.Core.Tests.Git;
+
+/// <summary>What a reviewer leaves uncommitted is undone, and nothing that was there before is lost.</summary>
+public sealed class WorktreeSnapshotTests : IDisposable
+{
+    private readonly Repo _repo = new();
+    private readonly string _outside = Directory.CreateTempSubdirectory("autopilot-outside-").FullName;
+    private int _pauses;
+    private Action _onPause = () => { };
+
+    private GitClient Git => new(_repo.Root)
+    {
+        FolderRetry = new LockedFolderRetry
+        {
+            Attempts = 3,
+            Delay = (_, _) =>
+            {
+                _pauses++;
+                _onPause();
+                return Task.CompletedTask;
+            },
+            ShutdownBuildServers = (_, _) => Task.CompletedTask,
+        },
+    };
+
+    public void Dispose()
+    {
+        if (Directory.Exists(Full("held")))
+        {
+            SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        _repo.Dispose();
+        Directory.Delete(_outside, recursive: true);
+    }
+
+    private string Full(string path) => Path.Combine([_repo.Root, .. path.Split('/')]);
+
+    private void SetMode(string path, UnixFileMode mode)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Full(path), mode);
+        }
+    }
+
+    private string Read(string path) => File.ReadAllText(Full(path));
+
+    private async Task<string> RunGitAsync(params string[] arguments)
+    {
+        var result = await GitClient.RunAsync(_repo.Root, arguments);
+        Assert.True(result.Succeeded, result.StandardError);
+        return result.StandardOutput.Trim();
+    }
+
+    private Task InitAsync() => _repo.InitAsync(new Dictionary<string, string>
+    {
+        [".gitignore"] = "bin/\n.env\n",
+        ["src/a.txt"] = "a\n",
+        ["src/c.txt"] = "c\n",
+        ["readme.md"] = "readme\n",
+    });
+
+    /// <summary>Takes a snapshot, lets the reviewer act and restores.</summary>
+    private async Task<WorktreeCleanup> ReviewAsync(Action reviewer, long copyLimit = WorktreeSnapshot.DefaultCopyLimit)
+    {
+        using var snapshot = await WorktreeSnapshot.TakeAsync(Git, _repo.Root, copyLimit: copyLimit);
+        reviewer();
+        return await snapshot.RestoreAsync();
+    }
+
+    [Fact]
+    public async Task A_changed_tracked_file_is_not_deleted_when_git_cannot_lock_the_index()
+    {
+        await InitAsync();
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write("src/a.txt", "changed\n");
+            _repo.Write("dist/new.js", "x");
+            _repo.Write(".git/index.lock", string.Empty);
+        });
+
+        Assert.Equal("changed\n", Read("src/a.txt"));
+        Assert.Equal(["src/a.txt"], cleanup.Stayed);
+        Assert.Equal(["dist/new.js"], cleanup.Undone);
+        Assert.Contains("index.lock", cleanup.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_tracked_file_named_like_a_git_pathspec_comes_back()
+    {
+        if (OperatingSystem.IsWindows()) return; // Windows allows no ':' in a file name.
+        await InitAsync();
+        _repo.Write(":(x)y.txt", "mine\n");
+        await RunGitAsync("add", "--all");
+        await RunGitAsync("commit", "--quiet", "-m", "odd name");
+
+        var cleanup = await ReviewAsync(() => _repo.Write(":(x)y.txt", "changed\n"));
+
+        Assert.Equal("mine\n", Read(":(x)y.txt"));
+        Assert.Equal([":(x)y.txt"], cleanup.Undone);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_folder_replaced_by_a_file_or_a_link_of_its_name_comes_back(bool link)
+    {
+        if (link && OperatingSystem.IsWindows()) return; // A link needs a privilege there.
+        await InitAsync();
+        File.WriteAllText(Path.Combine(_outside, "c.txt"), "outside\n");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            Directory.Delete(Full("src"), recursive: true);
+            if (link)
+            {
+                Directory.CreateSymbolicLink(Full("src"), _outside);
+            }
+            else
+            {
+                _repo.Write("src", "a file now");
+            }
+        });
+
+        Assert.Equal("a\n", Read("src/a.txt"));
+        Assert.Equal("c\n", Read("src/c.txt"));
+        Assert.Empty(cleanup.Stayed);
+        Assert.Equal("outside\n", File.ReadAllText(Path.Combine(_outside, "c.txt")));
+        Assert.Equal(string.Empty, await RunGitAsync("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Files_that_a_changed_or_a_new_gitignore_hides_are_removed_too()
+    {
+        await InitAsync();
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write(".gitignore", "bin/\n.env\ndist/\n");
+            _repo.Write("dist/app.js", "x");
+            _repo.Write("site/.gitignore", "out/\n");
+            _repo.Write("site/out/.gitignore", "deep/\n");
+            _repo.Write("site/out/deep/page.html", "x");
+        });
+
+        Assert.Empty(cleanup.Stayed);
+        Assert.False(Directory.Exists(Full("dist")));
+        Assert.False(Directory.Exists(Full("site")));
+        Assert.Equal(string.Empty, await RunGitAsync("status", "--porcelain"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_that_was_ignored_before_is_not_deleted_when_the_reviewer_makes_it_visible(bool staged)
+    {
+        await InitAsync();
+        _repo.Write(".env", "KEY=mine\n");
+        _repo.Write("bin/tool/cache", "cached");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write(".gitignore", "nothing\n");
+            if (staged)
+            {
+                GitClient.RunAsync(_repo.Root, ["add", "--all"]).GetAwaiter().GetResult();
+            }
+        });
+
+        Assert.Equal("KEY=mine\n", Read(".env"));
+        Assert.Equal("cached", Read("bin/tool/cache"));
+        Assert.Equal([".gitignore"], cleanup.Undone);
+        Assert.Equal(string.Empty, await RunGitAsync("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task A_path_that_cannot_be_deleted_is_named_and_the_rest_is_cleaned_with_one_round_of_retries()
+    {
+        if (OperatingSystem.IsWindows()) return; // The folder mode that refuses the deletion is a Unix one.
+        await InitAsync();
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write("held/one.txt", "x");
+            _repo.Write("held/two.txt", "x");
+            SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            _repo.Write("new.txt", "x");
+            _repo.Write("src/a.txt", "changed\n");
+        });
+
+        Assert.Equal(["held/one.txt", "held/two.txt"], cleanup.Stayed.Order(StringComparer.Ordinal));
+        Assert.Contains("held/one.txt", cleanup.Line, StringComparison.Ordinal);
+        Assert.False(File.Exists(Full("new.txt")));
+        Assert.Equal("a\n", Read("src/a.txt"));
+        Assert.Equal(2, _pauses);
+    }
+
+    [Fact]
+    public async Task A_path_that_is_released_during_the_retries_is_deleted()
+    {
+        if (OperatingSystem.IsWindows()) return; // The folder mode that refuses the deletion is a Unix one.
+        await InitAsync();
+        _onPause = () => SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write("held/one.txt", "x");
+            SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        });
+
+        Assert.Empty(cleanup.Stayed);
+        Assert.False(Directory.Exists(Full("held")));
+        Assert.Equal(1, _pauses);
+    }
+
+    [Fact]
+    public async Task A_repository_the_reviewer_made_is_deleted_and_its_links_are_not_followed()
+    {
+        await InitAsync();
+        var kept = Path.Combine(_outside, "kept.txt");
+        File.WriteAllText(kept, "outside");
+        File.SetAttributes(kept, FileAttributes.ReadOnly);
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            Directory.CreateDirectory(Full("clone"));
+            GitClient.RunAsync(Full("clone"), ["init", "--quiet"]).GetAwaiter().GetResult();
+            _repo.Write("clone/read-only.txt", "x");
+            File.SetAttributes(Full("clone/read-only.txt"), FileAttributes.ReadOnly);
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateSymbolicLink(Full("clone/link"), _outside);
+            }
+        });
+
+        var stillReadOnly = File.GetAttributes(kept).HasFlag(FileAttributes.ReadOnly);
+        File.SetAttributes(kept, FileAttributes.Normal);
+        Assert.Equal(["clone/"], cleanup.Undone);
+        Assert.False(Directory.Exists(Full("clone")));
+        Assert.True(stillReadOnly);
+        Assert.Equal("outside", File.ReadAllText(kept));
+    }
+
+    [Fact]
+    public async Task A_folder_with_earlier_files_stays_when_the_reviewer_makes_it_a_repository()
+    {
+        await InitAsync();
+        _repo.Write("notes/mine.txt", "mine");
+
+        var cleanup = await ReviewAsync(() => GitClient.RunAsync(Full("notes"), ["init", "--quiet"]).GetAwaiter().GetResult());
+
+        Assert.Equal("mine", Read("notes/mine.txt"));
+        Assert.Equal(["notes/"], cleanup.Stayed);
+    }
+
+    [Fact]
+    public async Task Install_folders_are_left_out_of_the_snapshot_and_of_the_cleanup()
+    {
+        await InitAsync();
+        _repo.Write("web/node_modules/lib/index.js", "0123456789");
+        _repo.Write("notes.txt", "mine");
+
+        // The limit has room for notes.txt only, so a counted install folder would leave it without a copy.
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write("web/node_modules/lib/index.js", "changed");
+            _repo.Write("web/node_modules/lib/new.js", "x");
+            _repo.Write("notes.txt", "changed");
+        }, copyLimit: 4);
+
+        Assert.Equal("mine", Read("notes.txt"));
+        Assert.Equal(["notes.txt"], cleanup.Undone);
+        Assert.Empty(cleanup.Stayed);
+        Assert.Equal("changed", Read("web/node_modules/lib/index.js"));
+        Assert.True(File.Exists(Full("web/node_modules/lib/new.js")));
+    }
+
+    [Fact]
+    public async Task A_moved_file_that_was_too_large_to_copy_is_not_deleted_and_is_named()
+    {
+        await InitAsync();
+        _repo.Write("data.bin", "0123456789");
+        _repo.Write("more.bin", "0123456789");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            File.Move(Full("data.bin"), Full("moved.bin"));
+            File.Move(Full("more.bin"), Full("src/a.txt"), overwrite: true);
+        }, copyLimit: 4);
+
+        Assert.Equal("0123456789", Read("moved.bin"));
+        Assert.Equal("0123456789", Read("src/a.txt"));
+        Assert.Equal(["data.bin", "more.bin", "moved.bin", "src/a.txt"], cleanup.Stayed.Order(StringComparer.Ordinal));
+        Assert.Contains("could not be copied", cleanup.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unreadable_file_and_a_dangling_link_do_not_stop_the_cleanup()
+    {
+        if (OperatingSystem.IsWindows()) return; // File modes and links without a privilege are Unix ones.
+        await InitAsync();
+        _repo.Write("secret.txt", "mine");
+        SetMode("secret.txt", UnixFileMode.None);
+        File.CreateSymbolicLink(Full("dangling"), "nowhere");
+
+        var cleanup = await ReviewAsync(() => _repo.Write("dist/new.js", "x"));
+
+        SetMode("secret.txt", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert.Equal(["dist/new.js"], cleanup.Undone);
+        Assert.Empty(cleanup.Stayed);
+        Assert.Equal("mine", Read("secret.txt"));
+        Assert.Equal("nowhere", new FileInfo(Full("dangling")).LinkTarget);
+    }
+
+    [Fact]
+    public async Task What_was_uncommitted_before_the_review_is_as_it_was()
+    {
+        await InitAsync();
+        _repo.Write("src/a.txt", "edited by the task\n");
+        File.Delete(Full("src/c.txt"));
+        _repo.Write("notes/new.txt", "new\n");
+        _repo.Write("notes/gone.txt", "gone\n");
+        _repo.Write("untouched.txt", "untouched\n");
+        _repo.Write("staged.txt", "staged\n");
+        await RunGitAsync("add", "staged.txt");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            _repo.Write("src/a.txt", "reviewer\n");
+            _repo.Write("src/c.txt", "reviewer\n");
+            Directory.Delete(Full("notes"), recursive: true);
+            _repo.Write("notes", "a file now");
+            _repo.Write("staged.txt", "reviewer\n");
+        });
+
+        Assert.Equal("edited by the task\n", Read("src/a.txt"));
+        Assert.False(File.Exists(Full("src/c.txt")));
+        Assert.Equal("new\n", Read("notes/new.txt"));
+        Assert.Equal("gone\n", Read("notes/gone.txt"));
+        Assert.Equal("untouched\n", Read("untouched.txt"));
+        Assert.Equal("staged\n", Read("staged.txt"));
+        Assert.Empty(cleanup.Stayed);
+        Assert.DoesNotContain("untouched.txt", cleanup.Undone);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Full(".git"), "autopilot-snapshot-*"));
+    }
+
+    [Fact]
+    public async Task A_deleted_tracked_file_comes_back_and_staged_changes_are_undone()
+    {
+        await InitAsync();
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            File.Delete(Full("readme.md"));
+            _repo.Write("src/a.txt", "changed\n");
+            _repo.Write("dist/new.js", "x");
+            GitClient.RunAsync(_repo.Root, ["add", "--all"]).GetAwaiter().GetResult();
+            GitClient.RunAsync(_repo.Root, ["rm", "--cached", "--quiet", "src/c.txt"]).GetAwaiter().GetResult();
+        });
+
+        Assert.Equal("readme\n", Read("readme.md"));
+        Assert.Equal("a\n", Read("src/a.txt"));
+        Assert.Equal("c\n", Read("src/c.txt"));
+        Assert.False(Directory.Exists(Full("dist")));
+        Assert.Empty(cleanup.Stayed);
+        Assert.Equal(string.Empty, await RunGitAsync("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Earlier_files_come_back_as_what_they_were_and_never_through_a_link()
+    {
+        if (OperatingSystem.IsWindows()) return; // File modes and links without a privilege are Unix ones.
+        await InitAsync();
+        const UnixFileMode Script = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite;
+        var target = Path.Combine(_outside, "target.txt");
+        File.WriteAllText(target, "outside");
+        _repo.Write("run.sh", "echo\n");
+        SetMode("run.sh", Script);
+        _repo.Write("mode.sh", "echo\n");
+        SetMode("mode.sh", Script);
+        _repo.Write("plain.txt", "mine");
+        _repo.Write("tools/inner.txt", "mine");
+        File.CreateSymbolicLink(Full("link"), "src/a.txt");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            File.Delete(Full("run.sh"));
+            SetMode("mode.sh", UnixFileMode.UserRead);
+            File.Delete(Full("plain.txt"));
+            File.CreateSymbolicLink(Full("plain.txt"), target);
+            Directory.Delete(Full("tools"), recursive: true);
+            Directory.CreateSymbolicLink(Full("tools"), _outside);
+            File.Delete(Full("link"));
+            _repo.Write("link", "a file now");
+        });
+
+        Assert.Equal(Script, File.GetUnixFileMode(Full("run.sh")));
+        Assert.Equal(Script, File.GetUnixFileMode(Full("mode.sh")));
+        Assert.Null(new FileInfo(Full("plain.txt")).LinkTarget);
+        Assert.Equal("mine", Read("plain.txt"));
+        Assert.Null(new FileInfo(Full("tools")).LinkTarget);
+        Assert.Equal("mine", Read("tools/inner.txt"));
+        Assert.Equal("src/a.txt", new FileInfo(Full("link")).LinkTarget);
+        Assert.Equal("a\n", Read("src/a.txt"));
+        Assert.Equal("outside", File.ReadAllText(target));
+        Assert.Equal([target], Directory.EnumerateFileSystemEntries(_outside));
+        Assert.Empty(cleanup.Stayed);
+    }
+
+    [Fact]
+    public async Task An_earlier_file_that_cannot_be_put_back_is_named_and_its_copy_is_kept()
+    {
+        await InitAsync();
+        _repo.Write("notes.txt", "mine");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            File.Delete(Full("notes.txt"));
+            _repo.Write("notes.txt/node_modules/lib.js", "x");
+        });
+
+        Assert.Equal(["notes.txt"], cleanup.Stayed);
+        Assert.NotNull(cleanup.Copies);
+        Assert.Contains(cleanup.Copies, cleanup.Line, StringComparison.Ordinal);
+        Assert.Equal("mine", File.ReadAllText(Assert.Single(Directory.EnumerateFiles(cleanup.Copies))));
+    }
+
+    [Fact]
+    public async Task Nothing_is_undone_after_HEAD_moved_because_work_of_the_task_may_look_new()
+    {
+        await InitAsync();
+        _repo.Write("work.txt", "the task's work\n");
+        await RunGitAsync("add", "--all");
+        await RunGitAsync("commit", "--quiet", "-m", "work");
+
+        var cleanup = await ReviewAsync(() => GitClient.RunAsync(_repo.Root, ["reset", "--quiet", "HEAD~1"]).GetAwaiter().GetResult());
+
+        Assert.Equal("the task's work\n", Read("work.txt"));
+        Assert.Contains("HEAD moved", cleanup.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_log_line_names_ten_paths_at_most_and_stays_one_line()
+    {
+        var many = Enumerable.Range(1, 12).Select(n => $"f{n}").ToList();
+
+        var line = new WorktreeCleanup(many, ["a\nb\r\u2028c"], "git said\nno", null).Line;
+
+        Assert.Equal("removed or restored: f1, f2, f3, f4, f5, f6, f7, f8, f9, f10 and 2 more; not undone, so the next commit may contain it: a\\nb\\r\\u2028c; git said\\nno", line);
+        Assert.Null(new WorktreeCleanup([], [], null, null).Line);
+    }
+}

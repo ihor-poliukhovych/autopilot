@@ -15,6 +15,21 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public required string HookCommand { get; init; }
 
+    /// <summary>
+    /// Command line that starts the hook after a shell command, without the policy argument: it only records that the command
+    /// ended, so its test slot is freed at once (ADR 0343). Null: no such hook, and the next tool call frees the slot.
+    /// </summary>
+    public string? PostHookCommand { get; init; }
+
+    /// <summary>The test slots of the machine that a full test run of an agent takes (ADR 0343). Null: such runs are not limited.</summary>
+    public Autopilot.Core.Facts.GateTestSlots? TestSlots { get; init; }
+
+    /// <summary>How many test slots there are (<c>gate.maxConcurrentTestSteps</c>).</summary>
+    public int MaxConcurrentTestSteps { get; init; } = 1;
+
+    /// <summary>The clock of the run's time limit. For tests.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>The root of the workspace in use; the policy guards the projects' own files in it. Null: the default one.</summary>
     public string? WorkspaceRoot { get; init; }
 
@@ -35,7 +50,8 @@ public sealed record ClaudeCodeRunnerOptions
 
     /// <summary>
     /// Seconds Claude Code waits for one hook call. Claude Code lets a call go ahead when its hook times
-    /// out, so this is generous: a cold start of the hook must never run into it.
+    /// out, so this is generous: a cold start of the hook must never run into it. In a run with test slots the longest wait for a
+    /// slot is added to it (ADR 0343).
     /// </summary>
     public int HookTimeoutSeconds { get; init; } = 120;
 

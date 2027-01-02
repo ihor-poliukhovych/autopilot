@@ -21,6 +21,25 @@ public static class TestRunGuard
     private sealed record State(int Slow, DateTimeOffset? Started);
 
     /// <summary>
+    /// The test run that <see cref="Check"/> recorded starts only now: it waited for a test slot, and the wait is not its time
+    /// (ADR 0343).
+    /// </summary>
+    public static void StartsNow(string stateFile, DateTimeOffset now)
+    {
+        try
+        {
+            if (File.Exists(stateFile) && JsonSerializer.Deserialize<State>(File.ReadAllText(stateFile)) is { Started: not null } state)
+            {
+                File.WriteAllText(stateFile, JsonSerializer.Serialize(state with { Started = now }));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // Like the check itself: a state that cannot be used never stops a run.
+        }
+    }
+
+    /// <summary>
     /// Records one tool call and returns the reason to deny it, or null. <paramref name="allowed"/> says whether the other
     /// checks let the call through: only such a call runs and is timed. Fails open when the state cannot be read or written.
     /// </summary>
