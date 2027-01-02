@@ -517,11 +517,12 @@ public sealed class AssertionShapeTests : IDisposable
             + "const server = vi.fn(async (path: string, options?: RequestInit): Promise<Response> => {\n"
             + "  if (path === '/api/v1/a') return world.a === null ? json({}, 503) : json({ items: world.a })\n"
             + "  if (path === '/api/v1/b') return world.b === null ? json({}, 503) : json({ items: world.b })\n"
-            + "  return json({}, 404)\n})\n\n"
+            + "  return json({}, 404)\n})\n  .mockResolvedValueOnce(json({}, 503))\n\n"
             + "test('one', async () => {\n  const r = await load()\n  expect(r).toBe(1)\n  expect(r).not.toBeNull()\n})\n";
         var added = "  if (path === '/api/v1/new') return world.check === null ? json({}, 503) : json(world.check)\n";
 
-        // Without semicolons the body of an arrow helper ends with its statement, not with the file: json asserts nothing.
+        // Without semicolons the body of an arrow helper ends with its statement, not with the file: json asserts nothing. Else the
+        // chained call is an assertion, its statement takes in the whole stub, and the added line changes it.
         Assert.Empty(AssertionStatements.Helpers(before, path, new AssertionStatements.Reading(new System.Text.RegularExpressions.Regex(@"\bexpect\s*\("))));
 
         var grown = Check(before, "  if (path === '/api/v1/b')", added + "  if (path === '/api/v1/b')", path);
