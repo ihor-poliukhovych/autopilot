@@ -36,6 +36,8 @@ public sealed partial class PoolRunner
         private HashSet<string> otherRelease = null!;
         private HashSet<string> closedDeps = null!;
         private HashSet<string> staleParks = null!;
+        // The merge events read once in the current scheduling pass; null until a parked candidate needs them.
+        private IReadOnlyDictionary<string, DateTimeOffset>? passMerges;
         private System.Collections.Concurrent.ConcurrentBag<Task> deliveries = null!;
         private List<ImplementResult> done = null!;
         private List<ImplementResult> rejected = null!;

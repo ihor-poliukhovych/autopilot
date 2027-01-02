@@ -175,7 +175,12 @@ public sealed partial class PoolRunner
 
                             // Merged or published, the task is not parked any more: an old parked entry left here would hide
                             // the published branch from the next run.
-                            state?.RemoveParked(doneId);
+                            // An entry written during the run (a person's undo of the master's answer) is newer and stays.
+                            if (state is not null && state.Parked().FirstOrDefault(p => p.WorkItemId == doneId) is { } oldEntry && oldEntry.ParkedAt < doneStarted)
+                            {
+                                state.RemoveParked(doneId);
+                            }
+
                             parkedBehind.Remove(doneId);
 
                             // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.

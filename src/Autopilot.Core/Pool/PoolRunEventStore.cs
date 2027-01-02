@@ -10,7 +10,7 @@ public sealed record PoolRunEventRecord(string RunId, DateTimeOffset At, PoolRun
 /// writes it on every event and reads only that project's events (rows without a project are hidden); without one it
 /// reads every event of the workspace.
 /// </summary>
-public sealed class PoolRunEventStore(Workspace.Workspace workspace, string? projectKey = null)
+public class PoolRunEventStore(Workspace.Workspace workspace, string? projectKey = null)
 {
     // " AND project_key = $pk" when scoped, else nothing; each query below has a WHERE clause already.
     private string Scope => projectKey is null ? string.Empty : " AND project_key = $pk";
@@ -75,7 +75,7 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace, string? pro
     /// When each task last got a <see cref="PoolRunEvent.TaskMerged"/> event, in any run. The pool records it also for a task
     /// that is only published and waits for a person to merge it.
     /// </summary>
-    public IReadOnlyDictionary<string, DateTimeOffset> LatestMerges() =>
+    public virtual IReadOnlyDictionary<string, DateTimeOffset> LatestMerges() =>
         Query("WHERE event = $e AND task_id IS NOT NULL" + Scope, PoolRunEvent.TaskMerged)
             .GroupBy(e => e.TaskId!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Max(e => e.At), StringComparer.Ordinal);

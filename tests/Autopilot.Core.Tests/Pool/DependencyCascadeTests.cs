@@ -62,13 +62,26 @@ public sealed class DependencyCascadeTests : IDisposable
                 Master = _master,
                 Tasks = _tasks,
                 State = _state,
-                Events = new PoolRunEventStore(_workspace, "demo"),
+                Events = _eventStore ?? new PoolRunEventStore(_workspace, "demo"),
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 Wait = (_, _) => Task.CompletedTask,
                 Jitter = () => 0,
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
+
+    private PoolRunEventStore? _eventStore;
+
+    private sealed class CountingEvents(Ws workspace) : PoolRunEventStore(workspace, "demo")
+    {
+        public int MergeReads;
+
+        public override IReadOnlyDictionary<string, DateTimeOffset> LatestMerges()
+        {
+            Interlocked.Increment(ref MergeReads);
+            return base.LatestMerges();
+        }
+    }
 
     private IEnumerable<string> Started => _log.Where(l => l.StartsWith("start ", StringComparison.Ordinal)).Select(l => l[6..]);
 
@@ -671,6 +684,66 @@ public sealed class DependencyCascadeTests : IDisposable
 
         Assert.Contains("2", Started);
         Assert.Contains("3", Started);
+    }
+
+    [Fact]
+    public async Task An_answer_undone_while_its_task_runs_stays_parked_and_an_older_entry_is_removed_when_the_run_is_published()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/1/**"], []);
+        _tasks.Infos["7"] = new PoolTaskInfo("Seven", string.Empty, ["src/7/**"], []);
+        _state.Park("7", null, "parked before the run", _clock.GetUtcNow().AddHours(-1), ParkCode.AssertionChanges);
+        _pool.Add("1");
+        _pool.Add("7");
+
+        await RunAsync(id =>
+        {
+            if (id == "1")
+            {
+                _clock.Advance(TimeSpan.FromMinutes(1));
+                _state.Park("1", null, "The answer given in Autopilot mode was undone; a person answers this question", _clock.GetUtcNow(), ParkCode.AnswerUndone);
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.Contains(_state.Parked(), p => p.WorkItemId == "1");
+        Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId == "7");
+    }
+
+    [Fact]
+    public async Task The_merge_events_are_read_once_in_a_pass_even_with_a_parked_chain()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        var events = new CountingEvents(_workspace);
+        _eventStore = events;
+        _tasks.Infos["4"] = new PoolTaskInfo("Four", string.Empty, ["src/4/**"], ["2"]);
+        _state.Park("1", null, "A test assertion changed.", _clock.GetUtcNow().AddHours(-2), ParkCode.AssertionChanges);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("3");
+        _pool.Add("4");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(Started);
+        Assert.Equal(1, events.MergeReads);
+    }
+
+    [Fact]
+    public async Task A_dependent_of_a_task_parked_behind_a_published_task_waits_and_is_not_parked_as_a_cycle()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/1/**"], []);
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("1");
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["1"], Started);
+        Assert.DoesNotContain(_state.Parked(), p => p.WorkItemId == "3");
+        Assert.Equal(["3"], _pool.List().Select(e => e.WorkItemId));
     }
 
     [Fact]
