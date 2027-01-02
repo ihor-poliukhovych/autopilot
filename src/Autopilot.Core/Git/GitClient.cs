@@ -1047,7 +1047,22 @@ public sealed partial class GitClient
                 await ForgetMergeAsync(worktreePath, ct).ConfigureAwait(false);
             }
 
-            return (await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false), null);
+            // A marker means Autopilot was killed during a review: what a reviewer left is not the task's work, and is never
+            // saved silently. Losing work is worse, so it is still committed, named in the log and in the commit.
+            var interrupted = await ReviewMarker.ReadAsync(worktreePath, ct).ConfigureAwait(false);
+            if (interrupted is { Leftovers.Count: > 0 })
+            {
+                (var notice, message) = ReviewMarker.Describe(worktreePath, interrupted.Value.Leftovers, message);
+                (warn ?? (text => System.Diagnostics.Trace.TraceWarning(text))).Invoke(notice);
+            }
+
+            var commit = await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false);
+            if (interrupted is not null)
+            {
+                ReviewMarker.Delete(interrupted.Value.File);
+            }
+
+            return (commit, null);
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
         {

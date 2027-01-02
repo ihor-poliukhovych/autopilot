@@ -28,11 +28,12 @@ public sealed class RunLeftovers(GitClient git, AutopilotConfig config, Func<IRe
         }
 
         var saved = false;
+        var notices = new List<string>();
         foreach (var worktree in await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false))
         {
             // When the edits cannot be committed this throws and the folder stays, so nothing is lost.
             await git.RemoveStaleIndexLockAsync(worktree, ct).ConfigureAwait(false);
-            var (commit, error) = await git.TrySaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(commitStyle, workItemId), ct).ConfigureAwait(false);
+            var (commit, error) = await git.TrySaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(commitStyle, workItemId), ct, notices.Add).ConfigureAwait(false);
             if (error is not null)
             {
                 throw new GitException($"The unfinished work in {worktree} could not be committed: {error}");
@@ -42,13 +43,15 @@ public sealed class RunLeftovers(GitClient git, AutopilotConfig config, Func<IRe
             await git.RemoveWorktreeAsync(worktree, ct).ConfigureAwait(false);
         }
 
+        // What a review that was cut off left is committed with the work, so the sentence names it.
+        var noticed = string.Concat(notices.Select(n => " " + n + "."));
         foreach (var name in baseBranches())
         {
             var baseRef = await git.ResolveBranchAsync(name, ct).ConfigureAwait(false);
             if (baseRef is not null && await git.IsAncestorAsync(branch, baseRef.Ref, ct).ConfigureAwait(false))
             {
                 await git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
-                return $"Removed the branch {branch} left over from an earlier run that did not finish; it held nothing that {name} lacks.";
+                return $"Removed the branch {branch} left over from an earlier run that did not finish; it held nothing that {name} lacks.{noticed}";
             }
         }
 
@@ -59,7 +62,7 @@ public sealed class RunLeftovers(GitClient git, AutopilotConfig config, Func<IRe
             {
                 await git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
                 var edits = saved ? " (with the edits it had not committed)" : string.Empty;
-                return $"Kept the branch {branch} left over from an earlier run as {kept}{edits}.";
+                return $"Kept the branch {branch} left over from an earlier run as {kept}{edits}.{noticed}";
             }
         }
     }

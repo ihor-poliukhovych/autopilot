@@ -8,9 +8,11 @@ namespace Autopilot.Core.Git;
 /// back. Used around a reviewer run, because a reviewer only reads. Losing work is worse than leaving a file behind, so a
 /// path that cannot be undone safely stays and is named in the result.
 /// <para>
-/// Not covered: a commit made since (when HEAD moved nothing is undone), a killed Autopilot process (nothing runs then),
-/// and ignored files and install folders (they are not committed). What was staged before gets its content back, but the
-/// staged state may be lost.
+/// Not covered: a commit made since (when HEAD moved nothing is undone), a killed Autopilot process (nothing runs then; a
+/// marker in git's folder of the worktree tells the next "save unfinished work" commit to name what the reviewer left),
+/// and ignored files and install folders (they are not committed). An ignored file that the reviewer moved is moved back
+/// (<see cref="IgnoredFiles"/>); when one is gone and not found, no file is deleted or replaced. One that was changed where it
+/// is stays changed. What was staged before gets its content back, but the staged state may be lost.
 /// </para>
 /// </summary>
 public sealed class WorktreeSnapshot : IDisposable
@@ -31,7 +33,10 @@ public sealed class WorktreeSnapshot : IDisposable
     private readonly Dictionary<string, Before> _before = new(StringComparer.Ordinal);
 
     // Every path that was there and not committed, ignored ones included: never deleted as a new file.
-    private readonly HashSet<string> _known = new(StringComparer.FromComparison(NameComparison));
+    private readonly KnownPaths _known = new(NameComparison);
+
+    private readonly IgnoredFiles _ignored;
+    private string? _marker;
     private bool _keepCopies;
     private bool _lockGivenUp;
     private string? _why;
@@ -43,6 +48,7 @@ public sealed class WorktreeSnapshot : IDisposable
         _head = head;
         _copies = copies;
         _files = new WorktreeFiles(worktree);
+        _ignored = new IgnoredFiles(_files);
     }
 
     /// <summary>How a path looked, and the copy of its content when it was a file that could be copied.</summary>
@@ -62,12 +68,19 @@ public sealed class WorktreeSnapshot : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 snapshot._known.Add(path);
-                if (code != "!!" && !snapshot._before.ContainsKey(path))
+                if (code == "!!")
+                {
+                    snapshot._ignored.Add(path);
+                }
+                else if (!snapshot._before.ContainsKey(path))
                 {
                     snapshot._before[path] = snapshot.Record(path, ref copyLimit);
                 }
             }
 
+            // A kill during the review leaves this behind: the next save of unfinished work reads it.
+            snapshot._marker = await ReviewMarker.LocateAsync(worktree, ct).ConfigureAwait(false);
+            ReviewMarker.Write(snapshot._marker, snapshot._known);
             return snapshot;
         }
         catch
@@ -105,6 +118,17 @@ public sealed class WorktreeSnapshot : IDisposable
                     break;
                 }
 
+                // A file that is an earlier ignored one goes back first: what is undone below would delete or replace it.
+                _ignored.MoveBack([.. fresh, .. lost.Select(b => b.Key)]);
+                fresh.RemoveAll(_ignored.Kept.Contains);
+                lost.RemoveAll(b => _ignored.Kept.Contains(b.Key));
+                var missing = inDoubt ? [] : await _ignored.MissingAsync(async () => (await StatusAsync(_worktree, "--ignored=matching", ct).ConfigureAwait(false)).Where(e => e.Code == "!!").Select(e => e.Path)).ConfigureAwait(false);
+                if (missing.Count > 0)
+                {
+                    inDoubt = true;
+                    _why = $"ignored files that were there before are gone ({WorktreeCleanup.Names(missing)}), so no file was deleted or replaced; each may be one of: {WorktreeCleanup.Names([.. fresh, .. lost.Select(b => b.Key)])}";
+                }
+
                 // New files go before anything comes back: one named like a folder is in the way of what was in that folder.
                 await UndoAsync(fresh, now.Where(e => e.Code != "??").Select(e => e.Path).ToHashSet(StringComparer.Ordinal), inDoubt, ct).ConfigureAwait(false);
                 foreach (var (path, before) in lost.Where(b => !inDoubt || _files.Look(b.Key) == WorktreeFiles.Absent))
@@ -121,12 +145,14 @@ public sealed class WorktreeSnapshot : IDisposable
         var changed = _before.Where(b => Changed(b.Key, b.Value)).ToList();
         _keepCopies = changed.Any(b => b.Value.Copy is not null);
         var stayed = now.Select(e => e.Path).Concat(changed.Select(b => b.Key)).ToHashSet(StringComparer.Ordinal);
-        return new WorktreeCleanup([.. tried.Where(p => !stayed.Contains(p) && (_before.ContainsKey(p) || !WasThere(p)))], [.. stayed], _why, _keepCopies ? _copies : null);
+        var why = _ignored.Notes.Count == 0 ? _why : string.Join("; ", _ignored.Notes.Take(5).Append(_ignored.Notes.Count > 5 ? $"and {_ignored.Notes.Count - 5} more ignored files like these" : null).Append(_why).Where(t => t is not null));
+        return new WorktreeCleanup([.. tried.Where(p => !stayed.Contains(p) && (_before.ContainsKey(p) || !WasThere(p)))], [.. stayed], why, _keepCopies ? _copies : null);
     }
 
     /// <summary>Deletes the copies, unless one of them is the only one with the earlier content.</summary>
     public void Dispose()
     {
+        ReviewMarker.Delete(_marker);
         try
         {
             if (!_keepCopies)
@@ -199,7 +225,20 @@ public sealed class WorktreeSnapshot : IDisposable
         }, ct).ConfigureAwait(false);
 
         // git deletes whatever is in the way of a checkout, so a path is left alone when a file that stays is in its way.
-        bool IsFree(string path) => !_files.InTheWay(path) && (inDoubt ? _files.Look(path) == WorktreeFiles.Absent : inHead[path] == "commit" || !_files.HoldsFiles(path));
+        bool IsFree(string path)
+        {
+            try
+            {
+                return !_files.InTheWay(path) && (inDoubt ? _files.Look(path) == WorktreeFiles.Absent : inHead[path] == "commit" || !_files.HoldsFiles(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A folder that cannot be read is not known to be free: this path stays, the others are still restored.
+                _why ??= ex.Message;
+                return false;
+            }
+        }
+
         foreach (var part in paths.Where(p => inHead.ContainsKey(p) && IsFree(p)).Chunk(50))
         {
             await TryAsync(() => ChangeAsync(["checkout", "--quiet", _head, "--", .. part], ct), ct).ConfigureAwait(false);
@@ -223,8 +262,7 @@ public sealed class WorktreeSnapshot : IDisposable
     }
 
     // True for a path that was there: itself, below a folder git names as one path, or a folder with such a path inside.
-    private bool WasThere(string path) =>
-        _known.Contains(path) || _known.Any(k => (k.EndsWith('/') && path.StartsWith(k, NameComparison)) || (path.EndsWith('/') && k.StartsWith(path, NameComparison)));
+    private bool WasThere(string path) => _known.Covers(path);
 
     private bool Deleted(string path, ref Exception? failure)
     {
@@ -266,7 +304,8 @@ public sealed class WorktreeSnapshot : IDisposable
     {
         try
         {
-            await (_lockGivenUp ? operation() : _git.FolderRetry.RunAsync(_worktree, _git.RepositoryPath, operation, ct)).ConfigureAwait(false);
+            // Only a file that another process holds is retried; a refusal for lack of rights does not shut the build servers down.
+            await (_lockGivenUp ? operation() : _git.FolderRetry.RunAsync(_worktree, _git.RepositoryPath, operation, ct, LockedFolderRetry.IsHeldFile)).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
@@ -282,7 +321,8 @@ public sealed class WorktreeSnapshot : IDisposable
     private static async Task<string> HeadAsync(string worktree, CancellationToken ct) =>
         (await GitAsync(worktree, ["rev-parse", "--verify", "HEAD"], ct).ConfigureAwait(false)).Trim();
 
-    private static async Task<List<(string Code, string Path)>> StatusAsync(string worktree, string ignored, CancellationToken ct) =>
+    /// <summary>What git calls uncommitted, each file on its own and install folders left out.</summary>
+    internal static async Task<List<(string Code, string Path)>> StatusAsync(string worktree, string ignored, CancellationToken ct) =>
         [.. Split(await GitAsync(worktree,
             ["status", "--porcelain", "-z", "--no-branch", "--no-renames", "--untracked-files=all", ignored, "--", ".",
                 .. GitClient.InstallFolderPathspecs.Select(p => p.Replace(":(glob)", ":(exclude,glob)", StringComparison.Ordinal))], ct).ConfigureAwait(false))
@@ -300,6 +340,6 @@ public sealed class WorktreeSnapshot : IDisposable
         }
 
         var message = $"git {arguments.First(a => !a.StartsWith('-'))} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}";
-        throw LockedFolderRetry.LooksLocked(result.StandardError) ? new IOException(message) : new GitException(message);
+        throw LockedFolderRetry.LooksHeld(result.StandardError) ? new IOException(message) : new GitException(message);
     }
 }

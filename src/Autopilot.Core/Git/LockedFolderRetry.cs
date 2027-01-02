@@ -43,11 +43,27 @@ public sealed class LockedFolderRetry
     public static bool IsLock(Exception ex) => ex is IOException and not DirectoryNotFoundException and not FileNotFoundException or UnauthorizedAccessException;
 
     /// <summary>
+    /// Like <see cref="IsLock"/>, without a refusal for lack of rights (<see cref="UnauthorizedAccessException"/>) where that is
+    /// known to be no lock: no retry helps it. On Windows a file in use, such as a loaded DLL, gives the same error, so it counts there.
+    /// </summary>
+    public static bool IsHeldFile(Exception ex) => IsHeldFile(ex, OperatingSystem.IsWindows());
+
+    internal static bool IsHeldFile(Exception ex, bool windows) => IsLock(ex) && (windows || ex is not UnauthorizedAccessException);
+
+    /// <summary>The same rule for git's error text: git says "Permission denied" for both, and only on Windows it can be a file in use.</summary>
+    public static bool LooksHeld(string gitError) => LooksHeld(gitError, OperatingSystem.IsWindows());
+
+    internal static bool LooksHeld(string gitError, bool windows) =>
+        LooksLocked(gitError) && (windows || !gitError.Contains("Permission denied", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Runs <paramref name="operation"/>. When it throws a lock error, shuts the build servers down once, waits and tries again.
     /// After the last try the error becomes a <see cref="LockedFolderException"/> naming <paramref name="folder"/>.
+    /// <paramref name="isLock"/> says which errors count as a lock; the default is <see cref="IsLock"/>.
     /// </summary>
-    public async Task RunAsync(string folder, string runFrom, Func<Task> operation, CancellationToken ct = default)
+    public async Task RunAsync(string folder, string runFrom, Func<Task> operation, CancellationToken ct = default, Func<Exception, bool>? isLock = null)
     {
+        isLock ??= IsLock;
         var shutDown = false;
         for (var attempt = 1; ; attempt++)
         {
@@ -56,7 +72,7 @@ public sealed class LockedFolderRetry
                 await operation().ConfigureAwait(false);
                 return;
             }
-            catch (Exception ex) when (IsLock(ex) && ex is not LockedFolderException)
+            catch (Exception ex) when (isLock(ex) && ex is not LockedFolderException)
             {
                 if (attempt >= Attempts)
                 {

@@ -27,11 +27,12 @@ public sealed record WorktreeCleanup(IReadOnlyList<string> Undone, IReadOnlyList
         }
     }
 
-    private static string Names(IReadOnlyList<string> paths) =>
+    /// <summary>At most ten of the paths, each on one line.</summary>
+    internal static string Names(IReadOnlyList<string> paths) =>
         string.Join(", ", paths.Take(MaxNames).Select(OneLine)) + (paths.Count > MaxNames ? $" and {paths.Count - MaxNames} more" : string.Empty);
 
-    // A file name may contain a line break, which would start a log line of its own.
-    private static string OneLine(string text) =>
+    /// <summary>The text with its control characters escaped: a file name may contain a line break, which would start a line of its own.</summary>
+    internal static string OneLine(string text) =>
         string.Concat(text.Select(c => c switch
         {
             '\n' => "\\n",

@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 
 namespace Autopilot.Core.Git;
@@ -98,6 +99,39 @@ internal sealed class WorktreeFiles(string worktree)
             File.Delete(full);
         }
 
+        DeleteEmptyParents(full);
+    }
+
+    /// <summary>Moves a file or link to a path where nothing is, and deletes the folders that are empty then. It never overwrites.</summary>
+    public void Move(string from, string to)
+    {
+        var target = Full(to);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Move(Full(from), target, overwrite: false);
+        DeleteEmptyParents(Full(from));
+    }
+
+    /// <summary>The files and links below a folder, install folders left out. Nothing when the folder is gone or a link now.</summary>
+    public IEnumerable<string> FilesBelow(string folder)
+    {
+        if (Look(folder) != Folder)
+        {
+            return [];
+        }
+
+        var full = Full(folder);
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None, IgnoreInaccessible = true };
+        return new FileSystemEnumerable<string>(full, (ref FileSystemEntry e) => folder + Path.GetRelativePath(full, e.ToFullPath()).Replace(Path.DirectorySeparatorChar, '/'), options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory || IsLink(ref e),
+            ShouldRecursePredicate = (ref FileSystemEntry e) => !IsLink(ref e) && e.FileName is not ("node_modules" or ".venv"),
+        };
+
+        static bool IsLink(ref FileSystemEntry e) => (e.Attributes & FileAttributes.ReparsePoint) != 0;
+    }
+
+    private void DeleteEmptyParents(string full)
+    {
         try
         {
             for (var parent = Path.GetDirectoryName(full); parent is not null && parent.Length > _root.Length && !Directory.EnumerateFileSystemEntries(parent).Any(); parent = Path.GetDirectoryName(parent))
