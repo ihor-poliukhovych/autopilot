@@ -56,7 +56,8 @@ public static class MergeGate
 
     /// <summary>
     /// The warning that holds a change for a person because its added tests are in a language the .NET test command does not
-    /// run (ADR 0336), or because the filter of that command leaves out the only test class that could still prove it. The change is published as a draft, uses no retry and is never auto-merged.
+    /// run (ADR 0336), because the filter of that command leaves out the only test class that could still prove it, or because that
+    /// class failed on the base only from the environment (ADR 0346). The change is published as a draft, uses no retry and is never auto-merged.
     /// </summary>
     public const string TestsNotRunRule = "evidence.tests-not-run";
 
@@ -381,7 +382,14 @@ public static class MergeGate
                 // A class that the project's own test filter leaves out has no result there: it is no proof, and no reason to reject either.
                 var notRun = onBase.Where(r => r.Outcome == BaseTestOutcome.NotRunOnBase).Select(r => r.ClassName).Distinct(StringComparer.Ordinal).ToList();
                 var passed = onBase.Where(r => r.Outcome == BaseTestOutcome.PassesOnBase).Select(r => r.ClassName).Distinct(StringComparer.Ordinal).ToList();
-                if (notRun.Count > 0 && passed.Count > 0 && !proven)
+                var environment = onBase.Where(r => r.Outcome == BaseTestOutcome.EnvironmentOnBase).Select(r => r.ClassName).Distinct(StringComparer.Ordinal).ToList();
+                if (environment.Count > 0 && !proven)
+                {
+                    // ADR 0346: nothing is proved, and nothing is known against the change either.
+                    warnings.Add(new(TestsNotRunRule,
+                        $"These added or changed test classes failed on the base only because of the computer (the inotify limit, the limit of open files or a crashed test host), also when they were repeated: {Names(environment)}. That does not prove the change, and no other class proves it. A person must review it; it is not auto-merged."));
+                }
+                else if (notRun.Count > 0 && passed.Count > 0 && !proven)
                 {
                     // Without the class that was left out this change is rejected. One more class that never runs must not turn that into a mere warning.
                     warnings.Add(new(TestsNotRunRule,

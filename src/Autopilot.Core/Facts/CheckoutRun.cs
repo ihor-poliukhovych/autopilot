@@ -37,6 +37,16 @@ public sealed record CheckoutRun(
     /// <summary>False when one test project of an affected run reported no executed test (ADR 0296).</summary>
     public bool EveryProjectRanTests { get; init; } = true;
 
+    /// <summary>
+    /// The named cause when this run failed because of the computer it ran on, else null (ADR 0346): its test host crashed, or a test
+    /// that stands as failed met the inotify limit or the limit of open files. Such a run says nothing about the code.
+    /// </summary>
+    public string? Environment =>
+        Test is { TimedOut: true } ? null
+        : Counts.HostCrashed || (!Counts.Found && Test is { Succeeded: false } && BaseRunProof.SaysHostCrashed(Test.Output)) ? BaseRunProof.HostCrashCause
+        : Counts.FailedDetails?.FirstOrDefault(d => d.Environment is not null
+            && Counts.FailedNames?.Any(n => GateFactsCollector.SameTest(n, d.Name)) != false)?.Environment;
+
     /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
     public IReadOnlyList<string>? TestNames => Counts.Names;
 }

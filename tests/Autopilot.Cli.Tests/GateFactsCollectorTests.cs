@@ -1321,7 +1321,7 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(4, input.Tests.TestCountAfter);
     }
 
-    private static Dictionary<string, string> TwoProjectFiles() => new()
+    internal static Dictionary<string, string> TwoProjectFiles() => new()
     {
         ["result.trx"] = Trx(3, 0),
         ["src/Lib/Lib.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />",

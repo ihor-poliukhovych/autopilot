@@ -46,7 +46,8 @@ that the branch grew.
   key is a hash of the base commit, the build and test command lines and the tool
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
-  the folder to force a fresh run.
+  the folder to force a fresh run. A result with failures from the environment is never cached, and an entry of an older
+  version that holds failed tests is not used: see "A base run that failed from the environment" below.
 - Project-only base builds (ADR 0296), off by default: set `gate.baseBuildsOnlyTestProjects` to `true` to save the solution
   build on the old code. Use it only when every test project references everything its tests need. It can miss: the old code can
   count fewer tests without any failure (test cases read from the output of a project that is not referenced, or a
@@ -79,7 +80,8 @@ that the branch grew.
   assertion that waits (`Assert.True` on a wait, `Assert.InRange` on an elapsed time) still counts when only the load made it
   fail, more likely in the extra slot, because it often runs beside a full test run. A command line that the shell refuses is
   not repeated.
-  `gate-progress.txt` names the slot and the wait of every test step: `test slot: <normal|extra>, waited <n> s`.
+  `gate-progress.txt` names the slot and the wait of every test step: `test slot: <normal|extra>, waited <n> s`. For a run that does
+  not count it also names the rule and the first line of the refused message: `gate-basetests refused the run in the extra test slot: ...`.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Jest (`jest-junit`) and Vitest (`--reporter=junit`) can write the JUnit XML; its test names are read too, so a removed test is named.
   Summary text in the output is ignored, so a test that prints a fake summary changes
@@ -198,7 +200,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
 | `existingtest.loosened` / `existingtest.removed` (what counts as an assertion, ADR 0303; held or rejected as in ADR 0203 and 0285) | besides `Assert.*`, `.Should()`, `expect(...)` and the like and the helpers of the same file, these count, so a changed or removed one is reported: Moq `.VerifyAll()`, `.VerifyNoOtherCalls()`, `.VerifySet(...)`, `.VerifyGet(...)` and `.Verify(...)` with a lambda or an open bracket at the end of the line; NSubstitute `.Received(...)`, `.DidNotReceive(...)` (also the `WithAnyArgs` forms and `Received.InOrder(...)`); in a C# file that uses Moq also `.Verify()`, `Mock.Verify(...)`, `.Protected().Verify(...)` and `.Verify(...)` with `Times.` on the line, so a `service.Verify(token)` of production code is not an assertion. A C# helper that asserts and that another file of the same test project declares (the nearest folder with a `.csproj`) is followed when it is called by its plain name, on `base` or on its class. Rows of table tests (`[InlineData]`, `[TestCase]`, `[DataRow]`, `test.each`) are held too, with limits (ADR 0313). Not followed: calls through an instance, a field or a namespace, helpers of another project or package (full list in ADR 0303). These additions never take away or soften what is reported without them (the one exception: in a raw string with several `$` signs, a hole that does not end before the string's closing quotes on that line is text). Only the added readings open a hole in such a string with as many braces as there are `$` signs, so that a single `{` in a `$$"""` string is text to them; the first reading takes a single `{` as before. One more reading (ADR 0316) reads a comment, a raw string and a verbatim string with a doubled quote in a C# hole closer to how C# does. Empty files and files that are not regular files (a pipe, a device) are left out of the search for helpers and a global using. An unchanged assertion is reported as `existingtest.loosened` too when a `return`, `throw`, `catch`, `if`, `#if`, a `finally` that returns or throws, or a framework call that ends the test was added before or around it that can keep it from running or failing (ADR 0340); a person approves it per assertion, a task line does not, and with such a finding the task line approves no other assertion change of that file either. In a red test the same is `redtest.loosened`, also when the implementer names the file in its doubts. New tests, helpers, code after the last assertion and a `return` of a lambda do not count | |
 | `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too. For a .NET change with a base run (ADR 0191) a test class must also fail on the base or not build there; a class that passes on the base, or a comment-only test change, is rejected and the classes are named. The base run keeps the `--filter` of `commands.test` (`(<classes>)&(<filter>)`), so it sees only what the branch run sees; a class that this filter leaves out proves nothing and the gate warns and names it; when the classes that ran pass on the base and nothing else proves the change, it is held for a person (`evidence.tests-not-run` below). A filter that cannot be read for certain (single quotes, a backslash, a `$`, two filters) makes the base run not possible. A .NET change whose only test files with added lines are web code (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`) has no base run (ADR 0264), and so has one whose only such files are web code and Python (`evidence.tests-not-run` below); a data file, a snapshot or a `.csproj` among them is still rejected. Without a base run the added-line check stays and the gate warns. A task with the label `refactor`, set by a person (never by triage), needs no failing test; the gate names the label in a warning. `RedTestGuard.CheckExisting` (weakened, skipped or deleted assertions in existing tests) also runs in the default pipeline's gate. A changed assertion (`existingtest.loosened`) that is the gate's only finding is held for a person, not rejected: the task is parked (`AssertionChanges`) with each changed line listed, and the Inbox offers "Approve these assertion changes". It is parked whichever command ran it (`implement`, `implement --detach`, `run` or the pool), and `autopilot pool approve-assertions <id>` approves it too; `REJECTED.md` and the run message name both. After the approval the next run goes back to the gate on the held head, without the implementer. A line `Allowed assertion changes: <test file path>` in the task text approves a file up front (paths are repository-relative, comma or semicolon separated, not patterns). Approval covers the lines the person saw; further changes in a new head need a new approval (ADR 0203) | |
-| `evidence.tests-not-run` | not a finding but a warning that holds a passed change for a person ([ADR 0336](adr/0336-python-tests-in-a-dotnet-project-hold-the-change-for-a-person.md)): the test command is `dotnet test`, every test file with added lines is web code or Python, and at least one is Python, so nothing ran them. Or the test classes that ran all pass on the base, nothing else proves the change, and the filter of `commands.test` leaves out another added or changed class. Held like `security.answered-hold`: published as a draft, no retry is used, no auto-merge | |
+| `evidence.tests-not-run` | not a finding but a warning that holds a passed change for a person ([ADR 0336](adr/0336-python-tests-in-a-dotnet-project-hold-the-change-for-a-person.md)): the test command is `dotnet test`, every test file with added lines is web code or Python, and at least one is Python, so nothing ran them. Or the test classes that ran all pass on the base, nothing else proves the change, and the filter of `commands.test` leaves out another added or changed class. Or a class failed on the base only from the environment and nothing else proves the change ([ADR 0346](adr/0346-a-base-run-that-failed-from-the-environment-is-repeated-and-never-judged.md)). Held like `security.answered-hold`: published as a draft, no retry is used, no auto-merge | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
@@ -407,6 +409,24 @@ judge the change:
 
 Raise the value when a full test run on a loaded machine needs more than 30 minutes. `autopilot doctor` keeps its own
 fixed time for its build and test check.
+
+## A base run that failed from the environment
+
+A base run can fail because the computer ran out of something, not because of the code. The gate recognises only these signs ([ADR 0346](adr/0346-a-base-run-that-failed-from-the-environment-is-repeated-and-never-judged.md)):
+
+- a test failed with the .NET exception about the inotify limit or "Too many open files" (also as an inner exception);
+- the test platform says that the test host crashed. The same words in the message of a test do not count.
+
+The number of failed tests is never a sign. What happens then:
+
+- The base run is repeated once in the normal queue. The gate log and `gate-progress.txt` say `infrastructure failure: <cause>`.
+- When the repeat fails from the environment too, the gate ends with the infrastructure error "The gate's base run failed twice because of
+  the computer ...", handled like the timeout above: no finding, no retry, and the base is not reported as red.
+- The result is never cached and never compared with.
+- A new test that fails on the base only this way does not prove the change, also after its repeat. The report says "not proved", and the
+  change is held for a person when no other class proves it.
+
+A failure of this kind in the branch's own run is still a failed test.
 
 ## Rules enforced before the gate
 

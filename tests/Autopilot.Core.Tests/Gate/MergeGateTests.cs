@@ -651,6 +651,28 @@ public class MergeGateTests
         Assert.Contains("SlowTests", Assert.Single(decision.Warnings, w => w.RuleId == MergeGate.TestChangeRule).Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(BaseTestOutcome.PassesOnBase)]
+    [InlineData(BaseTestOutcome.NotRunOnBase)]
+    [InlineData(BaseTestOutcome.EnvironmentOnBase)]
+    public void A_class_that_failed_on_the_base_only_from_the_environment_holds_the_change_when_nothing_else_proves_it(BaseTestOutcome other)
+    {
+        // ADR 0346.
+        var decision = OnBase(("SiteTests", BaseTestOutcome.EnvironmentOnBase), ("OtherTests", other));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        var hold = Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(decision);
+        Assert.Equal(MergeGate.TestsNotRunRule, hold?.RuleId);
+        Assert.Contains("only because of the computer", hold!.Message, StringComparison.Ordinal);
+        Assert.Contains("SiteTests", hold.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(BaseTestOutcome.FailsOnBase)]
+    [InlineData(BaseTestOutcome.DoesNotBuildOnBase)]
+    public void A_proven_change_is_not_held_for_a_class_that_failed_from_the_environment(BaseTestOutcome proof) =>
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.PersonHold(OnBase(("FixTests", proof), ("SiteTests", BaseTestOutcome.EnvironmentOnBase))));
+
     private static AutopilotConfig TestedWith(string command) => new() { Commands = new CommandsConfig { Build = "dotnet build", Test = command } };
 
     private static GateDecision PythonTests(string testCommand, params FileChange[] tests) =>
