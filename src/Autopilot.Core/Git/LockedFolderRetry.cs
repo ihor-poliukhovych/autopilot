@@ -43,11 +43,19 @@ public sealed class LockedFolderRetry
     public static bool IsLock(Exception ex) => ex is IOException and not DirectoryNotFoundException and not FileNotFoundException or UnauthorizedAccessException;
 
     /// <summary>
+    /// True only for a file that another process holds (an <see cref="IOException"/>). A refusal for lack of rights
+    /// (<see cref="UnauthorizedAccessException"/>) is no lock: no retry, shutdown or wait helps it.
+    /// </summary>
+    public static bool IsHeldFile(Exception ex) => ex is IOException and not DirectoryNotFoundException and not FileNotFoundException;
+
+    /// <summary>
     /// Runs <paramref name="operation"/>. When it throws a lock error, shuts the build servers down once, waits and tries again.
     /// After the last try the error becomes a <see cref="LockedFolderException"/> naming <paramref name="folder"/>.
+    /// <paramref name="isLock"/> says which errors count as a lock; the default is <see cref="IsLock"/>.
     /// </summary>
-    public async Task RunAsync(string folder, string runFrom, Func<Task> operation, CancellationToken ct = default)
+    public async Task RunAsync(string folder, string runFrom, Func<Task> operation, CancellationToken ct = default, Func<Exception, bool>? isLock = null)
     {
+        isLock ??= IsLock;
         var shutDown = false;
         for (var attempt = 1; ; attempt++)
         {
@@ -56,7 +64,7 @@ public sealed class LockedFolderRetry
                 await operation().ConfigureAwait(false);
                 return;
             }
-            catch (Exception ex) when (IsLock(ex) && ex is not LockedFolderException)
+            catch (Exception ex) when (isLock(ex) && ex is not LockedFolderException)
             {
                 if (attempt >= Attempts)
                 {

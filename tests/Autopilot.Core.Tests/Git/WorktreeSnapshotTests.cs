@@ -9,6 +9,7 @@ public sealed class WorktreeSnapshotTests : IDisposable
     private readonly Repo _repo = new();
     private readonly string _outside = Directory.CreateTempSubdirectory("autopilot-outside-").FullName;
     private int _pauses;
+    private int _shutdowns;
     private Action _onPause = () => { };
 
     private GitClient Git => new(_repo.Root)
@@ -22,7 +23,11 @@ public sealed class WorktreeSnapshotTests : IDisposable
                 _onPause();
                 return Task.CompletedTask;
             },
-            ShutdownBuildServers = (_, _) => Task.CompletedTask,
+            ShutdownBuildServers = (_, _) =>
+            {
+                _shutdowns++;
+                return Task.CompletedTask;
+            },
         },
     };
 
@@ -179,7 +184,7 @@ public sealed class WorktreeSnapshotTests : IDisposable
     }
 
     [Fact]
-    public async Task A_path_that_cannot_be_deleted_is_named_and_the_rest_is_cleaned_with_one_round_of_retries()
+    public async Task A_path_that_cannot_be_deleted_for_lack_of_rights_is_named_and_the_rest_is_cleaned_without_a_retry()
     {
         if (OperatingSystem.IsWindows()) return; // The folder mode that refuses the deletion is a Unix one.
         await InitAsync();
@@ -197,25 +202,102 @@ public sealed class WorktreeSnapshotTests : IDisposable
         Assert.Contains("held/one.txt", cleanup.Line, StringComparison.Ordinal);
         Assert.False(File.Exists(Full("new.txt")));
         Assert.Equal("a\n", Read("src/a.txt"));
-        Assert.Equal(2, _pauses);
+        Assert.Equal(0, _pauses);
+        Assert.Equal(0, _shutdowns);
     }
 
     [Fact]
-    public async Task A_path_that_is_released_during_the_retries_is_deleted()
+    public async Task An_unreadable_folder_does_not_stop_the_cleanup_of_the_other_paths()
     {
-        if (OperatingSystem.IsWindows()) return; // The folder mode that refuses the deletion is a Unix one.
+        if (OperatingSystem.IsWindows()) return; // The folder mode that refuses the read is a Unix one.
         await InitAsync();
-        _onPause = () => SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        try
+        {
+            var cleanup = await ReviewAsync(() =>
+            {
+                // A tracked file becomes a folder that cannot be read: git cannot tell whether it is free.
+                File.Delete(Full("src/a.txt"));
+                _repo.Write("src/a.txt/inner.txt", "x");
+                SetMode("src/a.txt", UnixFileMode.None);
+                _repo.Write("readme.md", "changed\n");
+                _repo.Write("dist/new.js", "x");
+            });
+
+            Assert.Equal("readme\n", Read("readme.md"));
+            Assert.False(File.Exists(Full("dist/new.js")));
+            Assert.Contains("src/a.txt", cleanup.Stayed);
+            Assert.DoesNotContain("readme.md", cleanup.Stayed);
+        }
+        finally
+        {
+            if (Directory.Exists(Full("src/a.txt")))
+            {
+                SetMode("src/a.txt", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task An_ignored_file_the_reviewer_moved_is_kept_with_its_new_name_and_both_are_named()
+    {
+        await InitAsync();
+        _repo.Write(".env", "KEY=mine\n");
 
         var cleanup = await ReviewAsync(() =>
         {
-            _repo.Write("held/one.txt", "x");
-            SetMode("held", UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            File.Move(Full(".env"), Full("env.txt"));
+            _repo.Write("other.txt", "junk");
+            _repo.Write("src/a.txt", "changed\n");
         });
 
-        Assert.Empty(cleanup.Stayed);
-        Assert.False(Directory.Exists(Full("held")));
-        Assert.Equal(1, _pauses);
+        Assert.Equal("KEY=mine\n", Read("env.txt"));
+        Assert.Equal("a\n", Read("src/a.txt"));
+        Assert.Contains("env.txt", cleanup.Stayed);
+        Assert.Contains(".env", cleanup.Line, StringComparison.Ordinal);
+        Assert.Contains("env.txt", cleanup.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_clean_of_build_output_does_not_switch_the_cleanup_off()
+    {
+        await InitAsync();
+        _repo.Write("bin/tool/cache", "cached");
+
+        var cleanup = await ReviewAsync(() =>
+        {
+            Directory.Delete(Full("bin"), recursive: true);
+            _repo.Write("other.txt", "junk");
+        });
+
+        Assert.False(File.Exists(Full("other.txt")));
+        Assert.Equal(["other.txt"], cleanup.Undone);
+    }
+
+    [Fact]
+    public async Task After_a_kill_during_the_review_the_next_save_of_unfinished_work_names_what_the_reviewer_left()
+    {
+        await InitAsync();
+        _repo.Write("mine.txt", "implementer work\n");
+        var warnings = new List<string>();
+
+        // No restore and no dispose: the process was killed.
+        _ = await WorktreeSnapshot.TakeAsync(Git, _repo.Root);
+        _repo.Write("reviewer.txt", "left by the reviewer\n");
+        var commit = await Git.SaveUnfinishedWorkAsync(_repo.Root, "save unfinished work", warn: warnings.Add);
+
+        Assert.NotNull(commit);
+        var message = await RunGitAsync("log", "-1", "--format=%B");
+        Assert.Contains("reviewer.txt", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("mine.txt", message, StringComparison.Ordinal);
+        Assert.Contains(warnings, w => w.Contains("reviewer.txt", StringComparison.Ordinal));
+        Assert.Equal(string.Empty, await RunGitAsync("status", "--porcelain"));
+        // The marker lives in git's folder, never in the tree; it is gone after the save.
+        Assert.DoesNotContain(".git", await RunGitAsync("show", "--name-only", "--format=", "HEAD"), StringComparison.Ordinal);
+
+        _repo.Write("later.txt", "x");
+        await Git.SaveUnfinishedWorkAsync(_repo.Root, "save again", warn: warnings.Add);
+        Assert.Single(warnings);
     }
 
     [Fact]

@@ -54,6 +54,26 @@ public sealed class LockedFolderRetryTests
     }
 
     [Fact]
+    public async Task A_refusal_for_lack_of_rights_starts_no_shutdown_and_no_wait_when_only_held_files_count()
+    {
+        var events = new List<string>();
+        var calls = 0;
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Policy(events).RunAsync("wt", "repo", () =>
+        {
+            calls++;
+            throw new UnauthorizedAccessException("denied");
+        }, isLock: LockedFolderRetry.IsHeldFile));
+
+        Assert.Equal(1, calls);
+        Assert.Empty(events);
+
+        await Policy(events).RunAsync("wt", "repo", () => ++calls < 3 ? throw new IOException("being used by another process") : Task.CompletedTask, isLock: LockedFolderRetry.IsHeldFile);
+
+        Assert.Equal(["shutdown", "delay1"], events);
+    }
+
+    [Fact]
     public async Task Other_errors_are_not_retried()
     {
         var events = new List<string>();
