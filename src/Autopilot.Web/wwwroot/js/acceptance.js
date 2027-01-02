@@ -95,13 +95,18 @@ function clampedText(text, long = LONG_ROW) {
   return h('span', { class: 'clamped' }, body, more);
 }
 
-/** Which run the results are from: the summary suffix and the tooltip. `run` is { at, published } from the task detail; null when unknown. */
-export function resultsSource(run) {
+const utcTime = at => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * Which run the results are from: the tooltip, and the suffix that marks a refused run. `run` is { at, published } from the task
+ * detail; null when unknown. `when` writes its time; the page gives the local time of its other dates.
+ */
+export function resultsSource(run, when = utcTime) {
   if (!run || !run.at) return { suffix: '', title: 'Results of the last run' };
-  const when = String(run.at).slice(0, 16).replace('T', ' ');
+  const time = when(run.at);
   return run.published
-    ? { suffix: '', title: `Results of the run published ${when}` }
-    : { suffix: ' (last run, refused)', title: `Results of the run of ${when}, which was refused and not published` };
+    ? { suffix: '', title: `Results of the run published ${time}` }
+    : { suffix: ' (last run, refused)', title: `Results of the run of ${time}, which was refused and not published` };
 }
 
 /** The numbered criteria from triage (long rows cut, 5 first), or null when there are none. */
@@ -128,7 +133,9 @@ export function criteriaList(criteria) {
 export function acceptanceBlock(items, criteria, opts = {}) {
   const list = items || [];
   const states = opts.states || [];
-  const source = resultsSource(opts.run);
+  const source = resultsSource(opts.run, opts.when);
+  // Said in the text and not only in the tooltip, which a keyboard or a screen reader does not reach.
+  const from = source.suffix || (opts.run?.published ? ' (published run)' : '');
   // Edit is the same ✎ as the panel head: it opens the task's edit form.
   const edit = opts.onEdit ? h('button', { type: 'button', class: 'bt i pico act', 'data-action': 'edit-at', title: 'Edit the acceptance tests', 'aria-label': 'Edit the acceptance tests', onclick: opts.onEdit }, '✎') : null;
   const at = list.length
@@ -144,6 +151,6 @@ export function acceptanceBlock(items, criteria, opts = {}) {
   return h('section', { class: opts.compact ? 'at-block at-compact' : 'at-block', 'data-part': 'at-block' },
     h('div', { class: 'sec-top' }, h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`),
       list.length ? h('div', { class: 'sec-side' },
-        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary', title: source.title }, testsSummary(list.length, states) + source.suffix) : null, edit) : null), at,
+        opts.compact ? h('p', { class: 'at-summary muted', 'data-part': 'at-summary', title: source.title }, testsSummary(list.length, states) + from) : null, edit) : null), at,
     tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }

@@ -886,8 +886,8 @@ public sealed partial class AutopilotPipeline
                 await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
-                // The page shows the results of the newest run, refused or published.
-                Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, evidence.AcceptanceTestResults, (p.Options.Clock ?? TimeProvider.System).GetUtcNow());
+                // The page shows the results of the newest run, refused or published. The real clock: this time is compared with a file time.
+                Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, evidence.AcceptanceTestResults, TimeProvider.System.GetUtcNow());
                 // Held for a person (ADR 0203): the changed assertions are all that rejects the change.
                 var holdReason = held is { Count: > 0 } && decision.Findings.All(existingCheck.Approvable.Contains) ? AssertionApprovals.HoldReason(held) : null;
                 if (holdReason is not null)
@@ -1138,16 +1138,18 @@ public sealed partial class AutopilotPipeline
             catch (Exception ex)
             {
                 publishStep?.End(false, ex.Message);
+                StoreRefused();
                 throw;
             }
 
             publishStep?.End(published.Succeeded, published.Error);
             if (!published.Succeeded)
             {
-                Autopilot.Core.Tasks.AtResultReader.WriteRefusedIfBlocked(run.RunFolder, run.Evidence, (p.Options.Clock ?? TimeProvider.System).GetUtcNow());
+                StoreRefused();
                 return ImplementResult.PublishFailed(id, published, run.Branch, run.RunFolder, decision);
             }
 
+            Autopilot.Core.Tasks.AtResultReader.ClearRefused(run.RunFolder);
             var result = new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? run.Branch, published.Location, decision) { HeadCommit = run.HeadCommit };
             if (!handOff)
             {
@@ -1156,6 +1158,10 @@ public sealed partial class AutopilotPipeline
 
             run.Published = result;
             return null;
+
+            // The local publisher writes evidence.json before the remote one can refuse, and the page takes that file for a published
+            // run. So the results are stored as refused, later than that file (the real clock: it is compared with a file time).
+            void StoreRefused() => Autopilot.Core.Tasks.AtResultReader.WriteRefused(run.RunFolder, run.Evidence!.AcceptanceTestResults, TimeProvider.System.GetUtcNow());
         }
 
         /// <summary>

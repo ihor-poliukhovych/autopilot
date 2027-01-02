@@ -6,7 +6,10 @@ namespace Autopilot.Core.Tasks;
 /// <summary>Stored per-AT results with the run they come from: its time and whether that run was published.</summary>
 public sealed record StoredAtResults(IReadOnlyList<AtResult> Results, DateTimeOffset At, bool Published);
 
-/// <summary>Reads the per-AT results stored with a published run (<c>evidence.json</c>) and prints them as plain text.</summary>
+/// <summary>
+/// The per-AT results stored in a task's run folder: of the published run (<c>evidence.json</c>, written by the publisher) and of
+/// the last run that the gate or the publisher refused (<see cref="RefusedFileName"/>, written here). Reads them and prints them as plain text.
+/// </summary>
 public static class AtResultReader
 {
     /// <summary>File of the results of a refused run, in the task's run folder.</summary>
@@ -18,48 +21,52 @@ public static class AtResultReader
 
     /// <summary>
     /// The newest stored results of the task with the run they come from: the published run's <c>evidence.json</c> or the
-    /// refused run's file, whichever was written last. Null when neither holds results.
+    /// refused run's file, whichever was written last. Null when neither holds results. One file that cannot be read does not
+    /// hide the other.
     /// </summary>
     public static StoredAtResults? ReadNewest(string projectRoot, string workItemId, string? dataFolder)
     {
+        var published = ReadStored(projectRoot, workItemId, dataFolder, "evidence.json", true);
+        var refused = ReadStored(projectRoot, workItemId, dataFolder, RefusedFileName, false);
+        return published is null || refused?.At >= published.At ? refused : published;
+    }
+
+    /// <summary>The results in <c>evidence.json</c> only, for a reader outside that is not told about refused runs.</summary>
+    public static IReadOnlyList<AtResult> ReadPublished(string projectRoot, string workItemId, string? dataFolder) =>
+        ReadStored(projectRoot, workItemId, dataFolder, "evidence.json", true)?.Results ?? [];
+
+    private static StoredAtResults? ReadStored(string projectRoot, string workItemId, string? dataFolder, string fileName, bool published)
+    {
         try
         {
-            var folder = ProjectPaths.RunFolder(projectRoot, workItemId, dataFolder);
-            StoredAtResults? published = null;
-            var evidence = Path.Combine(folder, "evidence.json");
-            if (File.Exists(evidence) && Parse(File.ReadAllText(evidence)) is { Count: > 0 } fromEvidence)
+            var file = Path.Combine(ProjectPaths.RunFolder(projectRoot, workItemId, dataFolder), fileName);
+            if (!File.Exists(file))
             {
-                published = new StoredAtResults(fromEvidence, new DateTimeOffset(File.GetLastWriteTimeUtc(evidence), TimeSpan.Zero), true);
+                return null;
             }
 
-            StoredAtResults? refused = null;
-            var refusedFile = Path.Combine(folder, RefusedFileName);
-            if (File.Exists(refusedFile))
-            {
-                var text = File.ReadAllText(refusedFile);
-                using var document = JsonDocument.Parse(text);
-                var at = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("at", out var a) && a.TryGetDateTimeOffset(out var when)
-                    ? when : new DateTimeOffset(File.GetLastWriteTimeUtc(refusedFile), TimeSpan.Zero);
-                if (Parse(text) is { Count: > 0 } fromRefused)
-                {
-                    refused = new StoredAtResults(fromRefused, at, false);
-                }
-            }
-
-            return (published, refused) switch
-            {
-                (null, _) => refused,
-                (_, null) => published,
-                _ => refused.At >= published.At ? refused : published,
-            };
+            var text = File.ReadAllText(file);
+            return Parse(text) is { Count: > 0 } results
+                ? new StoredAtResults(results, (published ? null : StoredTime(text)) ?? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero), published)
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
         {
+            // The results are only shown: a file that cannot be read counts as no results.
             return null;
         }
     }
 
-    /// <summary>Stores the results of a run that the gate or the publisher refused. Nothing is written without results.</summary>
+    private static DateTimeOffset? StoredTime(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var when) ? when : null;
+    }
+
+    /// <summary>
+    /// Stores the results of a run that the gate or the publisher refused. Nothing is written without results.
+    /// <paramref name="at"/> is compared with the file time of <c>evidence.json</c>, so it must come from the real clock.
+    /// </summary>
     public static void WriteRefused(string runFolder, IReadOnlyList<AtResult>? results, DateTimeOffset at)
     {
         if (results is not { Count: > 0 })
@@ -71,11 +78,26 @@ public static class AtResultReader
         {
             Directory.CreateDirectory(runFolder);
             var body = new { at, published = false, acceptanceTestResults = results.Select(r => new { acceptanceTest = r.AcceptanceTest, status = AtResult.StatusText(r.Status), detail = r.Detail }) };
-            File.WriteAllText(Path.Combine(runFolder, RefusedFileName), JsonSerializer.Serialize(body));
+            var file = Path.Combine(runFolder, RefusedFileName);
+            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(body));
+            File.Move(file + ".tmp", file, overwrite: true); // the page reads while a run writes
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The results are only shown on the page; a failed write must not change the verdict.
+        }
+    }
+
+    /// <summary>Removes the results of a refused run once a later publish succeeded: they are no longer the newest.</summary>
+    public static void ClearRefused(string runFolder)
+    {
+        try
+        {
+            File.Delete(Path.Combine(runFolder, RefusedFileName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The results are only shown on the page; the change is published all the same.
         }
     }
 

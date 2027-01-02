@@ -104,6 +104,21 @@ public sealed class DraftPublishingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_draft_published_later_is_no_longer_shown_with_the_results_of_a_refused_run()
+    {
+        var id = LocalDraft();
+        var folder = ProjectPaths.RunFolder(_repo, id, null);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), "{\"acceptanceTestResults\":[{\"acceptanceTest\":\"a\",\"status\":\"passed\"}]}");
+        AtResultReader.WriteRefused(folder, [new Autopilot.Core.AtResult("a", Autopilot.Core.AtStatus.Failed)], TimeProvider.System.GetUtcNow().AddMinutes(1));
+        Assert.False(AtResultReader.ReadNewest(_repo, id, null)!.Published);
+
+        var outcome = await new DraftPublishing(_repo, null, Config("github"), _runs, _workspace, "shop", _tasks, Run()).PublishAsync(id, default);
+
+        Assert.Equal(DraftPublishStatus.Published, outcome.Status);
+        Assert.True(AtResultReader.ReadNewest(_repo, id, null)!.Published);
+    }
+
+    [Fact]
     public async Task A_stored_draft_with_a_secret_is_refused_and_the_advice_names_the_saved_file_to_correct()
     {
         var id = LocalDraft();

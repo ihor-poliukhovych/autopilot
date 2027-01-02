@@ -105,10 +105,17 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    `TaskMockupEndpointTests`.
 5. "Acceptance tests · N" (`acceptanceBlock`) with one line of summary beside the heading (`testsSummary`: "none of 8
    checked yet", "6 of 8 passed, 2 not checked yet"). The results are `acceptanceResults` of `GET tasks/{id}`, read by
-   `AtResultReader` from the last published run, and `statesOf` matches them to the tests by text, so a test whose text
+   `AtResultReader` from the newest run that stored some, and `statesOf` matches them to the tests by text, so a test whose text
    changed since has no result. A row says passed, failed, "check by hand" (manual) or "not covered by a test"; the test
    or the reason is its tooltip. Manual and not covered count as neither passed nor failed. "Not checked yet" is said
    only in the summary.
+   The line ends with the run the results are from, "(last run, refused)" or "(published run)", and its tooltip has the local
+   time of that run (`acceptanceRun`: `at`, `published`; `resultsSource`). A published run stores its results in `evidence.json`.
+   A run that the merge gate or the publisher refused (GitHub and Azure DevOps too, which can refuse after the local publisher
+   wrote `evidence.json`) stores them in `refused-at-results.json`; a later publish, also of a waiting draft, removes that file.
+   A run that ends before the merge gate decides stores nothing, so the results of the run before stay: a red test step, a goal
+   check that says no, a review finding that stands, no changes. `autopilot task show` says it too when the run was refused; the
+   events for an HTTP task source carry only the results in `evidence.json`.
 6. "Full text for the agent" with Open all / Fold all: one folded row per other `##` section with its number of list items
    or table rows, and the last row "Criteria from triage" (without this block the criteria stand under the tests). What a
    person opened stays open when the tab reads the task again. A folded body is `hidden="until-found"`, so the browser's
