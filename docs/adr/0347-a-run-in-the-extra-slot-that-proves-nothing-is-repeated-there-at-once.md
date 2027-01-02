@@ -21,11 +21,11 @@ More message forms would not end this: each tool writes its own. Two runs that f
 ## Decision
 
 This replaces the sentence of ADR 0290 that everything else is repeated in the normal queue. The rest of ADR 0290 stays: what counts at
-once, also a run that passes, the limit of 5 classes, and one small run at a time.
+once, also a first run that passes, the limit of 5 classes, and one small run at a time.
 
 1. A run in the extra slot that proves nothing by the rules of `BaseRunProof` is repeated at once, in the same slot.
-2. The repeat is accepted when both runs failed **in the same way**, or when the repeat passes. A pass proves nothing for the change, so
-   accepting it never lets one through.
+2. The repeat is accepted only when both runs failed **in the same way**. A repeat that passes differs from the first run, so it does not
+   count.
 3. Otherwise the slot is released and the run goes to the normal queue. Only that result counts, and it is checked for failures from the
    environment (ADR 0346).
 
@@ -64,5 +64,6 @@ Bad: the extra slot is held for two runs, so another small run can wait longer.
 
 - Teach `BaseRunProof` the forms of Node and others. Rejected: the list never ends, and a wrong entry accepts a failure after one run.
 - Accept equal exit codes. Rejected: two different failures have the same exit code.
-- Send a run to the normal queue when its repeat passes. Rejected: a pass counts at once in ADR 0290, and it is never proof.
+- Accept a repeat that passes, as ADR 0290 accepts a first run that passes. Rejected: the two runs differ, so neither is trusted. A change
+  could be refused because of one lucky pass.
 - Take out every number. Rejected: an expected and an actual value are numbers too.

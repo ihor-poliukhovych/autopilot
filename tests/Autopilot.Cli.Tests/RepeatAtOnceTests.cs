@@ -127,14 +127,24 @@ public sealed class RepeatAtOnceTests
     }
 
     [Fact]
-    public async Task A_repeat_that_passes_counts_at_once()
+    public async Task A_repeat_that_passes_after_a_run_that_failed_goes_to_the_normal_queue_and_only_that_run_counts()
     {
-        var run = await RunAsync(Fails(Node), Pass);
+        var run = await RunAsync(Fails(Node), Pass, Fails(Node));
 
-        Assert.Equal(2, run.Runs);
+        Assert.Equal(3, run.Runs);
+        Assert.Equal("extra, normal", run.Slots);
+        Assert.Equal("it passes and the first run failed", run.Said(NotAccepted));
+        Assert.Equal(BaseTestOutcome.FailsOnBase, run.Outcome);
+    }
+
+    [Fact]
+    public async Task A_first_run_that_passes_counts_at_once()
+    {
+        var run = await RunAsync(Pass);
+
+        Assert.Equal(1, run.Runs);
         Assert.Equal("extra", run.Slots);
         Assert.Equal(BaseTestOutcome.PassesOnBase, run.Outcome);
-        Assert.Equal("it passes", run.Said(Accepted));
     }
 
     [Theory]

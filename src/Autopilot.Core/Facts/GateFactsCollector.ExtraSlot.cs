@@ -11,7 +11,7 @@ public sealed partial class GateFactsCollector
 
     /// <summary>
     /// Runs the classes in the extra slot, which the caller holds. A run that proves something about the code counts at once. One that
-    /// does not is repeated at once, and counts when both runs failed in the same way (<see cref="SameFailure"/>) or the repeat passes.
+    /// does not is repeated at once, and counts when both runs failed in the same way (<see cref="SameFailure"/>).
     /// Otherwise <c>Untrusted</c> is true and the run goes to the normal queue. All runs here share one
     /// <c>gate.commandTimeoutMinutes</c>, so the slot is never held for longer than one command may take.
     /// </summary>
@@ -52,13 +52,8 @@ public sealed partial class GateFactsCollector
             Say("repeats the run at once in the extra test slot");
             var second = await RunClassesInSlotAsync(classes, path, folder, true, met, log, ct, Left).ConfigureAwait(false);
             var value = (second.Value, folder, second.Environment);
-            if (second.Incomparable is null && second.Value == true)
-            {
-                Say("accepted the repeat in the extra test slot: it passes");
-                return (value, false);
-            }
-
-            if ((second.Incomparable ?? SameFailure.Difference(results, folder)) is { } difference)
+            var passes = second.Value == true ? "it passes and the first run failed" : null;
+            if ((second.Incomparable ?? passes ?? SameFailure.Difference(results, folder)) is { } difference)
             {
                 Say($"did not accept the repeat in the extra test slot: {difference}");
                 return (value, true);
