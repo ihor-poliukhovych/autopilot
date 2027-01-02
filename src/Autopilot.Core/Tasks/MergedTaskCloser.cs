@@ -66,7 +66,11 @@ public sealed class MergedTaskCloser(
         var baseRef = await BaseRefAsync(ct).ConfigureAwait(false);
 
         var lastRuns = runs.LastRuns();
-        var skip = new HashSet<string>(state.Parked().Select(p => p.WorkItemId), StringComparer.Ordinal);
+        // A parked entry from before the task's last run is stale (that run ended as published or merged without removing it);
+        // only an entry written during or after the last run holds the task back.
+        var skip = new HashSet<string>(
+            state.Parked().Where(p => !lastRuns.TryGetValue(p.WorkItemId, out var last) || p.ParkedAt >= last.StartedAt).Select(p => p.WorkItemId),
+            StringComparer.Ordinal);
         skip.UnionWith(pool.List().Select(e => e.WorkItemId));
         skip.UnionWith(state.Slots().Where(slot => slot.State == "running").Select(slot => slot.WorkItemId));
         skip.UnionWith(running?.Invoke() ?? new HashSet<string>());

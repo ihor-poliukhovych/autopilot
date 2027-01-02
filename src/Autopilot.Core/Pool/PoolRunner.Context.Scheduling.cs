@@ -175,6 +175,7 @@ public sealed partial class PoolRunner
                         }
 
                         string? loadHeld = null;
+                        passMerges = null;
                         for (var i = 0; i < pending.Count && stopped is null;)
                         {
                             var id = pending[i];
@@ -671,7 +672,7 @@ public sealed partial class PoolRunner
                 .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
             // A task that failed or was left for a person in this run is not done, whatever an earlier run recorded.
             var parkedCandidates = candidates.Where(c => rows.ContainsKey(c) && !failedIds.Contains(c) && !forPerson.Contains(c)).ToList();
-            if (parkedCandidates.Count > 0 && _options.Events?.LatestMerges() is { } merges)
+            if (parkedCandidates.Count > 0 && (passMerges ??= _options.Events?.LatestMerges()) is { } merges)
             {
                 staleParks.UnionWith(parkedCandidates.Where(c => merges.TryGetValue(c, out var at) && at > rows[c].ParkedAt));
             }
@@ -963,6 +964,12 @@ public sealed partial class PoolRunner
             if (via is not null && Queued(root))
             {
                 return new($"waits for task {dependency} (depends-on): it is parked until task {root}, which is queued again, has merged", null, false);
+            }
+
+            // The root is published and waits to be merged: the task waits for the merge, it is no cycle.
+            if (via is not null && unmergedBranches.ContainsKey(root))
+            {
+                return new($"waits for task {dependency} (depends-on): it is parked until task {root}, which is published, has merged", null, false, Unmerged: true);
             }
 
             if (forPerson.Contains(root))

@@ -225,6 +225,19 @@ public sealed class MergedTaskCloserTests : IDisposable
     }
 
     [Fact]
+    public async Task A_parked_entry_from_before_the_last_run_does_not_hold_a_merged_task_but_a_newer_one_does()
+    {
+        var old = Task("old entry", merge: true);
+        var fresh = Task("new entry", merge: true);
+        _state.Park(old.Id, null, "parked before its last run", DateTimeOffset.UtcNow.AddHours(-1));
+        _state.Park(fresh.Id, null, "parked after its last run", DateTimeOffset.UtcNow.AddHours(1));
+
+        var found = await Closer().FindAsync();
+
+        Assert.Equal([old.Number], found.Select(t => t.Number));
+    }
+
+    [Fact]
     public async Task A_closed_task_can_be_reopened_with_the_normal_Reopen()
     {
         var merged = Task("merged", merge: true);
