@@ -1,0 +1,16 @@
+{
+  "id": "c09-queued-task-pool-state",
+  "workItem": "1202",
+  "description": "Went wrong: the squashed commit of this task carries 'address review findings', so the reviewer sent the first attempt back once. 'task list --json' and 'task show --json' said poolState none for a task that waits in the pool. Hidden tests run the CLI on a temp workspace.",
+  "split": "holdout",
+  "baseCommit": "5c8612ad6f03a7c876eb4e4aa113e23ae4820998",
+  "solutionCommit": "d35c7410d08afee6b09d7dff6deaaade41e4c435",
+  "task": {
+    "title": "task list --json: poolState is \"none\" for a task that waits",
+    "body": "`autopilot task list --json` and `autopilot task show --json` give a `poolState` for each task: the state of its slot, `parked`, or `none`. A task that was put into the pool with `autopilot pool add` and waits for a free slot has no slot and is not parked, so it is reported as `none`, as if it were not in the pool.\n\nReport `queued` for a task that is in the pool queue and has no slot. The other values stay as they are."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

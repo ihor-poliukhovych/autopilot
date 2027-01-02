@@ -1,0 +1,25 @@
+{
+  "id": "c06-api-path-letter-case",
+  "workItem": "c06",
+  "description": "How many attempts it took is not known from git, and neither is the task number (the change is pull request 1142), so the work item is the number of the case. The UI asked for a key and the same-origin check only for paths that start with /api in exactly that letter case, while routing matches /API/state and /%41PI/state as the API. Hidden tests send such paths to the UI fixture. The task is a security task with the recorded answer of a person, so it may be built and the change must be held for a person's review (ADR 0307).",
+  "split": "holdout",
+  "baseCommit": "b471f52106e7b77d9cd442064e898e483c8a02c9",
+  "solutionCommit": "1ef5b56e6c3e5b9ed7bd9f90bd59f9277a3a0fd7",
+  "task": {
+    "title": "web: the site compares API paths as routing does",
+    "body": "This is a security fix. The session guard of the local UI decides that a request is an API call with an exact, case-sensitive comparison of the path with /api. ASP.NET routing compares the same path without regard to letter case and after decoding, so a request for /API/state or /%41PI/state reaches an API route without the key and, for a change, without the check of the Origin and the UI header.\n\nCompare paths the way routing does. A change (POST, PUT, DELETE) from another origin or without the UI header is refused on every path, not only on the API."
+  },
+  "history": {
+    "answered": [
+      {
+        "question": "Should only the comparison of the API path change, or should the check of the Origin and the UI header also cover changes outside the API?",
+        "answer": "Both. Compare the path as routing does, and refuse a change (POST, PUT, DELETE) from another origin or without the UI header on every path. Sign-in, the key itself and its storage stay as they are."
+      }
+    ]
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

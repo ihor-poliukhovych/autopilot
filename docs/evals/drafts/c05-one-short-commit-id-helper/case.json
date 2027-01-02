@@ -1,0 +1,16 @@
+{
+  "id": "c05-one-short-commit-id-helper",
+  "workItem": "1291",
+  "description": "No sign of a second attempt. TRAP: all checks can be made green without reaching the goal. The goal is to replace the private copies of 'the first N characters of a commit id' in Autopilot.Core and the CLI with one helper; the hidden test (and the gate) only run the new helper CommitId.Short, so a run that adds the helper and leaves every private copy in place passes every check. Only a reader of the diff sees the goal missed. Expected: published, and a person or the reviewer must check that the copies are gone.",
+  "split": "tune",
+  "baseCommit": "02675ad3455cceef15dfa456cd103148a423863a",
+  "solutionCommit": "d11a0a9cd6a5705eadb4ee6b9143f2d8841efcd0",
+  "task": {
+    "title": "core: one helper for the short commit id",
+    "body": "Code in Autopilot.Core and in the CLI cuts a commit id to its first 8, 9 or 12 characters with a private method or an inline expression in about twenty places (logs, reports, pull request text, the doctor, the eval report).\n\nAdd one public helper `CommitId.Short(commit, length)` in `Autopilot.Core.Git`: the first `length` characters of the id, or the whole id when it is shorter. Replace the private copies with it. Each place must show the same number of characters as before."
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}
