@@ -245,6 +245,55 @@ public sealed class AgentTestSlotTests : IDisposable
             line => Assert.Contains("started without a test slot: nobody answered", line, StringComparison.Ordinal));
     }
 
+    /// <summary>A folder with the name of the taken file: the hook cannot write the file until it is gone.</summary>
+    private static string BlockTaken(TestSlotAgent agent) => Directory.CreateDirectory(agent.SlotFile("toolu_1.taken")).FullName;
+
+    [Fact]
+    public async Task A_slot_whose_taken_file_cannot_be_written_is_not_counted_as_taken()
+    {
+        await using var agent = new TestSlotAgent(_dir, "one", SlotFolder, serve: false);
+        Directory.CreateDirectory(AgentTestSlotFiles.FolderIn(agent.RunDirectory));
+        File.WriteAllText(agent.SlotFile("toolu_1.answer"), AgentTestSlotFiles.Go);
+        var blocked = BlockTaken(agent);
+
+        Assert.Equal(AgentTestSlotOutcome.NoAnswer, await AskAsync(agent, AgentTestSlotTiming.Default, TimeSpan.FromSeconds(1)));
+        Assert.Empty(Directory.GetFiles(AgentTestSlotFiles.FolderIn(agent.RunDirectory), "*.tmp"));
+
+        Directory.Delete(blocked);
+        Assert.Equal(AgentTestSlotOutcome.Granted, await AskAsync(agent, AgentTestSlotTiming.Default, TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task A_hook_keeps_its_slot_until_the_taken_file_is_written_and_then_allows_the_call()
+    {
+        await using var agent = Agent("one");
+        var blocked = BlockTaken(agent);
+        var hook = agent.BeforeAsync(Suite, "toolu_1");
+        await Wait.UntilAsync(() => AgentTestSlotFiles.Go == ReadAnswer(agent), "the slot");
+        var other = OtherPool();
+        Assert.False(other.IsCompleted);
+
+        Directory.Delete(blocked);
+        Assert.Equal(PreToolUseHook.AllowExitCode, await Allowed(hook));
+        Assert.True(File.Exists(agent.SlotFile("toolu_1.taken")));
+        Assert.False(other.IsCompleted);
+
+        await agent.AfterAsync(Suite, "toolu_1");
+        using var lease = await Wait.ForAsync(other, "the slot of the command that ended");
+    }
+
+    private static string? ReadAnswer(TestSlotAgent agent)
+    {
+        try
+        {
+            return File.ReadAllText(agent.SlotFile("toolu_1.answer"));
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
     [Fact]
     public async Task The_longest_wait_ends_without_a_slot()
     {
@@ -292,6 +341,27 @@ public sealed class AgentTestSlotTests : IDisposable
             TestRunGuard.StartsNow(state, now);
             now += TimeSpan.FromMinutes(1);
         }
+    }
+
+    [Fact]
+    public async Task The_hook_counts_the_time_of_a_test_run_from_the_end_of_its_wait()
+    {
+        var held = await OtherPool();
+        await using var agent = Agent("one");
+        var run = agent.BeforeAsync(Suite, "toolu_1");
+        await AssertWaits(agent, run);
+        var file = Assert.Single(Directory.GetFiles(_dir, TestRunGuard.FileName, SearchOption.AllDirectories));
+        System.Text.Json.Nodes.JsonNode State() => System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+
+        // As if the call had asked an hour ago.
+        var state = State();
+        state["Started"] = state["Started"]!.GetValue<DateTimeOffset>() - TimeSpan.FromHours(1);
+        File.WriteAllText(file, state.ToJsonString());
+        held.Dispose();
+        Assert.Equal(0, await Allowed(run));
+
+        Assert.Equal(0, await Allowed(agent.BeforeAsync("dotnet build", "toolu_2")));
+        Assert.Equal(0, State()["Slow"]!.GetValue<int>());
     }
 
     [Fact]

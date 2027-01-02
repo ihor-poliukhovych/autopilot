@@ -95,9 +95,11 @@ public static class AgentTestSlotRequest
         while (true)
         {
             var answer = AgentTestSlotFiles.TryRead(File(AgentTestSlotFiles.Answer));
-            if (answer == AgentTestSlotFiles.Go)
+
+            // Without the taken file the runner frees the slot as soon as this hook ends, while the command runs. So the hook stays,
+            // and with it the slot, and the next look writes again; if that never works, the run goes on as one without a slot.
+            if (answer == AgentTestSlotFiles.Go && AgentTestSlotFiles.TryWrite(File(AgentTestSlotFiles.Taken), string.Empty))
             {
-                AgentTestSlotFiles.TryWrite(File(AgentTestSlotFiles.Taken), string.Empty);
                 return AgentTestSlotOutcome.Granted;
             }
 
@@ -128,7 +130,7 @@ public static class AgentTestSlotRequest
         {
             AgentTestSlotOutcome.Granted => "got a test slot",
             AgentTestSlotOutcome.WaitedTooLong => "started without a test slot: the longest wait is over",
-            _ => "started without a test slot: nobody answered",
+            _ => "started without a test slot: nobody answered, or the files could not be used",
         };
         try
         {

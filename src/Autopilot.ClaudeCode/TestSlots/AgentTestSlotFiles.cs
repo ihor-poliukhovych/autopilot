@@ -83,7 +83,20 @@ public static partial class AgentTestSlotFiles
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            TryDelete(temporary);
             return false;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The runner remembers a finished request, and the whole folder goes when the run ends.
         }
     }
 
@@ -111,14 +124,7 @@ public static partial class AgentTestSlotFiles
     {
         foreach (var extension in Extensions)
         {
-            try
-            {
-                File.Delete(Path.Combine(folder, name + extension));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The runner remembers a finished request, and the whole folder goes when the run ends.
-            }
+            TryDelete(Path.Combine(folder, name + extension));
         }
     }
 }

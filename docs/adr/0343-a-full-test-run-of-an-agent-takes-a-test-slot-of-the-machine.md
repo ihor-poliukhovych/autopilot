@@ -48,12 +48,14 @@ background: the policy denies it, and the runner switches background tasks off. 
   takes longer than 120 seconds. `onFailure: "block"` stays, so a hook that fails or times out still blocks the call.
 - **The wait costs the agent nothing.** The run's time limit (`roles.<role>.timeoutMinutes`) stands still during the wait. The
   check for slow test runs (ADR 0093) counts from the end of the wait. The wait is stored as waiting time, so it does not count
-  against the task's hours (ADR 0052), nor for the self-check's "no new commit" warning (ADR 0054), which now leaves out a gate's
-  wait for a test slot as well.
+  against the task's hours (ADR 0052), nor for the self-check's "no new commit" warning (ADR 0054). That check subtracts every
+  stored wait of the kind `gate`, so a gate's own waits, for a test slot or for another task's build and test of the same base, are
+  left out as well.
 - **What a person sees.** The pool slot shows `waits for a test slot` with the minutes, as for a gate. The run log has a line at the
   start and the end of the wait, and `test-slot-log.txt` in the agent's run folder has one line per full test run.
 - **When no slot can be had.** The call goes on without a limit: at once when the runner does not answer requests (no `test-slot`
-  folder), after 60 seconds without a sign of life from the runner, and after the longest wait. When the slot folder of the
+  folder), after 60 seconds without a sign of life from the runner, when the hook cannot record for 60 seconds that it took the
+  slot, and after the longest wait. When the slot folder of the
   workspace cannot be used, the limit inside the process holds, as for a gate.
 
 There is no deadlock: an agent holds a slot only while its command runs, its next call frees it before that call asks for one, and
@@ -68,11 +70,12 @@ Bad:
 - An agent may wait long behind gates and other agents, and its pool slot is taken meanwhile. `commands.fullTestsInGateOnly` avoids
   the run altogether, and a higher limit lets more of them run.
 - Every Bash call of an agent starts one more short process, the hook after the command.
-- A policy hook that hangs before it reaches its own code would be stopped only after 6 hours, or by the run's time limit, which
-  goes on then. The call is blocked in every case.
+- The 120 seconds cover only the decision. A policy hook that hangs outside it (before its own code starts, or while it writes its
+  log or its answer) blocks the call, but it may hang until the run's time limit, which goes on then, or for the 6 hours.
 - If Claude Code ran two shell commands of one agent at once, the second call would free the slot of the first while it still runs.
 
-Not limited: a test command inside another command that `IsWholeTestSuite` does not know, the configured test command with extra
+Not limited: a `dotnet test` with any `--filter`, also one that leaves out almost nothing, such as `--filter Category!=E2E`, which
+loads the machine like a full run; a test command inside another command that `IsWholeTestSuite` does not know, the configured test command with extra
 arguments when it is not `dotnet test`, scheduled prompts (their time limit is kept outside the runner) and the runs that
 ADR 0262 leaves out.
 
