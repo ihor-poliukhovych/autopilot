@@ -79,6 +79,18 @@ public static class AtResultReader
         }
     }
 
+    /// <summary>Stores the results when the publisher refused the change for a failed or not covered acceptance test.</summary>
+    public static bool WriteRefusedIfBlocked(string runFolder, Evidence? evidence, DateTimeOffset at)
+    {
+        if (evidence is null || Local.LocalPublisher.BlockingResults(evidence).Count == 0)
+        {
+            return false;
+        }
+
+        WriteRefused(runFolder, evidence.AcceptanceTestResults, at);
+        return true;
+    }
+
     public static IReadOnlyList<AtResult> Parse(string evidenceJson)
     {
         using var document = JsonDocument.Parse(evidenceJson);

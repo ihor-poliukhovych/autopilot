@@ -82,6 +82,22 @@ public sealed class AtResultPublishTests : IDisposable
     }
 
     [Fact]
+    public async Task A_publish_refused_for_a_failed_test_stores_the_results_and_a_passing_one_does_not()
+    {
+        var request = Request(new AtResult("a", AtStatus.Passed, "T"), new AtResult("b", AtStatus.Failed, "T2"));
+        var folder = ProjectPaths.RunFolder(_temp, "1", null);
+        var result = await new LocalPublisher(_temp).PublishAsync(request, default);
+        Assert.False(result.Succeeded);
+
+        Assert.True(Autopilot.Core.Tasks.AtResultReader.WriteRefusedIfBlocked(folder, request.Evidence, DateTimeOffset.UtcNow));
+        var stored = Autopilot.Core.Tasks.AtResultReader.ReadNewest(_temp, "1", null)!;
+        Assert.False(stored.Published);
+        Assert.Equal([AtStatus.Passed, AtStatus.Failed], stored.Results.Select(r => r.Status));
+
+        Assert.False(Autopilot.Core.Tasks.AtResultReader.WriteRefusedIfBlocked(folder, Request(new AtResult("a", AtStatus.Manual, "r")).Evidence, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
     public void Results_of_a_refused_run_without_any_published_run_are_read()
     {
         var folder = ProjectPaths.RunFolder(_temp, "7", null);

@@ -1144,6 +1144,7 @@ public sealed partial class AutopilotPipeline
             publishStep?.End(published.Succeeded, published.Error);
             if (!published.Succeeded)
             {
+                Autopilot.Core.Tasks.AtResultReader.WriteRefusedIfBlocked(run.RunFolder, run.Evidence, (p.Options.Clock ?? TimeProvider.System).GetUtcNow());
                 return ImplementResult.PublishFailed(id, published, run.Branch, run.RunFolder, decision);
             }
 
