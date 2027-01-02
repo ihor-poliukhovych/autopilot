@@ -20,10 +20,10 @@ public sealed class SecurityHoldWiringTests : IDisposable
         _temp.Dispose();
     }
 
-    private sealed class PassingFacts : IGateFactsCollector
+    private sealed class PassingFacts(params FileChange[] changes) : IGateFactsCollector
     {
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
-            Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
+            Task.FromResult(new GateInput(changes, new TestFacts(true, true, 1, 2, 0, "log"), evidence));
     }
 
     [Fact]
@@ -86,15 +86,38 @@ public sealed class SecurityHoldWiringTests : IDisposable
         Assert.Equal(held, result.NeedsPersonHold is not null);
     }
 
-    private static async Task<ImplementResult> ImplementAsync(TestRepo repo, LocalTaskService? tasks, string id)
+    [Theory]
+    [InlineData("Import daily prices", null, false)]
+    [InlineData("Import daily prices", "Also rotate the password.", true)]
+    [InlineData("Token check", null, true)]
+    public async Task An_answered_task_that_only_forbids_to_touch_tokens_is_held_by_its_title_or_an_answer_only(string title, string? secondAnswer, bool held)
     {
-        var result = await RunAsync(repo, tasks, id);
+        // Issue 1170, with the history a real answer leaves on a local task.
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        var tasks = new LocalTaskService(new Workspace(_temp.Combine("ws")), "demo");
+        var task = tasks.Add(title, "Add hello.txt.\n\nDo not change anything about tokens or access.", []);
+        tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Triage, "Triage: needs-human (low risk).", "Which prices?");
+        TriageAnswer.Record(tasks, task.Number, "Closing prices.", "person");
+        if (secondAnswer is not null)
+        {
+            // The history pairs only the first answer with the question.
+            TriageAnswer.Record(tasks, task.Number, secondAnswer, "person");
+        }
+
+        var result = await ImplementAsync(repo, tasks, task.Id, new FileChange("hello.txt", FileChangeKind.Added, 1, 0));
+
+        Assert.Equal(held, result.NeedsPersonHold is not null);
+    }
+
+    private static async Task<ImplementResult> ImplementAsync(TestRepo repo, LocalTaskService? tasks, string id, params FileChange[] changes)
+    {
+        var result = await RunAsync(repo, tasks, id, changes);
 
         Assert.True(result.Outcome == ImplementOutcome.Published, result.Message);
         return result;
     }
 
-    private static async Task<ImplementResult> RunAsync(TestRepo repo, LocalTaskService? tasks, string id)
+    private static async Task<ImplementResult> RunAsync(TestRepo repo, LocalTaskService? tasks, string id, params FileChange[] changes)
     {
         ConfigLoader.Save(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" }, WritablePaths = ["**"] }, repo.Root);
         var runner = new FakeAgentRunner((request, _) => request.Role switch
@@ -107,7 +130,7 @@ public sealed class SecurityHoldWiringTests : IDisposable
         {
             DoctorChecksTools = false,
             RunnerFactory = () => runner,
-            FactsCollectorFactory = _ => new PassingFacts(),
+            FactsCollectorFactory = _ => new PassingFacts(changes),
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             WorktreeRoot = repo.WorktreeRoot,
         };

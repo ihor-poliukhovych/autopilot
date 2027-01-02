@@ -764,6 +764,21 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_body_that_only_forbids_to_touch_tokens_still_gets_no_default()
+    {
+        // ADR 0345 narrows only the hold of a finished change; here nothing is known about the change yet.
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other, body: "Import the daily prices. Do not change anything about tokens or access.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.Single(_state.Parked());
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_task_on_a_risk_path_gets_no_default_even_in_autopilot_mode()
     {
         AutopilotModeOn();

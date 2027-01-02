@@ -16,16 +16,17 @@ internal static class NeedsPersonHold
     /// ADR 0307: a change of a task about security or authentication is held as a draft for a person and never auto-merged when
     /// a person answered or commented on the task; <paramref name="personSpoke"/> says whether one did, and is asked for such a
     /// task only. It fails closed: when it cannot be read, the change is held too. The warning travels with the passed decision
-    /// like the needs-person path hold. Null for any other task.
+    /// like the needs-person path hold. Null for any other task. ADR 0345: what the task is about is judged from
+    /// <paramref name="sources"/> with its title and label, and the message names what was found; without them the body counts too.
     /// </summary>
-    public static GateFinding? AnsweredSecurity(WorkItem item, Func<bool> personSpoke)
+    public static GateFinding? AnsweredSecurity(WorkItem item, Func<bool> personSpoke, Pool.SecuritySources? sources = null)
     {
-        if (!Pool.SecurityTask.Is(item.Title, item.Body, item.Labels))
+        if (Pool.SecurityTask.Signs(item, sources) is not { } signs)
         {
             return null;
         }
 
-        const string about = "The task is about security or authentication and ";
+        var about = $"The task is about security or authentication ({signs}) and ";
         try
         {
             return item.Body.Contains(Tasks.TriageAnswer.SectionHeading, StringComparison.Ordinal) || personSpoke()
