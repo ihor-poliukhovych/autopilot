@@ -282,7 +282,9 @@ export function changedLines(key, run, options = {}) {
   const more = layout === 'change' && canComment && options.unchanged !== false ? {
     load: (path, first, last) => get(`${runUrl('diff-context')}?path=${encodeURIComponent(path)}&first=${first}&last=${last}${atHead()}`),
   } : null;
-  const reloadChange = () => { if (keepsUnsaved()) toast('Save or cancel your comment first, then reload the change.'); else options.reload(); };
+  // Whoever replaces this drawing asks first: unsaved text stays, takes the focus, and a toast says what to do before `then`.
+  root.keepsUnsaved = then => { const kept = keepsUnsaved(); if (kept) toast(`Save or cancel your comment first, then ${then}.`); return kept; };
+  const reloadChange = () => { if (!root.keepsUnsaved('reload the change')) options.reload(); };
   const moved = err => (err.status === 409 && options.reload ? h('div', { class: 'banner info', role: 'alert', 'data-part': 'lc-moved' }, err.message,
     ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-reload', onclick: reloadChange }, 'Reload the change')) : null);
   // A very big change lists its files only: the lines of one file are read when it is opened.

@@ -3,7 +3,7 @@ title: Line comments on a diff and the rework run
 kind: feature
 tags: [ui, diff, comments, rework, azure-devops, pull-request]
 status: current
-updated: 2027-01-01
+updated: 2027-01-02
 sources: [213]
 roles: [implementer, reviewer]
 ---
@@ -27,7 +27,7 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   `new`, `deleted`, `renamed`, `test`. Files of tests start folded. The fold choice survives a redraw. The head says how
   many comments the box holds, so a folded box does not hide them. A long line wraps. Without a mouse a
   tap on a line opens its comment, unless text is being selected or an editor is open. An editor with unsaved text is
-  never replaced by another one: it takes the focus. Boxes are kept by path and occurrence:
+  never replaced by another one: it takes the focus. Another scope does not replace it either: see "Unsaved text" below. Boxes are kept by path and occurrence:
   a step that changed a file in two commits has two entries for it.
 - **Files without lines**: the marks come from git's header lines (`new file mode`, `deleted file mode`, `old mode`,
   `new mode`, `Binary files`), not from the hunk header. The box has a one-line note: binary, mode change, rename without a
@@ -52,6 +52,10 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   comments in the list above.
 - Otherwise the raw text is shown only when the answer has no parsed files or the drawing module cannot load. The old
   "Changed lines" drawing (`changedLines(key, run)` without options) stays for its own tests and is not used by the tab.
+- **Unsaved text**: whoever replaces the drawn change asks it first (`root.keepsUnsaved(then)` in `linecomments.js`). With
+  unsaved text the editor is shown and takes the focus, and a toast says to save or cancel first. A scope button asks at the
+  click and again when the answer has arrived, because text can be typed in between; then the old change and the pressed
+  button stay. Text of spaces only does not count.
 - Tests: `LineCommentSectionTests` (the scenarios from `change` on), `DiffScopesTests`.
 
 ## A very big change and unchanged lines (task 1424)
@@ -70,9 +74,13 @@ for every scope (Whole branch, Red Test, Implement/Fix, Self-review). `rawDiff` 
   binary file or one over 1 MB answers with `kind` `binary` or `toobig` and no lines. More lines of a gap are added to the rows that
   are there. A change drawn from `diff-lines` has no row after the last hunk, because that read does not give the length of a file.
   When `diff-lines` is the fallback for a run with no readable base commit, no unchanged lines are offered: their read needs that commit.
+  Nor are they when `/diff` answers without `head`, which means there is no local branch: `diff-lines` also takes a remote one,
+  `diff-context` does not. An empty `files` does not mean that: it is empty too when the first file alone is over the size limit.
+- **An editor moves to its line** when the lines of a comment from "Comments on lines not shown" arrive. If the file box, file or
+  folder was closed meanwhile, it opens (`draw.reveal`). An editor that was there already stays folded away.
 - **The branch moves while the tab is open.** `/diff` and `diff-lines` return `head`, the commit that was read. The page sends it as
   `&head=` with `diff-file` and `diff-context`. The server only compares it with the commit the branch is at, and answers 409 when
-  they differ. The page shows that text with "Reload the change"; while a comment has unsaved text it gives that text the focus instead.
+  they differ. The page shows that text with "Reload the change"; while a comment has unsaved text it gives that text the focus and says so in a toast instead.
 - **Refused paths.** Both endpoints refuse a path that is not a file of the change (including `..`, an absolute path or a drive
   letter in front; a colon elsewhere in a name is allowed) with 400 or 404 and no content.
 
