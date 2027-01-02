@@ -21,6 +21,12 @@ public sealed class BaseRunFilterTests
     {
         public string[] FailOnBase { get; init; } = [];
 
+        /// <summary>NUnit and MSTest name a result by its method only; the class is in the test definition.</summary>
+        public bool MethodOnly { get; init; }
+
+        /// <summary>The name a test reports, such as an xUnit display name with a dot.</summary>
+        public string? Display { get; init; }
+
         public Task<ProcessResult> RunShellAsync(ShellLaunch launch, CancellationToken ct)
         {
             var command = launch.CommandLine;
@@ -34,13 +40,15 @@ public sealed class BaseRunFilterTests
                 .Where(c => !c.EndsWith("E2ETests", StringComparison.Ordinal) || !command.Contains("Category!=E2E", StringComparison.Ordinal)).ToList();
             var named = command.Contains("FullyQualifiedName~", StringComparison.Ordinal);
             var failed = tests.Where(FailOnBase.Contains).ToList();
-            var results = named ? tests.Select(c => ($"Demo.Tests.{c}.Works", failed.Contains(c) ? "Failed" : "Passed")) : [("Demo.Tests.Old.Works", "Passed")];
+            var leaf = Display ?? "Works";
+            var results = named ? tests.Select(c => ($"{(MethodOnly ? string.Empty : $"Demo.Tests.{c}.")}{leaf}", failed.Contains(c) ? "Failed" : "Passed", c)) : [("Demo.Tests.Old.Works", "Passed", "Old")];
             var folder = FakeLauncher.ResultsFolder(command);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "result.trx"), $"""
                 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
                   <ResultSummary><Counters total="{results.Count()}" failed="{failed.Count}" notExecuted="0" /></ResultSummary>
-                  <Results>{string.Concat(results.Select(t => $"<UnitTestResult testName=\"{t.Item1}\" outcome=\"{t.Item2}\" />"))}</Results>
+                  <TestDefinitions>{string.Concat(results.Select(t => $"<UnitTest id=\"{t.Item3}\"><TestMethod className=\"Demo.Tests.{t.Item3}\" /></UnitTest>"))}</TestDefinitions>
+                  <Results>{string.Concat(results.Select(t => $"<UnitTestResult testId=\"{t.Item3}\" testName=\"{t.Item1}\" outcome=\"{t.Item2}\" />"))}</Results>
                 </TestRun>
                 """);
             return Task.FromResult(Ended(failed.Count > 0 ? 1 : 0));
@@ -49,7 +57,10 @@ public sealed class BaseRunFilterTests
         private static ProcessResult Ended(int exitCode) => new(exitCode, "ran", string.Empty, "ran", false, TimeSpan.Zero);
     }
 
-    private static async Task<(List<string> Outcomes, List<GateFinding> Findings, List<GateFinding> Warnings)> JudgeAsync(string testCommand, string[] classes, params string[] failOnBase)
+    private static Task<(List<string> Outcomes, List<GateFinding> Findings, List<GateFinding> Warnings)> JudgeAsync(string testCommand, string[] classes, params string[] failOnBase) =>
+        JudgeAsync(testCommand, new Platform { FailOnBase = failOnBase }, classes);
+
+    private static async Task<(List<string> Outcomes, List<GateFinding> Findings, List<GateFinding> Warnings)> JudgeAsync(string testCommand, Platform platform, string[] classes)
     {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
@@ -61,7 +72,7 @@ public sealed class BaseRunFilterTests
 
         var head = (await repo.Git.CommitAllAsync(repo.Root, "change code and tests"))!;
         var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "build", Test = testCommand } };
-        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = new Platform { FailOnBase = failOnBase } }
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { Launcher = platform }
             .CollectAsync("001", baseCommit, head, new Evidence("001", null, null, null), CancellationToken.None);
         var decision = MergeGate.Evaluate(input, config);
         static List<GateFinding> Rule(IEnumerable<GateFinding> all) => [.. all.Where(f => f.RuleId == MergeGate.TestChangeRule)];
@@ -98,6 +109,30 @@ public sealed class BaseRunFilterTests
         Assert.Equal([nameof(BaseTestOutcome.PassesOnBase)], outcomes);
         Assert.Single(findings);
         Assert.Empty(warnings);
+    }
+
+    [Theory]
+    [InlineData(Filtered)]
+    [InlineData("dotnet test")]
+    public async Task A_class_named_by_method_only_is_read_by_its_class_on_the_base(string testCommand)
+    {
+        var platform = new Platform { FailOnBase = ["FixTests"], MethodOnly = true };
+        var (outcomes, _, _) = await JudgeAsync(testCommand, platform, ["FixTests", "NoopTests"]);
+
+        Assert.Equal([nameof(BaseTestOutcome.FailsOnBase), nameof(BaseTestOutcome.PassesOnBase)], outcomes);
+
+        // A class that passes on the base is still refused when it is the only new one.
+        var (alone, findings, _) = await JudgeAsync(testCommand, new Platform { MethodOnly = true }, ["NoopTests"]);
+        Assert.Equal([nameof(BaseTestOutcome.PassesOnBase)], alone);
+        Assert.Single(findings);
+    }
+
+    [Fact]
+    public async Task A_test_with_a_dot_in_its_display_name_is_not_reported_as_left_out_by_the_filter()
+    {
+        var (outcomes, _, _) = await JudgeAsync(Filtered, new Platform { Display = "rounds 1.5 up" }, ["RoundTests"]);
+
+        Assert.Equal([nameof(BaseTestOutcome.PassesOnBase)], outcomes);
     }
 
     [Theory]
