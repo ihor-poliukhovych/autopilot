@@ -226,7 +226,7 @@ public static class PromptLibrary
         "What needs a person before the merge is the review of the pull request: it never makes the item `needs-human`. " +
         "Autopilot holds such a pull request as a draft for a person and does not auto-merge it. " +
         "When only the description shows that the item is about security, and not its title, question, answer, label or paths, Autopilot does so only for the risk `high`: " +
-        "rate the item `high` when it asks for a change to security, and by its real risk when the description only mentions or forbids one.\n\n" +
+        "rate the item `high` when it asks for a change to security, and by its real risk when the description only mentions or forbids one. When in doubt, or when it does both, rate it `high`.\n\n" +
         "This section takes precedence over the general sentence that whatever touches authentication, authorization or security is `needs-human`, and only for what the answer settled. " +
         "The other reasons for `needs-human` still apply: a change that needs a risk path or a protected path, secrets, payments, personal data, and every other reason in your instructions. " +
         "An answer that does not cover the question leads to a question.";

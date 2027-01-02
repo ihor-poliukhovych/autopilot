@@ -430,6 +430,7 @@ public sealed partial class AutopilotPipeline
             SameScopeAs = sameScope ? gated!.TextHash : null,
             ReadBranch = branchWork?.Branch ?? branch,
             ReadCommit = branchWork?.Commit ?? baseCommit,
+            RatedForHold = prompt.Contains(PromptLibrary.AnsweredSecurityRule, StringComparison.Ordinal),
         };
         // Code, not the model, says which links were not read and why.
         if (Autopilot.Core.Net.LinkTrust.NotReadNote(linkReads) is { } notRead)

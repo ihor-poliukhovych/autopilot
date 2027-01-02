@@ -184,6 +184,14 @@ public sealed record TriageResult(
     public IReadOnlyList<string>? Testing { get; init; }
 
     /// <summary>
+    /// Set by code: triage gave <see cref="Risk"/> after it was told that the rating decides whether the change of a security task is
+    /// held (ADR 0345). False in results stored before the field existed, in those of an investigation and when the rule was not in
+    /// the prompt; a low rating then says nothing about the hold.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RatedForHold { get; init; }
+
+    /// <summary>
     /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
     /// triage was shown that text and answered that this one asks for the same scope. Null in every other case.
     /// </summary>
