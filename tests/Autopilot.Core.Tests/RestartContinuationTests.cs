@@ -1077,6 +1077,55 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
     }
 
+    private const string ForbiddingTask = "# Import daily prices\nImport them.\n\nDo not change anything about tokens or access.\n";
+
+    private sealed class ChangedFacts(string path) : IGateFactsCollector
+    {
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            Task.FromResult(new GateInput([new FileChange(path, FileChangeKind.Modified, 1, 0)], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
+    }
+
+    // ADR 0345: the gate step gives the hold the question, the answer, the changed files and the risk paths of the project.
+    [Theory]
+    [InlineData("Which scope?", "Only closing prices.", "src/a.txt", null)]
+    [InlineData("May the login page change?", "No.", "src/a.txt", "the word \"login\" in the question of triage")]
+    [InlineData("Which scope?", "Rotate the password too.", "src/a.txt", "the word \"password\" in the answer")]
+    [InlineData("Which scope?", "Only closing prices.", "src/Auth/Session.cs", "a changed file on a risk path: src/Auth/Session.cs")]
+    public async Task The_gate_step_judges_an_answered_task_by_its_subject_and_not_by_its_body(string question, string answer, string changed, string? sign)
+    {
+        var result = await RunGateStepAsync(ForbiddingTask, o => o with
+        {
+            EarlierQuestions = _ => [new(question, DateTimeOffset.UnixEpoch, answer, DateTimeOffset.UnixEpoch.AddHours(1))],
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts(changed),
+        });
+
+        if (sign is null)
+        {
+            Assert.Null(result.NeedsPersonHold);
+            return;
+        }
+
+        await AssertHeldAsync(result);
+        Assert.Contains(sign, result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_gate_step_searches_the_body_when_the_question_cannot_be_read()
+    {
+        var result = await RunGateStepAsync(ForbiddingTask, o => o with
+        {
+            EarlierQuestions = _ => throw new IOException("locked"),
+            LocalAnswers = _ => [],
+            PersonCommented = _ => true,
+            Facts = new ChangedFacts("src/a.txt"),
+        });
+
+        await AssertHeldAsync(result);
+        Assert.Contains("could not be read", result.NeedsPersonHold!.Message, StringComparison.Ordinal);
+    }
+
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.
     private async Task<int> StopDuringSliceReviewAsync(bool duringFix)
     {
