@@ -82,6 +82,7 @@ public sealed partial class PoolRunner
         private HashSet<string> mergeWaits = null!;
         private Dictionary<string, string> unmergedBranches = null!;
         private bool recheckedForWaits;
+        private readonly HashSet<string> addedLate = new(StringComparer.Ordinal);
         private int tried;
         private Dictionary<string, string> lastWait = null!;
         private readonly Dictionary<string, (string Reason, DateTimeOffset Started)> waitSpans = new(StringComparer.Ordinal);
@@ -356,6 +357,7 @@ public sealed partial class PoolRunner
             mergeWaits = new HashSet<string>(StringComparer.Ordinal);
             unmergedBranches = new Dictionary<string, string>(StringComparer.Ordinal);
             recheckedForWaits = false;
+            addedLate.Clear();
             tried = 0;
             lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
 

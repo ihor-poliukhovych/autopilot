@@ -235,23 +235,8 @@ public sealed partial class PoolRunner
                                 var setupRefusal = wait.StartsWith(SetupRefusalPrefix, StringComparison.Ordinal);
                                 if (setupRefusal || heldBy is { Root: not null })
                                 {
-                                    var why = setupRefusal ? wait[SetupRefusalPrefix.Length..].Trim() : wait;
-                                    // A setup refusal carries the setup task's own words, which decide what the re-check does with it.
-                                    parked.Add(setupRefusal
-                                        ? Park(id, null, why, ParkCodes.ForText(why, ParkCode.SetupRefused))
-                                        : Park(id, null, why, ParkCode.DependencyParked));
-                                    if (!setupRefusal)
-                                    {
-                                        // Its own dependents follow it to the same root.
-                                        parkedBehind[id] = heldBy!.Value.Root!;
-                                    }
-
-                                    Record(PoolRunEvent.TaskParked, id, setupRefusal ? "setup warning" : "dependency failed");
+                                    ParkForWait(id, wait, heldBy);
                                     pending.RemoveAt(i);
-                                    handled.Add(id);
-                                    state?.ClearSlot(id);
-                                    pool.Remove(id);
-                                    handledGone.Add(id);
                                     continue;
                                 }
 
@@ -318,7 +303,14 @@ public sealed partial class PoolRunner
                                 var lateWait = WaitReason(id, info, out var lateHeld);
                                 if (lateWait is not null)
                                 {
-                                    // A dependency that fails or parks is handled by the first check of the next pass, on the fresh copy.
+                                    // A dependency whose root is parked or left for a person parks the task now, as the first check does.
+                                    if (lateHeld is { Root: not null })
+                                    {
+                                        ParkForWait(id, lateWait, lateHeld);
+                                        pending.RemoveAt(i);
+                                        continue;
+                                    }
+
                                     if (lateHeld is { ParkedRoot: true })
                                     {
                                         rootWaits.Add(id);
@@ -437,6 +429,15 @@ public sealed partial class PoolRunner
                         // held tasks start as soon as it has room. Not past --until; a pause or Ctrl+C still ends the run.
                         var waitForWindow = unattended && stopped is null && !limitReached && waitingForLimit.Count > 0 && pending.All(StaysQueued)
                             && decisionLimit.HasRoomBy(deadline);
+                        // A task added to the pool after the queue was read is not in the list yet: look at the queue again (once per task).
+                        var newlyAdded = stopped is null && !limitReached
+                            ? pool.List().Select(e => e.WorkItemId).Where(t => !handled.Contains(t) && !pending.Contains(t) && !otherRelease.Contains(t) && addedLate.Add(t)).ToList()
+                            : [];
+                        if (newlyAdded.Count > 0)
+                        {
+                            continue;
+                        }
+
                         if (!waitForWindow)
                         {
                             if (pending.Any(p => !StaysQueued(p)) && stopped is null && !limitReached)
@@ -911,7 +912,9 @@ public sealed partial class PoolRunner
                 return null;
             }
 
-            bool Queued(string task) => pending.Contains(task) || running.Values.Any(r => r.Id == task);
+            // A task added to the pool after the pending list was read is queued too, not merged.
+            bool Queued(string task) => pending.Contains(task) || running.Values.Any(r => r.Id == task)
+                || (!handled.Contains(task) && !otherRelease.Contains(task) && pool.List().Any(e => e.WorkItemId == task));
             if (Queued(dependency))
             {
                 return new($"waits for task {dependency} (depends-on)", null, false);
@@ -981,6 +984,28 @@ public sealed partial class PoolRunner
             return recheckable && recheck!.MayPutBack(rootRow)
                 ? new($"waits for task {root} (depends-on): it is parked, and the pool may still put it back", null, true)
                 : new(ParkTexts.DependencyFailed(root, via), root, false);
+        }
+
+        // Parks a task for a wait that will not end (a setup refusal or a dependency root left for a person); the caller removes it from pending.
+        void ParkForWait(string id, string wait, DependencyHold? heldBy)
+        {
+            var setupRefusal = wait.StartsWith(SetupRefusalPrefix, StringComparison.Ordinal);
+            var why = setupRefusal ? wait[SetupRefusalPrefix.Length..].Trim() : wait;
+            // A setup refusal carries the setup task's own words, which decide what the re-check does with it.
+            parked.Add(setupRefusal
+                ? Park(id, null, why, ParkCodes.ForText(why, ParkCode.SetupRefused))
+                : Park(id, null, why, ParkCode.DependencyParked));
+            if (!setupRefusal)
+            {
+                // Its own dependents follow it to the same root.
+                parkedBehind[id] = heldBy!.Value.Root!;
+            }
+
+            Record(PoolRunEvent.TaskParked, id, setupRefusal ? "setup warning" : "dependency failed");
+            handled.Add(id);
+            state?.ClearSlot(id);
+            pool.Remove(id);
+            handledGone.Add(id);
         }
 
         ParkedTask Park(string id, string? category, string reason, ParkCode code)
