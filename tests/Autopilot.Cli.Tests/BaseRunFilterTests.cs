@@ -63,12 +63,12 @@ public sealed class BaseRunFilterTests
 
     private static async Task<(List<string> Outcomes, List<GateFinding> Findings, List<GateFinding> Warnings)> JudgeAsync(string testCommand, Platform platform, string[] classes)
     {
-        var (outcomes, decision) = await DecideAsync(testCommand, classes, failOnBase);
+        var (outcomes, decision) = await DecideAsync(testCommand, platform, classes);
         static List<GateFinding> Rule(IEnumerable<GateFinding> all) => [.. all.Where(f => f.RuleId == MergeGate.TestChangeRule)];
         return (outcomes, Rule(decision.Findings), Rule(decision.Warnings));
     }
 
-    private static async Task<(List<string> Outcomes, GateDecision Decision)> DecideAsync(string testCommand, string[] classes, string[] failOnBase)
+    private static async Task<(List<string> Outcomes, GateDecision Decision)> DecideAsync(string testCommand, Platform platform, string[] classes)
     {
         using var repo = await TestRepo.CreateAsync();
         var baseCommit = await repo.Git.GetCommitAsync("main");
@@ -110,7 +110,7 @@ public sealed class BaseRunFilterTests
     [Fact]
     public async Task A_class_that_passes_on_the_base_next_to_one_left_out_holds_the_change_for_a_person()
     {
-        var (outcomes, decision) = await DecideAsync(Filtered, ["NoopTests", "NewE2ETests"], ["NewE2ETests"]);
+        var (outcomes, decision) = await DecideAsync(Filtered, new Platform { FailOnBase = ["NewE2ETests"] }, ["NoopTests", "NewE2ETests"]);
 
         Assert.Equal([nameof(BaseTestOutcome.PassesOnBase), nameof(BaseTestOutcome.NotRunOnBase)], outcomes);
         Assert.Equal(MergeGate.TestsNotRunRule, AutoMergeRules.PersonHold(decision)?.RuleId);
