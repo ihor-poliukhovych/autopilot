@@ -111,7 +111,7 @@ globalThis.__api = {
     if (state.rich && path.endsWith('/tasks/2')) {
       return { task: { id: '2', number: 2, title: 'Tracker adapter', body: state.body ?? 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
         author: 'ipoli', createdAt: '2026-11-28T12:18:00Z', updatedAt: at, parentNumber: 10 },
-        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null,
+        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null, acceptanceResults: state.results,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
     if (state.closed && path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'done', closed: true, children: [] }, { id: 2, title: 'Task 2', status: 'done', closed: true, children: [] }];
@@ -399,6 +399,38 @@ switch (scenario) {
       empty: part('at-empty').length, tags: walk(view).filter(e => e.hasClass('at-tag')).map(e => e.textContent),
       block: part('at-block').map(e => e.textContent).join(' '),
       badges: part('at-block').flatMap(b => walk(b).filter(e => e.hasClass('badge') || e.hasClass('chip') || e.hasClass('at-status'))).length };
+    stop();
+    break;
+  }
+  case 'desc-parts': {
+    // The description in parts: an opened row stays open when the tab reads the task again, and the comments stay last.
+    state.rich = true;
+    state.body = 'Intro.\n\n## Acceptance tests\n\n- one\n- two\n- three\n- four\n- five\n\n## Build\n\n- a\n- b\n\n## Mockup\n\n![m](attachment:' + 'a'.repeat(32) + '.png)\n\n## Limits\n\nText.\n';
+    state.criteria = ['It builds'];
+    state.results = [{ text: 'two', status: 'failed', detail: 'T.Two' }, { text: 'one', status: 'passed', detail: 'T.One' },
+      { text: 'three', status: 'manual', detail: 'Look at it.' }, { text: 'four', status: 'not-covered' }, { text: 'five, as it was before', status: 'passed', detail: 'T.Five' }];
+    const { view, stop } = await mount(['2']);
+    const tab = view.querySelectorAll('.task-tab')[0];
+    const part = p => walk(tab).filter(e => e.getAttribute('data-part') === p);
+    const heads = () => view.querySelectorAll('.desc-fold-head');
+    const rows = () => heads().map((b, i) => `${b.textContent} ${b.getAttribute('aria-expanded')} ${part('desc-fold-body')[i].getAttribute('hidden') ?? 'shown'}`);
+    const order = () => tab.children.map(c => c.getAttribute('data-part') ?? c.className);
+    const first = { rows: rows(), order: order(), body: part('task-body')[0]?.textContent };
+    heads()[1].fire('click');
+    const old = heads()[1];
+    const reads = calls.filter(c => c === 'GET /tasks/2').length;
+    const refreshed = tab.refresh(); await settle();
+    const after = { refreshed, rows: rows(), order: order(), redrawn: heads()[1] !== old, reads: calls.filter(c => c === 'GET /tasks/2').length - reads };
+    result = { first, after, summary: part('at-summary')[0]?.textContent, tests: view.querySelectorAll('.at-row').slice(0, 5).map(r => r.textContent),
+      reasons: part('at-list')[0].children.map(r => r.children[2].getAttribute('title')) };
+    stop();
+    break;
+  }
+  case 'desc-all-folded': case 'desc-blank': {
+    state.rich = true;
+    state.body = scenario === 'desc-blank' ? ' \n ' : '## Build\n\n- a\n';
+    const { view, stop } = await mount(['2']);
+    result = { boxes: view.querySelectorAll('.task-body').length, none: view.querySelectorAll('.task-nobody').map(e => e.textContent), rows: view.querySelectorAll('.desc-fold-head').map(e => e.textContent) };
     stop();
     break;
   }

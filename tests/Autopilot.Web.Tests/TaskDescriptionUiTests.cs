@@ -171,6 +171,27 @@ public sealed class TaskDescriptionUiTests
     }
 
     [Fact]
+    public void The_viewer_steps_through_the_pictures_of_every_part_of_a_description()
+    {
+        var parts = new Uri(WwwrootFiles.FullPath("js/descsections.js")).AbsoluteUri;
+        var r = Run($"const {{ descriptionParts }} = await import('{parts}');\n" + """
+            const { open } = descriptionParts(`![a](attachment:${N1})\n\n## Before\n\n![b](attachment:${N2})\n\n## After\n\n![c](attachment:${N1})`,
+              { render: text => m.descriptionNodes(text, 'demo') });
+            const tiles = open.flatMap(n => tags(n, 'a')).filter(a => a.className.includes('desc-tile'));
+            const viewer = () => document.body.children.find(c => c.className === 'iv');
+            const title = () => tags(viewer(), 'span').find(s => s.className === 'iv-title').textContent.replace(/[^\x20-\x7e]/g, '|');
+            tiles[1].click();
+            const seen = [title()];
+            key('ArrowRight'); seen.push(title());
+            key('ArrowRight'); seen.push(title());
+            key('Escape');
+            console.log(JSON.stringify([tiles.length, ...seen]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[3,"b | 2 of 3","c | 3 of 3","a | 1 of 3"]""", r);
+    }
+
+    [Fact]
     public void The_viewer_opens_moves_closes_and_returns_the_focus()
     {
         var r = Run("""

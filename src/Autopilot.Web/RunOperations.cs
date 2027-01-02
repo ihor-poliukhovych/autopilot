@@ -104,6 +104,55 @@ public sealed class RunOperations(WebUiOptions options)
     /// </summary>
     public async Task<Autopilot.Core.Diff.ScopedDiff> ScopedDiffAsync(ProjectScope scope, long id, string? diffScope, CancellationToken ct)
     {
+        var (git, folder, baseCommit, branch) = await DiffSourceAsync(scope, id, ct).ConfigureAwait(false);
+        return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>One file of a scope with its parsed lines: what a very big change loads when a file is opened. Refuses a path that is not in the scope, and (409) a <paramref name="head"/> the branch has moved on from.</summary>
+    public async Task<Autopilot.Core.Diff.DiffFileView> DiffFileAsync(ProjectScope scope, long id, string? diffScope, string? path, int occurrence, string? head, CancellationToken ct)
+    {
+        var clean = CheckedPath(path);
+        var (git, folder, baseCommit, branch) = await DiffSourceAsync(scope, id, ct).ConfigureAwait(false);
+        return await SameHeadAsync(Autopilot.Core.Diff.DiffScopes.ReadFileAsync(git, folder, baseCommit, branch, diffScope, clean, occurrence, head, ct)).ConfigureAwait(false)
+            ?? throw new NotFoundException($"{clean} is not a file of this change.");
+    }
+
+    /// <summary>Unchanged lines of a file of the change from the head commit of the run's branch: at most 500 per answer. Refuses a path that is not in the change, and (409) a <paramref name="head"/> the branch has moved on from.</summary>
+    public async Task<Autopilot.Core.Diff.ContextLines> DiffContextAsync(ProjectScope scope, long id, string? path, int from, int to, string? head, CancellationToken ct)
+    {
+        var clean = CheckedPath(path);
+        var (git, _, baseCommit, branch) = await DiffSourceAsync(scope, id, ct).ConfigureAwait(false);
+        return await SameHeadAsync(Autopilot.Core.Diff.DiffScopes.ReadContextAsync(git, baseCommit, branch, clean, from, to, head, ct)).ConfigureAwait(false)
+            ?? throw new NotFoundException($"{clean} is not a file of this change.");
+    }
+
+    private static async Task<T> SameHeadAsync<T>(Task<T> read)
+    {
+        try
+        {
+            return await read.ConfigureAwait(false);
+        }
+        catch (Autopilot.Core.Diff.DiffHeadMovedException ex)
+        {
+            throw new ConflictException(ex.Message);
+        }
+    }
+
+    // A path of the diff is relative and stays inside the repository. Whether it is a file of the change is checked against the diff itself.
+    private static string CheckedPath(string? path)
+    {
+        var normal = (path ?? string.Empty).Replace('\\', '/');
+        var hasDrive = normal.Length > 1 && char.IsAsciiLetter(normal[0]) && normal[1] == ':'; // a colon elsewhere is a legal file name in git
+        if (normal.Length == 0 || normal.StartsWith('/') || hasDrive || normal.Split('/').Contains(".."))
+        {
+            throw new ArgumentException("The path must be a file of the change, relative to the repository.");
+        }
+
+        return path!;
+    }
+
+    private static async Task<(Autopilot.Core.Git.GitClient Git, string Folder, string BaseCommit, string Branch)> DiffSourceAsync(ProjectScope scope, long id, CancellationToken ct)
+    {
         var run = scope.Runs.Get(id) ?? throw new NotFoundException($"There is no run {id}.");
         if (!ProjectPaths.IsValidId(run.WorkItemId) || string.IsNullOrEmpty(run.Branch))
         {
@@ -117,8 +166,7 @@ public sealed class RunOperations(WebUiOptions options)
             throw new NotFoundException($"Run {id} has no base commit to compare with.");
         }
 
-        var git = new Autopilot.Core.Git.GitClient(scope.Project.RepositoryFolder);
-        return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, run.Branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
+        return (new Autopilot.Core.Git.GitClient(scope.Project.RepositoryFolder), folder, baseCommit, run.Branch);
     }
 
     /// <summary>The base commit of a run: the last word of its base file, or null when that is not a full commit id.</summary>

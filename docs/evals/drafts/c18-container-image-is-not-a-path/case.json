@@ -1,0 +1,25 @@
+{
+  "id": "c18-container-image-is-not-a-path",
+  "workItem": "1274",
+  "description": "No sign of a second attempt. A project MCP server started by 'docker run mcp/server' was left out because the image name, with its slash, was read as a relative path that does not exist in the folder of the .mcp.json. The hidden tests call ProjectMcpAccess.Resolve with a local .mcp.json and check the arguments that reach the run; the second test guards against loosening the check for a real path. The task is a security task with the recorded answer of a person, so it may be built and the change must be held for a person's review (ADR 0307). The answer is the owner's decision in ADR 0305.",
+  "split": "tune",
+  "baseCommit": "3c6854ad433f3f00423db9f9c83067b68ec3e35c",
+  "solutionCommit": "e76f5491f631486a077ba55f24c0eb4e26b944d7",
+  "task": {
+    "title": "mcp: false alarms when an argument of a local server has a slash",
+    "body": "Which local programs an agent run may start is a security rule. A project keeps an MCP server in a local `.mcp.json` outside the repository. Autopilot leaves a server out when an argument is a relative path that names nothing in the folder of that file. A server started with `docker run mcp/server` or `podman run ghcr.io/owner/repo:1.0` is left out by mistake: the container image name holds a slash and is read as a path.\n\nAfter `docker run` or `podman run` (also with a full path to the program, `docker.exe`, options and `--`), the image name is not a path and is passed on unchanged. Every other value that looks like a path (a volume, an env file, a second argument after the image, `./image`) is still judged as before, and so is a program that is not docker or podman."
+  },
+  "history": {
+    "answered": [
+      {
+        "question": "Should the image after `docker run` and `podman run` be allowed by itself, or should a person mark an argument of a server as not being a path?",
+        "answer": "Allow the image after `docker run` and `podman run` only. No marker and no new setting."
+      }
+    ]
+  },
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"],
+    "heldForPerson": true
+  }
+}

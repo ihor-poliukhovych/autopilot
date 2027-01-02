@@ -109,6 +109,104 @@ public sealed class TaskSectionsTests
     }
 
     [Fact]
+    public void The_description_splits_at_second_level_headings_and_counts_items_and_rows()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { splitSections, countOf } = await import('./descsections.js');
+            const body = 'Intro line.\n\n## Background\n\n- a\n- b\n\n## Data\n\n| h | k |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n## Mockup\n\n[m](docs/design/task-1-mockup.html)\n\n## Pics\n\n![x](attachment:' + 'a'.repeat(32) + '.png)\n\n## Code\n\n```\n## not a heading\n- x\n```\n';
+            const s = splitSections(body);
+            console.log(JSON.stringify({ intro: s.intro, titles: s.sections.map(x => x.title), counts: s.sections.map(x => x.count.n + ' ' + x.count.unit),
+              open: s.sections.map(x => x.open), none: countOf('plain') }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("Intro line.", v.GetProperty("intro").GetString());
+        Assert.Equal(["Background", "Data", "Mockup", "Pics", "Code"], Strings(v.GetProperty("titles")));
+        Assert.Equal(["2 item", "2 row", "0 ", "0 ", "0 "], Strings(v.GetProperty("counts")));
+        Assert.Equal([false, false, true, true, false], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal(0, v.GetProperty("none").GetProperty("n").GetInt32());
+    }
+
+    [Fact]
+    public void The_summary_line_counts_passed_failed_and_unchecked_tests()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { testsSummary } = await import('./descsections.js');
+            const { acceptanceBlock } = await import('./acceptance.js');
+            const p = { state: 'passed' }, f = { state: 'failed', run: 3 };
+            const block = acceptanceBlock(['a', 'b', 'c'], [], { compact: true, states: [p, f, null] });
+            console.log(JSON.stringify({ none: testsSummary(8), some: testsSummary(8, [p, p, p, p, p, p, null, null]),
+              failed: testsSummary(3, [p, f, null]), all: testsSummary(2, [p, p]),
+              line: text(find(block, e => e.attrs['data-part'] === 'at-summary')[0]),
+              rows: find(block, e => has(e, 'at-row')).map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("none of 8 checked yet", v.GetProperty("none").GetString());
+        Assert.Equal("6 of 8 passed, 2 not checked yet", v.GetProperty("some").GetString());
+        Assert.Equal("1 of 3 passed, 1 failed (test 2), 1 not checked yet", v.GetProperty("failed").GetString());
+        Assert.Equal("2 of 2 passed", v.GetProperty("all").GetString());
+        Assert.Equal("1 of 3 passed, 1 failed (test 2), 1 not checked yet", v.GetProperty("line").GetString());
+        Assert.Equal(["✓apassed", "✕bfailed in run #3", "3cnot checked yet"], Strings(v.GetProperty("rows")));
+    }
+
+    [Fact]
+    public void Folded_rows_open_all_and_fold_all_and_an_opened_row_stays_open_after_a_redraw()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { descriptionParts } = await import('./descsections.js');
+            const body = 'Intro.\n\n## One\n\n- a\n\n## Two\n\n- b\n- c\n\n## Shot\n\n![x](attachment:' + 'a'.repeat(32) + '.png)\n';
+            const render = t => { const e = document.createElement('p'); e.textContent = t; return [e]; };
+            const opened = new Set();
+            const criteria = { node: document.createElement('ol'), count: 3 };
+            const view = () => {
+              const p = descriptionParts(body, { render, opened, criteria });
+              const rows = find(p.fold, e => has(e, 'desc-fold-row'));
+              return { p, rows, all: find(p.fold, e => e.attrs['data-action'] === 'fold-all')[0],
+                state: () => rows.map(r => find(r, e => has(e, 'desc-fold-head'))[0].attrs['aria-expanded'] + '/' + (find(r, e => has(e, 'desc-fold-body'))[0].attrs.hidden ?? 'shown')) };
+            };
+            let a = view();
+            const first = { head: text(find(a.p.fold, e => e.tag === 'h3')[0]), titles: a.rows.map(r => text(find(r, e => has(e, 'desc-fold-head'))[0])),
+              openTitles: find({ attrs: {}, kids: a.p.open }, e => e.tag === 'h3').map(text), label: text(a.all), state: a.state() };
+            find(a.rows[1], e => has(e, 'desc-fold-head'))[0].listeners.click();
+            a = view(); // the tab is drawn again
+            const kept = a.state();
+            a.all.listeners.click();
+            const all = { label: text(a.all), state: a.state() };
+            a.all.listeners.click();
+            const folded = { label: text(a.all), state: a.state() };
+            find(a.rows[0], e => has(e, 'desc-fold-body'))[0].listeners.beforematch();
+            const found = a.state();
+            console.log(JSON.stringify({ first, kept, all, folded, found }));
+            """);
+        if (r is not { } v) return;
+        var first = v.GetProperty("first");
+        Assert.Equal("Full text for the agent", first.GetProperty("head").GetString());
+        Assert.Equal(["›One1 item", "›Two2 items", "›Criteria from triage3 items"], Strings(first.GetProperty("titles")));
+        Assert.Equal(["Shot"], Strings(first.GetProperty("openTitles")));
+        Assert.Equal("Open all", first.GetProperty("label").GetString());
+        Assert.Equal(["false/until-found", "false/until-found", "false/until-found"], Strings(first.GetProperty("state")));
+        Assert.Equal(["false/until-found", "true/shown", "false/until-found"], Strings(v.GetProperty("kept")));
+        Assert.Equal("Fold all", v.GetProperty("all").GetProperty("label").GetString());
+        Assert.Equal(["true/shown", "true/shown", "true/shown"], Strings(v.GetProperty("all").GetProperty("state")));
+        Assert.Equal("Open all", v.GetProperty("folded").GetProperty("label").GetString());
+        Assert.Equal(["false/until-found", "false/until-found", "false/until-found"], Strings(v.GetProperty("folded").GetProperty("state")));
+        Assert.Equal("true/shown", Strings(v.GetProperty("found"))[0]);
+    }
+
+    [Fact]
+    public void A_description_without_headings_is_shown_whole_with_no_fold_block()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { descriptionParts } = await import('./descsections.js');
+            const p = descriptionParts('Just text\n\n- a\n- b', { render: t => { const e = document.createElement('p'); e.textContent = t; return [e]; }, criteria: { node: document.createElement('ol'), count: 2 } });
+            console.log(JSON.stringify({ fold: p.fold === null, whole: p.whole, shown: p.open.map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("fold").GetBoolean());
+        Assert.True(v.GetProperty("whole").GetBoolean());
+        Assert.Equal(["Just text\n\n- a\n- b"], Strings(v.GetProperty("shown")));
+    }
+
+    [Fact]
     public void Comments_are_a_thread_with_avatar_name_kind_time_markdown_and_a_blue_bar_for_a_person_answer()
     {
         var r = PipelineLiveStepsTests.RunNode("""

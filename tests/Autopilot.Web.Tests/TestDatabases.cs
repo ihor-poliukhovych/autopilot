@@ -11,6 +11,8 @@ internal static class TestDatabases
     {
         Autopilot.Core.Workspace.SqliteJournal.InMemory = true;
         Autopilot.Core.Workspace.WorkspaceHistory.Enabled = false; // the settings history has its own tests (they switch it on)
+        // Every test host watches its config files; polling uses no inotify instance, so a busy machine cannot run out of them.
+        Environment.SetEnvironmentVariable("DOTNET_USE_POLLING_FILE_WATCHER", "1");
     }
 #pragma warning restore CA2255
 }
