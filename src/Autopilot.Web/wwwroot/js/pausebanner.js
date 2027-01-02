@@ -55,7 +55,11 @@ export function pauseBannerView({ entry, onPage = true, now = () => new Date(), 
       ? 'A pool start is scheduled for then.'
       : 'No pool start is scheduled: start it with Run pool.');
   };
-  if (!limit) when.textContent = `${pause.reason} It does not go on by itself.`;
+  if (!limit) {
+    when.textContent = pause.isPlanEnded && pause.restartScheduled && pause.retryAt
+      ? `${pause.reason} It is tried again by itself at ${resetTime(pause.retryAt)}.`
+      : `${pause.reason} It does not go on by itself.`;
+  }
   update(now());
 
   const guide = h('div', { class: 'pause-guide' });

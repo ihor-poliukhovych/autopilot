@@ -164,12 +164,12 @@ public sealed record PoolFinishedView(string Id, string Title, string Outcome, D
             .Select(e => new PoolFinishedView(e.TaskId!, titles.GetValueOrDefault(e.TaskId!, e.TaskId!), e.Event == PoolRunEvent.ReportReady ? "report" : "merged", e.At))];
 }
 
-/// <summary>Tells the UI whether a usage limit pause has a start scheduled, so it promises a restart only then.</summary>
+/// <summary>Tells the UI whether a usage limit or ended plan pause has a start scheduled, so it promises a restart only then.</summary>
 internal static class PoolRestarts
 {
     public static async Task<PoolPause?> MarkAsync(ProjectScope scope, PoolPause? pause, CancellationToken ct)
     {
-        if (pause is not { Reason: Autopilot.Core.Evals.UsageLimit.Reason })
+        if (pause is not { AccountEndsByItself: true })
         {
             return pause;
         }

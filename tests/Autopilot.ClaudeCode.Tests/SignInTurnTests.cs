@@ -281,4 +281,48 @@ public sealed class SignInTurnTests : IDisposable
         Assert.NotNull(rotation.EarliestReset());
         Assert.True(rotation.EarliestReset() < DateTimeOffset.UtcNow.AddHours(30));
     }
+
+    private const string PlanEndedJson = """{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","result":"Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://example.test/billing"}""";
+
+    [Fact]
+    public async Task An_ended_plan_takes_only_that_sign_in_out_and_the_run_starts_again_at_once_on_the_other()
+    {
+        var runner = FailingWith("one", PlanEndedJson, "one", "two");
+
+        var result = await RunAsync(runner);
+        var next = await RunAsync(runner);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal("two", result.SignIn);
+        Assert.Equal("two", next.SignIn);
+        Assert.Equal([Path.Combine(_dir, "one"), Path.Combine(_dir, "two"), Path.Combine(_dir, "two")], Folders());
+        var mark = Assert.Single(runner.Options.SignIns!.Out().Values);
+        Assert.Equal(("one", true, false), (mark.Name, mark.PlanEnded, mark.LostLogin));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","result":"API Error: 500 Internal server error"}""")]
+    [InlineData("""{"type":"result","subtype":"success","is_error":true,"result":"The test log says: Claude Code can't use your Claude subscription, usually because your plan has ended"}""")]
+    public async Task An_ordinary_api_error_or_an_error_that_quotes_the_sentence_takes_no_sign_in_out(string json)
+    {
+        var runner = FailingWith("one", json, "one", "two");
+
+        var result = await RunAsync(runner);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AgentFailureKind.Other, result.Kind);
+        Assert.Single(Folders());
+        Assert.Empty(runner.Options.SignIns!.Out());
+    }
+
+    [Fact]
+    public async Task A_good_answer_that_starts_with_the_sentence_is_a_good_answer()
+    {
+        var runner = FailingWith("one", PlanEndedJson.Replace("\"is_error\":true", "\"is_error\":false", StringComparison.Ordinal), "one", "two");
+
+        var result = await RunAsync(runner);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Empty(runner.Options.SignIns!.Out());
+    }
 }

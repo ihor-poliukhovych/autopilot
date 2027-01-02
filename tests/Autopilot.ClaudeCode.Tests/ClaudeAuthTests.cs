@@ -106,6 +106,18 @@ public class ClaudeAuthTests
     }
 
     [Fact]
+    public async Task A_sign_in_whose_plan_ended_says_so_and_not_that_it_is_signed_out()
+    {
+        var fake = new FakeClaude(StatusSignedIn, """{"type":"result","subtype":"success","is_error":true,"result":"Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due"}""");
+
+        var status = await ClaudeAuth.StatusAsync(FakeClaudeFile(), default, fake.Run);
+
+        Assert.False(status.LoggedIn);
+        Assert.True(status.PlanEnded);
+        Assert.StartsWith(Autopilot.Core.Evals.PlanEnded.Reason, status.Problem);
+    }
+
+    [Fact]
     public async Task A_signed_out_status_makes_no_real_call()
     {
         var fake = new FakeClaude("""{ "loggedIn": false }""", GoodCall);

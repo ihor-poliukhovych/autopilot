@@ -230,7 +230,7 @@ public sealed partial class TaskOperations
             ? (tasks, repository)
             : throw new NotFoundException("This project has no GitHub intake for local tasks.");
 
-    /// <summary>The Inbox items of the sign-ins whose login was lost: what to do to sign in again.</summary>
+    /// <summary>The Inbox items of the sign-ins a person has to act on: a lost login (sign in again) or an ended plan (pay or renew).</summary>
     internal static IReadOnlyList<InboxItem> LostSignInItems(Autopilot.Core.Workspace.Workspace workspace)
     {
         var rotation = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace);
@@ -240,8 +240,11 @@ public sealed partial class TaskOperations
         }
 
         var folders = rotation.List().ToDictionary(s => s.Name, s => s.ConfigFolder, StringComparer.Ordinal);
-        return [.. rotation.Out().Values.Where(m => m.LostLogin).OrderBy(m => m.Since).Select(m =>
-            new InboxItem(InboxKinds.SignIn, m.Name, $"Claude Code sign-in \"{m.Name}\" is signed out", m.Since,
+        return [.. rotation.Out().Values.Where(m => m.LostLogin).Concat(rotation.PlansEnded().Values).OrderBy(m => m.Since).Select(m => m.PlanEnded
+            ? new InboxItem(InboxKinds.SignIn, m.Name, $"The plan of the Claude Code sign-in \"{m.Name}\" ended or a payment is due", m.Since,
+                $"Pay or renew the plan of this sign-in. Autopilot tries it again about every {Autopilot.Core.Evals.PlanEnded.RecheckWait.TotalMinutes:0} minutes, and this item ends when a run on it works. Until then the pool runs on the other sign-ins."
+                + (folders.GetValueOrDefault(m.Name) is null ? string.Empty : $" If you do not need it: autopilot sign-in remove {m.Name}."), null)
+            : new InboxItem(InboxKinds.SignIn, m.Name, $"Claude Code sign-in \"{m.Name}\" is signed out", m.Since,
                 $"Sign in again with CLAUDE_CONFIG_DIR set to {folders.GetValueOrDefault(m.Name)}: claude auth login. Until then the pool runs on the other sign-ins.", null))];
     }
 
@@ -585,6 +588,12 @@ public sealed partial class TaskOperations
     /// </summary>
     public static string PausedTitle(PoolPause pause, TimeZoneInfo? zone = null)
     {
+        if (pause is { IsPlanEnded: true, RetryAt: { } again })
+        {
+            return "No Claude Code sign-in can be used: a plan ended or a payment is due. The pool is paused"
+                + (pause.RestartScheduled ? $" and tries again by itself at {PoolPause.ResetTime(again, zone ?? TimeZoneInfo.Local)}." : ".");
+        }
+
         if (pause is not { IsUsageLimit: true, RetryAt: { } retry })
         {
             return "The pool is paused";

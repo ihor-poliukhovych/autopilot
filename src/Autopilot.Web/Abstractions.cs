@@ -63,6 +63,9 @@ public sealed record ClaudeAccountView(
     bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem,
     string? Executable = null, string? ConfigFolder = null, string? ConfigFolderVariable = null, string? SignInCommand = null)
 {
+    /// <summary>The login is there, but its plan ended or a payment is due (ADR 0348).</summary>
+    public bool PlanEnded { get; init; }
+
     public static readonly ClaudeAccountView NotAvailable = new(false, null, null, null, "This build cannot read the Claude Code sign-in.");
 }
 

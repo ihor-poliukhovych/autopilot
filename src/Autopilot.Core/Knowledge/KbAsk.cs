@@ -98,6 +98,7 @@ public sealed class KbAsk(IAgentRunner runner, McpServerSpec kbServer)
     {
         AgentFailureKind.Auth => "Claude Code is not signed in on this computer.",
         AgentFailureKind.UsageLimit => "The Claude Code usage limit is reached. Try again later.",
+        AgentFailureKind.PlanEnded => Evals.PlanEnded.Reason,
         AgentFailureKind.Timeout => $"The run was stopped after {(int)KbAskLimits.Timeout.TotalSeconds} seconds.",
         _ => string.IsNullOrWhiteSpace(run.Error) ? "The run failed." : run.Error.Trim(),
     };

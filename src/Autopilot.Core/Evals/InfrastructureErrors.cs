@@ -38,6 +38,11 @@ public static class InfrastructureErrors
             return null;
         }
 
+        if (PlanEnded.IsPlanEnded(message))
+        {
+            return PlanEnded.Reason;
+        }
+
         if (UsageLimit.IsUsageLimit(message))
         {
             return UsageLimit.Reason;
@@ -75,6 +80,7 @@ public static class InfrastructureErrors
         return kind switch
         {
             AgentFailureKind.UsageLimit => UsageLimit.Reason,
+            AgentFailureKind.PlanEnded => PlanEnded.Reason,
             AgentFailureKind.Auth => NotSignedIn,
             AgentFailureKind.Policy => Classify("the policy hook did not run"),
             AgentFailureKind.Timeout or AgentFailureKind.TestLoop or AgentFailureKind.Protocol => null,
@@ -83,8 +89,11 @@ public static class InfrastructureErrors
     }
 
     /// <summary>
-    /// True when <paramref name="reason"/> (a reason this class gave) is about the Claude Code account: a usage limit
-    /// or a lost sign-in. Signing in with another account can end such a pause.
+    /// True when <paramref name="reason"/> (a reason this class gave) is about the Claude Code account: a usage limit,
+    /// an ended plan or a lost sign-in. Signing in with another account can end such a pause.
     /// </summary>
-    public static bool IsAccountProblem(string? reason) => reason is UsageLimit.Reason or NotSignedIn or CouldNotAuthenticate;
+    public static bool IsAccountProblem(string? reason) => reason is NotSignedIn or CouldNotAuthenticate || EndsByItself(reason);
+
+    /// <summary>True for an account problem that is tried again at a known time without a person: a usage limit or an ended plan (ADR 0348).</summary>
+    public static bool EndsByItself(string? reason) => reason is UsageLimit.Reason or PlanEnded.Reason;
 }

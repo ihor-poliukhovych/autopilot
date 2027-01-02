@@ -13,7 +13,7 @@ public static class StepFailures
     public static StepFailureKind Classify(ImplementResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
-        if (UsageLimit.IsUsageLimit(result.Message))
+        if (UsageLimit.IsUsageLimit(result.Message) || InfrastructureErrors.ClassifyKind(result.Kind, result.Message) == PlanEnded.Reason)
         {
             return StepFailureKind.UsageLimit;
         }
@@ -37,9 +37,9 @@ public static class StepFailures
         return rules.Any(r => TestRules.Contains(r, StringComparer.Ordinal)) ? StepFailureKind.TestFailure : StepFailureKind.AgentFailure;
     }
 
-    /// <summary>The kind of a pool pause: the usage limit and the budget wait for a reset, anything else is the network or machine.</summary>
+    /// <summary>The kind of a pool pause: the usage limit, an ended plan and the budget wait for a time, anything else is the network or machine.</summary>
     public static StepFailureKind ForPause(string reason) =>
-        string.Equals(reason, UsageLimit.Reason, StringComparison.Ordinal) || reason.StartsWith(PoolRunner.BudgetPausePrefix, StringComparison.Ordinal)
+        InfrastructureErrors.EndsByItself(reason) || reason.StartsWith(PoolRunner.BudgetPausePrefix, StringComparison.Ordinal)
             ? StepFailureKind.UsageLimit
             : StepFailureKind.Network;
 }

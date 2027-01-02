@@ -113,9 +113,9 @@ public sealed partial class PoolRunner
 
                 // ADR 0127: this is the last place before every Claude Code step (triage, implement, retry, research, master).
                 // While a usage limit pause holds, no step starts and no run is counted, whichever slot got here first.
-                if (state?.CurrentPause() is { IsUsageLimit: true, RetryAt: { } holdsUntil } limited && holdsUntil > now)
+                if (state?.CurrentPause() is { AccountEndsByItself: true, RetryAt: { } holdsUntil } limited && holdsUntil > now)
                 {
-                    return UsageLimit.PausedText(limited.RetryAt, clock.LocalTimeZone);
+                    return limited.IsPlanEnded ? PlanEnded.PausedText(holdsUntil, clock.LocalTimeZone) : UsageLimit.PausedText(limited.RetryAt, clock.LocalTimeZone);
                 }
 
                 if (config.Budget.MaxAgentRuns is { } max)

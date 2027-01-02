@@ -5,7 +5,11 @@ using Autopilot.Core.Process;
 namespace Autopilot.ClaudeCode;
 
 /// <summary>The Claude Code sign-in of this computer, as <c>claude auth status</c> and a real call report it. Never holds a token.</summary>
-public sealed record ClaudeAuthStatus(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem);
+public sealed record ClaudeAuthStatus(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem)
+{
+    /// <summary>The login is there, but its plan ended or a payment is due (ADR 0348): a new login does not help.</summary>
+    public bool PlanEnded { get; init; }
+}
 
 /// <summary>
 /// Which program the agent runs start and where it looks for its sign-in: what a person needs when a sign-in is not
@@ -215,9 +219,14 @@ public static class ClaudeAuth
         // No settings files, as in an agent run: a sign-in that only a settings file provides must not count.
         var probe = await command(executable, ["-p", ProbePrompt, "--output-format", "json", "--setting-sources", ""], ProbeTimeout, ct)
             .ConfigureAwait(false);
-        return ProbeProblem(probe) is { } problem
-            ? status with { LoggedIn = false, Problem = $"The profile says signed in, but a real call failed: {problem}" }
-            : status;
+        if (ProbeProblem(probe) is not { } problem)
+        {
+            return status;
+        }
+
+        return Autopilot.Core.Evals.PlanEnded.IsClaudeAnswer(problem)
+            ? status with { LoggedIn = false, PlanEnded = true, Problem = Autopilot.Core.Evals.PlanEnded.ErrorText(problem) }
+            : status with { LoggedIn = false, Problem = $"The profile says signed in, but a real call failed: {problem}" };
     }
 
     /// <summary>The error of the minimal real call, or null when it worked.</summary>

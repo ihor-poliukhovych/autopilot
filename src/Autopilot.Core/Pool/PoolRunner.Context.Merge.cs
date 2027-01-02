@@ -127,7 +127,7 @@ public sealed partial class PoolRunner
                         stoppedIds.Add(doneId);
                     }
 
-                    if (unattended && outcome.Message == Evals.UsageLimit.Reason)
+                    if (unattended && Evals.InfrastructureErrors.EndsByItself(outcome.Message))
                     {
                         stoppedByPause = true;
                         stoppedByUsageLimit = true;

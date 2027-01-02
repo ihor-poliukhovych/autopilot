@@ -470,9 +470,9 @@ public sealed partial class PoolRunner
                     : $"{id}: not started, it {(lastWait.TryGetValue(id, out var waited) ? waited : "waits for a task that is parked")}; it stays queued.");
             }
 
-            // A usage limit ends the run; a scheduled start goes on with the queue after the reset. Not past --until.
+            // A usage limit or an ended plan ends the run; a scheduled start goes on with the queue after the reset. Not past --until.
             if (unattended && _options.ScheduleRestart is { } scheduleRestart
-                && state?.CurrentPause() is { Reason: Evals.UsageLimit.Reason, RetryAt: { } restartAt }
+                && state?.CurrentPause() is { AccountEndsByItself: true, RetryAt: { } restartAt }
                 && (deadline is null || restartAt < deadline))
             {
                 var left = limit is { } cap ? cap - (done.Count + rejected.Count + parked.Count + needsHuman.Count) : (int?)null;

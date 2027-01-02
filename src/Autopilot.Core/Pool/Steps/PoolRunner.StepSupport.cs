@@ -137,11 +137,12 @@ public sealed partial class PoolRunner
             throw new SignInRetryException(message ?? reason);
         }
 
-        var resetAt = kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null;
-        if (InfrastructureErrors.IsAccountProblem(reason) && _options.SignIns is { HasConfigured: true } rotation && rotation.EarliestReset() is { } earliest)
+        var resetAt = reason == PlanEnded.Reason ? _options.Clock.GetUtcNow() + PlanEnded.RecheckWait : kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null;
+        if (InfrastructureErrors.IsAccountProblem(reason) && _options.SignIns is { HasConfigured: true } rotation && rotation.EarliestBack() is { } first)
         {
-            // Every sign-in is out and at least one comes back at a reset time: the pause and the scheduled restart go to the earliest.
-            return Pause(c, c.Id, UsageLimit.Reason, config, earliest);
+            // Every sign-in is out and at least one comes back by itself: the pause and the scheduled restart go to the earliest, and the
+            // pause gives the reason of that one (a limit that resets, or a plan that is tried again).
+            return Pause(c, c.Id, first.PlanEnded ? PlanEnded.Reason : UsageLimit.Reason, config, first.Until);
         }
 
         return Pause(c, c.Id, reason, config, resetAt);

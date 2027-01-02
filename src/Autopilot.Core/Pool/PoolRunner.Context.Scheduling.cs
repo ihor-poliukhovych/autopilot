@@ -927,14 +927,14 @@ public sealed partial class PoolRunner
                 waitSpans[id] = (reason, clock.GetUtcNow());
                 state?.SetSlot(id, "waiting", reason, clock.GetUtcNow());
                 state?.StartTaskIdle(id, reason.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal) ? TaskWaitKinds.Held
-                    : state.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+                    : state.CurrentPause() is { AccountEndsByItself: true } ? TaskWaitKinds.UsageLimit
                     : TaskWaitKinds.Queued, clock.GetUtcNow());
             }
         }
 
         string IdleKind(Processed outcome) =>
             outcome.Bucket == BucketParked ? TaskWaitKinds.Parked
-            : outcome.Message == Evals.UsageLimit.Reason || state?.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+            : Evals.InfrastructureErrors.EndsByItself(outcome.Message) || state?.CurrentPause() is { AccountEndsByItself: true } ? TaskWaitKinds.UsageLimit
             : outcome.Bucket == BucketHeld ? TaskWaitKinds.Held
             : TaskWaitKinds.Queued;
 

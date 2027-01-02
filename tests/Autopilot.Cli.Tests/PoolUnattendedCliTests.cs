@@ -931,6 +931,21 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_status_names_the_sign_in_whose_plan_ended()
+    {
+        using var repo = await AddProjectAsync();
+        var workspace = new Ws(WorkspacePath);
+        new Autopilot.Core.Workspace.ClaudeSignIns(new Autopilot.Core.Workspace.WorkspaceSettings(workspace)).AddKeepingDefault("second", Path.Combine(WorkspacePath, "second"));
+        new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace).MarkPlanEnded("second");
+
+        var text = (await Cli("pool", "status", "--project", "demo")).Out;
+        var json = JsonDocument.Parse((await Cli("pool", "status", "--json", "--project", "demo")).Out).RootElement;
+
+        Assert.Contains("Claude sign-in \"second\": its plan ended or a payment is due. Pay or renew it; it is tried again after ", text, StringComparison.Ordinal);
+        Assert.Equal("second", Assert.Single(json.GetProperty("plansEnded").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task Pool_status_shows_how_long_a_task_held_back_for_memory_has_waited()
     {
         using var repo = await AddProjectAsync();

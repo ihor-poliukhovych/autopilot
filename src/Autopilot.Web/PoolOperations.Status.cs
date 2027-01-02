@@ -99,7 +99,7 @@ public sealed partial class PoolOperations
         {
             SelfAnswered = SelfAnsweredAudit.List(state),
             AgentFailure = snapshot.State.Status == PoolRunStatus.Failed && runEvents.LastOrDefault(e => e.Event == PoolRunEvent.AgentFailed) is { } failed
-                ? new PoolAgentFailureView(failed.TaskId, failed.Detail ?? string.Empty, Autopilot.Core.Evals.InfrastructureErrors.IsAccountProblem(failed.Detail))
+                ? new PoolAgentFailureView(failed.TaskId, failed.Detail ?? string.Empty, Autopilot.Core.Evals.InfrastructureErrors.IsAccountProblem(failed.Detail) && failed.Detail != Autopilot.Core.Evals.PlanEnded.Reason)
                 : null,
             Status = personPause?.Status ?? snapshot.State.Status.ToString(),
             SubStatus = personPause?.SubStatus ?? snapshot.State.Sub.ToString(),

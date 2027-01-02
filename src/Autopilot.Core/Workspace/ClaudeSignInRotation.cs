@@ -15,6 +15,7 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
 
     private const string LimitKind = "limit";
     private const string LoginKind = "login";
+    private const string PlanKind = "plan";
 
     private readonly ClaudeSignIns _signIns = new(new WorkspaceSettings(workspace));
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -26,7 +27,7 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
     public bool HasConfigured => _signIns.Configured().Count > 0;
 
     /// <summary>
-    /// The sign-in the next run takes. Moves the turn on. Sign-ins that are out (limit not yet reset, login lost) are
+    /// The sign-in the next run takes. Moves the turn on. Sign-ins that are out (limit not yet reset, plan ended, login lost) are
     /// skipped; when every one is out, the one that comes back first is given, so the run fails the same way and the pool pauses.
     /// </summary>
     public ClaudeSignIn Next()
@@ -154,32 +155,37 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
         name == ClaudeSignIn.DefaultName ? ClaudeSignIn.Default : _signIns.Configured().FirstOrDefault(s => s.Name == name);
 
     /// <summary>One sign-in that is out of the rotation: why, and until when (null: until a person signs in again).</summary>
-    public sealed record OutMark(string Name, bool LostLogin, DateTimeOffset? Until, string Reason, DateTimeOffset Since);
+    public sealed record OutMark(string Name, bool LostLogin, DateTimeOffset? Until, string Reason, DateTimeOffset Since)
+    {
+        /// <summary>Its plan ended or a payment is due (ADR 0348); a run tries it again after <see cref="Until"/>.</summary>
+        public bool PlanEnded { get; init; }
+    }
 
     /// <summary>The sign-ins of the list that are out now, by name. Empty when none was added.</summary>
     public IReadOnlyDictionary<string, OutMark> Out()
     {
-        var result = new Dictionary<string, OutMark>(StringComparer.Ordinal);
+        var now = _clock.GetUtcNow();
+        return Marks().Where(m => m.LostLogin || m.Until is null || m.Until > now).ToDictionary(m => m.Name, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The sign-ins whose plan ended, by name, also while one is due to be tried again: only a run or a check that works ends it,
+    /// so what a person has to do does not disappear between two tries.
+    /// </summary>
+    public IReadOnlyDictionary<string, OutMark> PlansEnded() => Marks().Where(m => m.PlanEnded).ToDictionary(m => m.Name, StringComparer.Ordinal);
+
+    private List<OutMark> Marks()
+    {
         if (!HasConfigured)
         {
-            return result;
+            return [];
         }
 
         var names = _signIns.List().Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-
-        var now = _clock.GetUtcNow();
         using var connection = workspace.Open();
-        foreach (var mark in Db.Query(connection,
-            r => new OutMark(r.GetString(0), r.GetString(1) == LoginKind, Db.ParseStampOrNull(r, 2), r.GetString(3), Db.ParseStamp(r.GetString(4))),
-            "SELECT name, kind, until_at, reason, since FROM claude_sign_in_out"))
-        {
-            if (names.Contains(mark.Name) && (mark.LostLogin || mark.Until is null || mark.Until > now))
-            {
-                result[mark.Name] = mark;
-            }
-        }
-
-        return result;
+        return [.. Db.Query(connection,
+            r => new OutMark(r.GetString(0), r.GetString(1) == LoginKind, Db.ParseStampOrNull(r, 2), r.GetString(3), Db.ParseStamp(r.GetString(4))) { PlanEnded = r.GetString(1) == PlanKind },
+            "SELECT name, kind, until_at, reason, since FROM claude_sign_in_out").Where(m => names.Contains(m.Name))];
     }
 
     /// <summary>When each sign-in last ran an agent (the start of its latest run), by name. Empty before the first run.</summary>
@@ -212,19 +218,21 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
     }
 
     /// <summary>
-    /// When every sign-in is out, the earliest reset among those at their usage limit (the pool restarts then); null when
-    /// some sign-in is usable or none is at a limit (all are signed out, and a person must sign in).
+    /// When every sign-in is out, the mark that ends first among those that end by themselves: a usage limit that resets or an
+    /// ended plan that is tried again (the pool restarts then). Null when some sign-in is usable or all are signed out.
     /// </summary>
-    public DateTimeOffset? EarliestReset()
+    public OutMark? EarliestBack()
     {
         if (AnyAvailable())
         {
             return null;
         }
 
-        var resets = Out().Values.Where(m => !m.LostLogin && m.Until is not null).Select(m => m.Until!.Value).ToList();
-        return resets.Count == 0 ? null : resets.Min();
+        return Out().Values.Where(m => !m.LostLogin && m.Until is not null).MinBy(m => m.Until);
     }
+
+    /// <summary>The time of <see cref="EarliestBack"/>.</summary>
+    public DateTimeOffset? EarliestReset() => EarliestBack()?.Until;
 
     /// <summary>Takes the sign-in out until its usage limit resets (<paramref name="resetAt"/>, or <see cref="UnknownResetWait"/> from now when it is unknown). Does nothing when no sign-in was added.</summary>
     public void MarkLimited(string name, DateTimeOffset? resetAt, string reason)
@@ -233,6 +241,16 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
         {
             var now = _clock.GetUtcNow();
             Write(name, LimitKind, resetAt is { } at && at > now ? at : now + UnknownResetWait, reason, now);
+        }
+    }
+
+    /// <summary>Takes the sign-in out because its plan ended; a run tries it again after <see cref="Evals.PlanEnded.RecheckWait"/>. Does nothing when no sign-in was added.</summary>
+    public void MarkPlanEnded(string name)
+    {
+        if (HasConfigured)
+        {
+            var now = _clock.GetUtcNow();
+            Write(name, PlanKind, now + Evals.PlanEnded.RecheckWait, Evals.PlanEnded.Reason, now);
         }
     }
 
@@ -252,15 +270,18 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
         Db.Execute(connection, "DELETE FROM claude_sign_in_out WHERE name = $n", ("$n", name));
     }
 
-    /// <summary>A person signed in again on every sign-in whose login was lost (the pool is resumed, or the doctor found it signed in).</summary>
+    /// <summary>
+    /// The pool is resumed: a person signed in again on every sign-in whose login was lost. A sign-in whose plan ended is tried
+    /// again with the next run, and stays named until a run on it works.
+    /// </summary>
     public static void ClearLostLogins(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        Db.Execute(connection, "DELETE FROM claude_sign_in_out WHERE kind = 'login'");
+        Db.Execute(connection, "DELETE FROM claude_sign_in_out WHERE kind = 'login'; UPDATE claude_sign_in_out SET until_at = since WHERE kind = 'plan'");
 
-    /// <summary>Same for one sign-in.</summary>
+    /// <summary>A real call on this sign-in worked (the doctor or a check): a lost login or an ended plan is over. A usage limit stays.</summary>
     public void ClearLostLogin(string name)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, "DELETE FROM claude_sign_in_out WHERE name = $n AND kind = 'login'", ("$n", name));
+        Db.Execute(connection, "DELETE FROM claude_sign_in_out WHERE name = $n AND kind IN ('login', 'plan')", ("$n", name));
     }
 
     private void Write(string name, string kind, DateTimeOffset? until, string reason, DateTimeOffset now)

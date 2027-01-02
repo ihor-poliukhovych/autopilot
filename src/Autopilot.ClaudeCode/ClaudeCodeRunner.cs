@@ -28,7 +28,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         ArgumentNullException.ThrowIfNull(request);
         var result = await RunOnceAsync(request, ct).ConfigureAwait(false);
 
-        // ADR 0074: a usage limit or a lost login takes that sign-in out of the rotation, not the pool. A run that was
+        // ADR 0074, ADR 0348: a usage limit, an ended plan or a lost login takes that sign-in out of the rotation, not the pool. A run that was
         // not resuming a stored session starts again at once on another sign-in (a new session there); a resumed run
         // cannot read its session on another sign-in, so its caller starts a new session. With no sign-in added nothing changes.
         for (var tries = 0; Options.SignIns is { HasConfigured: true } rotation && result.SignIn is { } used; tries++)
@@ -40,7 +40,11 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             }
 
             var reason = InfrastructureErrors.ClassifyRun(result);
-            if (reason == UsageLimit.Reason)
+            if (result.Kind == AgentFailureKind.PlanEnded)
+            {
+                rotation.MarkPlanEnded(used);
+            }
+            else if (reason == UsageLimit.Reason)
             {
                 rotation.MarkLimited(used, UsageLimit.ParseResetTime(result.Error, TimeProvider.System), reason);
             }
@@ -395,7 +399,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
     {
         ArgumentNullException.ThrowIfNull(result);
         var reason = InfrastructureErrors.Classify(result.Error);
-        return reason != UsageLimit.Reason && InfrastructureErrors.IsAccountProblem(reason)
+        return !InfrastructureErrors.EndsByItself(reason) && InfrastructureErrors.IsAccountProblem(reason)
             ? result with { Error = $"{result.Error!.TrimEnd().TrimEnd('.')}. {ClaudeAuth.Setup(executable).Explain()}" }
             : result;
     }
