@@ -1,0 +1,10 @@
+<Project>
+  <!-- The xunit framework that deletes the temp folder of the test host (tests/Shared/TestHostFramework.cs). In a targets
+       file, because the name of the assembly is not known yet in a props file. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="Xunit.TestFrameworkAttribute">
+      <_Parameter1>Autopilot.TestSupport.TestHostFramework</_Parameter1>
+      <_Parameter2>$(AssemblyName)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

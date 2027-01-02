@@ -25,20 +25,14 @@ public sealed record RepoTemplateOptions(
 
 /// <summary>
 /// Test repositories built once per test host, one for each set of files and options, and copied for each test. A test
-/// starts no git process to get its repository (docs/TESTING.md, "Real processes"). The next test host deletes the
-/// folder once this one has ended (<see cref="HostFolders"/>). A test writes only to its copy, never to the template.
+/// starts no git process to get its repository (docs/TESTING.md, "Real processes"). The folder goes with the temp folder
+/// of the host (<see cref="TestTempRoot"/>). A test writes only to its copy, never to the template.
 /// </summary>
 public static class RepoTemplates
 {
-    private const string Prefix = "templates-";
-
-    private static readonly string Parent = Path.Combine(Path.GetTempPath(), "autopilot-tests");
-
-    private static readonly string Root = Path.Combine(Parent, HostFolders.NewName(Prefix));
+    private static readonly string Root = Path.Combine(Path.GetTempPath(), "autopilot-tests", HostFolders.NewName("templates-"));
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Built = new();
-
-    static RepoTemplates() => HostFolders.DeleteEnded(Parent, Prefix);
 
     /// <summary>The template repository folder for these files, built on the first request.</summary>
     public static Task<string> GetAsync(IReadOnlyDictionary<string, string> files, RepoTemplateOptions? options = null)

@@ -1,22 +1,34 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Autopilot.TestSupport;
 
 /// <summary>
-/// Temporary folders that one test host builds once and shares between its tests (the template repositories, the
-/// Node harness folder). The test runner ends a test host without running its exit handlers, so a host cannot delete
-/// its own folder. Instead each folder name carries the host's process id, and the next host to start deletes the
-/// folders of hosts that are no longer running.
+/// Names and deletes the temporary folders of test hosts. A name carries the process id of its host, which shows a
+/// person whose folder it is. Whether the host still runs is decided by a lock (<see cref="OwnedHostFolder"/>); only the
+/// folders of older builds, which have no lock, are still judged by the process id.
 /// </summary>
-public static class HostFolders
+public static partial class HostFolders
 {
     /// <summary>A folder name for this test host: <c>&lt;prefix&gt;&lt;process id&gt;-&lt;random&gt;</c>.</summary>
     public static string NewName(string prefix) =>
         $"{prefix}{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}";
 
     /// <summary>
-    /// Deletes the folders under <paramref name="parent"/> named <c>&lt;prefix&gt;&lt;process id&gt;-...</c> whose process
-    /// has ended. Folders of running processes and names without a process id are left alone. Never throws.
+    /// Whether <see cref="NewName"/> can have made this name. A cleaner deletes nothing else: a person or another program
+    /// may have a folder with the same first letters in the same place.
+    /// </summary>
+    public static bool IsHostName(string name, string prefix) =>
+        name.StartsWith(prefix, StringComparison.Ordinal) && HostPart().IsMatch(name[prefix.Length..]);
+
+    [GeneratedRegex(@"\A[0-9]+-[0-9a-f]{8}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex HostPart();
+
+    /// <summary>
+    /// Deletes the folders under <paramref name="parent"/> with a name of <see cref="NewName"/> whose process has ended.
+    /// Folders of running processes and all other names are left alone, and so is everything when
+    /// <paramref name="parent"/> is a link, because it then leads to a place that is not the temp folder. Never throws.
     /// </summary>
     public static int DeleteEnded(string parent, string prefix, Func<int, bool>? isRunning = null)
     {
@@ -24,16 +36,17 @@ public static class HostFolders
         var deleted = 0;
         try
         {
-            if (!Directory.Exists(parent))
+            if (!Directory.Exists(parent) || IsLink(parent))
             {
                 return 0;
             }
 
             foreach (var folder in Directory.EnumerateDirectories(parent, prefix + "*"))
             {
-                var rest = Path.GetFileName(folder)[prefix.Length..];
-                var dash = rest.IndexOf('-');
-                if (dash <= 0 || !int.TryParse(rest[..dash], out var processId) || isRunning(processId))
+                var name = Path.GetFileName(folder);
+                if (!IsHostName(name, prefix) || IsLink(folder)
+                    || !int.TryParse(name[prefix.Length..name.LastIndexOf('-')], NumberStyles.None, CultureInfo.InvariantCulture, out var processId)
+                    || isRunning(processId))
                 {
                     continue;
                 }
@@ -74,22 +87,64 @@ public static class HostFolders
         }
     }
 
-    private static bool TryDelete(string folder)
+    /// <summary>
+    /// Deletes a folder with everything in it. A link in it is deleted, never followed. False, and never an exception,
+    /// when something could not be deleted.
+    /// </summary>
+    public static bool TryDelete(string folder)
     {
         try
         {
-            // Git writes its objects read-only, and Windows does not delete a read-only file.
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
             Directory.Delete(folder, recursive: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            // Something in it refuses to go; the second try below comes after the permissions are opened.
+        }
+
+        if (!Directory.Exists(folder)) return true;
+
+        try
+        {
+            OpenPermissions(new DirectoryInfo(folder));
+            Directory.Delete(folder, recursive: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // A folder that vanishes between two steps has no valid permissions, which .NET reports as a bad argument.
+            return !Directory.Exists(folder);
+        }
+    }
+
+    /// <summary>Whether the path itself is a symbolic link or a Windows junction.</summary>
+    public static bool IsLink(string path) =>
+        new DirectoryInfo(Path.TrimEndingDirectorySeparator(path)).Attributes.HasFlag(FileAttributes.ReparsePoint);
+
+    /// <summary>
+    /// Windows does not delete a read-only file (git writes its objects so), and Linux deletes nothing from a folder that
+    /// its owner may not write. Goes into no link: behind it are files that do not belong to the test.
+    /// </summary>
+    private static void OpenPermissions(DirectoryInfo folder)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            folder.UnixFileMode |= UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        }
+
+        foreach (var entry in folder.EnumerateFileSystemInfos())
+        {
+            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+
+            if (entry is DirectoryInfo inner)
+            {
+                OpenPermissions(inner);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                entry.Attributes = FileAttributes.Normal;
+            }
         }
     }
 }
