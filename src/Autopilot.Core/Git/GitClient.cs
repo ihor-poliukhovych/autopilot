@@ -657,7 +657,7 @@ public sealed partial class GitClient
         [":(glob)**/TestResults/**", ":(glob)**/*.trx", ":(glob)**/coverage*", ":(glob)**/coverage*/**", ":(glob)**/*.log"];
 
     // Install folders made by commands.setup: never committed, even when .gitignore does not list them.
-    private static readonly string[] InstallFolderPathspecs = [":(glob)**/node_modules/**", ":(glob)**/.venv/**"];
+    internal static readonly string[] InstallFolderPathspecs = [":(glob)**/node_modules/**", ":(glob)**/.venv/**"];
 
     /// <summary>Adds <see cref="RunOutputPatterns"/> to <c>info/exclude</c> of the repository the worktree belongs to, once.</summary>
     public async Task ExcludeRunOutputAsync(string worktreePath, CancellationToken ct = default)
@@ -990,7 +990,11 @@ public sealed partial class GitClient
         await RunWorktreeCommandAsync(["worktree", "remove", "--force", "--force", full], ct).ConfigureAwait(false);
         if (Directory.Exists(full))
         {
-            await FolderRetry.RunAsync(full, RepositoryPath, () => DeleteDirectory(full), ct).ConfigureAwait(false);
+            await FolderRetry.RunAsync(full, RepositoryPath, () =>
+            {
+                WorktreeFiles.DeleteDirectory(full);
+                return Task.CompletedTask;
+            }, ct).ConfigureAwait(false);
         }
 
         await PruneWorktreesAsync(ct).ConfigureAwait(false);
@@ -1423,25 +1427,6 @@ public sealed partial class GitClient
         }
 
         return env;
-    }
-
-    private static Task DeleteDirectory(string path)
-    {
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
-            Directory.Delete(path, recursive: true);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // Already gone: the folder is deleted, which is what was asked for.
-        }
-
-        return Task.CompletedTask;
     }
 }
 

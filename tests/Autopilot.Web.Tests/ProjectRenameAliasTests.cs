@@ -68,7 +68,7 @@ public sealed class ProjectRenameAliasTests
                 ].join('\n'));
                 """);
             File.Copy(Wwwroot("js/routes.js"), Path.Combine(work, "routes.js"));
-            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
             Process process;
             try { process = Process.Start(info)!; }
