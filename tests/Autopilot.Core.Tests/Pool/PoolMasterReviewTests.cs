@@ -228,6 +228,28 @@ public sealed class PoolMasterReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task Undo_restores_a_verdict_without_a_risk_as_high_risk()
+    {
+        // ADR 0345: a rating that is missing counts as high, also in the copy the undo writes back.
+        var local = new LocalTaskService(_workspace, "demo");
+        var task = local.Add("Pick one", "Body text.");
+        await _triage.SaveAsync(new WorkItem(task.Id, task.Title, task.Body, []),
+            new TriageResult(TriageLabel.NeedsHuman, "Which one?", [], RiskLevel.Low, ["First", "Second"], 1), CancellationToken.None);
+        var path = _triage.JsonPath(task.Id);
+        var stored = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        Assert.True(stored["result"]!.AsObject().Remove("risk"));
+        await File.WriteAllTextAsync(path, stored.ToJsonString());
+        Ask(task.Id, 10);
+        await Review().RunAsync(task.Id, null, null, CancellationToken.None);
+
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, local, Assert.Single(_state.Decisions()).Id, "me", _clock.GetUtcNow(), _triage));
+
+        var restored = await _triage.LoadRecordAsync(task.Id, CancellationToken.None);
+        Assert.Equal(RiskLevel.High, restored!.Result.Risk);
+        Assert.False(restored.Result.RatedForHold);
+    }
+
+    [Fact]
     public async Task A_second_review_is_refused_while_one_runs_and_a_review_needs_the_master_on()
     {
         Ask("1", 10);

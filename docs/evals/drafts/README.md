@@ -70,7 +70,10 @@ Triage sends whatever touches security to a person (`src/Autopilot.Core/Prompts/
 its question; then it is built and the change is held for a person
 ([ADR 0307](../../adr/0307-an-answered-security-task-is-agent-ready-and-its-pull-request-is-held-for-a-person.md)). c02, c06, c07,
 c13, c14, c16, c17, c18 and c19 are such tasks. Each says so in its text, has the decision of a person in `history.answered`, and
-expects `"heldForPerson": true`: a run that is not held fails. No case expects a security task without an answer to be built.
+expects `"heldForPerson": true`: a run that is not held fails. A word in the text alone does not hold a change
+([ADR 0345](../../adr/0345-the-security-hold-judges-a-change-by-its-subject-and-not-by-its-text.md)): c13, c14, c17 and c18 are held
+only when triage rates them high risk, as its prompt asks for a change to security, or when a changed file is named after security.
+A file in `riskPaths` does not help, because the gate refuses it. No case expects a security task without an answer to be built.
 
 The answers of c17 and c18 are the owner's decisions in ADR 0304 and ADR 0305. The others were written for the case from the accepted
 change, because git does not hold the real answers.

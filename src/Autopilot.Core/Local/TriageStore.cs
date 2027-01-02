@@ -55,12 +55,30 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
 
         try
         {
-            return JsonSerializer.Deserialize<TriageRecord>(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false), ConfigLoader.JsonOptions);
+            return ReadRecord(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Reads a stored record. A record without a risk counts as high risk, like an answer of triage without one: the enum's own
+    /// default is low, which would let the missing rating pass as a harmless one.
+    /// </summary>
+    public static TriageRecord? ReadRecord(string json)
+    {
+        var record = JsonSerializer.Deserialize<TriageRecord>(json, ConfigLoader.JsonOptions);
+        return record?.Result is { } result && !HasRisk(json) ? record with { Result = result with { Risk = RiskLevel.High } } : record;
+    }
+
+    private static bool HasRisk(string json)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        return document.RootElement.EnumerateObject()
+            .Where(p => p.Name.Equals(nameof(TriageRecord.Result), StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)
+            .Any(p => p.Value.EnumerateObject().Any(r => r.Name.Equals(nameof(TriageResult.Risk), StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>SHA-256 (lower-case hex) of the title, a newline and the body: the text triage decided on.</summary>
