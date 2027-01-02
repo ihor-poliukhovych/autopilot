@@ -45,8 +45,9 @@ public sealed class FullPipelineTests
     /// <summary>
     /// A project on "full". The reviewer answers from <paramref name="verdicts"/> in order (approve after the list); each
     /// implementer round after the first writes one more line into src/Calc.cs, the first writes <paramref name="code"/>.
+    /// <paramref name="reviewerAnswer"/> can answer a reviewer run by its number (from 0) instead; null leaves it to the verdicts.
     /// </summary>
-    private static async Task<Setup> CreateAsync(string[] verdicts, string code = "public static class Calc { public static int Add(int a, int b) => a + b; }\n", string codePath = "src/Calc.cs", Func<AutopilotConfig, PipelineDefinition>? resolve = null, TextWriter? log = null, bool reviewerMess = false)
+    private static async Task<Setup> CreateAsync(string[] verdicts, string code = "public static class Calc { public static int Add(int a, int b) => a + b; }\n", string codePath = "src/Calc.cs", Func<AutopilotConfig, PipelineDefinition>? resolve = null, TextWriter? log = null, bool reviewerMess = false, Func<int, AgentRunResult?>? reviewerAnswer = null)
     {
         var repo = new Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -90,6 +91,12 @@ public sealed class FullPipelineTests
                         Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "dist-review", "fonts"));
                         File.WriteAllText(Path.Combine(request.WorkingDirectory, "dist-review", "fonts", "a.woff"), "x");
                         File.AppendAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), "// reviewer was here\n");
+                    }
+
+                    if (reviewerAnswer?.Invoke(reviews) is { } given)
+                    {
+                        reviews++;
+                        return given;
                     }
 
                     var verdict = reviews < verdicts.Length ? verdicts[reviews] : "approve";
@@ -179,6 +186,69 @@ public sealed class FullPipelineTests
         var text = log.ToString();
         Assert.Contains("001: the reviewer left changes in the worktree", text, StringComparison.Ordinal);
         Assert.Contains("dist-review/fonts/a.woff", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_the_second_reviewer_run_after_an_invalid_answer_leaves_is_removed_too()
+    {
+        using var log = new StringWriter();
+        // The first answer is not valid and leaves nothing; only the run that is asked once more makes the mess.
+        string? worktree = null;
+        var setup = await CreateAsync([], log: log, reviewerAnswer: run =>
+        {
+            if (run == 0)
+            {
+                return ScriptedAgent.Answer(new { verdict = "no such verdict" });
+            }
+
+            if (run == 1)
+            {
+                File.WriteAllText(Path.Combine(worktree!, "second-run.txt"), "x");
+            }
+
+            return null;
+        });
+        using var repo = setup.Repo;
+        worktree = Path.Combine(repo.WorktreeRoot, "001");
+
+        await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        var text = log.ToString();
+        Assert.Contains("asking once more", text, StringComparison.Ordinal);
+        Assert.Contains("001: the reviewer left changes in the worktree; removed or restored: second-run.txt", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_a_reviewer_that_fails_or_is_cancelled_leaves_is_not_saved_with_the_task(bool cancelled)
+    {
+        using var log = new StringWriter();
+        using var stop = new CancellationTokenSource();
+        var setup = await CreateAsync([], log: log, reviewerMess: true, reviewerAnswer: _ =>
+        {
+            if (cancelled)
+            {
+                stop.Cancel();
+                throw new OperationCanceledException(stop.Token);
+            }
+
+            return ScriptedAgent.Answer(new { }) with { Succeeded = false, Error = "the agent crashed" };
+        });
+        using var repo = setup.Repo;
+
+        if (cancelled)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => setup.Pipeline.ImplementAsync("001", stop.Token));
+        }
+        else
+        {
+            await setup.Pipeline.ImplementAsync("001", stop.Token);
+        }
+
+        Assert.Contains("001: the reviewer left changes in the worktree", log.ToString(), StringComparison.Ordinal);
+        Assert.Empty(await repo.Git.ListFilesAtAsync("autopilot/001", "dist-review"));
+        Assert.DoesNotContain("reviewer was here", await repo.Git.ReadFileAtAsync("autopilot/001", "src/Calc.cs"), StringComparison.Ordinal);
     }
 
     [Theory]

@@ -26,7 +26,7 @@ public sealed partial class AutopilotPipeline
         WorktreeSnapshot? snapshot = null;
         try
         {
-            snapshot = await WorktreeSnapshot.TakeAsync(worktree, ct).ConfigureAwait(false);
+            snapshot = await WorktreeSnapshot.TakeAsync(_git, worktree, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -44,15 +44,20 @@ public sealed partial class AutopilotPipeline
             {
                 try
                 {
-                    var changed = await snapshot.RestoreAsync(CancellationToken.None).ConfigureAwait(false);
-                    if (changed.Count > 0)
+                    // Not the run's token: a cancelled review is cleaned up too.
+                    var cleanup = await snapshot.RestoreAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (cleanup.Line is { } line)
                     {
-                        Write($"{item.Id}: the reviewer left changes in the worktree; removed or restored: {string.Join(", ", changed)}");
+                        Write($"{item.Id}: {(cleanup.Undone.Count + cleanup.Stayed.Count > 0 ? "the reviewer left changes in the worktree" : "the worktree was not cleaned after the review")}; {line}");
                     }
                 }
                 catch (Exception ex)
                 {
                     Write($"{item.Id}: could not clean the worktree after the review ({ex.Message})");
+                }
+                finally
+                {
+                    snapshot.Dispose();
                 }
             }
         }
