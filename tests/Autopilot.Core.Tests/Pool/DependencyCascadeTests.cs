@@ -164,6 +164,63 @@ public sealed class DependencyCascadeTests : IDisposable
         Assert.True(rowBack);
     }
 
+    private string[] _dependsOfTwo = ["1"];
+
+    private void DescribeTwoLive() =>
+        _tasks.Describe = (id, _) => Task.FromResult<PoolTaskInfo?>(id == "2"
+            ? new PoolTaskInfo("Two", string.Empty, ["src/2/**"], _dependsOfTwo)
+            : new PoolTaskInfo("Task " + id, string.Empty, ["src/" + id + "/**"], id == "3" && _dependsOfTwo.Contains("3") ? ["1"] : []));
+
+    [Fact]
+    public async Task A_depends_on_label_added_while_the_pool_runs_keeps_the_task_waiting()
+    {
+        // Issue 1173: 2 waits for 1; while 1 runs, 2 gets depends-on:3, and 3 is still queued behind 1.
+        DescribeTwoLive();
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+
+        await RunAsync(id =>
+        {
+            if (id == "1")
+            {
+                _dependsOfTwo = ["1", "3"];
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.Equal(["start 1", "end 1", "start 3", "end 3", "start 2", "end 2"], _log);
+    }
+
+    [Fact]
+    public async Task A_depends_on_label_removed_while_the_pool_runs_no_longer_holds_the_task()
+    {
+        // 2 waits for 1 and 3; 3 runs until 2 has started. Without a fresh read 2 would wait for 3 for ever.
+        _dependsOfTwo = ["1", "3"];
+        DescribeTwoLive();
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+
+        await RunAsync(id =>
+        {
+            if (id == "1")
+            {
+                _dependsOfTwo = ["1"];
+            }
+
+            if (id == "3")
+            {
+                WaitUntil(() => { lock (_log) { return _log.Contains("start 2"); } });
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(_log.IndexOf("start 2") < _log.IndexOf("end 3"));
+    }
+
     private static bool WaitUntil(Func<bool> condition)
     {
         var until = DateTime.UtcNow.AddSeconds(30); // generous: a loaded computer can delay the pool's writes

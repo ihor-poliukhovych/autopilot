@@ -220,7 +220,7 @@ public sealed partial class PoolRunner
                                 decisionHeld.Remove(id);
                             }
 
-                            var info = await InfoAsync(id).ConfigureAwait(false);
+                            var info = await InfoAsync(id, refresh: true).ConfigureAwait(false);
                             await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                             var wait = WaitReason(id, info, out var heldBy);
                             rootWaits.Remove(id);
@@ -557,8 +557,28 @@ public sealed partial class PoolRunner
             state?.SetSlotDetail(id, $"slot {number}");
         }
 
-        async Task<PoolTaskInfo> InfoAsync(string id)
+        async Task<PoolTaskInfo> InfoAsync(string id, bool refresh = false)
         {
+            if (refresh && infos.TryGetValue(id, out var cached))
+            {
+                // Labels change while the pool runs: read the task again before it may start; keep the old copy when that fails.
+                try
+                {
+                    if (_options.Tasks is { } current
+                        && await current.DescribeAsync(id, ct).ConfigureAwait(false) is { } fresh)
+                    {
+                        infos[id] = fresh;
+                        return fresh;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The earlier copy stays: a failed read must not stop the loop.
+                }
+
+                return cached;
+            }
+
             if (!infos.TryGetValue(id, out var info))
             {
                 PoolTaskInfo? described = null;
